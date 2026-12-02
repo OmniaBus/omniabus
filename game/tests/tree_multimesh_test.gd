@@ -19,13 +19,21 @@ func _run() -> void:
 	var centre := Vector3(8.0, 0.0, -8.0)
 	var buf: PackedFloat32Array = tw_script.tree_buffer(data, PackedInt32Array([0]), centre)
 	_ok(buf.size() == 16, "16 floats per instance (12 transform + 4 colour)")
-	var rot := fposmod(10.0 * 12.9898 + -5.0 * 78.233, TAU)
-	var xf := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(4, 4, 4)), Vector3(2.0, 2.0, 3.0))
-	var ok := true
-	for r in 3:
-		ok = ok and is_equal_approx(buf[r * 4], xf.basis[0][r]) and is_equal_approx(buf[r * 4 + 1], xf.basis[1][r])
-		ok = ok and is_equal_approx(buf[r * 4 + 2], xf.basis[2][r]) and is_equal_approx(buf[r * 4 + 3], xf.origin[r])
-	_ok(ok, "transform rows hold basis columns + chunk-local origin")
+	# Literal expectations for a simple case: x = z = 0 gives rotation 0, so the rows are
+	# diag(h) | origin; origin = (0, 1, 0) - centre.
+	var lit: PackedFloat32Array = tw_script.tree_buffer(PackedFloat32Array([0.0, 1.0, 0.0, 2.0, 0.0]), PackedInt32Array([0]), Vector3(1.0, 0.0, -1.0))
+	var want := [2.0, 0.0, 0.0, -1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0]
+	var ok := lit.size() == 16
+	for i in 12:
+		ok = ok and is_equal_approx(lit[i], want[i])
+	_ok(ok, "transform rows: diag(height) | chunk-local origin (literal)")
+	# Assigning the buffer must be accepted by the engine (a size mismatch logs an ERROR, which the
+	# wrapper script turns into a failure) - independent of whether a tile is available.
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.instance_count = 1
+	mm.buffer = buf
 	_ok(buf[12] >= 0.85 and buf[12] <= 1.15 and is_equal_approx(buf[14], buf[12] * 0.95) and buf[15] == 1.0, "colour is shade, shade, shade*0.95, 1")
 
 	# All LODs of a chunk hold the same number of instances (tile from OMNIABUS_TILE or the dev tile).
@@ -57,7 +65,7 @@ func _run() -> void:
 		_ok(not counts.is_empty(), "tree chunks loaded (%d chunks, %d trees)" % [counts.size(), total])
 		world.free()
 	else:
-		print("  [skip] no tile at ", dir)
+		print("  [skip] no tile at ", dir, " (set OMNIABUS_TILE; per-LOD checks not run)")
 	print("TREE MULTIMESH TEST ", "PASSED" if _f == 0 else "FAILED")
 	quit(_f)
 
