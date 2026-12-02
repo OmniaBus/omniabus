@@ -54,7 +54,7 @@ func _ready() -> void:
 	var presets := HBoxContainer.new()
 	presets.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(presets)
-	for spec in [["Jetzt", -1], ["Morgen 6:00", 6], ["Mittag", 12], ["Abend 18:00", 18], ["Nacht 23:00", 23]]:
+	for spec in [["Jetzt", -1], ["6:00", 6], ["12:00", 12], ["18:00", 18], ["23:00", 23]]:
 		var b := Button.new()
 		b.text = spec[0]
 		var h: int = spec[1]
@@ -104,6 +104,7 @@ func _days_in_month(y: int, m: int) -> int:
 func _rebuild() -> void:
 	_title.text = "%s %d" % [MONTHS[month - 1], year]
 	for c in _grid.get_children():
+		_grid.remove_child(c)  # now, so size calculations no longer count the old days
 		c.queue_free()
 	for w in WEEKDAYS:
 		var l := Label.new()
