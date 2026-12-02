@@ -20,6 +20,7 @@ uniform sampler2D foliage_tex : source_color, filter_linear_mipmap, repeat_disab
 uniform vec2 texture_size = vec2(1024.0, 512.0);
 #ifdef CORE
 uniform bool far = false;
+uniform float u_wrap = 2.0;  // U at which the core's faces wrap around (sides * 0.5)
 #endif
 
 varying float seed;
@@ -34,12 +35,15 @@ float hash(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// Smooth 0..1 value noise: round blotches instead of square patches.
-float blotches(vec2 p) {
+// Smooth 0..1 value noise: round blotches instead of square patches. Cells repeat every
+// `period` along x (the core's U wraps around), `offset` varies the pattern per tree.
+float blotches(vec2 p, float period, float offset) {
 	vec2 i = floor(p);
 	vec2 f = smoothstep(0.0, 1.0, fract(p));
-	float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+	float x0 = mod(i.x, period);
+	float x1 = mod(i.x + 1.0, period);
+	float n = mix(mix(hash(vec2(x0, i.y) + offset), hash(vec2(x1, i.y) + offset), f.x),
+		mix(hash(vec2(x0, i.y + 1.0) + offset), hash(vec2(x1, i.y + 1.0) + offset), f.x), f.y);
 	// Spread out (mixing pulls values to 0.5) without clamping: a clamp would make whole
 	// areas flip at once on the first and last day of the leaf change.
 	return smoothstep(0.0, 1.0, n);
@@ -65,7 +69,7 @@ void fragment() {
 	// Broadleaf cores lose their leaves in blotches (noise only while the leaves change).
 	bool bare = false;
 	if (!conifer && season_leaves < 1.0) {
-		bare = season_leaves <= 0.0 || blotches(UV * 6.0 + seed * 17.0) >= season_leaves;
+		bare = season_leaves <= 0.0 || blotches(UV * 6.0, u_wrap * 6.0, seed * 17.0) >= season_leaves;
 	}
 	vec2 uv = fract(UV) * scale;
 	uv.x += bare ? 0.5 : 0.0;  // bare-twig half of the atlas

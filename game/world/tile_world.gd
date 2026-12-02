@@ -231,6 +231,7 @@ func _tree_model(conifer: bool, lod: int) -> ArrayMesh:
 	var core := SurfaceTool.new()
 	core.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sides := 6 if near else 4
+	core_mat.set_shader_parameter("u_wrap", sides * 0.5)  # see _core: u = face index * 0.5
 	if conifer:
 		_limb(wood, Vector3.ZERO, Vector3(0.0, 0.92, 0.0), 0.017, 0.004, sides)
 		if lod < 2:

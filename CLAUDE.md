@@ -40,7 +40,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   inner volume, three LODs per chunk (`TREE_LODS`; LOD 2 = volume only). Atlases in
   `assets/textures/foliage/` come from `tools/textures/make_foliage.py` (right half of the
   broadleaf atlas = bare twigs; cards drop leaves one by one in autumn; both halves keep an 8 px
-  transparent gutter so mip levels don't blend them). `shaders/tree_crown.gdshaderinc` (cards:
+  transparent gutter so near mip levels 0–3 don't blend them). `shaders/tree_crown.gdshaderinc` (cards:
   `tree_crown.gdshader`, inner volumes: `tree_crown_core.gdshader` with `#define CORE` — separate
   variants measured ~2 ms cheaper than uniform `if`s at spot 95 % on the UHD 630) bends card normals to the
   crown, fades edge-on cards, keeps alpha through mip levels (boost from the sharpest axis, else

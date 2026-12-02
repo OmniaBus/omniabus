@@ -15,7 +15,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 512
-PAD = 8  # transparent gutter around each image: mip levels must not blend leaves across the halves
+# Transparent gutter around each image: mip levels 0-3 (near cards) don't blend the halves.
+# Lower mips still bleed slightly at card edges; at those distances that is below a pixel
+# line (a UV inset in the shader would fix it but measured ~0.5 ms on the UHD 630).
+PAD = 8
 
 
 def leaves(src: Path) -> list[Image.Image]:
