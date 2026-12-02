@@ -1,5 +1,6 @@
 # Renders the road mask (world/ground_mask.gd) for a few synthetic road/sidewalk planes and
-# checks orientation, world offset, strips and linear coverage. Needs a renderer (display :0);
+# checks orientation, world offset, strips and linear coverage; then loads the fixture tile
+# (tests/fixtures/tiles/mini) through tile_world.gd under an offset parent and checks the wiring. Needs a renderer (display :0);
 # on the headless display server it is skipped (the game builds no mask there either).
 # Run: godot --path game --script res://tests/ground_mask_test.gd
 extends SceneTree
@@ -16,6 +17,10 @@ func _initialize() -> void:
 		quit(0)
 		return
 	_setup.call_deferred()  # the root is not inside the tree yet during _initialize
+	# Watchdog: a read-back that never arrives fails clearly instead of hanging.
+	create_timer(60.0).timeout.connect(func() -> void:
+		print("GROUND MASK TEST FAILED (timeout)")
+		quit(1))
 
 
 func _setup() -> void:
@@ -56,8 +61,8 @@ func _expect(what: String, value: float, lo: float, hi: float) -> void:
 
 func _check(tex: ImageTexture) -> void:
 	if tex == null:
-		print("GROUND MASK TEST FAILED (no texture)")
-		quit(1)
+		print("  [FAIL] no texture")
+		_finish(true)
 		return
 	var img := tex.get_image()
 	_expect("width px", img.get_width(), 40, 40)
@@ -76,5 +81,46 @@ func _check(tex: ImageTexture) -> void:
 	var r: Vector4 = _mat.get_shader_parameter("road_mask_rect")
 	_expect("material rect x", r.x, _rect.position.x, _rect.position.x)
 	_expect("material rect z", r.y, _rect.position.y, _rect.position.y)
-	print("GROUND MASK TEST %s" % ("FAILED" if _failed else "PASSED"))
-	quit(1 if _failed else 0)
+	_load_tile()
+
+
+## The game's own wiring: tile bounds + parent offset -> mask rect on the grass and asphalt
+## materials. Fixture: a 6 m wide road along z (x -3..3, z -60..60) on a 128 m tile.
+func _load_tile() -> void:
+	var tw: Node3D = load("res://world/tile_world.gd").new()  # load: autoloads exist at run time
+	tw.position = ORIGIN
+	OS.set_environment("OMNIABUS_TILE", ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/tiles/mini"))
+	root.add_child(tw)  # _ready loads the tile and adds the GroundMask
+	var mask := tw.get_node_or_null("GroundMask")
+	if mask == null:
+		print("  [FAIL] tile_world added no GroundMask")
+		_finish(true)
+		return
+	mask.finished.connect(_check_tile.bind(tw))
+
+
+func _check_tile(tex: ImageTexture, tw: Node3D) -> void:
+	if tex == null:
+		print("  [FAIL] tile mask: no texture")
+		_finish(true)
+		return
+	var img := tex.get_image()
+	var mats: Array = []
+	for n in ["terrain_0_0_lod0", "roads_0_0"]:
+		var mi := tw.find_child(n, true, false) as MeshInstance3D
+		mats.append(mi.material_override as ShaderMaterial)
+	for m: ShaderMaterial in mats:
+		var r: Vector4 = m.get_shader_parameter("road_mask_rect")
+		_expect("tile rect x", r.x, ORIGIN.x - 64.0, ORIGIN.x - 64.0)
+		_expect("tile rect z", r.y, ORIGIN.z - 64.0, ORIGIN.z - 64.0)
+		_expect("tile rect 1/size", r.z * 128.0, 1.0, 1.0)
+		_expect("tile mask set", 1.0 if m.get_shader_parameter("road_mask") == tex else 0.0, 1.0, 1.0)
+	# Pixel (x, z) in tile coordinates (rect corner at -64, -64, 1 m/px).
+	_expect("tile road r", img.get_pixel(64, 64 + 30).r, 0.95, 1.0)
+	_expect("tile beside road r", img.get_pixel(64 + 10, 64 + 30).r, 0.0, 0.05)
+	_finish(_failed)
+
+
+func _finish(failed: bool) -> void:
+	print("GROUND MASK TEST %s" % ("FAILED" if failed else "PASSED"))
+	quit(1 if failed else 0)
