@@ -47,6 +47,13 @@ func test_year_wraps_without_visible_jump() -> void:
 		assert_near(end[key], start[key], 0.01, key)
 
 
+func test_autumn_colour_stays_until_the_leaves_are_gone() -> void:
+	for d in range(295, 323):
+		var s := Season.at_day(d)
+		assert_true(s.autumn >= s.leaves - 0.01, "autumn colour fades before the leaves on day %d" % d)
+	assert_true(Season.at_day(350).autumn < 0.01, "autumn is over in December")
+
+
 func test_leaves_grow_in_spring_and_fall_in_autumn() -> void:
 	for d in range(95, 128):
 		assert_true(Season.at_day(d + 1).leaves >= Season.at_day(d).leaves, "spring day %d" % d)
