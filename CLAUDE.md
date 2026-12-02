@@ -23,8 +23,9 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (changing them rebuilds sky radiance). Test: `godot --headless --path game --script res://tests/sun_test.gd`.
 - Night: global shader uniform `night_level` (project `shader_globals`, set by the sky clock).
   `shaders/lit_surface.gdshader` (terrain/roads: baked lamp light from vertex alpha),
-  `shaders/building.gdshader` (procedural windows from chunk-local position + derivative wall
-  direction snapped to 0.25° — vertex normals of buildings proved unreliable after import),
+  `shaders/building.gdshader` (procedural windows: one row per OSM storey from the ground floor,
+  per-building data in UV — glTF V arrives in Godot as `1 - v`; wall direction from derivatives
+  of the chunk-local position, snapped to 0.25°; no `return` allowed in `fragment()`),
   `world/street_lights.gd` (masts, cables, pooled spot lights), `bus/bus_lights.gd` (L key).
   `OMNIABUS_CAMERA=driver` starts in the driver's view (for screenshots).
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
