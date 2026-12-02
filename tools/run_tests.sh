@@ -92,7 +92,7 @@ if [ "$LOCAL_GPU" = 1 ]; then
 		run menu-flow gpu --script res://tests/menu_flow_test.gd
 		run route-drive godot_headless --fixed-fps 120 --script res://tests/route_drive_test.gd
 	else
-		echo "no local Linz tile: skipping menu flow and route drive"
+		echo "no local Linz tile: skipping the Linz tree MultiMesh test, menu flow and route drive"
 	fi
 fi
 
