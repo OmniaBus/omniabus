@@ -43,11 +43,8 @@ func test_curves_are_smooth() -> void:
 func test_year_wraps_without_visible_jump() -> void:
 	var end := Season.at_day(366)
 	var start := Season.at_day(1)
-	for key: String in ["leaves", "spring", "dormant"]:
+	for key: String in KEYS:
 		assert_near(end[key], start[key], 0.01, key)
-	# `autumn` stays 1 until 31 December and restarts at 0 on 1 January (characterization):
-	# invisible because the shaders only use it on leaves, and there are none in winter.
-	assert_near(end.autumn * end.leaves, start.autumn * start.leaves, 0.01, "autumn on leaves")
 
 
 func test_leaves_grow_in_spring_and_fall_in_autumn() -> void:

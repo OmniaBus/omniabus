@@ -438,7 +438,8 @@ func _stop_pole_positions() -> Dictionary:
 	var result := {}
 	for route in tile.routes:
 		var pts: Array = route.points
-		for stop_index in route.stops:
+		for stop_ref in route.stops:
+			var stop_index := int(stop_ref)  # JSON numbers are floats; the lookup in _build_stops() uses ints
 			if result.has(stop_index):
 				continue
 			var sp: Array = tile.stops[stop_index].position
