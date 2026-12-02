@@ -14,3 +14,4 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0007](0007-units-coordinates-and-precision.md) | Units (SI), coordinate systems (WGS84 + local ENU), floating origin | Accepted |
 | [0008](0008-toolchain-godot-4-7-godot-cpp-10-scons.md) | Toolchain: Godot 4.7, godot-cpp 10, SCons | Accepted |
 | [0009](0009-importer-python-library-with-thin-front-ends.md) | Importer in Python: library with thin front ends (CLI now, GUI later) | Accepted |
+| [0010](0010-licensing.md) | Licensing: GPL-3.0-or-later with a mod exception | Accepted |

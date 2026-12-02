@@ -54,10 +54,12 @@ Architecture decisions are recorded in [`docs/decisions/`](docs/decisions/).
 
 ## Links
 
-- Organization: `https://github.com/OmniaBus` *(not created yet)*
+- Organization: https://github.com/OmniaBus
 - Website: *(TBD)*
 
 ## License
 
-Not decided yet (MIT vs. GPL). Until a license is chosen, no rights are granted.
+OmniaBus is free software under the **GNU GPL v3.0 or later** (`GPL-3.0-or-later`, see
+[LICENSE](LICENSE)). Mods (vehicle packages, Lua scripts, map overlays) may use any license —
+see the [mod exception](LICENSE-MOD-EXCEPTION.md) and [ADR 0010](docs/decisions/0010-licensing.md).
 Map data derived from OpenStreetMap is subject to the ODbL.

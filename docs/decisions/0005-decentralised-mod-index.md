@@ -21,5 +21,9 @@ scale and takes ownership away from modders. Mods disappearing must not break ma
 
 ## Consequences
 
+- *Amended by ADR 0010:* "open license" means redistribution and modification are allowed
+  (OSI licenses for code; CC0, CC BY, CC BY-SA for assets; ODbL for OSM-derived data).
+  NC and ND licenses are not accepted.
+
 - The index entry format must be specified and versioned.
 - Mirroring needs infrastructure and a clear policy.
