@@ -66,9 +66,11 @@ void vertex() {
 
 void fragment() {
 	vec3 base_colour = srgb_to_linear(COLOR.rgb);
-	// Face normal from screen-space derivatives of the view-space position: far less float
-	// noise than chunk-local coordinates (up to ~180 m), whose noise flipped the snapped wall
-	// angle per 2x2 pixel quad and shifted the window grid (speckle, flicker at grazing angles).
+	// Face normal from screen-space derivatives of the view-space position. Its relative float
+	// noise is ~1e-4 rad at any distance; chunk-local coordinates (up to ~180 m) were ~10x
+	// noisier near and mid distance (only slightly better beyond ~200 m), and that noise
+	// flipped the snapped wall angle per 2x2 pixel quad, shifting the window grid (speckle,
+	// flicker at grazing angles). Fully robust would be a per-wall attribute from the importer.
 	// Chunk meshes are only translated, so world directions are chunk-local directions.
 	vec3 n = normalize(mat3(INV_VIEW_MATRIX) * cross(dFdy(VERTEX), dFdx(VERTEX)));
 	float storeys = max(floor(facade.x / 1000.0), 1.0);
