@@ -63,7 +63,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps.
-  Ground surfaces sample in world space at two scales (anti-tiling); buildings get plaster on
+  Ground surfaces (`shaders/lit_surface.gdshader`) sample in world space at two rotated scales
+  (anti-tiling), vary at large scale with `world/ground_noise.tres` (meadow patches; texture
+  contrast fades beyond ~40–260 m) and use a top-down road mask (`world/ground_mask.gd`, rendered
+  once at load, 1 m/px, mipmapped; none on the headless server) for gravel verges, worn path edges,
+  dusty road edges and kerb gutters. Ground roughness = mean of the map varied by colour (no
+  roughness fetch). Cost measured +0.1–0.5 ms on the UHD 630. Buildings get plaster on
   walls, roof tiles on pitched roofs, procedural window frames/sills/mullions, plinth, cornice.
 - Post-processing: AgX tonemapping + contrast/saturation adjustment; SSAO is its own setting
   (on in the high preset, ~10 ms on the UHD 630). Glow was dropped (~7 ms, little gain).

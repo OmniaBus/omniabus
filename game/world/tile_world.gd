@@ -85,7 +85,12 @@ func _load_meshes(path: String) -> Error:
 	var scene := doc.generate_scene(state)
 	scene.name = "Meshes"
 	add_child(scene)
-	_apply_materials(scene)
+	var ground := _apply_materials(scene)
+	if DisplayServer.get_name() != "headless":
+		var b: Dictionary = tile.bounds
+		var rect := Rect2(b.min_x + global_position.x, b.min_z + global_position.z,
+			b.max_x - b.min_x, b.max_z - b.min_z)
+		add_child(preload("res://world/ground_mask.gd").new(scene, rect, ground))
 	# Road surfaces get their own collision so wheels ride on them, not on the terrain below.
 	var body := StaticBody3D.new()
 	body.name = "RoadCollision"
@@ -378,14 +383,17 @@ func _conifer_cards(st: SurfaceTool, rng: RandomNumberGenerator, near: bool) -> 
 			Vector3(0.0, 0.7, 0.0), 0.0, 1.0)
 
 
-func _texture(m: ShaderMaterial, name: String, tile_size: float, mean: Vector3, normal_strength: float) -> void:
+## `roughness`: mean of the texture's roughness map (the shader varies it with the colour).
+func _texture(m: ShaderMaterial, name: String, tile_size: float, mean: Vector3, roughness: float,
+		normal_strength: float) -> void:
 	m.set_shader_parameter("use_texture", not OS.has_environment("OMNIABUS_DEBUG_NO_GROUND_TEXTURES"))
 	m.set_shader_parameter("albedo_tex", load("res://assets/textures/%s/color.jpg" % name))
 	m.set_shader_parameter("normal_tex", load("res://assets/textures/%s/normal.jpg" % name))
-	m.set_shader_parameter("rough_tex", load("res://assets/textures/%s/roughness.jpg" % name))
 	m.set_shader_parameter("tile_size", tile_size)
 	m.set_shader_parameter("texture_mean", mean)
+	m.set_shader_parameter("texture_roughness", roughness)
 	m.set_shader_parameter("normal_strength", normal_strength)
+	m.set_shader_parameter("ground_noise", preload("res://world/ground_noise.tres"))
 
 
 func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float) -> ShaderMaterial:
@@ -398,17 +406,25 @@ func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float)
 
 
 ## Looks are decided by the game, not the tile: materials are assigned by mesh name.
-func _apply_materials(root: Node) -> void:
+## Returns the ground materials that use the road mask (world/ground_mask.gd).
+func _apply_materials(root: Node) -> Array[ShaderMaterial]:
 	var surface := preload("res://shaders/lit_surface.gdshader")
 	var building_shader := preload("res://shaders/building.gdshader")
 	var grass := _surface(surface, Color.WHITE, true, 0.95)
 	grass.set_shader_parameter("lamp_strength", 0.3)  # lamps light mainly the street, not the meadows
-	_texture(grass, "grass", 3.0, Vector3(0.127, 0.161, 0.034), 0.6)
+	_texture(grass, "grass", 3.0, Vector3(0.127, 0.161, 0.034), 0.263, 0.6)
+	grass.set_shader_parameter("macro_amount", 0.5)
+	grass.set_shader_parameter("macro_hue", 1.0)
+	grass.set_shader_parameter("edge_mode", 1)
 	var asphalt := _surface(surface, Color(0.27, 0.27, 0.28), false, 0.85)
-	_texture(asphalt, "asphalt", 5.0, Vector3(0.195, 0.195, 0.195), 0.7)
+	_texture(asphalt, "asphalt", 5.0, Vector3(0.195, 0.195, 0.195), 0.524, 0.7)
+	asphalt.set_shader_parameter("macro_amount", 0.15)
+	asphalt.set_shader_parameter("edge_mode", 2)
 	var paving := _surface(surface, Color(0.55, 0.54, 0.52), false, 0.9)
-	_texture(paving, "paving", 2.5, Vector3(0.275, 0.268, 0.243), 0.6)
+	_texture(paving, "paving", 2.5, Vector3(0.275, 0.268, 0.243), 0.517, 0.6)
 	paving.set_shader_parameter("detail_amount", 0.5)
+	paving.set_shader_parameter("macro_amount", 0.12)
+	paving.set_shader_parameter("rotate_second_scale", false)
 	var kerb := _surface(surface, Color(0.68, 0.68, 0.66), false, 0.9)
 	var paint := _surface(surface, Color(0.92, 0.92, 0.92), false, 0.6)
 	var building := ShaderMaterial.new()
@@ -431,6 +447,7 @@ func _apply_materials(root: Node) -> void:
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 				if OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return [grass, asphalt]
 
 
 ## Stop poles stand at the right-hand road edge, next to the stop position on the route.
