@@ -22,6 +22,9 @@ common/physics_ticks_per_second=120
 [rendering]
 
 anti_aliasing/quality/msaa_3d=2
+environment/ssao/quality=1
+environment/ssao/half_size=true
+environment/glow/upscale_mode=0
 
 [shader_globals]
 

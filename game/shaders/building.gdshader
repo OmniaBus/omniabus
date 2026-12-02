@@ -1,10 +1,11 @@
-// Buildings: wall/roof colours from the tile (vertex colours, sRGB) plus procedural windows.
+// Buildings: wall/roof colours from the tile (vertex colours, sRGB) on plaster and roof-tile
+// textures, plus procedural facade detail: windows with frame, reveal, mullion and sill,
+// a plinth at the bottom and a cornice under the eave.
 // Per-building facade data comes in UV (see importer buildings.facade_uv):
 //   u = storeys * 1000 + (ground height + 500), v = eave height (glTF V arrives as 1 - v).
-// Window rows start at the ground floor, one per OSM storey; gables (above the eave) stay
-// blank. At night a deterministic share of the windows is lit.
+// Window rows start at the ground floor, one per OSM storey; gables stay blank.
 // Vertex colour alpha 0 marks shop-front walls: their ground floor gets shop windows with a
-// sign band above, brightly lit in the evening.
+// sign band above, lit in the evening. At night a deterministic share of windows is lit.
 shader_type spatial;
 render_mode cull_back;
 
@@ -12,6 +13,15 @@ global uniform float night_level;
 
 uniform float bay = 2.6;  // m between window axes
 uniform float lit_share = 0.3;
+uniform sampler2D plaster_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plaster_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plaster_roughness : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roof_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roof_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roof_roughness : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+
+const vec3 PLASTER_MEAN = vec3(0.68, 0.653, 0.63);
+const vec3 ROOF_MEAN = vec3(0.182, 0.061, 0.028);
 
 varying vec3 local_pos;  // chunk-local position (meshes are chunk-centred): small numbers, no jitter
 varying vec2 facade;
@@ -24,6 +34,15 @@ float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
+// Box mask with edges filtered by the pixel footprint `w`.
+float band(float x, float a, float b, float w) {
+	return clamp(smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x), 0.0, 1.0);
+}
+
+vec3 tangent_normal(vec3 nm, vec3 t, vec3 b, vec3 n, float strength) {
+	return normalize(n + (t * nm.x - b * nm.y) * strength);
+}
+
 void vertex() {
 	local_pos = VERTEX;
 	facade = vec2(UV.x, 1.0 - UV.y);
@@ -31,58 +50,118 @@ void vertex() {
 
 void fragment() {
 	vec3 base_colour = srgb_to_linear(COLOR.rgb);
-	ALBEDO = base_colour;
-	ROUGHNESS = 0.9;
-
-	// Wall direction from the geometry (derivatives of the chunk-local position), snapped to
-	// 0.25 deg so derivative noise cannot shift the window grid. (Godot shaders allow no
-	// early `return` in fragment(), hence the nested conditions.)
 	vec3 n = normalize(cross(dFdy(local_pos), dFdx(local_pos)));
 	float storeys = max(floor(facade.x / 1000.0), 1.0);
 	float ground = mod(facade.x, 1000.0) - 500.0;
 	float eave = facade.y;
 	float storey = max((eave - ground) / storeys, 2.4);
 	float rel = local_pos.y - ground;
-	float row = floor(rel / storey);
-	bool on_wall = abs(n.y) < 0.3;
-	bool in_storeys = row >= 0.0 && row < storeys && local_pos.y < eave - 0.2;
-	if (on_wall && in_storeys) {
+	vec3 albedo = base_colour;
+	float rough = 0.9;
+	float metal = 0.0;
+	vec3 emission = vec3(0.0);
+	vec3 n_ws = n;
+
+	if (abs(n.y) < 0.3) {
+		// ---- wall ----
 		float wall_angle = round(degrees(atan(n.z, n.x)) * 4.0) / 4.0;
-		vec2 tangent = vec2(-sin(radians(wall_angle)), cos(radians(wall_angle)));
-		float gx = dot(local_pos.xz, tangent) / bay;  // window grid coordinates (continuous)
-		float gy = rel / storey;
-		// Pixel footprint of the grid: filter window edges with it, and fade the whole pattern
-		// to its average once a window covers only a few pixels (prevents shimmering).
-		float wx = fwidth(gx);
-		float wy = fwidth(gy);
-		float fx = fract(gx);
-		float fy = fract(gy);
-		bool shop = COLOR.a < 0.5 && row < 0.5;
-		// Window opening in grid units: regular windows, or wide shop windows with narrow
-		// mullions and a sign band above them.
-		vec4 opening = shop ? vec4(0.05, 0.95, 0.10, 0.74) : vec4(0.28, 0.72, 0.30, 0.80);
-		float mask_x = smoothstep(opening.x - wx, opening.x + wx, fx) - smoothstep(opening.y - wx, opening.y + wx, fx);
-		float mask_y = smoothstep(opening.z - wy, opening.z + wy, fy) - smoothstep(opening.w - wy, opening.w + wy, fy);
-		float COVERAGE = (opening.y - opening.x) * (opening.w - opening.z);  // share of glass
-		float fade = smoothstep(0.18, 0.45, max(wx, wy));
-		float glass = mix(clamp(mask_x * mask_y, 0.0, 1.0), COVERAGE, fade);
-		ALBEDO = mix(base_colour, vec3(0.04, 0.05, 0.06), glass);
-		ROUGHNESS = mix(0.9, 0.15, glass);
-		if (shop) {
-			// Sign band: one colour per building, from a small palette.
-			float sign_band = smoothstep(0.80 - wy, 0.80 + wy, fy) - smoothstep(0.94 - wy, 0.94 + wy, fy);
-			float pick = hash(vec2(ground * 1.3, eave * 2.9));
-			vec3 sign_colour = pick < 0.25 ? vec3(0.55, 0.06, 0.05) : pick < 0.5 ? vec3(0.05, 0.18, 0.45)
-				: pick < 0.75 ? vec3(0.08, 0.32, 0.12) : vec3(0.85, 0.85, 0.82);
-			base_colour = mix(base_colour, sign_colour, sign_band * (1.0 - smoothstep(0.18, 0.45, wy)));
-			ALBEDO = mix(base_colour, vec3(0.04, 0.05, 0.06), glass);
+		vec3 wn = vec3(cos(radians(wall_angle)), 0.0, sin(radians(wall_angle)));
+		vec3 wt = vec3(-wn.z, 0.0, wn.x);
+		float u = dot(local_pos, wt);
+		vec2 puv = vec2(u, local_pos.y) / 4.5;
+		vec3 ptex = texture(plaster_color, puv).rgb;
+		float plum = dot(ptex, vec3(0.3, 0.6, 0.1)) / dot(PLASTER_MEAN, vec3(0.3, 0.6, 0.1));
+		albedo = base_colour * mix(1.0, plum, 0.35);
+		rough = texture(plaster_roughness, puv).r;
+		vec3 pn = texture(plaster_normal, puv).rgb * 2.0 - 1.0;
+		n_ws = tangent_normal(pn, wt, vec3(0.0, 1.0, 0.0), wn, 0.35);
+
+		// Plinth (bottom 0.6 m, darker and rougher) and cornice (band under the eave).
+		float wy0 = fwidth(local_pos.y);
+		float plinth = 1.0 - smoothstep(0.55 - wy0, 0.6 + wy0, rel);
+		albedo = mix(albedo, albedo * 0.62, plinth);
+		float cornice = band(local_pos.y, eave - 0.35, eave - 0.1, wy0);
+		albedo = mix(albedo, min(base_colour * 1.25, vec3(1.0)), cornice);
+
+		float row = floor(rel / storey);
+		if (row >= 0.0 && row < storeys && local_pos.y < eave - 0.4) {
+			float gx = u / bay;
+			float gy = rel / storey;
+			float wx = fwidth(gx);
+			float wy = fwidth(gy);
+			float fx = fract(gx);
+			float fy = fract(gy);
+			bool shop = COLOR.a < 0.5 && row < 0.5;
+			// Opening in grid units (x0, x1, y0, y1).
+			vec4 o = shop ? vec4(0.05, 0.95, 0.10, 0.74) : vec4(0.30, 0.70, 0.32, 0.80);
+			float frame_w = shop ? 0.012 : 0.03;
+			float opening = band(fx, o.x, o.y, wx) * band(fy, o.z, o.w, wy);
+			float glass_area = band(fx, o.x + frame_w, o.y - frame_w, wx) * band(fy, o.z + frame_w * 1.6, o.w - frame_w * 1.6, wy);
+			// Mullion / transom for ordinary windows, narrow posts for shop fronts.
+			float mullion = shop
+				? band(fract(fx * 3.0), 0.0, 0.02, wx * 3.0)
+				: band(fx, 0.495, 0.505, wx) + band(fy, 0.6, 0.615, wy) * 0.0;
+			float glass = clamp(glass_area - mullion, 0.0, 1.0);
+			float frame = clamp(opening - glass, 0.0, 1.0);
+			// Reveal shadow: the glass sits back in the wall; top and one side darker.
+			float reveal = glass * (smoothstep(o.w - frame_w - 0.07, o.w - frame_w, fy) * 0.5
+				+ smoothstep(o.x + frame_w + 0.05, o.x + frame_w, fx) * 0.3);
+			float sill = shop ? 0.0 : band(fx, o.x - 0.03, o.y + 0.03, wx) * band(fy, o.z - 0.045, o.z, wy);
+
+			if (shop) {
+				float sign_band = band(fy, 0.80, 0.94, wy);
+				float pick = hash(vec2(ground * 1.3, eave * 1.7));
+				vec3 sign_colour = pick < 0.25 ? vec3(0.55, 0.06, 0.05) : pick < 0.5 ? vec3(0.05, 0.18, 0.45)
+					: pick < 0.75 ? vec3(0.08, 0.32, 0.12) : vec3(0.85, 0.85, 0.82);
+				albedo = mix(albedo, sign_colour, sign_band);
+			}
+			vec3 frame_colour = shop ? vec3(0.12, 0.12, 0.13) : vec3(0.85, 0.85, 0.83);
+			vec3 glass_colour = mix(vec3(0.05, 0.06, 0.07), vec3(0.02, 0.025, 0.03), reveal);
+
+			// Fade fine detail to its average once windows get small on screen.
+			float fade = smoothstep(0.18, 0.45, max(wx, wy));
+			float coverage = (o.y - o.x) * (o.w - o.z);
+			vec3 detailed = albedo;
+			detailed = mix(detailed, frame_colour, frame);
+			detailed = mix(detailed, glass_colour, glass);
+			detailed = mix(detailed, vec3(0.75, 0.74, 0.72), sill);
+			detailed = mix(detailed, detailed * 0.55, band(fy, o.z - 0.09, o.z - 0.045, wy) * band(fx, o.x - 0.03, o.y + 0.03, wx) * (shop ? 0.0 : 1.0));
+			albedo = mix(detailed, mix(albedo, glass_colour, coverage * 0.8), fade);
+			rough = mix(rough, 0.08, glass * (1.0 - fade));
+			metal = mix(0.0, 0.3, glass * (1.0 - fade));
+			n_ws = normalize(mix(n_ws, wn, opening));
+
+			float h = hash(vec2(floor(gx), row) + vec2(ground * 3.1, eave * 1.7));
+			vec3 lit = shop ? vec3(1.0, 0.86, 0.66) * 0.5
+				: (h < lit_share)
+				? mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h)) * (0.45 + 0.35 * fract(h * 17.0))
+				: vec3(0.0);
+			vec3 average_lit = vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
+			emission = mix(lit * glass, average_lit * coverage, fade) * night_level;
 		}
-		float h = hash(vec2(floor(gx), row) + vec2(ground * 3.1, eave * 1.7));
-		vec3 lit = shop ? vec3(1.0, 0.86, 0.66) * 0.5
-			: (h < lit_share)
-			? mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h)) * (0.45 + 0.35 * fract(h * 17.0))
-			: vec3(0.0);
-		vec3 average_lit = vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
-		EMISSION = mix(lit * clamp(mask_x * mask_y, 0.0, 1.0), average_lit * COVERAGE, fade) * night_level;
+	} else if (n.y < 0.97) {
+		// ---- pitched roof: tiles running down the slope ----
+		vec2 down = normalize(n.xz);
+		vec2 across = vec2(-down.y, down.x);
+		vec2 ruv = vec2(dot(local_pos.xz, across), dot(local_pos.xz, down) / max(n.y, 0.3)) / 2.0;
+		vec3 rtex = texture(roof_color, ruv).rgb;
+		float rl = dot(rtex, vec3(0.3, 0.6, 0.1)) / dot(ROOF_MEAN, vec3(0.3, 0.6, 0.1));
+		albedo = base_colour * clamp(mix(vec3(rl), rtex / ROOF_MEAN, 0.25), 0.0, 2.0);
+		rough = texture(roof_roughness, ruv).r;
+		vec3 rn = texture(roof_normal, ruv).rgb * 2.0 - 1.0;
+		vec3 t3 = vec3(across.x, 0.0, across.y);
+		vec3 b3 = normalize(cross(n, t3));
+		n_ws = tangent_normal(rn, t3, -b3, n, 0.9);
+	} else {
+		// ---- flat roof: gravel/bitumen ----
+		vec2 fuv = local_pos.xz / 3.0;
+		float g = dot(texture(plaster_color, fuv * 2.3).rgb, vec3(0.33)) / 0.65;
+		albedo = base_colour * mix(1.0, g, 0.5);
+		rough = 0.95;
 	}
+	ALBEDO = albedo;
+	ROUGHNESS = rough;
+	METALLIC = metal;
+	EMISSION = emission;
+	NORMAL = normalize((VIEW_MATRIX * vec4(n_ws, 0.0)).xyz);
 }

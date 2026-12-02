@@ -33,6 +33,7 @@ func _ready() -> void:
 			_refresh())
 	_option(box, "msaa", "Kantenglättung", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])
 	_option(box, "shadows", "Schatten", [[0, "Aus"], [1, "Nah"], [2, "Weit"]])
+	_check(box, "ssao", "Umgebungsverdeckung (SSAO)")
 	_slider(box, "view_distance", "Sichtweite", 800.0, 3000.0, 100.0, func(v): return "%d m" % roundi(v))
 
 	box.add_child(_section("Zeit"))

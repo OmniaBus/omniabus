@@ -41,6 +41,16 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   scene switching, Esc pause menu (`menu/pause_menu.gd`) added to world scenes automatically.
   Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
   Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+- Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
+  Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
+  maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps.
+  Ground surfaces sample in world space at two scales (anti-tiling); buildings get plaster on
+  walls, roof tiles on pitched roofs, procedural window frames/sills/mullions, plinth, cornice.
+- Post-processing: AgX tonemapping + contrast/saturation adjustment; SSAO is its own setting
+  (on in the high preset, ~10 ms on the UHD 630). Glow was dropped (~7 ms, little gain).
+  First start on an integrated GPU selects the medium preset.
+- **Stop the watch/game service before measuring performance** — a second Godot instance on
+  `:0` skewed every measurement by 5–8 ms once.
 - The perf overlay no longer shows "physics" time: Godot's monitor includes waiting for the
   GPU (it scaled with resolution); the real physics step is ~0.5 ms.
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`

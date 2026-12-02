@@ -12,9 +12,9 @@ const TEST_TRACK_SCENE := "res://main.tscn"
 ## Quality presets: msaa (0 off, 2, 4), shadows (0 off, 1 near, 2 far), view distance (m),
 ## render scale.
 const PRESETS := {
-	"low": {"msaa": 0, "shadows": 0, "view_distance": 1200.0, "render_scale": 0.75},
-	"medium": {"msaa": 2, "shadows": 1, "view_distance": 2000.0, "render_scale": 1.0},
-	"high": {"msaa": 4, "shadows": 2, "view_distance": 3000.0, "render_scale": 1.0},
+	"low": {"msaa": 0, "shadows": 0, "ssao": false, "view_distance": 1200.0, "render_scale": 0.75},
+	"medium": {"msaa": 2, "shadows": 1, "ssao": false, "view_distance": 2000.0, "render_scale": 1.0},
+	"high": {"msaa": 4, "shadows": 2, "ssao": true, "view_distance": 3000.0, "render_scale": 1.0},
 }
 
 var settings := {
@@ -22,6 +22,7 @@ var settings := {
 	"vsync": true,
 	"msaa": 4,
 	"shadows": 2,
+	"ssao": true,
 	"view_distance": 3000.0,
 	"render_scale": 1.0,
 	"time_mode": "real",  # real | fixed
@@ -42,6 +43,10 @@ func _ready() -> void:
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
+		# First start: integrated GPUs get the medium preset.
+		if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
+			for key in PRESETS.medium:
+				settings[key] = PRESETS.medium[key]
 		return
 	for key in settings:
 		settings[key] = cfg.get_value("settings", key, settings[key])
@@ -76,7 +81,7 @@ func current_preset() -> String:
 	for name in PRESETS:
 		var match_all := true
 		for key in PRESETS[name]:
-			if not is_equal_approx(float(settings[key]), float(PRESETS[name][key])):
+			if not is_equal_approx(float(settings[key]), float(PRESETS[name][key])):  # bool -> 0/1
 				match_all = false
 		if match_all:
 			return name
@@ -117,6 +122,7 @@ func apply_world(scene: Node) -> void:
 	if env_node:
 		# Fog closes the view at the chosen distance (3000 m -> the original density).
 		env_node.environment.fog_density = 0.0006 * 3000.0 / float(settings.view_distance)
+		env_node.environment.ssao_enabled = bool(settings.ssao)
 
 
 ## Local start time as unix UTC, or -1 for "now".

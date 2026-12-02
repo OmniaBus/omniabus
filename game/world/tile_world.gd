@@ -228,6 +228,16 @@ func _tree_model(conifer: bool) -> ArrayMesh:
 	return mesh
 
 
+func _texture(m: ShaderMaterial, name: String, tile_size: float, mean: Vector3, normal_strength: float) -> void:
+	m.set_shader_parameter("use_texture", not OS.has_environment("OMNIABUS_DEBUG_NO_GROUND_TEXTURES"))
+	m.set_shader_parameter("albedo_tex", load("res://assets/textures/%s/color.jpg" % name))
+	m.set_shader_parameter("normal_tex", load("res://assets/textures/%s/normal.jpg" % name))
+	m.set_shader_parameter("rough_tex", load("res://assets/textures/%s/roughness.jpg" % name))
+	m.set_shader_parameter("tile_size", tile_size)
+	m.set_shader_parameter("texture_mean", mean)
+	m.set_shader_parameter("normal_strength", normal_strength)
+
+
 func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = shader
@@ -243,12 +253,19 @@ func _apply_materials(root: Node) -> void:
 	var building_shader := preload("res://shaders/building.gdshader")
 	var grass := _surface(surface, Color.WHITE, true, 0.95)
 	grass.set_shader_parameter("lamp_strength", 0.3)  # lamps light mainly the street, not the meadows
-	var asphalt := _surface(surface, Color(0.20, 0.20, 0.22), false, 0.85)
-	var paving := _surface(surface, Color(0.55, 0.55, 0.53), false, 0.9)
+	_texture(grass, "grass", 3.0, Vector3(0.127, 0.161, 0.034), 0.6)
+	var asphalt := _surface(surface, Color(0.27, 0.27, 0.28), false, 0.85)
+	_texture(asphalt, "asphalt", 5.0, Vector3(0.195, 0.195, 0.195), 0.7)
+	var paving := _surface(surface, Color(0.55, 0.54, 0.52), false, 0.9)
+	_texture(paving, "paving", 2.5, Vector3(0.275, 0.268, 0.243), 0.6)
+	paving.set_shader_parameter("detail_amount", 0.5)
 	var kerb := _surface(surface, Color(0.68, 0.68, 0.66), false, 0.9)
 	var paint := _surface(surface, Color(0.92, 0.92, 0.92), false, 0.6)
 	var building := ShaderMaterial.new()
 	building.shader = building_shader
+	for map in ["color", "normal", "roughness"]:
+		building.set_shader_parameter("plaster_" + map, load("res://assets/textures/plaster/%s.jpg" % map))
+		building.set_shader_parameter("roof_" + map, load("res://assets/textures/roof_tiles/%s.jpg" % map))
 	var by_name := {"terrain": grass, "roads": asphalt, "sidewalks": paving, "kerbs": kerb,
 		"markings": paint, "buildings": building}
 	for node in root.find_children("*", "MeshInstance3D", true, false):
