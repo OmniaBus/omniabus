@@ -2,6 +2,8 @@
 # (pure-pursuit steering, speed control with curve braking).
 # Headless: checks the whole line is drivable. With "--views=<dir>" on a display it
 # instead teleports the bus to a few stops and saves screenshots.
+# VIEW_SEQ=<n> saves n consecutive frames per view while the bus creeps forward by
+# VIEW_STEP metres (default 0.25) per frame — flicker/aliasing shows up best that way.
 # Run via tools/route_drive_test.sh
 extends SceneTree
 
@@ -27,6 +29,7 @@ var _watch := false  # real time on a display, for people to watch
 var _views_at: Array = []  # route distances (m) for extra views
 var _view_list: Array = []
 var _view_t := 0.0
+var _view_frame := 0
 
 
 func _initialize() -> void:
@@ -252,9 +255,23 @@ func _do_views() -> void:
 		_bus.brake = 1.0
 	_view_t += DT
 	if _view_t > 3.0:
+		var seq := int(OS.get_environment("VIEW_SEQ")) if OS.has_environment("VIEW_SEQ") else 0
 		var img := root.get_viewport().get_texture().get_image()
-		var file := "%s/%s.png" % [_views, String(stop.name).replace(" ", "_").replace("ß", "ss").replace("ä", "ae").replace("ü", "ue").replace("ö", "oe")]
+		var file := "%s/%s" % [_views, String(stop.name).replace(" ", "_").replace("ß", "ss").replace("ä", "ae").replace("ü", "ue").replace("ö", "oe")]
+		file += "_%02d.png" % _view_frame if seq > 0 else ".png"
 		img.save_png(file)
 		print("view ", file)
+		_view_frame += 1
+		if _view_frame < seq:
+			# Next frame of the sequence: creep forward, keep the scene otherwise frozen.
+			var step := float(OS.get_environment("VIEW_STEP")) if OS.has_environment("VIEW_STEP") else 0.25
+			_bus.global_position += -_bus.global_basis.z * step
+			_bus.linear_velocity = Vector3.ZERO
+			_bus.angular_velocity = Vector3.ZERO
+			# The chase camera would lag behind the creep; move it along exactly.
+			current_scene.get_node("Camera").snap()
+			_view_t = 3.0 - 2.0 * DT
+			return
+		_view_frame = 0
 		_view_list.pop_front()
 		_view_t = 0.0

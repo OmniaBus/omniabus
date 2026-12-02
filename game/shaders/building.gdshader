@@ -39,6 +39,22 @@ float band(float x, float a, float b, float w) {
 	return clamp(smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x), 0.0, 1.0);
 }
 
+// Integral from 0 to x of a pulse train that is 1 on [a, b] in every unit period (0 <= a <= b <= 1).
+float pulse_integral(float x, float a, float b) {
+	return floor(x) * (b - a) + clamp(fract(x) - a, 0.0, b - a);
+}
+
+// Pulse train [a, b] (period 1) box-filtered over the pixel footprint `w` (in periods, i.e.
+// cycles per pixel along this axis). Exact coverage: crisp edges up close, the mean (b - a)
+// once a pixel spans a whole period. Between ~0.2 and 0.5 cycles/pixel a box filter still
+// lets the pattern alias, so it fades to the mean there. `x` should be the fract() of the
+// pattern coordinate to keep the subtraction precise.
+float pulse(float x, float a, float b, float w) {
+	float hw = 0.5 * max(w, 1e-4);
+	float p = (pulse_integral(x + hw, a, b) - pulse_integral(x - hw, a, b)) / (2.0 * hw);
+	return mix(p, b - a, smoothstep(0.2, 0.5, w));
+}
+
 vec3 tangent_normal(vec3 nm, vec3 t, vec3 b, vec3 n, float strength) {
 	return normalize(n + (t * nm.x - b * nm.y) * strength);
 }
@@ -50,7 +66,13 @@ void vertex() {
 
 void fragment() {
 	vec3 base_colour = srgb_to_linear(COLOR.rgb);
-	vec3 n = normalize(cross(dFdy(local_pos), dFdx(local_pos)));
+	// Face normal from screen-space derivatives of the view-space position. Its relative float
+	// noise is ~1e-4 rad at any distance; chunk-local coordinates (up to ~180 m) were ~10x
+	// noisier near and mid distance (only slightly better beyond ~200 m), and that noise
+	// flipped the snapped wall angle per 2x2 pixel quad, shifting the window grid (speckle,
+	// flicker at grazing angles). Fully robust would be a per-wall attribute from the importer.
+	// Chunk meshes are only translated, so world directions are chunk-local directions.
+	vec3 n = normalize(mat3(INV_VIEW_MATRIX) * cross(dFdy(VERTEX), dFdx(VERTEX)));
 	float storeys = max(floor(facade.x / 1000.0), 1.0);
 	float ground = mod(facade.x, 1000.0) - 500.0;
 	float eave = facade.y;
@@ -85,6 +107,9 @@ void fragment() {
 
 		float row = floor(rel / storey);
 		if (row >= 0.0 && row < storeys && local_pos.y < eave - 0.4) {
+			// Windows are separable pulse trains along the wall (gx) and up (gy), each
+			// box-filtered with its own footprint: at grazing angles gx compresses far more
+			// than gy, so columns average out while the storey rows stay crisp.
 			float gx = u / bay;
 			float gy = rel / storey;
 			float wx = fwidth(gx);
@@ -95,21 +120,25 @@ void fragment() {
 			// Opening in grid units (x0, x1, y0, y1).
 			vec4 o = shop ? vec4(0.05, 0.95, 0.10, 0.74) : vec4(0.30, 0.70, 0.32, 0.80);
 			float frame_w = shop ? 0.012 : 0.03;
-			float opening = band(fx, o.x, o.y, wx) * band(fy, o.z, o.w, wy);
-			float glass_area = band(fx, o.x + frame_w, o.y - frame_w, wx) * band(fy, o.z + frame_w * 1.6, o.w - frame_w * 1.6, wy);
-			// Mullion / transom for ordinary windows, narrow posts for shop fronts.
-			float mullion = shop
-				? band(fract(fx * 3.0), 0.0, 0.02, wx * 3.0)
-				: band(fx, 0.495, 0.505, wx) + band(fy, 0.6, 0.615, wy) * 0.0;
-			float glass = clamp(glass_area - mullion, 0.0, 1.0);
-			float frame = clamp(opening - glass, 0.0, 1.0);
-			// Reveal shadow: the glass sits back in the wall; top and one side darker.
-			float reveal = glass * (smoothstep(o.w - frame_w - 0.07, o.w - frame_w, fy) * 0.5
-				+ smoothstep(o.x + frame_w + 0.05, o.x + frame_w, fx) * 0.3);
-			float sill = shop ? 0.0 : band(fx, o.x - 0.03, o.y + 0.03, wx) * band(fy, o.z - 0.045, o.z, wy);
+			float opening = pulse(fx, o.x, o.y, wx) * pulse(fy, o.z, o.w, wy);
+			float glass_x = pulse(fx, o.x + frame_w, o.y - frame_w, wx);
+			// Mullion for ordinary windows (inside the glass), narrow posts for shop fronts.
+			glass_x = shop ? glass_x * (1.0 - pulse(fract(gx * 3.0), 0.0, 0.02, wx * 3.0))
+				: max(glass_x - pulse(fx, 0.495, 0.505, wx), 0.0);
+			float glass = glass_x * pulse(fy, o.z + frame_w * 1.6, o.w - frame_w * 1.6, wy);
+			float frame = max(opening - glass, 0.0);
+			// Sill below the opening and its shadow on the wall below the sill.
+			float sill_x = shop ? 0.0 : pulse(fx, o.x - 0.03, o.y + 0.03, wx);
+			float sill = sill_x * pulse(fy, o.z - 0.045, o.z, wy);
+			float sill_shadow = sill_x * pulse(fy, o.z - 0.09, o.z - 0.045, wy);
+			// Reveal shadow: the glass sits back in the wall; top and one side darker. These
+			// ramps are narrow, so they fade to their mean over the glass before they can alias.
+			float reveal = smoothstep(o.w - frame_w - 0.07, o.w - frame_w, fy) * 0.5
+				+ (1.0 - smoothstep(o.x + frame_w, o.x + frame_w + 0.05, fx)) * 0.3;
+			reveal = mix(reveal, shop ? 0.03 : 0.045, smoothstep(0.03, 0.1, max(wx, wy)));
 
 			if (shop) {
-				float sign_band = band(fy, 0.80, 0.94, wy);
+				float sign_band = pulse(fy, 0.80, 0.94, wy);
 				float pick = hash(vec2(ground * 1.3, eave * 1.7));
 				vec3 sign_colour = pick < 0.25 ? vec3(0.55, 0.06, 0.05) : pick < 0.5 ? vec3(0.05, 0.18, 0.45)
 					: pick < 0.75 ? vec3(0.08, 0.32, 0.12) : vec3(0.85, 0.85, 0.82);
@@ -118,26 +147,25 @@ void fragment() {
 			vec3 frame_colour = shop ? vec3(0.12, 0.12, 0.13) : vec3(0.85, 0.85, 0.83);
 			vec3 glass_colour = mix(vec3(0.05, 0.06, 0.07), vec3(0.02, 0.025, 0.03), reveal);
 
-			// Fade fine detail to its average once windows get small on screen.
-			float fade = smoothstep(0.18, 0.45, max(wx, wy));
-			float coverage = (o.y - o.x) * (o.w - o.z);
-			vec3 detailed = albedo;
-			detailed = mix(detailed, frame_colour, frame);
-			detailed = mix(detailed, glass_colour, glass);
-			detailed = mix(detailed, vec3(0.75, 0.74, 0.72), sill);
-			detailed = mix(detailed, detailed * 0.55, band(fy, o.z - 0.09, o.z - 0.045, wy) * band(fx, o.x - 0.03, o.y + 0.03, wx) * (shop ? 0.0 : 1.0));
-			albedo = mix(detailed, mix(albedo, glass_colour, coverage * 0.8), fade);
-			rough = mix(rough, 0.08, glass * (1.0 - fade));
-			metal = mix(0.0, 0.3, glass * (1.0 - fade));
+			// Area-weighted mix of disjoint parts: stays the true average when filtered.
+			albedo = albedo * (1.0 - opening - sill - 0.45 * sill_shadow)
+				+ frame_colour * frame + glass_colour * glass + vec3(0.75, 0.74, 0.72) * sill;
+			// Glass reflections are view dependent and sub-pixel glass would sparkle: keep
+			// them only while windows are a few pixels wide.
+			float shiny = glass * (1.0 - smoothstep(0.18, 0.45, max(wx, wy)));
+			rough = mix(rough, 0.08, shiny);
+			metal = 0.3 * shiny;
 			n_ws = normalize(mix(n_ws, wn, opening));
 
+			// Lit windows are picked per window; once a pixel covers several windows the
+			// pick would flicker, so blend to the average light.
 			float h = hash(vec2(floor(gx), row) + vec2(ground * 3.1, eave * 1.7));
 			vec3 lit = shop ? vec3(1.0, 0.86, 0.66) * 0.5
 				: (h < lit_share)
 				? mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h)) * (0.45 + 0.35 * fract(h * 17.0))
 				: vec3(0.0);
-			vec3 average_lit = vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
-			emission = mix(lit * glass, average_lit * coverage, fade) * night_level;
+			vec3 average_lit = shop ? lit : vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
+			emission = mix(lit, average_lit, smoothstep(0.15, 0.4, max(wx, wy))) * glass * night_level;
 		}
 	} else if (n.y < 0.97) {
 		// ---- pitched roof: tiles running down the slope ----

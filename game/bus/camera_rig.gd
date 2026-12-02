@@ -42,6 +42,11 @@ func _process(delta: float) -> void:
 			look_at(ahead, xf.basis.y)
 
 
+## Jumps the chase camera to its resting place behind the bus (after a teleport).
+func snap() -> void:
+	_chase_pos = _desired_chase_position()
+
+
 func _desired_chase_position() -> Vector3:
 	var xf := _target.global_transform
 	var back := xf.basis.z
