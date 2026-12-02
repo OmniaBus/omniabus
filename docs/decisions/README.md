@@ -1,0 +1,16 @@
+# Architecture Decision Records
+
+Short records of fundamental decisions. Format: Context → Decision → Consequences.
+A decision is changed only by a new ADR that marks the old one as *Superseded*.
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [0001](0001-engine-godot-4-with-jolt.md) | Engine: Godot 4 with Jolt | Accepted |
+| [0002](0002-languages-gdscript-cpp-no-csharp.md) | Languages: GDScript + C++ (GDExtension), no C# | Accepted |
+| [0003](0003-sandboxed-lua-for-vehicle-scripts.md) | Sandboxed Lua for vehicle scripts | Accepted |
+| [0004](0004-single-world-map-with-overlay.md) | Single world map with base layer + overlay | Accepted |
+| [0005](0005-decentralised-mod-index.md) | Decentralised mods with a central mod index | Accepted |
+| [0006](0006-tile-delivery-via-cdn.md) | Pre-built tiles delivered via CDN, not git | Accepted |
+| [0007](0007-units-coordinates-and-precision.md) | Units (SI), coordinate systems (WGS84 + local ENU), floating origin | Accepted |
+| [0008](0008-toolchain-godot-4-7-godot-cpp-10-scons.md) | Toolchain: Godot 4.7, godot-cpp 10, SCons | Accepted |
+| [0009](0009-importer-python-library-with-thin-front-ends.md) | Importer in Python: library with thin front ends (CLI now, GUI later) | Accepted |

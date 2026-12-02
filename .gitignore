@@ -1,0 +1,65 @@
+# --- Godot 4 ---
+.godot/
+/android/
+*.translation
+export_presets.cfg.local
+*.import.tmp
+
+# Exported builds
+/build/
+/export/
+*.pck
+*.zip
+
+# --- GDExtension / C++ ---
+# Compiled libraries (the .gdextension descriptor itself IS tracked)
+/game/bin/*
+!/game/bin/*.gdextension
+*.so
+*.dll
+*.dylib
+*.framework/
+*.xcframework/
+*.lib
+*.a
+*.exp
+*.pdb
+*.ilk
+*.o
+*.os
+*.obj
+
+# SCons
+.sconsign*.dblite
+.sconf_temp/
+config.log
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+/out/
+compile_commands.json
+
+# godot-cpp built artifacts (if vendored as a submodule)
+godot-cpp/gen/
+godot-cpp/bin/
+
+# --- World data (never in this repo) ---
+*.osm
+*.osm.pbf
+*.o5m
+*.tif
+*.tiff
+/tiles/
+/cache/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.vs/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+.cache/

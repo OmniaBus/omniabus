@@ -1,0 +1,52 @@
+# omniabus — repo notes
+
+The game itself. Project-wide vision, decisions, open questions and **working rules**
+(commit window, no remotes/push) live in the workspace file `../CLAUDE.md` — read it first.
+
+## This repo
+
+- Godot 4 project (Jolt physics), GDScript + C++ GDExtension, sandboxed Lua for vehicle mods.
+  No C#.
+- Status: box bus drivable on a procedural test track and on the first Linz tile (line 38).
+
+## Layout & commands
+
+- `game/` — Godot project (`project.godot`, scenes, GDScript); `game/bin/omniabus.gdextension`.
+- `src/` — C++ GDExtension sources; library builds into `game/bin/<platform>/` (ignored).
+  - `src/sim/` — pure C++ driving simulation (engine, converter, gearbox, Pacejka tyres),
+    **no Godot includes** so it stays unit-testable. Parameters: `src/sim/bus_params.h`.
+  - `src/bus_vehicle.*` — `BusVehicle` (RigidBody3D): ray suspension, feeds `BusSim`, applies forces.
+- `game/bus/` (bus scene, visuals, keyboard input), `game/world/test_track.gd`, `game/ui/hud.gd`.
+- `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=
+  2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
+  sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement
+  (changing them rebuilds sky radiance). Test: `godot --headless --path game --script res://tests/sun_test.gd`.
+- Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
+  (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
+  importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).
+- `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
+- Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
+- Tests (run after every physics change):
+  - `scons tests` — pure C++ sim tests (point-mass longitudinal model).
+  - `tools/smoke_test.sh` — extension loads, Jolt active.
+  - `tools/drive_test.sh [shot_dir]` — scripted drive with the full Jolt vehicle (headless,
+    fixed 120 Hz); with a directory it renders on display `:0` and saves screenshots.
+  - `tools/screenshot.sh [scene] [out.png]` — render any scene on `:0`.
+  - `tools/route_drive_test.sh [view_dir [m,m,…]]` — autopilot drives line 38 on the Linz tile
+    end to end (headless); with a directory it renders views at stops or at route distances;
+    `--watch` drives in real time on `:0`. `ROUTE_TRACE=<from_m>,<to_m>` prints pitch/roll and
+    per-wheel load/contact for a stretch — use it to find geometry problems instead of guessing.
+- Display `:0` (HDMI dummy, Intel UHD 630) is available for rendering; the user may watch via VNC.
+  Long runs the user should watch: start them with `systemd-run --user --unit=<name> …` —
+  processes started from the session (even with setsid/nohup) get cleaned up when a turn ends.
+  Never `pkill -f <pattern>` from the shell: the pattern matches the shell's own command line.
+- `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 4 route positions (no VSync).
+  Look at screenshots after visual changes — numbers alone missed real bugs.
+- Godot rigid bodies default to linear/angular damping 0.1; vehicles must use damp mode
+  REPLACE with 0 (we model drag ourselves).
+- Headless `--fixed-fps` may warn "Jolt job system exceeded…" (upstream #110724) — harmless.
+- Cold headless import crashes at exit (upstream #111645); the script retries — not our bug.
+- Architecture Decision Records: `docs/decisions/NNNN-title.md`.
+  A decided question changes only via a new ADR that supersedes the old one.
+- No `LICENSE` file until the license question (MIT vs. GPL) is decided.
+- Never commit raw OSM data, DEMs, generated tiles or build artifacts.

@@ -1,0 +1,62 @@
+# OmniaBus
+
+A modern, open-source, cross-platform bus simulator — a successor in spirit to
+*Virtual Bus* / vBus2.
+
+> **Status: early development.** A placeholder box bus can be driven on a test track and on
+> line 38 in Linz, generated from OpenStreetMap and a 1 m terrain model — with roads, lane
+> markings, buildings, trees and the real position of the sun.
+
+## Vision
+
+- **One world map** instead of many separate maps: generated automatically from open data
+  (OpenStreetMap, open elevation models, orthophotos) and refined by the community.
+- **For players:** a convincing driving feel, good sound and performance, an easy start and
+  switchable realism levels.
+- **For modders:** open, documented formats (glTF models, definition files, sandboxed Lua
+  scripts), good tooling and simple distribution.
+- **For timetable enthusiasts:** real timetables via GTFS, vehicle blocks, punctuality,
+  dispatch and statistics.
+- Runs on **Windows, Linux and macOS**.
+
+The first milestone is deliberately small: **one bus, one line, in Linz (Austria)**.
+
+## Tech stack
+
+| Area                 | Choice                                           |
+|----------------------|--------------------------------------------------|
+| Engine               | Godot 4 (Jolt physics)                           |
+| Game logic / UI      | GDScript                                         |
+| Performance-critical | C++ via GDExtension (driving physics, drivetrain, passenger simulation) |
+| Vehicle scripts      | Lua (strictly sandboxed)                         |
+| World data           | OpenStreetMap, Copernicus DEM / national DEMs, GTFS |
+
+## Building
+
+Requirements: Godot 4.7.x, Python 3 with SCons, a C++17 compiler, git.
+
+```sh
+git submodule update --init --recursive
+scons                        # builds the C++ core into game/bin/<platform>/
+godot --path game            # run the game (or open game/ in the editor)
+scons tests                  # C++ driving-simulation tests (no Godot needed)
+GODOT=/path/to/godot tools/smoke_test.sh   # headless smoke test
+GODOT=/path/to/godot tools/drive_test.sh   # scripted test drive
+```
+
+Controls: `W`/`S` throttle/brake, `A`/`D` steer, `1` D, `2` N, `3` R, `Space` parking brake,
+`C` camera (chase / driver), `F2` FPS overlay, `F3` wheel debug data, `F4` cycle anti-aliasing, `F6`/`F7` time −/+ 1 h, `F8` time speed.
+
+The first `scons` run compiles godot-cpp and takes a few minutes.
+
+Architecture decisions are recorded in [`docs/decisions/`](docs/decisions/).
+
+## Links
+
+- Organization: `https://github.com/OmniaBus` *(not created yet)*
+- Website: *(TBD)*
+
+## License
+
+Not decided yet (MIT vs. GPL). Until a license is chosen, no rights are granted.
+Map data derived from OpenStreetMap is subject to the ODbL.
