@@ -12,6 +12,8 @@ var _route_line: MeshInstance3D
 
 func _ready() -> void:
 	var dir := OS.get_environment("OMNIABUS_TILE")
+	if dir.is_empty() and Game.start_place.has("tile_dir"):
+		dir = Game.start_place.tile_dir
 	if dir.is_empty():
 		dir = OS.get_environment("HOME").path_join("OmniaBus/data/tiles/linz38-dev")
 	var err := load_tile(dir)
@@ -346,6 +348,9 @@ func _place_bus() -> void:
 	if bus_path.is_empty():
 		return
 	var bus := get_node(bus_path) as Node3D
+	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "":
+		bus.global_transform = Transform3D(Basis(Vector3.UP, Game.start_place.heading), Game.start_place.position)
+		return
 	var sp: Dictionary = tile.spawn
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(sp.heading_deg)), Vector3(sp.position[0], sp.position[1], sp.position[2]))
 	bus.global_transform = xf

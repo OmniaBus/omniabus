@@ -85,14 +85,13 @@ func _process(delta: float) -> void:
 	var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(rid)
 	var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(rid)
 	var draws := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
-	var physics_ms := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
 	var vsync := ""
 	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
 		vsync = "  (VSync, %d Hz)" % roundi(DisplayServer.screen_get_refresh_rate())
 
-	_label.text = "%d FPS%s\nFrame %.1f ms  (max %.1f ms)\nRender CPU %.1f ms  GPU %.1f ms\nPhysik %.1f ms   Draw Calls %d\nKantenglättung: %s (F4)" % [
+	_label.text = "%d FPS%s\nFrame %.1f ms  (max %.1f ms)\nRender CPU %.1f ms  GPU %.1f ms\nDraw Calls %d\nKantenglättung: %s (F4)" % [
 		Engine.get_frames_per_second(), vsync,
-		avg_ms, worst_ms, cpu_ms, gpu_ms, physics_ms, draws, AA_MODES[_aa_index()][0],
+		avg_ms, worst_ms, cpu_ms, gpu_ms, draws, AA_MODES[_aa_index()][0],
 	]
 	var fps := Engine.get_frames_per_second()
 	_label.modulate = Color(0.6, 1.0, 0.6) if fps >= 55 else (Color(1.0, 0.9, 0.4) if fps >= 30 else Color(1.0, 0.5, 0.45))

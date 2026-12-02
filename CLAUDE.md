@@ -33,6 +33,16 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `shaders/tree_crown.gdshader` (deciduous: bare/fresh/summer/autumn, per-tree variation from the
   MultiMesh instance colour); ground cover dulls in winter in `lit_surface.gdshader`.
   `VIEW_STOPS=8` picks the stops rendered by `route_drive_test.sh <dir>`.
+- Menu: main scene `menu/main_menu.tscn` — the player picks a **start place**, not a map
+  (`world/place_catalog.gd` collects places from all local tiles: `~/OmniaBus/data/tiles/*`,
+  `user://tiles/*`, `OMNIABUS_TILE`; later from the online tile index). Autoload `Game`
+  (`core/game.gd`): settings in `user://settings.cfg` (display mode incl. fullscreen, VSync,
+  render scale, quality presets, MSAA, shadows, view distance, start time), `start_place`,
+  scene switching, Esc pause menu (`menu/pause_menu.gd`) added to world scenes automatically.
+  Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
+  Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+- The perf overlay no longer shows "physics" time: Godot's monitor includes waiting for the
+  GPU (it scaled with resolution); the real physics step is ~0.5 ms.
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
   (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
   importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).

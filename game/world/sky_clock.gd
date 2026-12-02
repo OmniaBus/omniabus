@@ -36,6 +36,9 @@ func _ready() -> void:
 	_env = (get_node(environment_path) as WorldEnvironment).environment
 	_sky = _env.sky.sky_material as ProceduralSkyMaterial
 	unix_utc = Time.get_unix_time_from_system()
+	var chosen: float = Game.start_time_utc()
+	if chosen >= 0.0:
+		unix_utc = chosen
 	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
 		var local := Time.get_unix_time_from_datetime_string(OS.get_environment("OMNIABUS_TIME"))
 		unix_utc = local - 3600.0 * SunPosition.vienna_utc_offset(local)
@@ -100,7 +103,7 @@ func _update_sky() -> void:
 	RenderingServer.global_shader_parameter_set("night_level", night_level)
 	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x)
 	_sun.light_energy = day_light
-	var shadows := pos.x > 0.5
+	var shadows: bool = pos.x > 0.5 and _sun.get_meta("shadows_allowed", true)
 	if _sun.shadow_enabled != shadows:
 		_sun.shadow_enabled = shadows
 	if absf(pos.x - _sky_elevation) < 0.5:

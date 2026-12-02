@@ -7,8 +7,12 @@ config_version=5
 
 config/name="OmniaBus"
 config/description="Open-source bus simulator."
-run/main_scene="res://main.tscn"
+run/main_scene="res://menu/main_menu.tscn"
 config/features=PackedStringArray("4.7")
+
+[autoload]
+
+Game="*res://core/game.gd"
 
 [physics]
 

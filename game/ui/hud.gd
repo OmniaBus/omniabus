@@ -32,7 +32,7 @@ func _ready() -> void:
 	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
 
 	var help := Label.new()
-	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht"
+	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
 	help.add_theme_font_size_override("font_size", 16)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 6)

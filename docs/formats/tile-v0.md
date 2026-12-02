@@ -26,7 +26,7 @@ A tile is a directory:
 ```jsonc
 {
   "format": "omniabus-tile", "format_version": "0.1",
-  "id": "linz38-dev",
+  "id": "linz38-dev", "name": "Linz",                    // name: region shown in the place search
   "origin": { "lon": 14.2872, "lat": 48.3292, "orthometric_height": 267.0 },
   "frame": "flat-enu-v0",
   "bounds": { "min_x": -798, "max_x": 798, "min_z": -2274, "max_z": 2274 },

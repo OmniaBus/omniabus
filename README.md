@@ -45,7 +45,8 @@ GODOT=/path/to/godot tools/drive_test.sh   # scripted test drive
 ```
 
 Controls: `W`/`S` throttle/brake, `A`/`D` steer, `1` D, `2` N, `3` R, `Space` parking brake,
-`C` camera (chase / driver), `F2` FPS overlay, `F3` wheel debug data, `F4` cycle anti-aliasing, `F6`/`F7` time −/+ 1 h, `F8` time speed, `L` bus lights (auto / on / off).
+`C` camera (chase / driver), `F2` FPS overlay, `F3` wheel debug data, `F4` cycle anti-aliasing, `F6`/`F7` time −/+ 1 h, `F8` time speed, `L` bus lights (auto / on / off), `Esc` pause menu.
+The game starts in the main menu: search a start place (e.g. a stop in Linz) or the test track.
 
 The first `scons` run compiles godot-cpp and takes a few minutes.
 

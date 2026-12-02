@@ -1,0 +1,134 @@
+extends PanelContainer
+## Settings: display, graphics quality and details, time of day, audio. Changes apply
+## immediately and are saved by the Game service.
+
+signal closed
+
+var _rows := {}
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(620, 0)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	add_child(box)
+	box.add_child(_title("Einstellungen"))
+
+	box.add_child(_section("Anzeige"))
+	_option(box, "window_mode", "Anzeigemodus", [["windowed", "Fenster"], ["fullscreen", "Vollbild"], ["borderless", "Randloses Vollbild"]])
+	_check(box, "vsync", "VSync")
+	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+
+	box.add_child(_section("Grafik"))
+	var preset := _option(box, "preset", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["custom", "Benutzerdefiniert"]])
+	preset.item_selected.connect(func(i):
+		var key: String = preset.get_item_metadata(i)
+		if key != "custom":
+			Game.apply_preset(key)
+			_refresh())
+	_option(box, "msaa", "Kantenglättung", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])
+	_option(box, "shadows", "Schatten", [[0, "Aus"], [1, "Nah"], [2, "Weit"]])
+	_slider(box, "view_distance", "Sichtweite", 800.0, 3000.0, 100.0, func(v): return "%d m" % roundi(v))
+
+	box.add_child(_section("Zeit"))
+	_option(box, "time_mode", "Startzeit", [["real", "Aktuelle Uhrzeit"], ["fixed", "Fest"]])
+	var row := _row(box, "Datum und Uhrzeit (fest)")
+	var time_edit := LineEdit.new()
+	time_edit.text = Game.settings.fixed_time
+	time_edit.placeholder_text = "2026-06-21T08:00:00"
+	time_edit.custom_minimum_size = Vector2(240, 0)
+	time_edit.text_submitted.connect(func(t): Game.set_setting("fixed_time", t))
+	time_edit.focus_exited.connect(func(): Game.set_setting("fixed_time", time_edit.text))
+	row.add_child(time_edit)
+
+	box.add_child(_section("Audio"))
+	_slider(box, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+
+	var back := Button.new()
+	back.text = "Zurück"
+	back.custom_minimum_size = Vector2(0, 40)
+	back.pressed.connect(func(): closed.emit())
+	box.add_child(back)
+	Game.settings_changed.connect(_refresh)
+
+
+func _refresh() -> void:
+	for key in _rows:
+		var ctl: Control = _rows[key]
+		var value = Game.settings[key]
+		if ctl is OptionButton:
+			for i in ctl.item_count:
+				if ctl.get_item_metadata(i) == value:
+					ctl.select(i)
+		elif ctl is CheckButton:
+			ctl.set_pressed_no_signal(value)
+		elif ctl is HSlider:
+			ctl.set_value_no_signal(value)
+
+
+func _title(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 28)
+	return l
+
+
+func _section(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", Color(1.0, 0.8, 0.35))
+	return l
+
+
+func _row(parent: Control, caption: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = caption
+	l.custom_minimum_size = Vector2(300, 0)
+	row.add_child(l)
+	parent.add_child(row)
+	return row
+
+
+func _option(parent: Control, key: String, caption: String, items: Array) -> OptionButton:
+	var ob := OptionButton.new()
+	ob.custom_minimum_size = Vector2(240, 0)
+	for it in items:
+		ob.add_item(it[1])
+		ob.set_item_metadata(ob.item_count - 1, it[0])
+		if Game.settings[key] == it[0]:
+			ob.select(ob.item_count - 1)
+	if key != "preset":
+		ob.item_selected.connect(func(i): Game.set_setting(key, ob.get_item_metadata(i)))
+	_row(parent, caption).add_child(ob)
+	_rows[key] = ob
+	return ob
+
+
+func _check(parent: Control, key: String, caption: String) -> void:
+	var cb := CheckButton.new()
+	cb.button_pressed = Game.settings[key]
+	cb.toggled.connect(func(on): Game.set_setting(key, on))
+	_row(parent, caption).add_child(cb)
+	_rows[key] = cb
+
+
+func _slider(parent: Control, key: String, caption: String, lo: float, hi: float, step: float, fmt: Callable) -> void:
+	var row := _row(parent, caption)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = Game.settings[key]
+	s.custom_minimum_size = Vector2(180, 0)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var v := Label.new()
+	v.text = fmt.call(s.value)
+	v.custom_minimum_size = Vector2(60, 0)
+	s.value_changed.connect(func(x):
+		v.text = fmt.call(x)
+		Game.set_setting(key, x))
+	row.add_child(s)
+	row.add_child(v)
+	_rows[key] = s
