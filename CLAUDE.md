@@ -39,11 +39,18 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   Trees (`tile_world._tree_model`): bark trunk + crown of alpha-tested foliage cards around a dark
   inner volume, three LODs per chunk (`TREE_LODS`; LOD 2 = volume only). Atlases in
   `assets/textures/foliage/` come from `tools/textures/make_foliage.py` (right half of the
-  broadleaf atlas = bare twigs; cards drop leaves one by one in autumn). `shaders/tree_crown.gdshader`
-  bends card normals to the crown, fades edge-on cards, keeps alpha through mip levels and tints by
-  season (per-tree variation from the MultiMesh instance colour). Cost is card overdraw (~4–6 ms
-  in tree-heavy views on the UHD 630); LOD distances barely matter. Ground cover dulls in winter
-  in `lit_surface.gdshader`.
+  broadleaf atlas = bare twigs; cards drop leaves one by one in autumn; both halves keep an 8 px
+  transparent gutter so mip levels don't blend them). `shaders/tree_crown.gdshaderinc` (cards:
+  `tree_crown.gdshader`, inner volumes: `tree_crown_core.gdshader` with `#define CORE` — separate
+  variants measured ~2 ms cheaper than uniform `if`s at spot 95 % on the UHD 630) bends card normals to the
+  crown, fades edge-on cards, keeps alpha through mip levels (boost from the sharpest axis, else
+  slanted cards smear into streaks) and tints by season (per-tree variation from the MultiMesh
+  instance colour). Cores drop their leaves in noise blotches; the LOD 2 core shows bare twigs in
+  winter. Cost is card overdraw (~4–6 ms in tree-heavy views on the UHD 630); LOD distances barely
+  matter. `textureLod` on the cards cost ~2 ms more than `texture` — measure shader changes with
+  `perf_probe.sh`. Ground cover dulls in winter in `lit_surface.gdshader`.
+  `tools/tree_views.sh <dir> ["name:route_m:height:side:yaw:pitch[:fov];…"]` renders free camera
+  views without HUD (defaults: two far views + the tree alley); combine with `OMNIABUS_TIME`.
   `VIEW_STOPS=8` picks the stops rendered by `route_drive_test.sh <dir>`.
 - Menu: main scene `menu/main_menu.tscn` — the player picks a **start place**, not a map
   (`world/place_catalog.gd` collects places from all local tiles: `~/OmniaBus/data/tiles/*`,

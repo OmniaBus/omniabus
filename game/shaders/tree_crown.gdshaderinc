@@ -1,0 +1,116 @@
+// Tree crowns made of alpha-tested foliage cards (atlas from tools/textures/make_foliage.py).
+// Included by tree_crown.gdshader (the cards) and tree_crown_core.gdshader (defines CORE).
+// Card normals are bent to the crown's sphere/cone so the crown shades as one volume.
+// Deciduous crowns follow the season (global uniforms from the sky clock): each card loses
+// its leaves at its own time (atlas right half = bare twigs), leaves are fresh in spring and
+// turn yellow/orange/brown in autumn — varied per tree via the MultiMesh instance colour.
+// UV2: x = per-card random, y = ambient occlusion (inner cards darker).
+// Cores draw a solid dark inner volume so the crown never looks hollow. Broadleaf cores lose
+// their leaves in blotches while the cards lose theirs; bare blotches vanish, except on the
+// `far` core (the whole crown of the most distant LOD), which shows bare twigs there.
+// Cards and cores are separate shaders, not a uniform switch: the leaner variants are
+// measurably faster on Intel GPUs.
+
+global uniform float season_leaves;
+global uniform float season_spring;
+global uniform float season_autumn;
+
+uniform bool conifer = false;
+uniform sampler2D foliage_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform vec2 texture_size = vec2(1024.0, 512.0);
+#ifdef CORE
+uniform bool far = false;
+#endif
+
+varying float seed;
+varying float card;
+varying float occlusion;
+varying vec3 bent_normal;
+
+#ifdef CORE
+float hash(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+// Smooth 0..1 value noise: round blotches instead of square patches.
+float blotches(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = smoothstep(0.0, 1.0, fract(p));
+	float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+	return clamp((n - 0.5) * 1.8 + 0.5, 0.0, 1.0);  // spread out: mixing pulls values to 0.5
+}
+#endif
+
+void vertex() {
+	seed = fract(COLOR.r * 7.31 + COLOR.b * 3.17);  // per-tree random from the instance colour
+	card = UV2.x;
+	occlusion = UV2.y;
+	bent_normal = (MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+
+void fragment() {
+#ifdef CORE
+	// Cores repeat one image over their faces: the mip level comes from the unwrapped UV
+	// (fract() would select the smallest mip along every seam). textureLod, not textureGrad:
+	// much cheaper on Intel GPUs.
+	vec2 scale = vec2(conifer ? 1.0 : 0.5, 1.0);
+	vec2 tdx = dFdx(UV) * scale * texture_size;
+	vec2 tdy = dFdy(UV) * scale * texture_size;
+	float lod = max(0.0, 0.5 * log2(max(dot(tdx, tdx), dot(tdy, tdy))));
+	// Broadleaf cores lose their leaves in blotches (noise only while the leaves change).
+	bool bare = false;
+	if (!conifer && season_leaves < 1.0) {
+		bare = season_leaves <= 0.0 || blotches(UV * 6.0 + seed * 17.0) >= season_leaves;
+	}
+	vec2 uv = fract(UV) * scale;
+	uv.x += bare ? 0.5 : 0.0;  // bare-twig half of the atlas
+	vec4 tex = textureLod(foliage_tex, uv, lod);
+	// Leafy: shaded foliage green, mottled by the atlas coverage, tinted like the leaves below
+	// (the base colour is the shaded green before the summer tint).
+	float leaf = bare ? 0.0 : 1.0;
+	tex = bare ? tex : vec4((conifer ? vec3(0.03, 0.06, 0.025) : vec3(0.1, 0.18, 0.065)) * (0.5 + tex.a), 1.0);
+#else
+	// Card UVs are atlas coordinates (broadleaf: left half; the atlas has a transparent
+	// gutter so mip levels don't blend the halves).
+	vec2 texel = UV * texture_size;
+	vec2 tdx = dFdx(texel);
+	vec2 tdy = dFdy(texel);
+	// Mip level of the sharpest axis, for the alpha boost below: with the blurriest one,
+	// cards seen at a slant smeared into streaks.
+	float lod = max(0.0, 0.5 * log2(min(dot(tdx, tdx), dot(tdy, tdy))));
+	bool bare = !conifer && card >= season_leaves;  // cards drop their leaves one by one
+	vec4 tex = texture(foliage_tex, UV + vec2(bare ? 0.5 : 0.0, 0.0));
+	float leaf = bare ? 0.0 : clamp((tex.g - tex.r) * 12.0, 0.0, 1.0);  // only leaves, not twigs
+#endif
+	vec3 col = tex.rgb * mix(0.85, 1.15, seed);
+	if (!conifer) {
+		float lum = dot(tex.rgb, vec3(0.3, 0.59, 0.11));
+		vec3 summer = tex.rgb * vec3(0.78, 0.82, 0.62);  // source leaves are a bright maple green
+		vec3 spring = tex.rgb * vec3(0.95, 1.05, 0.65);
+		vec3 autumn_col = seed < 0.4 ? vec3(1.9, 1.25, 0.25) : seed < 0.75 ? vec3(1.8, 0.75, 0.18) : vec3(1.0, 0.62, 0.30);
+		vec3 leaves = mix(summer, spring, season_spring);
+		// Trees turn at slightly different times.
+		leaves = mix(leaves, autumn_col * lum, clamp(season_autumn * 1.6 - seed * 0.6, 0.0, 1.0));
+		col = mix(col, leaves * mix(0.85, 1.15, seed), leaf);
+	}
+	ALBEDO = col * mix(0.45, 1.0, occlusion);
+#ifdef CORE
+	// Leafy parts are solid; bare ones vanish, except the twigs on the far core (alpha
+	// boosted like on the cards below, a bit more to keep a visible crown).
+	ALPHA = !bare ? 1.0 : far ? tex.a * (1.0 + lod * 0.65) : 0.0;
+#else
+	// Keep the cards from thinning out in lower mip levels (alpha averages away).
+	ALPHA = tex.a * (1.0 + lod * 0.3);
+	// Cards seen edge-on would show as streaks: fade them out.
+	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	ALPHA *= smoothstep(0.12, 0.4, abs(dot(face, normalize(VERTEX))));
+#endif
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
+	NORMAL = normalize(bent_normal);
+	ROUGHNESS = 0.85;
+	SPECULAR = 0.3;
+	BACKLIGHT = col * 0.35;  // light shining through the leaves
+}

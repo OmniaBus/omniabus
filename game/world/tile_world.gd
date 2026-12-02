@@ -219,7 +219,8 @@ func _tree_model(conifer: bool, lod: int) -> ArrayMesh:
 	crown_mat.set_shader_parameter("foliage_tex", tex)
 	crown_mat.set_shader_parameter("texture_size", Vector2(tex.get_width(), tex.get_height()))
 	var core_mat: ShaderMaterial = crown_mat.duplicate()
-	core_mat.set_shader_parameter("core", true)
+	core_mat.shader = preload("res://shaders/tree_crown_core.gdshader")
+	core_mat.set_shader_parameter("far", lod == 2)  # the volume is the whole crown: bare twigs in winter
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 38 + int(conifer) * 3 + lod
