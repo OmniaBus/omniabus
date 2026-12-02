@@ -86,6 +86,7 @@ if [ "$LOCAL_GPU" = 1 ]; then
 		DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock timeout 600 "$GODOT" --path game "$@"
 	}
 	run unit-gpu gpu --script res://tests/run_unit_tests.gd
+	run ground-mask gpu --script res://tests/ground_mask_test.gd
 	if [ -d "$HOME/OmniaBus/data/tiles/linz38-dev" ]; then
 		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$HOME/OmniaBus/data/tiles/linz38-dev" \
 			timeout 600 tools/tree_multimesh_test.sh
