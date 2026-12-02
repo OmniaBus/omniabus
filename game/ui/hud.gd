@@ -1,0 +1,116 @@
+extends CanvasLayer
+## Driver display: speed, engine speed, gear, pedals. F3 toggles wheel debug data.
+
+@export var bus_path: NodePath
+
+var _bus: BusVehicle
+var _speed: Label
+var _status: Label
+var _debug: Label
+var _rpm_bar: ProgressBar
+var _throttle_bar: ProgressBar
+var _brake_bar: ProgressBar
+
+
+func _ready() -> void:
+	_bus = get_node(bus_path)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(16, 16)
+	add_child(panel)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(260, 0)
+	panel.add_child(box)
+
+	_speed = Label.new()
+	_speed.add_theme_font_size_override("font_size", 44)
+	box.add_child(_speed)
+	_status = Label.new()
+	_status.add_theme_font_size_override("font_size", 20)
+	box.add_child(_status)
+	_rpm_bar = _bar(box, "rpm", 2500.0, Color(0.3, 0.7, 1.0))
+	_throttle_bar = _bar(box, "Gas", 1.0, Color(0.3, 0.85, 0.3))
+	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
+
+	var help := Label.new()
+	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer"
+	help.add_theme_font_size_override("font_size", 16)
+	help.add_theme_color_override("font_outline_color", Color.BLACK)
+	help.add_theme_constant_override("outline_size", 6)
+	help.anchor_top = 1.0
+	help.anchor_bottom = 1.0
+	help.offset_left = 16
+	help.offset_top = -36
+	add_child(help)
+
+	_debug = Label.new()
+	_debug.position = Vector2(16, 260)
+	_debug.add_theme_font_size_override("font_size", 14)
+	_debug.add_theme_color_override("font_outline_color", Color.BLACK)
+	_debug.add_theme_constant_override("outline_size", 6)
+	_debug.visible = false
+	add_child(_debug)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
+		_debug.visible = not _debug.visible
+
+
+func _process(_delta: float) -> void:
+	_speed.text = "%3d km/h" % roundi(absf(_bus.get_speed()) * 3.6)
+	var rpm := _bus.get_engine_rpm()
+	_status.text = "%s   %4d rpm%s%s" % [
+		_gear_text(), roundi(rpm),
+		"   WÜ" if _bus.is_lockup_engaged() else "",
+		"   (P)" if _bus.parking_brake else "",
+	]
+	var clock := get_tree().get_first_node_in_group("game_clock")
+	if clock:
+		_status.text += "\n" + clock.local_time_text()
+	_rpm_bar.value = rpm
+	_throttle_bar.value = _bus.throttle
+	_brake_bar.value = _bus.brake
+	if _debug.visible:
+		_debug.text = _debug_text()
+
+
+func _gear_text() -> String:
+	var gear := _bus.get_gear()
+	if gear < 0:
+		return "R"
+	if gear == 0:
+		return "N"
+	return "D%d" % gear
+
+
+func _debug_text() -> String:
+	var names := ["VL", "VR", "HL", "HR"]
+	var lines := ["Rad   Last kN  Schlupf  Winkel   Fx kN   Fy kN"]
+	for i in _bus.get_wheel_count():
+		var w: Dictionary = _bus.get_wheel_info(i)
+		lines.append("%s   %7.1f  %6.1f%%  %5.1f°  %6.1f  %6.1f" % [
+			names[i], w.load / 1000.0, w.slip_ratio * 100.0, rad_to_deg(w.slip_angle),
+			w.force_long / 1000.0, w.force_lat / 1000.0,
+		])
+	lines.append("Lenkung %.0f%%   Wandler-Überbrückung: %s" % [
+		_bus.steering * 100.0, "zu" if _bus.is_lockup_engaged() else "offen"])
+	return "\n".join(lines)
+
+
+func _bar(parent: Control, caption: String, max_value: float, color: Color) -> ProgressBar:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var l := Label.new()
+	l.text = caption
+	l.custom_minimum_size = Vector2(70, 0)
+	row.add_child(l)
+	var bar := ProgressBar.new()
+	bar.max_value = max_value
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(170, 14)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = color
+	bar.add_theme_stylebox_override("fill", fill)
+	row.add_child(bar)
+	return bar

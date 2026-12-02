@@ -1,0 +1,100 @@
+extends Node
+## Game clock and sky: moves the sun to its real position for the game date/time at the
+## world's location and adapts sunlight, sky and fog (day, twilight, night).
+## Keys: F6 / F7 = one hour back / forward, F8 = time speed (1x, 60x, 600x).
+
+@export var sun_path: NodePath
+@export var environment_path: NodePath
+@export var world_path: NodePath  # optional TileWorld; its origin gives lat/lon
+
+const SPEEDS := [1.0, 60.0, 600.0]
+const DEFAULT_LAT := 48.3069  # Linz
+const DEFAULT_LON := 14.2858
+
+## Game time as UTC unix seconds. Starts at the real current time.
+var unix_utc: float
+var speed_index := 0
+var lat := DEFAULT_LAT
+var lon := DEFAULT_LON
+var sun_elevation := 0.0
+var sun_azimuth := 0.0
+
+var _sun: DirectionalLight3D
+var _env: Environment
+var _sky: ProceduralSkyMaterial
+var _sky_elevation := 999.0  # sun elevation at the last sky colour update
+
+
+func _ready() -> void:
+	add_to_group("game_clock")
+	_sun = get_node(sun_path)
+	_env = (get_node(environment_path) as WorldEnvironment).environment
+	_sky = _env.sky.sky_material as ProceduralSkyMaterial
+	unix_utc = Time.get_unix_time_from_system()
+	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
+		var local := Time.get_unix_time_from_datetime_string(OS.get_environment("OMNIABUS_TIME"))
+		unix_utc = local - 3600.0 * SunPosition.vienna_utc_offset(local)
+	if not world_path.is_empty():
+		var world := get_node(world_path)
+		if world.tile.has("origin"):
+			lat = world.tile.origin.lat
+			lon = world.tile.origin.lon
+	_update_sky()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	match event.physical_keycode:
+		KEY_F6:
+			unix_utc -= 3600.0
+		KEY_F7:
+			unix_utc += 3600.0
+		KEY_F8:
+			speed_index = (speed_index + 1) % SPEEDS.size()
+
+
+func _process(delta: float) -> void:
+	unix_utc += delta * SPEEDS[speed_index]
+	_update_sky()
+
+
+func local_time_text() -> String:
+	var local := unix_utc + 3600.0 * SunPosition.vienna_utc_offset(unix_utc)
+	var d := Time.get_datetime_dict_from_unix_time(int(local))
+	var days := ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]
+	var speed := "" if speed_index == 0 else "  ×%d" % int(SPEEDS[speed_index])
+	return "%s %02d.%02d. %02d:%02d%s" % [days[d.weekday], d.day, d.month, d.hour, d.minute, speed]
+
+
+func _update_sky() -> void:
+	var pos := SunPosition.compute(unix_utc, lat, lon)
+	sun_elevation = pos.x
+	sun_azimuth = pos.y
+	var to_sun := SunPosition.direction(pos.x, pos.y)
+	_sun.global_transform = Transform3D(Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD), _sun.global_position)
+
+	# Changing sky colours makes Godot rebuild the sky lighting (radiance), which is expensive:
+	# only do it when the sun has moved noticeably. The light itself follows every frame.
+	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x)
+	_sun.light_energy = day_light
+	_sun.shadow_enabled = pos.x > 0.5
+	if absf(pos.x - _sky_elevation) < 0.5:
+		return
+	_sky_elevation = pos.x
+
+	# 0 at night, 1 in full daylight; twilight while the sun is between -6° and +10°.
+	var day := smoothstep(-6.0, 10.0, pos.x)
+	var low := 1.0 - smoothstep(2.0, 25.0, pos.x)  # warm light near the horizon
+	_sun.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.62, 0.36), low)
+	_sky.sky_top_color = Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day)
+	# Night blue -> twilight violet -> day haze; an orange glow only while the sun is near the horizon.
+	var twilight := 1.0 - absf(clampf(pos.x, -8.0, 8.0)) / 8.0
+	var horizon := Color(0.05, 0.06, 0.12).lerp(Color(0.72, 0.8, 0.9), day)
+	horizon = horizon.lerp(Color(0.55, 0.48, 0.62), twilight * (1.0 - day) * 0.9)
+	horizon = horizon.lerp(Color(0.98, 0.62, 0.38), twilight * smoothstep(-3.0, 1.0, pos.x) * 0.7)
+	_sky.sky_horizon_color = horizon
+	_sky.ground_horizon_color = horizon
+	_sky.sky_energy_multiplier = lerpf(0.15, 1.0, day)
+	_env.ambient_light_energy = lerpf(0.25, 1.0, day)
+	_env.fog_light_color = horizon

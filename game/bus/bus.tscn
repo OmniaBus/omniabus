@@ -1,0 +1,16 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://bus/bus.gd" id="1"]
+
+[sub_resource type="PhysicsMaterial" id="body_material"]
+friction = 0.3
+
+[node name="Bus" type="BusVehicle"]
+mass = 13000.0
+physics_material_override = SubResource("body_material")
+center_of_mass_mode = 1
+center_of_mass = Vector3(0, 1.1, 0.54)
+can_sleep = false
+linear_damp_mode = 1
+angular_damp_mode = 1
+script = ExtResource("1")
