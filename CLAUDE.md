@@ -21,6 +21,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
   sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement
   (changing them rebuilds sky radiance). Test: `godot --headless --path game --script res://tests/sun_test.gd`.
+- Sky: `shaders/sky.gdshader` (material `world/sky_material.tres`) = ProceduralSkyMaterial-style
+  gradient + sun glow + a flat cloud layer at 1500 m from a seamless NoiseTexture2D, self-shadowed
+  toward the sun, orange cloud bases at sunset (`cloud_glow`), city glow at night. Clouds drift via
+  the global `sky_cloud_offset` (set every frame): globals don't mark the sky dirty, so radiance is
+  not rebuilt (measured cost ≈ 0 ms). Cover and wind are random per date (sky clock,
+  `_update_weather`); `OMNIABUS_CLOUDS=0..1` fixes the cover for screenshots.
 - Night: global shader uniform `night_level` (project `shader_globals`, set by the sky clock).
   `shaders/lit_surface.gdshader` (terrain/roads: baked lamp light from vertex alpha),
   `shaders/building.gdshader` (procedural windows: one row per OSM storey from the ground floor,

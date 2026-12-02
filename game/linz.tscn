@@ -8,15 +8,11 @@
 [ext_resource type="Script" path="res://ui/perf_overlay.gd" id="6"]
 [ext_resource type="Script" path="res://ui/attribution.gd" id="7"]
 
+[ext_resource type="Material" path="res://world/sky_material.tres" id="sky_mat"]
 [ext_resource type="Script" path="res://world/sky_clock.gd" id="8"]
 
-[sub_resource type="ProceduralSkyMaterial" id="sky_material"]
-sky_top_color = Color(0.35, 0.55, 0.85, 1)
-sky_horizon_color = Color(0.72, 0.8, 0.9, 1)
-ground_horizon_color = Color(0.72, 0.8, 0.9, 1)
-
 [sub_resource type="Sky" id="sky"]
-sky_material = SubResource("sky_material")
+sky_material = ExtResource("sky_mat")
 
 [sub_resource type="Environment" id="environment"]
 background_mode = 2

@@ -1,6 +1,7 @@
 extends Node
 ## Game clock and sky: moves the sun to its real position for the game date/time at the
 ## world's location and adapts sunlight, sky and fog (day, twilight, night).
+## Clouds (shaders/sky.gdshader) drift with the game time; cover and wind change per day.
 ## Keys: F6 / F7 = one hour back / forward, F8 = time speed (1x, 60x, 600x).
 
 @export var sun_path: NodePath
@@ -10,6 +11,8 @@ extends Node
 const SPEEDS := [1.0, 60.0, 600.0]
 const DEFAULT_LAT := 48.3069  # Linz
 const DEFAULT_LON := 14.2858
+const CLOUD_SCALE := 6000.0  # m per repeat of the cloud noise (base layer)
+const DETAIL_SCALE := 1400.0  # m per repeat (detail layer)
 
 ## Game time as UTC unix seconds. Starts at the real current time.
 var unix_utc: float
@@ -25,7 +28,8 @@ var _season_day := -1.0
 
 var _sun: DirectionalLight3D
 var _env: Environment
-var _sky: ProceduralSkyMaterial
+var _sky: ShaderMaterial
+var _wind := Vector2(6.0, 2.0)  # m/s at cloud height, east/south
 var _sky_elevation := 999.0  # sun elevation at the last sky colour update
 var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light
 
@@ -34,7 +38,9 @@ func _ready() -> void:
 	add_to_group("game_clock")
 	_sun = get_node(sun_path)
 	_env = (get_node(environment_path) as WorldEnvironment).environment
-	_sky = _env.sky.sky_material as ProceduralSkyMaterial
+	_sky = _env.sky.sky_material as ShaderMaterial
+	_sky.set_shader_parameter("cloud_scale", CLOUD_SCALE)
+	_sky.set_shader_parameter("detail_scale", DETAIL_SCALE)
 	unix_utc = Time.get_unix_time_from_system()
 	var chosen: float = Game.start_time_utc()
 	if chosen >= 0.0:
@@ -83,10 +89,31 @@ func _update_season() -> void:
 	season = Season.at_day(day)
 	for key in season:
 		RenderingServer.global_shader_parameter_set("season_" + key, season[key])
+	_update_weather(day)
+
+
+## Cloud cover and wind for the day: random but fixed per date (OMNIABUS_CLOUDS overrides
+## the cover, 0..1). Changing the cover rebuilds sky radiance, so this runs once a day.
+func _update_weather(day: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(int(day) + 1000 * Time.get_datetime_dict_from_unix_time(int(unix_utc)).year)
+	var cover := rng.randf_range(0.15, 0.6)
+	if OS.has_environment("OMNIABUS_CLOUDS"):
+		cover = clampf(OS.get_environment("OMNIABUS_CLOUDS").to_float(), 0.0, 1.0)
+	_wind = Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(3.0, 12.0)
+	_sky.set_shader_parameter("cloud_coverage", cover)
+
+
+func _update_clouds() -> void:
+	var drift := _wind * fmod(unix_utc, 86400.0 * 365.0)
+	var base := (drift / CLOUD_SCALE).posmod(1.0)
+	var detail := (drift * 1.4 / DETAIL_SCALE).posmod(1.0)
+	RenderingServer.global_shader_parameter_set("sky_cloud_offset", Vector4(-base.x, -base.y, -detail.x, -detail.y))
 
 
 func _update_sky() -> void:
 	_update_season()
+	_update_clouds()
 	var pos := SunPosition.compute(unix_utc, lat, lon)
 	sun_elevation = pos.x
 	sun_azimuth = pos.y
@@ -114,14 +141,15 @@ func _update_sky() -> void:
 	var day := smoothstep(-6.0, 10.0, pos.x)
 	var low := 1.0 - smoothstep(2.0, 25.0, pos.x)  # warm light near the horizon
 	_sun.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.62, 0.36), low)
-	_sky.sky_top_color = Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day)
+	_sky.set_shader_parameter("sky_top_color", Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day))
 	# Night blue -> twilight violet -> day haze; an orange glow only while the sun is near the horizon.
 	var twilight := 1.0 - absf(clampf(pos.x, -8.0, 8.0)) / 8.0
 	var horizon := Color(0.05, 0.06, 0.12).lerp(Color(0.72, 0.8, 0.9), day)
 	horizon = horizon.lerp(Color(0.55, 0.48, 0.62), twilight * (1.0 - day) * 0.9)
 	horizon = horizon.lerp(Color(0.98, 0.62, 0.38), twilight * smoothstep(-3.0, 1.0, pos.x) * 0.7)
-	_sky.sky_horizon_color = horizon
-	_sky.ground_horizon_color = horizon
-	_sky.sky_energy_multiplier = lerpf(0.15, 1.0, day)
+	_sky.set_shader_parameter("sky_horizon_color", horizon)
+	_sky.set_shader_parameter("ground_horizon_color", horizon)
+	_sky.set_shader_parameter("sky_energy", lerpf(0.15, 1.0, day))
+	_sky.set_shader_parameter("cloud_glow", twilight * smoothstep(-6.0, 0.0, pos.x) * 0.9)
 	_env.ambient_light_energy = lerpf(0.25, 1.0, day)
 	_env.fog_light_color = horizon
