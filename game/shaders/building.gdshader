@@ -3,6 +3,8 @@
 //   u = storeys * 1000 + (ground height + 500), v = eave height (glTF V arrives as 1 - v).
 // Window rows start at the ground floor, one per OSM storey; gables (above the eave) stay
 // blank. At night a deterministic share of the windows is lit.
+// Vertex colour alpha 0 marks shop-front walls: their ground floor gets shop windows with a
+// sign band above, brightly lit in the evening.
 shader_type spatial;
 render_mode cull_back;
 
@@ -55,15 +57,29 @@ void fragment() {
 		float wy = fwidth(gy);
 		float fx = fract(gx);
 		float fy = fract(gy);
-		float mask_x = smoothstep(0.28 - wx, 0.28 + wx, fx) - smoothstep(0.72 - wx, 0.72 + wx, fx);
-		float mask_y = smoothstep(0.30 - wy, 0.30 + wy, fy) - smoothstep(0.80 - wy, 0.80 + wy, fy);
-		const float COVERAGE = 0.44 * 0.50;  // share of the facade that is glass
+		bool shop = COLOR.a < 0.5 && row < 0.5;
+		// Window opening in grid units: regular windows, or wide shop windows with narrow
+		// mullions and a sign band above them.
+		vec4 opening = shop ? vec4(0.05, 0.95, 0.10, 0.74) : vec4(0.28, 0.72, 0.30, 0.80);
+		float mask_x = smoothstep(opening.x - wx, opening.x + wx, fx) - smoothstep(opening.y - wx, opening.y + wx, fx);
+		float mask_y = smoothstep(opening.z - wy, opening.z + wy, fy) - smoothstep(opening.w - wy, opening.w + wy, fy);
+		float COVERAGE = (opening.y - opening.x) * (opening.w - opening.z);  // share of glass
 		float fade = smoothstep(0.18, 0.45, max(wx, wy));
 		float glass = mix(clamp(mask_x * mask_y, 0.0, 1.0), COVERAGE, fade);
 		ALBEDO = mix(base_colour, vec3(0.04, 0.05, 0.06), glass);
 		ROUGHNESS = mix(0.9, 0.15, glass);
+		if (shop) {
+			// Sign band: one colour per building, from a small palette.
+			float sign_band = smoothstep(0.80 - wy, 0.80 + wy, fy) - smoothstep(0.94 - wy, 0.94 + wy, fy);
+			float pick = hash(vec2(ground * 1.3, eave * 2.9));
+			vec3 sign_colour = pick < 0.25 ? vec3(0.55, 0.06, 0.05) : pick < 0.5 ? vec3(0.05, 0.18, 0.45)
+				: pick < 0.75 ? vec3(0.08, 0.32, 0.12) : vec3(0.85, 0.85, 0.82);
+			base_colour = mix(base_colour, sign_colour, sign_band * (1.0 - smoothstep(0.18, 0.45, wy)));
+			ALBEDO = mix(base_colour, vec3(0.04, 0.05, 0.06), glass);
+		}
 		float h = hash(vec2(floor(gx), row) + vec2(ground * 3.1, eave * 1.7));
-		vec3 lit = (h < lit_share)
+		vec3 lit = shop ? vec3(1.0, 0.86, 0.66) * 0.5
+			: (h < lit_share)
 			? mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h)) * (0.45 + 0.35 * fract(h * 17.0))
 			: vec3(0.0);
 		vec3 average_lit = vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
