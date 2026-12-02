@@ -25,7 +25,12 @@ func _initialize() -> void:
 		quit(2)
 		return
 	for v in spec.split(";", false):
-		_views.append(v.split(":"))
+		var fields := v.split(":")
+		if fields.size() < 6:
+			push_error("view needs name:route_m:height:side:yaw:pitch[:fov]: " + v)
+			quit(2)
+			return
+		_views.append(fields)
 	change_scene_to_file("res://linz.tscn")
 
 
@@ -50,7 +55,10 @@ func _process(_d: float) -> bool:
 	if _frame >= 90:
 		var v: PackedStringArray = _views.pop_front()
 		var file := "%s/%s.png" % [_out, v[0]]
-		root.get_viewport().get_texture().get_image().save_png(file)
+		if root.get_viewport().get_texture().get_image().save_png(file) != OK:
+			push_error("cannot save " + file)
+			quit(1)
+			return false
 		print("view ", file)
 		if _views.is_empty():
 			quit(0)
@@ -72,6 +80,10 @@ func _place() -> void:
 			break
 		left -= step
 		i += 1
+	var last := Vector3(route[i][0], route[i][1], route[i][2]).distance_to(
+		Vector3(route[i + 1][0], route[i + 1][1], route[i + 1][2]))
+	if left > last:
+		push_warning("view %s: %s m is past the route end, using the last point" % [v[0], v[1]])
 	var p := Vector3(route[i][0], route[i][1], route[i][2])
 	var q := Vector3(route[i + 1][0], route[i + 1][1], route[i + 1][2])
 	var heading := atan2(-(q.x - p.x), -(q.z - p.z))

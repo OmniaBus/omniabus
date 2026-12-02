@@ -40,7 +40,9 @@ float blotches(vec2 p) {
 	vec2 f = smoothstep(0.0, 1.0, fract(p));
 	float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
 		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-	return clamp((n - 0.5) * 1.8 + 0.5, 0.0, 1.0);  // spread out: mixing pulls values to 0.5
+	// Spread out (mixing pulls values to 0.5) without clamping: a clamp would make whole
+	// areas flip at once on the first and last day of the leaf change.
+	return smoothstep(0.0, 1.0, n);
 }
 #endif
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders free camera views on the Linz tile without HUD (tree/vegetation screenshots) on :0.
-# Usage: tools/tree_views.sh <out_dir> ["name:fraction:height:side:yaw:pitch[:fov];…"]
+# Usage: tools/tree_views.sh <out_dir> ["name:route_m:height:side:yaw:pitch[:fov];…"]
 # Season/time via OMNIABUS_TIME, e.g. OMNIABUS_TIME=2026-01-15T12:00:00 for winter.
 set -eu
 cd "$(dirname "$0")/.."
