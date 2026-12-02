@@ -1,0 +1,154 @@
+extends "res://tests/framework/test_case.gd"
+## PlaceCatalog: start places from local tiles (fixture tile tests/fixtures/tiles/mini) and search.
+
+const USER_TILES := "user://tiles"
+## Tile directories the tests create under user://tiles (only these are deleted afterwards).
+const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge"]
+
+
+func before_each() -> void:
+	# PlaceCatalog also scans ~/OmniaBus/data/tiles: keep the developer's local tiles out.
+	set_env("HOME", ProjectSettings.globalize_path("user://no_home"))
+
+
+func after_each() -> void:
+	for dir: String in TEST_DIRS:
+		_remove_tree(ProjectSettings.globalize_path(USER_TILES.path_join(dir)))
+
+
+func _remove_tree(path: String) -> void:
+	var d := DirAccess.open(path)
+	if d == null:
+		return
+	for sub in d.get_directories():
+		_remove_tree(path.path_join(sub))
+	for f in d.get_files():
+		d.remove(f)
+	DirAccess.remove_absolute(path)
+
+
+func _write_tile(dir: String, tile: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var f := FileAccess.open(dir.path_join("tile.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(tile))
+	f.close()
+
+
+func _fixture_places() -> Array:
+	set_env("OMNIABUS_TILE", fixture_tile_dir())
+	return PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == fixture_tile_dir())
+
+
+func _h(x: float, z: float) -> float:
+	return 0.05 * x - 0.02 * z  # fixture terrain, see tests/fixtures/make_mini_tile.py
+
+
+func test_env_tile_comes_first() -> void:
+	set_env("OMNIABUS_TILE", fixture_tile_dir())
+	assert_eq(PlaceCatalog.tile_dirs()[0], fixture_tile_dir())
+
+
+func test_one_place_per_stop_and_direction() -> void:
+	var places := _fixture_places()
+	assert_eq(places.size(), 4, "2 routes x 2 stops")
+	var labels := places.map(func(p): return "%s | %s" % [p.name, p.detail])
+	assert_eq(labels, [
+		"Testhausen Süd | Haltestelle, Richtung Testhausen Nord",
+		"Testhausen Nord | Haltestelle, Richtung Testhausen Nord",
+		"Testhausen Nord | Haltestelle, Richtung Testhausen Süd",
+		"Testhausen Süd | Haltestelle, Richtung Testhausen Süd",
+	])
+	for p in places:
+		assert_eq(p.region, "Testhausen", "region = tile name")
+
+
+func test_place_stands_in_the_driving_lane_facing_along_the_route() -> void:
+	var places := _fixture_places()
+	# Northbound (-z): lane 1.5 m to the right = east (+x); heading 0 = facing -z (ADR 0007).
+	var north: Dictionary = places[0]
+	assert_vec_near(north.position, Vector3(1.5, _h(0.0, 32.0) + 0.4, 32.0), 1e-4, "northbound at Süd")
+	assert_near(north.heading, 0.0, 1e-6, "northbound heading")
+	# Southbound (+z): right = west; heading pi.
+	var south: Dictionary = places[3]
+	assert_vec_near(south.position, Vector3(-1.5, _h(0.0, 32.0) + 0.4, 32.0), 1e-4, "southbound at Süd")
+	assert_near(absf(south.heading), PI, 1e-6, "southbound heading")
+
+
+func test_test_track_is_always_last() -> void:
+	set_env("OMNIABUS_TILE", fixture_tile_dir())
+	var places := PlaceCatalog.places()
+	assert_eq(places[-1].name, "Teststrecke")
+	assert_eq(places[-1].get("test_track"), true)
+
+
+func test_user_tiles_are_scanned_and_unfinished_or_broken_ones_skipped() -> void:
+	set_env("OMNIABUS_TILE", "")
+	var tile := {"name": "Edge", "stops": [], "routes": []}
+	_write_tile(USER_TILES.path_join("good"), tile)
+	_write_tile(USER_TILES.path_join("half.new"), tile)  # being downloaded / built
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(USER_TILES.path_join("empty")))
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("good")), "finished tile found")
+	assert_false(dirs.has(USER_TILES.path_join("half.new")), ".new skipped")
+	assert_false(dirs.has(USER_TILES.path_join("empty")), "dir without tile.json skipped")
+
+
+func test_env_tile_inside_scanned_root_is_not_listed_twice() -> void:
+	_write_tile(USER_TILES.path_join("good"), {"name": "Edge", "stops": [], "routes": []})
+	set_env("OMNIABUS_TILE", USER_TILES.path_join("good"))
+	assert_eq(Array(PlaceCatalog.tile_dirs()).count(USER_TILES.path_join("good")), 1)
+
+
+func test_invalid_tile_json_is_skipped() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(USER_TILES.path_join("bad")))
+	var f := FileAccess.open(USER_TILES.path_join("bad/tile.json"), FileAccess.WRITE)
+	f.store_string("{ not json")
+	f.close()
+	set_env("OMNIABUS_TILE", USER_TILES.path_join("bad"))
+	expect_error("Parse JSON failed")
+	var places := PlaceCatalog.places()
+	assert_eq(places.filter(func(p): return p.get("tile_dir", "") == USER_TILES.path_join("bad")).size(), 0)
+
+
+func _terminal_tile() -> String:
+	# The stop is at the last route point (a terminus).
+	var dir := USER_TILES.path_join("edge")
+	_write_tile(dir, {"name": "Edge", "stops": [{"name": "Ende", "position": [10.0, 0.0, 0.0]}],
+		"routes": [{"name": "X: A => B", "points": [[0, 0, 0], [5, 0, 0], [10, 0, 0]],
+			"stops": [0], "lane_offsets": [2.0, 2.0, 2.0]}]})
+	return dir
+
+
+func test_terminal_stop_looks_backwards_for_the_direction() -> void:
+	var dir := _terminal_tile()
+	set_env("OMNIABUS_TILE", dir)
+	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)
+	assert_eq(places.size(), 1)
+	# Driving east (+x): right = +z (south); heading = atan2(-1, 0) = -pi/2.
+	assert_near(places[0].heading, -PI / 2.0, 1e-6, "heading east")
+	assert_eq(places[0].detail, "Haltestelle, Richtung B")
+
+
+func test_terminal_stop_place_is_at_the_stop() -> void:
+	known_bug("place_catalog.places(): at a terminus the place moves back to the route point "
+		+ "3 points before the stop (a is reassigned and then used as the position)",
+		"position at the stop, in the lane")
+	var dir := _terminal_tile()
+	set_env("OMNIABUS_TILE", dir)
+	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)
+	assert_eq(places.size(), 1, "one place")
+	if places.is_empty():
+		return
+	assert_vec_near(places[0].position, Vector3(10.0, 0.4, 2.0), 1e-4, "position at the stop, in the lane")
+
+
+func test_search() -> void:
+	var places := _fixture_places()
+	assert_eq(PlaceCatalog.search(places, "").size(), 4, "empty query: everything")
+	assert_eq(PlaceCatalog.search(places, "   ").size(), 4, "blank query: everything")
+	# Places: Süd -> Nord, Nord -> Nord, Nord -> Süd, Süd -> Süd.
+	assert_eq(PlaceCatalog.search(places, "nord").size(), 3, "matches name and direction")
+	assert_eq(PlaceCatalog.search(places, "  Testhausen NORD ").size(), 3, "trimmed, case-insensitive")
+	assert_eq(PlaceCatalog.search(places, "richtung testhausen süd").size(), 2, "detail text")
+	assert_eq(PlaceCatalog.search(places, "SÜD").size(), 3, "non-ASCII upper case")
+	assert_eq(PlaceCatalog.search(places, "Linz-Mitte").size(), 0, "no match")

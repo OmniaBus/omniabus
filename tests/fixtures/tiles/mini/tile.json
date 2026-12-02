@@ -1,0 +1,290 @@
+{
+ "format": "omniabus-tile",
+ "format_version": "0.3",
+ "id": "mini-test",
+ "name": "Testhausen",
+ "origin": {
+  "lon": 14.0,
+  "lat": 48.0,
+  "orthometric_height": 300.0
+ },
+ "frame": "flat-enu-v0",
+ "bounds": {
+  "min_x": -64,
+  "max_x": 64,
+  "min_z": -64,
+  "max_z": 64
+ },
+ "terrain": {
+  "file": "terrain.bin",
+  "encoding": "float32-le",
+  "width": 33,
+  "depth": 33,
+  "spacing": 4.0,
+  "min_x": -64.0,
+  "min_z": -64.0
+ },
+ "meshes": {
+  "file": "meshes.gltf"
+ },
+ "trees": {
+  "file": "trees.bin",
+  "count": 3
+ },
+ "lamps": {
+  "file": "lamps.bin",
+  "count": 2,
+  "record_floats": 13
+ },
+ "roads": [
+  {
+   "osm_id": 2001,
+   "highway": "secondary",
+   "name": "Teststraße",
+   "width": 6.0,
+   "lanes": 2,
+   "oneway": false,
+   "bridge": false
+  }
+ ],
+ "stops": [
+  {
+   "osm_id": 1001,
+   "name": "Testhausen Süd",
+   "position": [
+    0.0,
+    -0.6,
+    30.0
+   ]
+  },
+  {
+   "osm_id": 1002,
+   "name": "Testhausen Nord",
+   "position": [
+    0.0,
+    0.6,
+    -30.0
+   ]
+  }
+ ],
+ "routes": [
+  {
+   "osm_relation": 3001,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen Süd => Testhausen Nord",
+   "points": [
+    [
+     0.0,
+     -1.12,
+     56
+    ],
+    [
+     0.0,
+     -0.96,
+     48
+    ],
+    [
+     0.0,
+     -0.8,
+     40
+    ],
+    [
+     0.0,
+     -0.64,
+     32
+    ],
+    [
+     0.0,
+     -0.48,
+     24
+    ],
+    [
+     0.0,
+     -0.32,
+     16
+    ],
+    [
+     0.0,
+     -0.16,
+     8
+    ],
+    [
+     0.0,
+     0.0,
+     0
+    ],
+    [
+     0.0,
+     0.16,
+     -8
+    ],
+    [
+     0.0,
+     0.32,
+     -16
+    ],
+    [
+     0.0,
+     0.48,
+     -24
+    ],
+    [
+     0.0,
+     0.64,
+     -32
+    ],
+    [
+     0.0,
+     0.8,
+     -40
+    ],
+    [
+     0.0,
+     0.96,
+     -48
+    ],
+    [
+     0.0,
+     1.12,
+     -56
+    ]
+   ],
+   "stops": [
+    0,
+    1
+   ],
+   "lane_offsets": [
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5
+   ]
+  },
+  {
+   "osm_relation": 3002,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen Nord => Testhausen Süd",
+   "points": [
+    [
+     0.0,
+     1.12,
+     -56
+    ],
+    [
+     0.0,
+     0.96,
+     -48
+    ],
+    [
+     0.0,
+     0.8,
+     -40
+    ],
+    [
+     0.0,
+     0.64,
+     -32
+    ],
+    [
+     0.0,
+     0.48,
+     -24
+    ],
+    [
+     0.0,
+     0.32,
+     -16
+    ],
+    [
+     0.0,
+     0.16,
+     -8
+    ],
+    [
+     0.0,
+     0.0,
+     0
+    ],
+    [
+     0.0,
+     -0.16,
+     8
+    ],
+    [
+     0.0,
+     -0.32,
+     16
+    ],
+    [
+     0.0,
+     -0.48,
+     24
+    ],
+    [
+     0.0,
+     -0.64,
+     32
+    ],
+    [
+     0.0,
+     -0.8,
+     40
+    ],
+    [
+     0.0,
+     -0.96,
+     48
+    ],
+    [
+     0.0,
+     -1.12,
+     56
+    ]
+   ],
+   "stops": [
+    1,
+    0
+   ],
+   "lane_offsets": [
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5,
+    1.5
+   ]
+  }
+ ],
+ "spawn": {
+  "position": [
+   1.5,
+   -0.7250000000000001,
+   40.0
+  ],
+  "heading_deg": 0.0
+ },
+ "attribution": [
+  "Synthetic test data",
+  "No real map data"
+ ]
+}

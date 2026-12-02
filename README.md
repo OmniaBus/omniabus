@@ -41,7 +41,7 @@ git submodule update --init --recursive
 scons                        # builds the C++ core into game/bin/<platform>/
 godot --path game            # run the game (or open game/ in the editor)
 scons tests                  # C++ driving-simulation tests (no Godot needed)
-GODOT=/path/to/godot tools/smoke_test.sh   # headless smoke test
+GODOT=/path/to/godot tools/run_tests.sh    # all automated tests (as in CI), see docs/testing.md
 GODOT=/path/to/godot tools/drive_test.sh   # scripted test drive
 ```
 

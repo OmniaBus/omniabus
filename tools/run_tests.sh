@@ -1,0 +1,103 @@
+#!/bin/sh
+# Runs the automated tests. Usage: tools/run_tests.sh [--local-gpu] [--skip-cpp]
+#
+# Default (also what CI runs, no GPU and no local map data needed):
+#   1. C++ driving-simulation tests (scons tests)
+#   2. Godot import (retried once: upstream crash #111645 on a cold import)
+#   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
+#      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
+#      test on the fixture tile
+# --local-gpu additionally runs what needs a real GPU on display :0 (serialised with
+#   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev):
+#   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
+#   test and the line 38 autopilot drive.
+#
+# GODOT overrides the Godot binary. Godot's user data (settings.cfg, …) always goes to a fresh
+# scratch XDG_DATA_HOME, so the real user settings stay untouched.
+set -eu
+cd "$(dirname "$0")/.."
+GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
+SCONS="${SCONS:-$(command -v scons || echo "$HOME/OmniaBus/.tools/venv/bin/scons")}"
+LOCAL_GPU=0
+CPP=1
+for arg in "$@"; do
+	case "$arg" in
+		--local-gpu) LOCAL_GPU=1 ;;
+		--skip-cpp) CPP=0 ;;
+		*) echo "unknown option: $arg" >&2; exit 2 ;;
+	esac
+done
+# Always a fresh scratch dir, even if XDG_DATA_HOME is set (it may be the real user data).
+XDG_DATA_HOME="$(mktemp -d /tmp/omniabus-tests.XXXXXX)"
+trap 'rm -rf "$XDG_DATA_HOME"' EXIT
+trap 'exit 130' INT  # dash skips the EXIT trap on untrapped signals
+trap 'exit 143' TERM HUP
+OMNIABUS_TEST_SCRATCH=1
+export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH
+ulimit -c 0
+
+FAILED=""
+run() {  # run <name> <command...>
+	name="$1"
+	shift
+	echo "=== $name"
+	start=$(date +%s)
+	if "$@"; then
+		echo "--- $name: ok ($(( $(date +%s) - start )) s)"
+	else
+		echo "--- $name: FAILED ($(( $(date +%s) - start )) s)"
+		FAILED="$FAILED $name"
+	fi
+}
+godot_headless() {
+	timeout 600 "$GODOT" --headless --path game "$@"
+}
+
+if [ "$CPP" = 1 ]; then
+	run cpp-sim "$SCONS" -Q tests
+fi
+
+if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
+	echo "GDExtension not built (game/bin/linux): run scons first" >&2
+	exit 1
+fi
+echo "=== import"
+IMPORT_LOG="$XDG_DATA_HOME/import.log"
+if ! godot_headless --import >"$IMPORT_LOG" 2>&1; then
+	echo "first import exited non-zero (known upstream bug #111645), retrying ..."
+	if ! godot_headless --import >"$IMPORT_LOG" 2>&1; then
+		cat "$IMPORT_LOG"
+		echo "--- import: FAILED"
+		exit 1
+	fi
+fi
+
+run smoke godot_headless --script res://tests/smoke_test.gd
+run unit godot_headless --script res://tests/run_unit_tests.gd
+run sun godot_headless --script res://tests/sun_test.gd
+run season godot_headless --script res://tests/season_test.gd
+run datetime-live godot_headless --script res://tests/datetime_live_test.gd
+run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
+run tree-multimesh env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini" \
+	timeout 600 tools/tree_multimesh_test.sh
+
+if [ "$LOCAL_GPU" = 1 ]; then
+	gpu() {
+		DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock timeout 600 "$GODOT" --path game "$@"
+	}
+	run unit-gpu gpu --script res://tests/run_unit_tests.gd
+	if [ -d "$HOME/OmniaBus/data/tiles/linz38-dev" ]; then
+		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$HOME/OmniaBus/data/tiles/linz38-dev" \
+			timeout 600 tools/tree_multimesh_test.sh
+		run menu-flow gpu --script res://tests/menu_flow_test.gd
+		run route-drive godot_headless --fixed-fps 120 --script res://tests/route_drive_test.gd
+	else
+		echo "no local Linz tile: skipping the Linz tree MultiMesh test, menu flow and route drive"
+	fi
+fi
+
+if [ -n "$FAILED" ]; then
+	echo "FAILED:$FAILED"
+	exit 1
+fi
+echo "ALL TESTS PASSED"

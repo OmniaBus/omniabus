@@ -1,0 +1,92 @@
+# Builds the GDExtension and runs the automated tests headless (tools/run_tests.sh).
+# GPU- and map-data-dependent tests stay local: tools/run_tests.sh --local-gpu.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  # Superseded PR runs are cancelled; every push to main keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7.2
+  # From the release's SHA512-SUMS.txt; update together with GODOT_VERSION.
+  GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+  SCONS_VERSION: 4.11.1
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # LFS bandwidth on the free plan is ~1 GB/month: check out without LFS and keep the
+      # LFS objects (textures, ~24 MB) in the Actions cache, keyed by their object ids, so
+      # they are only downloaded when an asset changes or the cache expired (7 days unused).
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          lfs: false
+      - name: Hash LFS object ids
+        id: lfs
+        run: echo "ids=$(git lfs ls-files --long | cut -d ' ' -f1 | sort | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cache LFS objects
+        uses: actions/cache@v6
+        with:
+          path: .git/lfs/objects
+          key: lfs-${{ steps.lfs.outputs.ids }}
+          restore-keys: lfs-
+      - name: Check out LFS objects
+        run: git lfs pull
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install SCons
+        run: pip install "scons==${SCONS_VERSION}"
+
+      # godot-cpp is pinned by the submodule commit: cache its generated bindings, objects
+      # and SCons' signature database so only our own sources are recompiled.
+      - name: Get godot-cpp commit
+        id: godot-cpp
+        run: echo "sha=$(git rev-parse HEAD:extern/godot-cpp)" >> "$GITHUB_OUTPUT"
+      - name: Cache godot-cpp build
+        uses: actions/cache@v6
+        with:
+          path: |
+            extern/godot-cpp/bin
+            extern/godot-cpp/gen
+            extern/godot-cpp/src/*.os
+            extern/godot-cpp/src/**/*.os
+            .sconsign.dblite
+          key: godot-cpp-${{ runner.os }}-${{ steps.godot-cpp.outputs.sha }}-scons${{ env.SCONS_VERSION }}-${{ hashFiles('SConstruct') }}
+          restore-keys: godot-cpp-${{ runner.os }}-${{ steps.godot-cpp.outputs.sha }}-scons${{ env.SCONS_VERSION }}-
+
+      - name: Build GDExtension
+        run: scons -j"$(nproc)"
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64-${{ env.GODOT_SHA512 }}
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "${GODOT_SHA512}  /tmp/godot.zip" | sha512sum -c -
+          unzip -q /tmp/godot.zip -d ~/godot
+
+      - name: Run tests
+        run: GODOT="$HOME/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" tools/run_tests.sh

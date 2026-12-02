@@ -1,0 +1,203 @@
+extends "res://tests/framework/test_case.gd"
+## TileWorld (world/tile_world.gd) loading the synthetic fixture tile (format v0.3).
+
+const TILE_WORLD := preload("res://world/tile_world.gd")
+
+
+func _h(x: float, z: float) -> float:
+	return 0.05 * x - 0.02 * z  # fixture terrain, see tests/fixtures/make_mini_tile.py
+
+
+func before_each() -> void:
+	game().start_place = {}
+	set_env("OMNIABUS_TILE", fixture_tile_dir())
+
+
+func after_each() -> void:
+	game().start_place = {}
+	var tmp := ProjectSettings.globalize_path("user://test_tile")
+	if DirAccess.dir_exists_absolute(tmp):
+		for f in DirAccess.get_files_at(tmp):
+			DirAccess.remove_absolute(tmp.path_join(f))
+		DirAccess.remove_absolute(tmp)
+
+
+## Loads the fixture via _ready (like the game does), with a "Bus" node to place.
+func _world() -> Node3D:
+	var root := Node3D.new()
+	var bus := Node3D.new()
+	bus.name = "Bus"
+	root.add_child(bus)
+	var world: Node3D = TILE_WORLD.new()
+	world.name = "World"
+	world.bus_path = NodePath("../Bus")
+	root.add_child(world)
+	add_to_tree(root)
+	return world
+
+
+func _ray_y(world: Node3D, x: float, z: float) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(x, 100.0, z), Vector3(x, -100.0, z))
+	return world.get_world_3d().direct_space_state.intersect_ray(q)
+
+
+func _collider(hit: Dictionary) -> String:
+	return String(hit.collider.name) if hit.has("collider") else "<nothing>"
+
+
+func test_loads_metadata() -> void:
+	var world := _world()
+	assert_eq(world.tile.id, "mini-test")
+	assert_eq(world.tile.stops.size(), 2)
+	assert_eq(world.attribution_text(), "Synthetic test data\nNo real map data")
+
+
+func test_terrain_collision_matches_the_height_grid() -> void:
+	var world := _world()
+	var col := world.get_node("TerrainCollision").get_child(0) as CollisionShape3D
+	var shape := col.shape as HeightMapShape3D
+	assert_eq(shape.map_width, 33)
+	assert_eq(shape.map_depth, 33)
+	assert_vec_near(col.position, Vector3.ZERO, 1e-6, "centred on the grid")
+	assert_vec_near(col.scale, Vector3(4, 1, 4), 1e-6, "scaled to the spacing")
+	await tree.physics_frame
+	await tree.physics_frame
+	# Row 0 is the northern edge (smallest z): heights rise to the east and to the north.
+	for p: Vector2 in [Vector2(40, 20), Vector2(-40, -40), Vector2(42, 18), Vector2(-60, 60)]:
+		var hit := _ray_y(world, p.x, p.y)
+		assert_false(hit.is_empty(), "terrain hit at %s" % p)
+		if not hit.is_empty():
+			assert_near(hit.position.y, _h(p.x, p.y), 0.01, "terrain height at %s" % p)
+			assert_eq(_collider(hit), "TerrainCollision")
+
+
+func test_roads_and_buildings_collide() -> void:
+	var world := _world()
+	await tree.physics_frame
+	await tree.physics_frame
+	var road := _ray_y(world, 0.5, 0.5)
+	assert_eq(_collider(road), "RoadCollision")
+	assert_near(road.get("position", Vector3.INF).y, _h(0.5, 0.5) + 0.05, 0.02, "road surface")
+	var roof := _ray_y(world, 25.0, 0.0)
+	assert_eq(_collider(roof), "BuildingCollision")
+	assert_near(roof.get("position", Vector3.INF).y, _h(20.0, 4.0) + 9.0, 0.02, "flat roof")
+
+
+func test_meshes_get_materials_and_visibility_ranges() -> void:
+	var world := _world()
+	var meshes := world.get_node("Meshes")
+	var terrain := meshes.find_child("terrain_0_0_lod0", true, false) as MeshInstance3D
+	var roads := meshes.find_child("roads_0_0", true, false) as MeshInstance3D
+	var buildings := meshes.find_child("buildings_0_0", true, false) as MeshInstance3D
+	assert_true(terrain != null and roads != null and buildings != null, "all meshes imported")
+	if terrain == null or roads == null or buildings == null:
+		return
+	assert_eq(terrain.visibility_range_end, 220.0, "terrain lod0 range")
+	assert_eq(roads.visibility_range_end, 2500.0, "road range")
+	assert_eq(buildings.visibility_range_end, 1800.0, "building range")
+	for mi in [terrain, roads, buildings]:
+		assert_true(mi.material_override is ShaderMaterial, "%s has its material" % mi.name)
+	assert_eq(roads.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "roads cast no shadow")
+	assert_eq(buildings.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED, "buildings")
+
+
+func test_street_lights_and_trees() -> void:
+	var world := _world()
+	var lights := world.get_node_or_null("StreetLights")
+	assert_true(lights != null, "street lights built")
+	if lights:
+		assert_eq(lights._count, 2, "two lamps")
+	# Trees: one MultiMesh per 256 m chunk, kind and LOD; the fixture has three (chunk, kind)
+	# buckets: broadleaf (0, 0), conifer (-1, -1), broadleaf (0, -1).
+	var per_lod := {}
+	var centres := {}
+	for node in world.find_children("*", "MultiMeshInstance3D", false, false):
+		var mmi := node as MultiMeshInstance3D
+		per_lod[mmi.visibility_range_begin] = per_lod.get(mmi.visibility_range_begin, 0) + mmi.multimesh.instance_count
+		centres[mmi.position] = true
+	for lod in per_lod:
+		assert_eq(per_lod[lod], 3, "all trees in the LOD starting at %s m" % lod)
+	assert_eq(centres.keys().size(), 3, "three chunk buckets")
+	assert_true(centres.has(Vector3(128, 0, 128)), "chunk (0, 0) centre")
+	if not headless():  # the dummy renderer keeps no instance data
+		var near: MultiMeshInstance3D = world.find_children("*", "MultiMeshInstance3D", false, false)[0]
+		assert_true(near.multimesh.get_instance_transform(0).origin != Vector3.ZERO, "instance positions")
+
+
+func test_stop_names_shown() -> void:
+	var world := _world()
+	var names := world.find_children("*", "Label3D", false, false).map(func(l): return l.text)
+	assert_eq(names.count("Testhausen Süd"), 1)
+	assert_eq(names.count("Testhausen Nord"), 1)
+	assert_eq(names.count("H"), 2, "one stop sign each")
+
+
+func test_stop_pole_stands_at_the_road_edge() -> void:
+	known_bug("tile_world._build_stops(): pole positions are keyed by JSON stop indices (float) "
+		+ "but looked up by int, so every pole falls back to the stop position on the route",
+		"label above pole")
+	var world := _world()
+	# Pole 3.8 m right of the northbound route (= east) next to "Testhausen Süd".
+	var labels := world.find_children("*", "Label3D", false, false).filter(func(l): return l.text == "Testhausen Süd")
+	assert_eq(labels.size(), 1, "one name label")
+	if labels.is_empty():
+		return
+	assert_vec_near(labels[0].position, Vector3(3.8, _h(0.0, 30.0) + 3.4, 30.0), 1e-4, "label above pole")
+
+
+func test_bus_placed_at_spawn() -> void:
+	var world := _world()
+	var bus := world.get_node("../Bus") as Node3D
+	assert_vec_near(bus.global_position, Vector3(1.5, _h(1.5, 40.0), 40.0), 1e-4, "spawn position")
+	assert_vec_near(-bus.global_transform.basis.z, Vector3(0, 0, -1), 1e-4, "heading 0 = north")
+
+
+func test_bus_placed_at_start_place() -> void:
+	game().start_place = {"tile_dir": fixture_tile_dir(), "position": Vector3(5, 1, -7), "heading": PI / 2.0}
+	var world := _world()
+	var bus := world.get_node("../Bus") as Node3D
+	assert_vec_near(bus.global_position, Vector3(5, 1, -7), 1e-4, "start place position")
+	assert_vec_near(-bus.global_transform.basis.z, Vector3(-1, 0, 0), 1e-4, "heading pi/2 = west")
+
+
+## Copies the fixture to user://test_tile, applying `edit` to tile.json and `terrain` bytes.
+func _broken_copy(edit: Callable, terrain_bytes := -1) -> String:
+	var dst := "user://test_tile"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dst))
+	for f in DirAccess.get_files_at(fixture_tile_dir()):
+		DirAccess.copy_absolute(fixture_tile_dir().path_join(f), ProjectSettings.globalize_path(dst.path_join(f)))
+	var tile: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dst.path_join("tile.json")))
+	edit.call(tile)
+	var out := FileAccess.open(dst.path_join("tile.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(tile))
+	out.close()
+	if terrain_bytes >= 0:
+		var bytes := FileAccess.get_file_as_bytes(dst.path_join("terrain.bin")).slice(0, terrain_bytes)
+		var t := FileAccess.open(dst.path_join("terrain.bin"), FileAccess.WRITE)
+		t.store_buffer(bytes)
+		t.close()
+	return dst
+
+
+func _load_detached(dir: String) -> Error:
+	var world: Node3D = TILE_WORLD.new()
+	var err: Error = world.load_tile(dir)
+	world.free()
+	return err
+
+
+func test_missing_tile_is_not_found() -> void:
+	assert_eq(_load_detached("user://no_such_tile"), ERR_FILE_NOT_FOUND)
+
+
+func test_wrong_format_is_unrecognized() -> void:
+	assert_eq(_load_detached(_broken_copy(func(t): t.format = "something-else")), ERR_FILE_UNRECOGNIZED)
+
+
+func test_other_format_version_is_rejected() -> void:
+	expect_error("tile format 0.2, expected 0.3")
+	assert_eq(_load_detached(_broken_copy(func(t): t.format_version = "0.2")), ERR_FILE_UNRECOGNIZED)
+
+
+func test_truncated_terrain_is_corrupt() -> void:
+	assert_eq(_load_detached(_broken_copy(func(_t): pass, 100)), ERR_FILE_CORRUPT)

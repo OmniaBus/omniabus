@@ -1,6 +1,7 @@
 // Headless tests for the pure C++ driving simulation (no Godot required).
 // Build and run: scons tests
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -10,18 +11,13 @@
 #include "sim/bus_sim.h"
 #include "sim/tyre.h"
 
+#include "check.h"
+#include "suites.h"
+
 using namespace omnia::sim;
+using namespace omnia::sim::test;
 
 namespace {
-
-int g_failures = 0;
-
-void check(bool ok, const std::string &what) {
-	std::printf("  [%s] %s\n", ok ? " ok " : "FAIL", what.c_str());
-	if (!ok) {
-		++g_failures;
-	}
-}
 
 // Straight-line point-mass model: static axle loads, no pitch, flat road.
 struct StraightLine {
@@ -197,9 +193,14 @@ void test_coasting() {
 	check(decel > 0.1 && decel < 1.5, "plausible coasting deceleration");
 }
 
-} // namespace
+// Runs a suite and returns the number of checks it made.
+int run_suite(void (*suite)()) {
+	const int before = checks();
+	suite();
+	return checks() - before;
+}
 
-int main() {
+void run_integration_tests() {
 	test_tyre();
 	test_idle();
 	test_acceleration_and_top_speed();
@@ -209,7 +210,38 @@ int main() {
 	test_hold_and_creep();
 	test_reverse();
 	test_coasting();
-	std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED",
-			g_failures, g_failures == 1 ? "" : "s");
-	return g_failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int main() {
+	const auto start = std::chrono::steady_clock::now();
+	const struct {
+		const char *name;
+		void (*run)();
+	} suites[] = {
+		{ "integration", run_integration_tests },
+		{ "tyre", run_tyre_tests },
+		{ "powertrain", run_powertrain_tests },
+		{ "bus sim", run_bus_sim_tests },
+	};
+	std::vector<std::pair<const char *, int>> counts;
+	for (const auto &s : suites) {
+		std::printf("=== %s ===\n", s.name);
+		counts.emplace_back(s.name, run_suite(s.run));
+	}
+	const double ms = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - start).count();
+
+	std::printf("\n");
+	for (const auto &c : counts) {
+		std::printf("  %-12s %3d checks\n", c.first, c.second);
+	}
+	const int n = failures();
+	if (n == 0) {
+		std::printf("ALL TESTS PASSED (%d checks, %.0f ms)\n", checks(), ms);
+	} else {
+		std::printf("TESTS FAILED (%d of %d checks, %.0f ms)\n", n, checks(), ms);
+	}
+	return n == 0 ? 0 : 1;
 }
