@@ -139,16 +139,20 @@ func _apply_visibility_ranges(root: Node) -> void:
 
 const TREE_CHUNK := 256.0  # m
 const TREE_RANGE := 650.0  # m, trees fade out beyond this distance (forests stay dark green on the ground)
+const TREE_LODS := [0.0, 100.0, 250.0]  # m, start of each tree LOD (see _tree_model)
 
 
-## Trees: one MultiMesh per chunk and kind (0 broadleaf, 1 conifer), unit-height models
-## scaled per instance; colours vary slightly per tree (seeded by position, deterministic).
+## Trees: per chunk and kind (0 broadleaf, 1 conifer) one MultiMesh per LOD, all sharing the
+## instances; unit-height models scaled per instance; colours vary slightly per tree (seeded by
+## position, deterministic).
 func _load_trees(path: String, count: int) -> void:
 	var data := FileAccess.get_file_as_bytes(path).to_float32_array()
 	if data.size() != count * 5:
 		push_error("trees.bin has unexpected size")
 		return
-	var models := [_tree_model(false), _tree_model(true)]
+	var models := []
+	for conifer in [false, true]:
+		models.append(range(TREE_LODS.size()).map(func(lod: int) -> ArrayMesh: return _tree_model(conifer, lod)))
 	var buckets := {}
 	for i in count:
 		var b := i * 5
@@ -158,74 +162,204 @@ func _load_trees(path: String, count: int) -> void:
 		buckets[key].append(b)
 	for key in buckets:
 		var idx: PackedInt32Array = buckets[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = models[key.z]
-		mm.instance_count = idx.size()
 		var centre := Vector3((key.x + 0.5) * TREE_CHUNK, 0.0, (key.y + 0.5) * TREE_CHUNK)
+		var near := MultiMesh.new()
+		near.transform_format = MultiMesh.TRANSFORM_3D
+		near.use_colors = true
+		near.instance_count = idx.size()
 		for j in idx.size():
 			var b := idx[j]
 			var h := data[b + 3]
 			var rot := fposmod(data[b] * 12.9898 + data[b + 2] * 78.233, TAU)
 			var basis := Basis(Vector3.UP, rot).scaled(Vector3(h, h, h))
-			mm.set_instance_transform(j, Transform3D(basis, Vector3(data[b], data[b + 1], data[b + 2]) - centre))
+			near.set_instance_transform(j, Transform3D(basis, Vector3(data[b], data[b + 1], data[b + 2]) - centre))
 			var shade := 0.85 + 0.3 * fposmod(data[b] * 0.731 + data[b + 2] * 0.377, 1.0)
-			mm.set_instance_color(j, Color(shade, shade, shade * 0.95))
-		var inst := MultiMeshInstance3D.new()
-		inst.multimesh = mm
-		inst.position = centre
-		inst.visibility_range_end = TREE_RANGE
-		inst.visibility_range_end_margin = 50.0
-		inst.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		add_child(inst)
+			near.set_instance_color(j, Color(shade, shade, shade * 0.95))
+		for lod in TREE_LODS.size():
+			var mm := near
+			if lod > 0:
+				mm = MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.use_colors = true
+				mm.instance_count = idx.size()
+				mm.buffer = near.buffer
+			mm.mesh = models[key.z][lod]
+			var inst := MultiMeshInstance3D.new()
+			inst.multimesh = mm
+			inst.position = centre
+			inst.visibility_range_begin = TREE_LODS[lod]
+			inst.visibility_range_end = TREE_LODS[lod + 1] if lod + 1 < TREE_LODS.size() else TREE_RANGE
+			if lod + 1 == TREE_LODS.size():
+				# Only the outer edge fades: fading draws the chunk alpha-blended, far too
+				# expensive for the switches between LODs.
+				inst.visibility_range_end_margin = 50.0
+				inst.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			if lod > 0:
+				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # beyond the shadow distance
+			add_child(inst)
 
 
-## A tree one metre high (scaled per instance): trunk plus a round (broadleaf) or conical
-## (conifer) crown, low-poly to keep thousands of trees cheap.
-func _tree_model(conifer: bool) -> ArrayMesh:
-	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.33, 0.25, 0.18)
-	trunk_mat.vertex_color_use_as_albedo = false
+## A tree one metre high (scaled per instance): a bark-textured trunk (plus a few branches for
+## broadleaf trees, visible in winter) and a crown of alpha-tested foliage cards around a dark
+## inner volume. LOD 0 has many small cards, LOD 1 a few large ones, LOD 2 only a full-size
+## volume (foliage cards are mostly overdraw at that distance).
+func _tree_model(conifer: bool, lod: int) -> ArrayMesh:
+	var near := lod == 0
+	var bark := StandardMaterial3D.new()
+	bark.albedo_texture = load("res://assets/textures/bark/color.jpg")
+	bark.normal_enabled = near
+	bark.normal_texture = load("res://assets/textures/bark/normal.jpg")
+	bark.albedo_color = Color(0.62, 0.58, 0.55)
+	bark.roughness = 0.95
+	bark.uv1_scale = Vector3(2.0, 8.0, 1.0) if conifer else Vector3(2.0, 3.0, 1.0)
 	var crown_mat := ShaderMaterial.new()
 	crown_mat.shader = preload("res://shaders/tree_crown.gdshader")
 	crown_mat.set_shader_parameter("conifer", conifer)
-	crown_mat.set_shader_parameter("summer_color", Color(0.16, 0.30, 0.13) if conifer else Color(0.24, 0.40, 0.16))
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.025
-	trunk.bottom_radius = 0.035
-	trunk.height = 0.4
-	trunk.radial_segments = 4
-	trunk.rings = 1
-	var crown: PrimitiveMesh
-	var crown_y: float
+	var tex: Texture2D = load("res://assets/textures/foliage/%s.png" % ("conifer" if conifer else "crown"))
+	crown_mat.set_shader_parameter("foliage_tex", tex)
+	crown_mat.set_shader_parameter("texture_size", Vector2(tex.get_width(), tex.get_height()))
+	var core_mat: ShaderMaterial = crown_mat.duplicate()
+	core_mat.set_shader_parameter("core", true)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 38 + int(conifer) * 3 + lod
+	var wood := SurfaceTool.new()
+	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cards := SurfaceTool.new()
+	cards.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var core := SurfaceTool.new()
+	core.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides := 6 if near else 4
 	if conifer:
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.0
-		cone.bottom_radius = 0.2
-		cone.height = 0.85
-		cone.radial_segments = 6
-		cone.rings = 1
-		crown = cone
-		crown_y = 0.15 + 0.425
+		_limb(wood, Vector3.ZERO, Vector3(0.0, 0.92, 0.0), 0.017, 0.004, sides)
+		if lod < 2:
+			_conifer_cards(cards, rng, near)
+			_core(core, Vector3(0.0, 0.12, 0.0), 0.8, Vector2(0.1, 0.0), sides)
+		else:
+			_core(core, Vector3(0.0, 0.1, 0.0), 0.9, Vector2(0.22, 0.0), sides)
 	else:
-		var sphere := SphereMesh.new()
-		sphere.radius = 0.3
-		sphere.height = 0.6
-		sphere.radial_segments = 6
-		sphere.rings = 3
-		crown = sphere
-		crown_y = 0.65
+		_limb(wood, Vector3.ZERO, Vector3(0.0, 0.42, 0.0), 0.022, 0.015, sides)
+		var centre := Vector3(0.0, 0.64, 0.0)
+		if near:
+			for k in 5:
+				var a := TAU * (k + rng.randf_range(-0.2, 0.2)) / 5.0
+				var tip := centre + Vector3(cos(a) * 0.2, rng.randf_range(-0.02, 0.18), sin(a) * 0.2)
+				_limb(wood, Vector3(0.0, 0.38, 0.0), tip, 0.01, 0.003, 4)
+		if lod < 2:
+			_broadleaf_cards(cards, rng, centre, near)
+			_core(core, centre - Vector3(0.0, 0.1, 0.0), 0.27, Vector2(0.12, 0.12), sides)
+		else:
+			_core(core, centre - Vector3(0.0, 0.26, 0.0), 0.55, Vector2(0.27, 0.27), sides)
+	wood.generate_normals()
 	var mesh := ArrayMesh.new()
-	for part in [[trunk, 0.2, trunk_mat], [crown, crown_y, crown_mat]]:
-		var arrays: Array = part[0].get_mesh_arrays()
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		for v in verts.size():
-			verts[v].y += part[1]
-		arrays[Mesh.ARRAY_VERTEX] = verts
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, part[2])
+	wood.commit(mesh)
+	mesh.surface_set_material(0, bark)
+	if lod < 2:
+		cards.commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, crown_mat)
+	core.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, core_mat)
 	return mesh
+
+
+## A closed, dark inner crown volume from `base` up `height`: a cone or spindle with radius
+## `radii.x` at the bottom ring and `radii.y` at the top ring (plus a pointed top).
+func _core(st: SurfaceTool, base: Vector3, height: float, radii: Vector2, sides: int) -> void:
+	var rings := [[0.0, radii.x * 0.6], [0.25, radii.x], [0.7, lerpf(radii.x, radii.y, 0.6)], [1.0, 0.0]]
+	if radii.y < radii.x * 0.5:  # conifer: straight cone
+		rings = [[0.0, radii.x], [1.0, 0.0]]
+	var centre := base + Vector3(0.0, height * 0.45, 0.0)
+	for r in rings.size() - 1:
+		for i in sides:
+			var p := []
+			for c in [[r, i], [r + 1, i], [r + 1, i + 1], [r, i + 1]]:
+				var ring: Array = rings[c[0]]
+				var ang := TAU * float(c[1]) / sides
+				p.append(base + Vector3(cos(ang) * ring[1], height * ring[0], sin(ang) * ring[1]))
+			var uv := [Vector2(i, r), Vector2(i, r + 1), Vector2(i + 1, r + 1), Vector2(i + 1, r)]
+			for t in [0, 2, 1, 0, 3, 2]:
+				st.set_normal((p[t] - centre).normalized())
+				st.set_uv(uv[t] * 0.5)
+				st.set_uv2(Vector2(0.0, 0.5))
+				st.add_vertex(p[t])
+
+
+## A tapered prism from `a` to `b` (trunk or branch); v runs along it, u around it.
+func _limb(st: SurfaceTool, a: Vector3, b: Vector3, r0: float, r1: float, sides: int) -> void:
+	var axis := (b - a).normalized()
+	var side := axis.cross(Vector3.FORWARD if absf(axis.y) > 0.9 else Vector3.UP).normalized()
+	var up := side.cross(axis)
+	var length := a.distance_to(b)
+	for i in sides:
+		var quad := []
+		for k in [i, i + 1]:
+			var ang := TAU * float(k) / sides
+			var dir := side * cos(ang) + up * sin(ang)
+			quad.append([a + dir * r0, b + dir * r1, float(k) / sides])
+		var p := [quad[0][0], quad[0][1], quad[1][1], quad[1][0]]
+		var uv := [Vector2(quad[0][2], 0.0), Vector2(quad[0][2], length), Vector2(quad[1][2], length),
+			Vector2(quad[1][2], 0.0)]
+		for t in [0, 2, 1, 0, 3, 2]:
+			st.set_uv(uv[t])
+			st.add_vertex(p[t])
+
+
+## One foliage card: `base` is the bottom centre (where the twigs start in the atlas), the card
+## extends along `along` with the given width, `normal_centre` bends its normals outwards.
+func _card(st: SurfaceTool, base: Vector3, along: Vector3, across: Vector3, u0: float, u1: float,
+		normal_centre: Vector3, card_rand: float, occlusion: float) -> void:
+	var p := [base - across * 0.5, base + along - across * 0.5, base + along + across * 0.5, base + across * 0.5]
+	var uv := [Vector2(u0, 1.0), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0)]
+	for t in [0, 1, 2, 0, 2, 3]:
+		st.set_normal((p[t] - normal_centre).normalized())
+		st.set_uv(uv[t])
+		st.set_uv2(Vector2(card_rand, occlusion))
+		st.add_vertex(p[t])
+
+
+## Broadleaf crown: cards spread over an ellipsoid (Fibonacci sphere, jittered), each with its
+## twigs pointing outwards from the crown centre and turned randomly around that direction.
+func _broadleaf_cards(st: SurfaceTool, rng: RandomNumberGenerator, centre: Vector3, near: bool) -> void:
+	var n := 24 if near else 7
+	var size := 0.28 if near else 0.42
+	var radii := Vector3(0.27, 0.27, 0.27)
+	for i in n:
+		var y := 1.0 - 2.0 * (i + 0.5) / n
+		var r := sqrt(1.0 - y * y)
+		var phi := i * 2.39996 + rng.randf_range(-0.3, 0.3)
+		var dir := Vector3(cos(phi) * r, y * 0.85 + 0.1, sin(phi) * r).normalized()
+		var depth := rng.randf_range(0.35, 0.8)
+		var base := centre + dir * radii * depth - dir * size * 0.35
+		var spin := rng.randf_range(0.0, TAU)
+		var across := dir.cross(Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT).normalized()
+		across = across.rotated(dir, spin) * size
+		var along := (dir * 0.75 + across.normalized().cross(dir) * 0.25).normalized() * size
+		var occlusion := clampf(0.35 + depth * 0.5 + dir.y * 0.25, 0.0, 1.0)
+		_card(st, base, along, across, 0.0, 0.5, centre - Vector3(0.0, 0.1, 0.0), rng.randf(), occlusion)
+
+
+## Conifer crown: whorls of drooping sprays around the trunk, shorter towards the top, plus a
+## crossed pair of upright cards as the leader.
+func _conifer_cards(st: SurfaceTool, rng: RandomNumberGenerator, near: bool) -> void:
+	var whorls := 10 if near else 6
+	for w in whorls:
+		var t := float(w) / whorls
+		var y := lerpf(0.12, 0.86, t)
+		var length := lerpf(0.26, 0.06, t)
+		var count := 7 if near else 5
+		var offset := rng.randf_range(0.0, TAU)
+		for k in count:
+			var a := offset + TAU * k / count + rng.randf_range(-0.25, 0.25)
+			var out := Vector3(cos(a), 0.0, sin(a))
+			var along := (out - Vector3(0.0, rng.randf_range(0.45, 0.8), 0.0)).normalized() * length
+			var across := (Vector3(-out.z, 0.0, out.x) + Vector3.UP * rng.randf_range(-0.5, 0.5)).normalized() * length * 0.8
+			var occlusion := clampf(0.4 + t * 0.5, 0.0, 1.0)
+			_card(st, Vector3(0.0, y, 0.0) - along * 0.1, along, across, 0.0, 1.0,
+				Vector3(0.0, y - 0.15, 0.0), 0.0, occlusion)
+	for a in [0.0, PI * 0.5]:
+		var across := Vector3(cos(a), 0.0, sin(a)) * 0.12
+		_card(st, Vector3(0.0, 0.78, 0.0), Vector3(0.0, 0.22, 0.0), across, 0.0, 1.0,
+			Vector3(0.0, 0.7, 0.0), 0.0, 1.0)
 
 
 func _texture(m: ShaderMaterial, name: String, tile_size: float, mean: Vector3, normal_strength: float) -> void:

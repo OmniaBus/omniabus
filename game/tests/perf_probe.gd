@@ -2,7 +2,7 @@
 # GPU time). Run on a display: tools/perf_probe.sh [tile_dir]
 extends SceneTree
 
-const SPOTS := [0.05, 0.35, 0.65, 0.95]  # fractions along the route
+const SPOTS := [0.05, 0.35, 0.55, 0.65, 0.95]  # fractions along the route (0.55: tree-lined avenue)
 var _frame := 0
 var _spot := -1
 var _bus: Node3D

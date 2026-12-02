@@ -30,8 +30,14 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `OMNIABUS_CAMERA=driver` starts in the driver's view (for screenshots).
 - Seasons: `world/season.gd` (day of year → leaves/spring/autumn/dormant, test
   `tests/season_test.gd`), set as global shader uniforms `season_*` by the sky clock once per day.
-  `shaders/tree_crown.gdshader` (deciduous: bare/fresh/summer/autumn, per-tree variation from the
-  MultiMesh instance colour); ground cover dulls in winter in `lit_surface.gdshader`.
+  Trees (`tile_world._tree_model`): bark trunk + crown of alpha-tested foliage cards around a dark
+  inner volume, three LODs per chunk (`TREE_LODS`; LOD 2 = volume only). Atlases in
+  `assets/textures/foliage/` come from `tools/textures/make_foliage.py` (right half of the
+  broadleaf atlas = bare twigs; cards drop leaves one by one in autumn). `shaders/tree_crown.gdshader`
+  bends card normals to the crown, fades edge-on cards, keeps alpha through mip levels and tints by
+  season (per-tree variation from the MultiMesh instance colour). Cost is card overdraw (~4–6 ms
+  in tree-heavy views on the UHD 630); LOD distances barely matter. Ground cover dulls in winter
+  in `lit_surface.gdshader`.
   `VIEW_STOPS=8` picks the stops rendered by `route_drive_test.sh <dir>`.
 - Menu: main scene `menu/main_menu.tscn` — the player picks a **start place**, not a map
   (`world/place_catalog.gd` collects places from all local tiles: `~/OmniaBus/data/tiles/*`,
