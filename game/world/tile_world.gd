@@ -142,6 +142,33 @@ const TREE_RANGE := 650.0  # m, trees fade out beyond this distance (forests sta
 const TREE_LODS := [0.0, 100.0, 250.0]  # m, start of each tree LOD (see _tree_model)
 
 
+## Packed MultiMesh buffer (TRANSFORM_3D + colours: 12 floats of transform rows, then RGBA, per
+## instance) for the trees at `idx` (offsets into `data`, 5 floats each: x, y, z, height, kind).
+## Built by hand and assigned to every LOD: reading `MultiMesh.buffer` back is empty on the
+## headless dummy renderer, which made copying it between LODs fail there.
+static func tree_buffer(data: PackedFloat32Array, idx: PackedInt32Array, centre: Vector3) -> PackedFloat32Array:
+	var buf := PackedFloat32Array()
+	buf.resize(idx.size() * 16)
+	for j in idx.size():
+		var b := idx[j]
+		var h := data[b + 3]
+		var rot := fposmod(data[b] * 12.9898 + data[b + 2] * 78.233, TAU)
+		var basis := Basis(Vector3.UP, rot).scaled(Vector3(h, h, h))
+		var origin := Vector3(data[b], data[b + 1], data[b + 2]) - centre
+		var shade := 0.85 + 0.3 * fposmod(data[b] * 0.731 + data[b + 2] * 0.377, 1.0)
+		var o := j * 16
+		for r in 3:
+			buf[o + r * 4] = basis[0][r]
+			buf[o + r * 4 + 1] = basis[1][r]
+			buf[o + r * 4 + 2] = basis[2][r]
+			buf[o + r * 4 + 3] = origin[r]
+		buf[o + 12] = shade
+		buf[o + 13] = shade
+		buf[o + 14] = shade * 0.95
+		buf[o + 15] = 1.0
+	return buf
+
+
 ## Trees: per chunk and kind (0 broadleaf, 1 conifer) one MultiMesh per LOD, all sharing the
 ## instances; unit-height models scaled per instance; colours vary slightly per tree (seeded by
 ## position, deterministic).
@@ -163,26 +190,13 @@ func _load_trees(path: String, count: int) -> void:
 	for key in buckets:
 		var idx: PackedInt32Array = buckets[key]
 		var centre := Vector3((key.x + 0.5) * TREE_CHUNK, 0.0, (key.y + 0.5) * TREE_CHUNK)
-		var near := MultiMesh.new()
-		near.transform_format = MultiMesh.TRANSFORM_3D
-		near.use_colors = true
-		near.instance_count = idx.size()
-		for j in idx.size():
-			var b := idx[j]
-			var h := data[b + 3]
-			var rot := fposmod(data[b] * 12.9898 + data[b + 2] * 78.233, TAU)
-			var basis := Basis(Vector3.UP, rot).scaled(Vector3(h, h, h))
-			near.set_instance_transform(j, Transform3D(basis, Vector3(data[b], data[b + 1], data[b + 2]) - centre))
-			var shade := 0.85 + 0.3 * fposmod(data[b] * 0.731 + data[b + 2] * 0.377, 1.0)
-			near.set_instance_color(j, Color(shade, shade, shade * 0.95))
+		var buf := tree_buffer(data, idx, centre)
 		for lod in TREE_LODS.size():
-			var mm := near
-			if lod > 0:
-				mm = MultiMesh.new()
-				mm.transform_format = MultiMesh.TRANSFORM_3D
-				mm.use_colors = true
-				mm.instance_count = idx.size()
-				mm.buffer = near.buffer
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.instance_count = idx.size()
+			mm.buffer = buf
 			mm.mesh = models[key.z][lod]
 			var inst := MultiMeshInstance3D.new()
 			inst.multimesh = mm

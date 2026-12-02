@@ -25,7 +25,7 @@ A tile is a directory:
 
 ```jsonc
 {
-  "format": "omniabus-tile", "format_version": "0.1",
+  "format": "omniabus-tile", "format_version": "0.3",
   "id": "linz38-dev", "name": "Linz",                    // name: region shown in the place search
   "origin": { "lon": 14.2872, "lat": 48.3292, "orthometric_height": 267.0 },
   "frame": "flat-enu-v0",
@@ -33,7 +33,11 @@ A tile is a directory:
   "terrain": { "file": "terrain.bin", "encoding": "float32-le", "width": 799, "depth": 2275,
                "spacing": 2.0, "min_x": -798, "min_z": -2274, "sha256": "…" },
   "meshes": { "file": "meshes.glb", "sha256": "…" },
-  "trees":  { "file": "trees.bin", "count": 13654, "sha256": "…" },
+  "lamps":  { "file": "lamps.bin", "count": 2165, "record_floats": 13,
+               "encoding": "float32-le head x,y,z, heading, kind (0 mast, 1 suspended), anchor A x,y,z, is_pole, anchor B x,y,z, is_pole",
+               "sha256": "…" },
+  "trees":  { "file": "trees.bin", "count": 13653,
+               "encoding": "float32-le x,y,z,height,kind (0 broadleaf, 1 conifer)", "sha256": "…" },
   "roads":  [ { "osm_id": 123, "highway": "secondary", "name": "…", "width": 6.5,
                 "lanes": 2, "oneway": false, "bridge": false } ],
   "stops":  [ { "osm_id": 456, "name": "Rudolfstraße", "position": [x, y, z] } ],
