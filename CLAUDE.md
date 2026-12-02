@@ -28,6 +28,11 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   of the chunk-local position, snapped to 0.25°; no `return` allowed in `fragment()`),
   `world/street_lights.gd` (masts, cables, pooled spot lights), `bus/bus_lights.gd` (L key).
   `OMNIABUS_CAMERA=driver` starts in the driver's view (for screenshots).
+- Seasons: `world/season.gd` (day of year → leaves/spring/autumn/dormant, test
+  `tests/season_test.gd`), set as global shader uniforms `season_*` by the sky clock once per day.
+  `shaders/tree_crown.gdshader` (deciduous: bare/fresh/summer/autumn, per-tree variation from the
+  MultiMesh instance colour); ground cover dulls in winter in `lit_surface.gdshader`.
+  `VIEW_STOPS=8` picks the stops rendered by `route_drive_test.sh <dir>`.
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
   (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
   importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).

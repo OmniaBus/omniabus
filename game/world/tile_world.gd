@@ -185,10 +185,10 @@ func _tree_model(conifer: bool) -> ArrayMesh:
 	var trunk_mat := StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color(0.33, 0.25, 0.18)
 	trunk_mat.vertex_color_use_as_albedo = false
-	var crown_mat := StandardMaterial3D.new()
-	crown_mat.albedo_color = Color(0.16, 0.30, 0.13) if conifer else Color(0.24, 0.40, 0.16)
-	crown_mat.vertex_color_use_as_albedo = true  # instance colour varies the shade
-	crown_mat.roughness = 0.9
+	var crown_mat := ShaderMaterial.new()
+	crown_mat.shader = preload("res://shaders/tree_crown.gdshader")
+	crown_mat.set_shader_parameter("conifer", conifer)
+	crown_mat.set_shader_parameter("summer_color", Color(0.16, 0.30, 0.13) if conifer else Color(0.24, 0.40, 0.16))
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.025
 	trunk.bottom_radius = 0.035

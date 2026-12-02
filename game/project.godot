@@ -25,3 +25,23 @@ night_level={
 "type": "float",
 "value": 0.0
 }
+
+season_leaves={
+"type": "float",
+"value": 1.0
+}
+
+season_spring={
+"type": "float",
+"value": 0.0
+}
+
+season_autumn={
+"type": "float",
+"value": 0.0
+}
+
+season_dormant={
+"type": "float",
+"value": 0.0
+}

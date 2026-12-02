@@ -94,7 +94,10 @@ func _setup() -> bool:
 	print("route %s: %.0f m, %d points" % [route.name, d, _pts.size()])
 	if not _views.is_empty():
 		if _views_at.is_empty():
-			for s in [3, 6, 8, 11]:
+			var stops_to_view := [3, 6, 8, 11]
+			if OS.has_environment("VIEW_STOPS"):
+				stops_to_view = Array(OS.get_environment("VIEW_STOPS").split(",")).map(func(x): return int(x))
+			for s in stops_to_view:
 				_view_list.append(world.tile.stops[route.stops[s]])
 		for at in _views_at:
 			var i := 0

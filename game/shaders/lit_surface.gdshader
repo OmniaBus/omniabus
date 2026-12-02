@@ -4,6 +4,8 @@ shader_type spatial;
 render_mode cull_back;
 
 global uniform float night_level;
+global uniform float season_dormant;
+global uniform float season_spring;
 
 uniform vec3 albedo_color : source_color = vec3(1.0);
 uniform bool use_vertex_rgb = false;  // ground cover colours from the tile (sRGB)
@@ -17,6 +19,13 @@ vec3 srgb_to_linear(vec3 c) {
 
 void fragment() {
 	vec3 base = use_vertex_rgb ? srgb_to_linear(COLOR.rgb) : albedo_color;
+	if (use_vertex_rgb) {
+		// Green ground cover follows the season: dull grey-brown in winter, fresh in spring.
+		float green = clamp((base.g - max(base.r, base.b)) * 8.0, 0.0, 1.0);
+		vec3 winter = vec3(dot(base, vec3(0.35, 0.45, 0.2))) * vec3(1.05, 0.98, 0.85);
+		base = mix(base, winter, green * season_dormant * 0.85);
+		base = mix(base, base * vec3(1.05, 1.12, 0.9), green * season_spring);
+	}
 	ALBEDO = base;
 	ROUGHNESS = roughness_value;
 	// Lit surfaces look like their own colour under warm light; a small floor keeps dark

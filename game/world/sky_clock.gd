@@ -20,6 +20,8 @@ var sun_elevation := 0.0
 var sun_azimuth := 0.0
 ## 0 in daylight, 1 at night: drives street lights, lit windows and baked lamp light.
 var night_level := 0.0
+var season := {}
+var _season_day := -1.0
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -70,7 +72,18 @@ func local_time_text() -> String:
 	return "%s %02d.%02d. %02d:%02d%s" % [days[d.weekday], d.day, d.month, d.hour, d.minute, speed]
 
 
+func _update_season() -> void:
+	var day := floorf(Season.day_of_year(unix_utc + 3600.0 * SunPosition.vienna_utc_offset(unix_utc)))
+	if day == _season_day:
+		return
+	_season_day = day
+	season = Season.at_day(day)
+	for key in season:
+		RenderingServer.global_shader_parameter_set("season_" + key, season[key])
+
+
 func _update_sky() -> void:
+	_update_season()
 	var pos := SunPosition.compute(unix_utc, lat, lon)
 	sun_elevation = pos.x
 	sun_azimuth = pos.y
