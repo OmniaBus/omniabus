@@ -48,7 +48,8 @@ dependency to keep in step with Godot 4.7, ~200 lines that do what we need.
 XDG_DATA_HOME=/tmp/omniabus-xdg godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
 ```
 
-The runner refuses to start without `XDG_DATA_HOME`: tests write and delete files in `user://`.
+The runner refuses to start unless `XDG_DATA_HOME` is set to something other than the default
+`~/.local/share`: tests write and delete files in `user://`. `run_tests.sh` always uses a scratch dir then.
 
 - Every `test_*` method of `game/tests/unit/test_*.gd` runs on a fresh instance; tests may
   `await` (e.g. `await tree.physics_frame` before ray casts). Hooks: `before_each`, `after_each`.

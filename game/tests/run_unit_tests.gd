@@ -35,7 +35,9 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	if OS.get_environment("XDG_DATA_HOME").is_empty():
+	var xdg := OS.get_environment("XDG_DATA_HOME").simplify_path().trim_suffix("/")
+	var default_xdg := OS.get_environment("HOME").path_join(".local/share").simplify_path()
+	if xdg.is_empty() or xdg == default_xdg:
 		printerr("Refusing to run: set XDG_DATA_HOME to a scratch directory (tests write user://), "
 			+ "or use tools/run_tests.sh")
 		quit(2)

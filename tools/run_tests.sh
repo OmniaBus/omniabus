@@ -25,7 +25,7 @@ for arg in "$@"; do
 		*) echo "unknown option: $arg" >&2; exit 2 ;;
 	esac
 done
-if [ -z "${XDG_DATA_HOME:-}" ]; then
+if [ -z "${XDG_DATA_HOME:-}" ] || [ "${XDG_DATA_HOME%/}" = "$HOME/.local/share" ]; then
 	XDG_DATA_HOME="$(mktemp -d /tmp/omniabus-tests.XXXXXX)"
 	trap 'rm -rf "$XDG_DATA_HOME"' EXIT
 fi
