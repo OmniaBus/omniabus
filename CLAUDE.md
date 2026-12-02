@@ -1,7 +1,7 @@
 # omniabus — repo notes
 
 The game itself. Project-wide vision, decisions, open questions and **working rules**
-(commit window, no remotes/push) live in the workspace file `../CLAUDE.md` — read it first.
+(commit/push window, GitHub remotes) live in the workspace file `../CLAUDE.md` — read it first.
 
 ## This repo
 
