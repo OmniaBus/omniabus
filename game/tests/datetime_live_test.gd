@@ -1,5 +1,6 @@
 # Changing the date/time in the settings applies immediately (sun, sky, season), also while
 # the game is paused. Run: godot --headless --path game --script res://tests/datetime_live_test.gd
+# Writes user://settings.cfg: run it with XDG_DATA_HOME=/tmp/<dir>/xdg so the real settings stay untouched.
 extends SceneTree
 
 var _step := 0
@@ -10,11 +11,11 @@ var _had_file := false
 
 
 func _initialize() -> void:
-	_had_file = FileAccess.file_exists(Game_path())
+	_had_file = FileAccess.file_exists(_settings_path())
 	change_scene_to_file("res://main.tscn")
 
 
-func Game_path() -> String:
+func _settings_path() -> String:
 	return "user://settings.cfg"
 
 
@@ -59,13 +60,30 @@ func _process(_d: float) -> bool:
 		var now := Time.get_unix_time_from_system()
 		_ok(absf(clock.unix_utc - now) < 5.0, "real-time mode returns to the current time")
 
+		# Editing the fixed time while in real mode leaves the running clock alone (the settings
+		# panel sets fixed_time first, then time_mode).
+		clock.unix_utc += 600.0
+		before = clock.unix_utc
+		game.set_setting("fixed_time", "2026-03-01T09:00:00")
+		_ok(clock.unix_utc == before, "fixed_time edit in real mode keeps the clock")
+		game.set_setting("time_mode", "fixed")
+		_ok(clock.local_time_text().contains("01.03. 09:00"), "switching to fixed applies it (%s)" % clock.local_time_text())
+
+		# F6 / F7 jump by an hour and refresh at once.
+		var elev_before: float = clock.sun_elevation
+		var f7 := InputEventKey.new()
+		f7.physical_keycode = KEY_F7
+		f7.pressed = true
+		clock._unhandled_input(f7)
+		_ok(clock.local_time_text().contains("10:00") and clock.sun_elevation != elev_before, "F7 moves the sun by an hour right away")
+
 		# Restore the user's settings.
 		for key in _saved:
 			game.settings[key] = _saved[key]
 		if _had_file:
 			game.save_settings()
 		else:
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(Game_path()))
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(_settings_path()))
 		print("DATETIME LIVE TEST ", "PASSED" if _fail == 0 else "FAILED")
 		quit(_fail)
 	return false

@@ -64,7 +64,8 @@ func _apply_time_setting() -> void:
 
 
 func _time_setting_key() -> String:
-	return "%s|%s" % [Game.settings.time_mode, Game.settings.fixed_time]
+	# fixed_time only matters in fixed mode; editing it in real mode must not move the clock.
+	return "real" if Game.settings.time_mode != "fixed" else "fixed|%s" % Game.settings.fixed_time
 
 
 ## The player changed the date/time in the settings (also possible while paused): jump there
