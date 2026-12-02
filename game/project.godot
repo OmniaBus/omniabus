@@ -1,0 +1,20 @@
+; Engine configuration file.
+; Godot 4.7 — see docs/decisions/0008 for the pinned toolchain.
+
+config_version=5
+
+[application]
+
+config/name="OmniaBus"
+config/description="Open-source bus simulator."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=120
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
