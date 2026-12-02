@@ -19,6 +19,9 @@ var _wheel_spinners: Array[Node3D] = []
 func _ready() -> void:
 	_build_body()
 	_build_wheels()
+	var lights := preload("res://bus/bus_lights.gd").new()
+	lights.name = "Lights"
+	add_child(lights)
 	selector = 1  # start in D
 
 

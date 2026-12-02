@@ -18,6 +18,8 @@ var lat := DEFAULT_LAT
 var lon := DEFAULT_LON
 var sun_elevation := 0.0
 var sun_azimuth := 0.0
+## 0 in daylight, 1 at night: drives street lights, lit windows and baked lamp light.
+var night_level := 0.0
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -76,6 +78,8 @@ func _update_sky() -> void:
 
 	# Changing sky colours makes Godot rebuild the sky lighting (radiance), which is expensive:
 	# only do it when the sun has moved noticeably. The light itself follows every frame.
+	night_level = 1.0 - smoothstep(-4.0, 3.0, pos.x)
+	RenderingServer.global_shader_parameter_set("night_level", night_level)
 	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x)
 	_sun.light_energy = day_light
 	_sun.shadow_enabled = pos.x > 0.5

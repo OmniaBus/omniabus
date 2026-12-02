@@ -21,6 +21,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
   sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement
   (changing them rebuilds sky radiance). Test: `godot --headless --path game --script res://tests/sun_test.gd`.
+- Night: global shader uniform `night_level` (project `shader_globals`, set by the sky clock).
+  `shaders/lit_surface.gdshader` (terrain/roads: baked lamp light from vertex alpha),
+  `shaders/building.gdshader` (procedural windows from chunk-local position + derivative wall
+  direction snapped to 0.25° — vertex normals of buildings proved unreliable after import),
+  `world/street_lights.gd` (masts, cables, pooled spot lights), `bus/bus_lights.gd` (L key).
+  `OMNIABUS_CAMERA=driver` starts in the driver's view (for screenshots).
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
   (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
   importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).

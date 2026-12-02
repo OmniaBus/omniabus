@@ -5,7 +5,7 @@ A modern, open-source, cross-platform bus simulator — a successor in spirit to
 
 > **Status: early development.** A placeholder box bus can be driven on a test track and on
 > line 38 in Linz, generated from OpenStreetMap and a 1 m terrain model — with roads, lane
-> markings, buildings, trees and the real position of the sun.
+> markings, buildings, trees, street lights and the real position of the sun.
 
 ## Vision
 
@@ -45,7 +45,7 @@ GODOT=/path/to/godot tools/drive_test.sh   # scripted test drive
 ```
 
 Controls: `W`/`S` throttle/brake, `A`/`D` steer, `1` D, `2` N, `3` R, `Space` parking brake,
-`C` camera (chase / driver), `F2` FPS overlay, `F3` wheel debug data, `F4` cycle anti-aliasing, `F6`/`F7` time −/+ 1 h, `F8` time speed.
+`C` camera (chase / driver), `F2` FPS overlay, `F3` wheel debug data, `F4` cycle anti-aliasing, `F6`/`F7` time −/+ 1 h, `F8` time speed, `L` bus lights (auto / on / off).
 
 The first `scons` run compiles godot-cpp and takes a few minutes.
 

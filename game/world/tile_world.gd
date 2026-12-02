@@ -2,7 +2,7 @@ extends Node3D
 ## Loads one OmniaBus tile (format v0, docs/formats/tile-v0.md) and places the bus at its spawn point.
 ## Tile directory: environment variable OMNIABUS_TILE, default ~/OmniaBus/data/tiles/linz38-dev.
 
-const SUPPORTED_FORMAT := "0.2"
+const SUPPORTED_FORMAT := "0.3"
 
 @export var bus_path: NodePath
 
@@ -37,6 +37,11 @@ func load_tile(dir: String) -> Error:
 	err = _load_meshes(dir.path_join(tile.meshes.file))
 	if err != OK:
 		return err
+	if tile.has("lamps"):
+		var lights := preload("res://world/street_lights.gd").new()
+		lights.name = "StreetLights"
+		add_child(lights)
+		lights.setup(FileAccess.get_file_as_bytes(dir.path_join(tile.lamps.file)).to_float32_array())
 	if tile.has("trees"):
 		_load_trees(dir.path_join(tile.trees.file), int(tile.trees.count))
 	_build_stops()
@@ -221,27 +226,27 @@ func _tree_model(conifer: bool) -> ArrayMesh:
 	return mesh
 
 
+func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	m.set_shader_parameter("albedo_color", colour)  # source_color: Godot converts sRGB itself
+	m.set_shader_parameter("use_vertex_rgb", vertex_rgb)
+	m.set_shader_parameter("roughness_value", roughness)
+	return m
+
+
 ## Looks are decided by the game, not the tile: materials are assigned by mesh name.
 func _apply_materials(root: Node) -> void:
-	var grass := StandardMaterial3D.new()
-	grass.vertex_color_use_as_albedo = true  # land-use colours from the tile
-	grass.vertex_color_is_srgb = true
-	grass.roughness = 0.95
-	var asphalt := StandardMaterial3D.new()
-	asphalt.albedo_color = Color(0.20, 0.20, 0.22)
-	asphalt.roughness = 0.85
-	var paving := StandardMaterial3D.new()
-	paving.albedo_color = Color(0.55, 0.55, 0.53)
-	paving.roughness = 0.9
-	var kerb := StandardMaterial3D.new()
-	kerb.albedo_color = Color(0.68, 0.68, 0.66)
-	var paint := StandardMaterial3D.new()
-	paint.albedo_color = Color(0.92, 0.92, 0.92)
-	paint.roughness = 0.6
-	var building := StandardMaterial3D.new()
-	building.vertex_color_use_as_albedo = true  # wall/roof colours come from the tile
-	building.vertex_color_is_srgb = true  # tile colours are authored as sRGB
-	building.roughness = 0.9
+	var surface := preload("res://shaders/lit_surface.gdshader")
+	var building_shader := preload("res://shaders/building.gdshader")
+	var grass := _surface(surface, Color.WHITE, true, 0.95)
+	grass.set_shader_parameter("lamp_strength", 0.3)  # lamps light mainly the street, not the meadows
+	var asphalt := _surface(surface, Color(0.20, 0.20, 0.22), false, 0.85)
+	var paving := _surface(surface, Color(0.55, 0.55, 0.53), false, 0.9)
+	var kerb := _surface(surface, Color(0.68, 0.68, 0.66), false, 0.9)
+	var paint := _surface(surface, Color(0.92, 0.92, 0.92), false, 0.6)
+	var building := ShaderMaterial.new()
+	building.shader = building_shader
 	var by_name := {"terrain": grass, "roads": asphalt, "sidewalks": paving, "kerbs": kerb,
 		"markings": paint, "buildings": building}
 	for node in root.find_children("*", "MeshInstance3D", true, false):

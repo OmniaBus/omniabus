@@ -1,4 +1,4 @@
-# Tile format v0 (`format_version` "0.2")
+# Tile format v0 (`format_version` "0.3")
 
 > **Status: experimental.** v0 exists to get the first Linz tile into the game. Breaking
 > changes are allowed until the MVP; every change bumps `format_version`.
@@ -9,8 +9,9 @@ A tile is a directory:
 |------|---------|
 | `tile.json` | Metadata (below). UTF-8 JSON. |
 | `terrain.bin` | Height grid, little-endian float32, `depth` rows × `width` columns, row-major. Row 0 is the northern edge (smallest z). Heights in metres relative to the tile base height. Used for collision. |
+| `lamps.bin` | Street lamps, little-endian float32 records of 13: head `x, y, z`, `heading` (rad about +y; the arm/cable direction), `kind` (0 mast, 1 cable-suspended over the road), anchor A `x, y, z, is_pole`, anchor B `x, y, z, is_pole`. Masts: anchor A is the foot of the pole. Suspended lamps: anchors are where the cable is fixed (house wall, or a pole if `is_pole`). |
 | `trees.bin` | Trees, little-endian float32 records `x, y, z, height, kind` (kind 0 broadleaf, 1 conifer), tile frame. From OSM single trees, tree rows and woods (deterministic fill seeded by OSM id). |
-| `meshes.glb` | glTF 2.0 binary with render meshes, each a node translated to its chunk centre (256 m chunks): `terrain_<row>_<col>_lod<0-2>` (4 / 16 / 64 m vertex spacing, with skirts against cracks; vertex colours = ground cover from land use), and per chunk `roads_<i>_<j>` (carriageways), `sidewalks_…` (attached sidewalks, footways, paths), `kerbs_…` (kerb faces), `markings_…` (lane lines), `buildings_…` (walls and roofs with per-face vertex colours). Coordinates are tile-frame Godot coordinates. The game assigns materials and visibility ranges by name prefix and builds collision for `roads*`, `sidewalks*`, `kerbs*` and `buildings*`. |
+| `meshes.glb` | glTF 2.0 binary with render meshes, each a node translated to its chunk centre (256 m chunks): `terrain_<row>_<col>_lod<0-2>` (4 / 16 / 64 m vertex spacing, with skirts against cracks; vertex colours = ground cover from land use), and per chunk `roads_<i>_<j>` (carriageways), `sidewalks_…` (attached sidewalks, footways, paths), `kerbs_…` (kerb faces), `markings_…` (lane lines), `buildings_…` (walls and roofs with per-face vertex colours, unshared vertices = flat normals). Road and terrain meshes carry **baked street-light illumination in the vertex colour alpha** (0..1; terrain LOD 2 has none). Coordinates are tile-frame Godot coordinates. The game assigns materials and visibility ranges by name prefix and builds collision for `roads*`, `sidewalks*`, `kerbs*` and `buildings*`. |
 
 ## Coordinate frame (`frame: "flat-enu-v0"`)
 
@@ -58,6 +59,8 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## Changelog
 
+- 0.3: street lamps (`lamps.bin`, masts and cable-suspended lamps from a regional style rule),
+  baked street light in vertex alpha, flat building normals.
 - 0.2: trees (`trees.bin`) and land-use ground colours; buildings (extruded footprints, gabled/flat roofs, deterministic colours); terrain LODs with skirts, chunked road meshes; road cross-sections, sidewalks/paths, kerbs, markings; route `lane_offsets`; spawn in
   the driving lane; road heights smoothed over the network and terrain shaped to fit roads.
 - 0.1: terrain, draped road ribbons, bridges spanning straight, stops, routes, spawn.

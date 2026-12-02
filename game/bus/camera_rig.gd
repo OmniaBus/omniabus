@@ -14,6 +14,8 @@ var _chase_pos := Vector3.ZERO
 
 func _ready() -> void:
 	_target = get_node(target_path)
+	if OS.get_environment("OMNIABUS_CAMERA") == "driver":
+		mode = Mode.DRIVER
 	_chase_pos = _desired_chase_position()
 	global_position = _chase_pos
 
