@@ -3,8 +3,8 @@
 # <filter> keeps only tests whose "file::method" contains it. Exit code 1 on any failure.
 # A test also fails on unexpected engine/script errors logged while it runs (see
 # test_case.gd expect_error()). Tests write and delete in user:// (settings.cfg, tiles/), so
-# the runner refuses to start unless XDG_DATA_HOME points to a scratch directory
-# (tools/run_tests.sh sets one) — the real user data must never be touched.
+# the runner refuses to start unless XDG_DATA_HOME points to a scratch directory, confirmed by
+# OMNIABUS_TEST_SCRATCH=1 (tools/run_tests.sh sets both) — real user data must never be touched.
 extends SceneTree
 
 const TEST_DIR := "res://tests/unit"
@@ -37,9 +37,9 @@ func _initialize() -> void:
 func _run() -> void:
 	var xdg := OS.get_environment("XDG_DATA_HOME").simplify_path().trim_suffix("/")
 	var default_xdg := OS.get_environment("HOME").path_join(".local/share").simplify_path()
-	if xdg.is_empty() or xdg == default_xdg:
-		printerr("Refusing to run: set XDG_DATA_HOME to a scratch directory (tests write user://), "
-			+ "or use tools/run_tests.sh")
+	if xdg.is_empty() or xdg == default_xdg or OS.get_environment("OMNIABUS_TEST_SCRATCH") != "1":
+		printerr("Refusing to run: tests write user://. Use tools/run_tests.sh, or set XDG_DATA_HOME "
+			+ "to a scratch directory and OMNIABUS_TEST_SCRATCH=1 to confirm it is one")
 		quit(2)
 		return
 	var filter := ""

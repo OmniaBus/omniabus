@@ -20,6 +20,7 @@ func before_each() -> void:
 
 func after_each() -> void:
 	game().settings = _saved_settings
+	game().apply_display()  # undo viewport changes of set_setting/apply_preset (no-op headless)
 	if _had_file:
 		var f := FileAccess.open(PATH, FileAccess.WRITE)
 		f.store_buffer(_saved_file)

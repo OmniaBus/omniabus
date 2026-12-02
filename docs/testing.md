@@ -10,7 +10,7 @@ tools/run_tests.sh --skip-cpp    # Godot tests only
 ```
 
 `GODOT` overrides the Godot binary (default: the workspace-local 4.7.2 editor). Godot's user
-data (`settings.cfg`, …) goes to a scratch `XDG_DATA_HOME`, so real settings stay untouched.
+data (`settings.cfg`, …) always goes to a fresh scratch `XDG_DATA_HOME`, so real settings stay untouched.
 The GDExtension must be built first (`scons`).
 
 ## What runs where
@@ -45,11 +45,13 @@ A tiny self-written runner (`game/tests/run_unit_tests.gd`, base class
 dependency to keep in step with Godot 4.7, ~200 lines that do what we need.
 
 ```sh
-XDG_DATA_HOME=/tmp/omniabus-xdg godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
+XDG_DATA_HOME=/tmp/omniabus-xdg OMNIABUS_TEST_SCRATCH=1 \
+	godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
 ```
 
-The runner refuses to start unless `XDG_DATA_HOME` is set to something other than the default
-`~/.local/share`: tests write and delete files in `user://`. `run_tests.sh` always uses a scratch dir then.
+Tests write and delete files in `user://`, so the runner refuses to start unless
+`XDG_DATA_HOME` is a scratch directory confirmed by `OMNIABUS_TEST_SCRATCH=1` (and never the
+default `~/.local/share`). `run_tests.sh` always creates a fresh scratch dir.
 
 - Every `test_*` method of `game/tests/unit/test_*.gd` runs on a fresh instance; tests may
   `await` (e.g. `await tree.physics_frame` before ray casts). Hooks: `before_each`, `after_each`.

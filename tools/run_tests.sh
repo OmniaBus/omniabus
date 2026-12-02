@@ -10,8 +10,8 @@
 #   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev):
 #   unit tests on the real renderer, the menu flow test and the line 38 autopilot drive.
 #
-# GODOT overrides the Godot binary. Godot's user data (settings.cfg, …) goes to a scratch
-# XDG_DATA_HOME unless one is set, so the real user settings stay untouched.
+# GODOT overrides the Godot binary. Godot's user data (settings.cfg, …) always goes to a fresh
+# scratch XDG_DATA_HOME, so the real user settings stay untouched.
 set -eu
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
@@ -25,11 +25,11 @@ for arg in "$@"; do
 		*) echo "unknown option: $arg" >&2; exit 2 ;;
 	esac
 done
-if [ -z "${XDG_DATA_HOME:-}" ] || [ "${XDG_DATA_HOME%/}" = "$HOME/.local/share" ]; then
-	XDG_DATA_HOME="$(mktemp -d /tmp/omniabus-tests.XXXXXX)"
-	trap 'rm -rf "$XDG_DATA_HOME"' EXIT
-fi
-export XDG_DATA_HOME
+# Always a fresh scratch dir, even if XDG_DATA_HOME is set (it may be the real user data).
+XDG_DATA_HOME="$(mktemp -d /tmp/omniabus-tests.XXXXXX)"
+trap 'rm -rf "$XDG_DATA_HOME"' EXIT
+OMNIABUS_TEST_SCRATCH=1
+export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH
 ulimit -c 0
 
 FAILED=""
