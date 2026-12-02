@@ -47,18 +47,26 @@ void fragment() {
 	if (on_wall && in_storeys) {
 		float wall_angle = round(degrees(atan(n.z, n.x)) * 4.0) / 4.0;
 		vec2 tangent = vec2(-sin(radians(wall_angle)), cos(radians(wall_angle)));
-		float fy = fract(rel / storey);
-		float u = dot(local_pos.xz, tangent);
-		float fx = fract(u / bay);
-		if (fx > 0.28 && fx < 0.72 && fy > 0.30 && fy < 0.80) {
-			ALBEDO = vec3(0.04, 0.05, 0.06);
-			ROUGHNESS = 0.15;
-			METALLIC = 0.2;
-			float h = hash(vec2(floor(u / bay), row) + vec2(ground * 3.1, eave * 1.7));
-			if (h < lit_share) {
-				EMISSION = mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h))
-					* (0.45 + 0.35 * fract(h * 17.0)) * night_level;
-			}
-		}
+		float gx = dot(local_pos.xz, tangent) / bay;  // window grid coordinates (continuous)
+		float gy = rel / storey;
+		// Pixel footprint of the grid: filter window edges with it, and fade the whole pattern
+		// to its average once a window covers only a few pixels (prevents shimmering).
+		float wx = fwidth(gx);
+		float wy = fwidth(gy);
+		float fx = fract(gx);
+		float fy = fract(gy);
+		float mask_x = smoothstep(0.28 - wx, 0.28 + wx, fx) - smoothstep(0.72 - wx, 0.72 + wx, fx);
+		float mask_y = smoothstep(0.30 - wy, 0.30 + wy, fy) - smoothstep(0.80 - wy, 0.80 + wy, fy);
+		const float COVERAGE = 0.44 * 0.50;  // share of the facade that is glass
+		float fade = smoothstep(0.18, 0.45, max(wx, wy));
+		float glass = mix(clamp(mask_x * mask_y, 0.0, 1.0), COVERAGE, fade);
+		ALBEDO = mix(base_colour, vec3(0.04, 0.05, 0.06), glass);
+		ROUGHNESS = mix(0.9, 0.15, glass);
+		float h = hash(vec2(floor(gx), row) + vec2(ground * 3.1, eave * 1.7));
+		vec3 lit = (h < lit_share)
+			? mix(vec3(1.0, 0.75, 0.45), vec3(0.85, 0.9, 1.0), step(0.8 * lit_share, h)) * (0.45 + 0.35 * fract(h * 17.0))
+			: vec3(0.0);
+		vec3 average_lit = vec3(0.95, 0.78, 0.55) * 0.6 * lit_share;
+		EMISSION = mix(lit * clamp(mask_x * mask_y, 0.0, 1.0), average_lit * COVERAGE, fade) * night_level;
 	}
 }
