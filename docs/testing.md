@@ -33,9 +33,10 @@ data, so `tile_world.gd` logs "Cannot set a buffer on a Multimesh that is a diff
 when it copies tree LOD buffers — an artifact of `--headless`, not seen on a real GPU. The
 unit tests expect that error only when headless (`headless()` in `test_case.gd`).
 
-CI checks out **without Git LFS** (free plan: ~1 GB/month). Godot then logs import errors for
-the texture pointer files; no test depends on texture content. A test that really needs LFS
-assets must not run in CI unless LFS objects get cached.
+Git LFS bandwidth on the free plan is ~1 GB/month: CI checks out without LFS and restores the
+LFS objects (~24 MB of textures) from the Actions cache, keyed by their object ids; `git lfs
+pull` downloads only on a cache miss (an asset changed or the cache was unused for 7 days).
+The textures are needed: `tile_world.gd` builds tree models from the foliage atlases.
 
 ## GDScript unit tests
 

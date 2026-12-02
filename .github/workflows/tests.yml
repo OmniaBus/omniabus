@@ -24,12 +24,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # No LFS: the tests do not need the textures (Godot only logs import errors for the
-      # pointer files), and LFS bandwidth on the free plan is ~1 GB/month.
+      # LFS bandwidth on the free plan is ~1 GB/month: check out without LFS and keep the
+      # LFS objects (textures, ~24 MB) in the Actions cache, keyed by their object ids, so
+      # they are only downloaded when an asset changes or the cache expired (7 days unused).
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           lfs: false
+      - name: Hash LFS object ids
+        id: lfs
+        run: echo "ids=$(git lfs ls-files --long | cut -d ' ' -f1 | sort | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cache LFS objects
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs/objects
+          key: lfs-${{ steps.lfs.outputs.ids }}
+          restore-keys: lfs-
+      - name: Check out LFS objects
+        run: git lfs pull
 
       - uses: actions/setup-python@v5
         with:
