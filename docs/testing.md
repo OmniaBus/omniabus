@@ -21,6 +21,8 @@ The GDExtension must be built first (`scons`).
 | `unit` | GDScript unit tests `game/tests/unit/test_*.gd` | yes | headless Godot |
 | `smoke`, `sun`, `season`, `datetime-live` | older single-script tests in `game/tests/` | yes | headless Godot |
 | `drive` | scripted drive with the full Jolt vehicle on the test track | yes | headless Godot |
+| `tree-multimesh` | tree MultiMesh buffer layout + per-LOD counts, no engine errors (`tools/tree_multimesh_test.sh` on the fixture tile) | yes | headless Godot |
+| `tree-multimesh-linz` | the same on the Linz tile | `--local-gpu` | Linz tile |
 | `unit-gpu` | the unit tests again on the real renderer | `--local-gpu` | GPU, display `:0` |
 | `menu-flow` | menu search → start at Gründberg → pause menu | `--local-gpu` | GPU, Linz tile |
 | `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
@@ -28,10 +30,9 @@ The GDExtension must be built first (`scons`).
 Manual tools, never automated: `tools/screenshot.sh`, `tools/perf_probe.sh`,
 `tools/perf_breakdown.sh`, view rendering of `drive_test.sh` / `route_drive_test.sh`.
 
-**Headless = dummy renderer.** It keeps no MultiMesh buffers, instance transforms or texture
-data, so `tile_world.gd` logs "Cannot set a buffer on a Multimesh that is a different size"
-when it copies tree LOD buffers — an artifact of `--headless`, not seen on a real GPU. The
-unit tests expect that error only when headless (`headless()` in `test_case.gd`).
+**Headless = dummy renderer.** It keeps no MultiMesh instance data or texture data: reading
+`MultiMesh.buffer` or instance transforms back returns nothing, so tests check those only on the
+real renderer (`headless()` in `test_case.gd`).
 
 Git LFS bandwidth on the free plan is ~1 GB/month: CI checks out without LFS and restores the
 LFS objects (~24 MB of textures) from the Actions cache, keyed by their object ids; `git lfs

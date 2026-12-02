@@ -5,10 +5,12 @@
 #   1. C++ driving-simulation tests (scons tests)
 #   2. Godot import (retried once: upstream crash #111645 on a cold import)
 #   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
-#      date/time live test, scripted test drive with the full Jolt vehicle
+#      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
+#      test on the fixture tile
 # --local-gpu additionally runs what needs a real GPU on display :0 (serialised with
 #   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev):
-#   unit tests on the real renderer, the menu flow test and the line 38 autopilot drive.
+#   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
+#   test and the line 38 autopilot drive.
 #
 # GODOT overrides the Godot binary. Godot's user data (settings.cfg, …) always goes to a fresh
 # scratch XDG_DATA_HOME, so the real user settings stay untouched.
@@ -76,6 +78,8 @@ run sun godot_headless --script res://tests/sun_test.gd
 run season godot_headless --script res://tests/season_test.gd
 run datetime-live godot_headless --script res://tests/datetime_live_test.gd
 run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
+run tree-multimesh env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini" \
+	timeout 600 tools/tree_multimesh_test.sh
 
 if [ "$LOCAL_GPU" = 1 ]; then
 	gpu() {
@@ -83,6 +87,8 @@ if [ "$LOCAL_GPU" = 1 ]; then
 	}
 	run unit-gpu gpu --script res://tests/run_unit_tests.gd
 	if [ -d "$HOME/OmniaBus/data/tiles/linz38-dev" ]; then
+		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$HOME/OmniaBus/data/tiles/linz38-dev" \
+			timeout 600 tools/tree_multimesh_test.sh
 		run menu-flow gpu --script res://tests/menu_flow_test.gd
 		run route-drive godot_headless --fixed-fps 120 --script res://tests/route_drive_test.gd
 	else

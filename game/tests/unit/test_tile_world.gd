@@ -11,9 +11,6 @@ func _h(x: float, z: float) -> float:
 func before_each() -> void:
 	game().start_place = {}
 	set_env("OMNIABUS_TILE", fixture_tile_dir())
-	if headless():
-		# The dummy renderer keeps no MultiMesh buffers, so copying the tree LOD buffers fails.
-		expect_error("Cannot set a buffer on a Multimesh")
 
 
 func after_each() -> void:
