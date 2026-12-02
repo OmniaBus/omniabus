@@ -4,7 +4,7 @@ Usage: python make_foliage.py <LeafSet010 dir> <out dir>
 
 Writes `crown.png` (1024x512 RGBA): left half a broadleaf cluster (twigs + leaves cut from
 ambientCG LeafSet010), right half the same twigs without leaves (bare trees in winter, shared
-UVs offset by 0.5). And `conifer.png` (512x512 RGBA): a drawn spruce branch spray.
+UVs offset by 0.5). Both halves keep a transparent gutter so lower mip levels don't mix them. And `conifer.png` (512x512 RGBA): a drawn spruce branch spray.
 Deterministic (fixed seed), so re-running gives the same images.
 """
 import math
@@ -15,6 +15,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 512
+# Transparent gutter around each image: mip levels 0-3 (near cards) don't blend the halves.
+# Lower mips still bleed slightly at card edges; at those distances that is below a pixel
+# line (a UV inset in the shader would fix it but measured ~0.5 ms on the UHD 630).
+PAD = 8
 
 
 def leaves(src: Path) -> list[Image.Image]:
@@ -71,11 +75,20 @@ def broadleaf(src: Path, rnd: random.Random) -> Image.Image:
         leaf = Image.merge("RGBA", [c.point(lambda v, s=shade: int(v * s)) for c in (r, g, b)] + [a])
         px = int(tx + rnd.gauss(0, 14) - leaf.width / 2)
         py = int(ty + rnd.gauss(0, 14) - leaf.height / 2)
-        full.alpha_composite(leaf, (max(0, min(S - leaf.width, px)), max(0, min(S - leaf.height, py))))
+        full.alpha_composite(leaf, (max(PAD, min(S - PAD - leaf.width, px)),
+                                    max(PAD, min(S - PAD - leaf.height, py))))
     atlas = Image.new("RGBA", (2 * S, S))
-    atlas.paste(full, (0, 0))
-    atlas.paste(bare, (S, 0))
+    atlas.paste(gutter(full), (0, 0))
+    atlas.paste(gutter(bare), (S, 0))
     return atlas
+
+
+def gutter(img: Image.Image) -> Image.Image:
+    """Clears the alpha of a PAD-wide border (twigs reaching the edge end there)."""
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).rectangle((PAD, PAD, img.width - PAD - 1, img.height - PAD - 1), fill=255)
+    r, g, b, a = img.split()
+    return Image.merge("RGBA", (r, g, b, Image.composite(a, mask, mask)))
 
 
 def conifer(rnd: random.Random) -> Image.Image:
