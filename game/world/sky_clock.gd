@@ -31,7 +31,9 @@ var _env: Environment
 var _sky: ShaderMaterial
 var _wind := Vector2(6.0, 2.0)  # m/s at cloud height, east/south
 var _sky_elevation := 999.0  # sun elevation at the last sky colour update
-var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light
+var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light (ZERO = none yet;
+										# angle_to() against a zero vector is 0, so it needs the explicit check)
+var _applied_time_setting := ""  # time_mode + fixed_time the clock was last set from
 
 
 func _ready() -> void:
@@ -41,10 +43,7 @@ func _ready() -> void:
 	_sky = _env.sky.sky_material as ShaderMaterial
 	_sky.set_shader_parameter("cloud_scale", CLOUD_SCALE)
 	_sky.set_shader_parameter("detail_scale", DETAIL_SCALE)
-	unix_utc = Time.get_unix_time_from_system()
-	var chosen: float = Game.start_time_utc()
-	if chosen >= 0.0:
-		unix_utc = chosen
+	_apply_time_setting()
 	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
 		var local := Time.get_unix_time_from_datetime_string(OS.get_environment("OMNIABUS_TIME"))
 		unix_utc = local - 3600.0 * SunPosition.vienna_utc_offset(local)
@@ -54,6 +53,38 @@ func _ready() -> void:
 			lat = world.tile.origin.lat
 			lon = world.tile.origin.lon
 	_update_sky()
+	Game.settings_changed.connect(_on_settings_changed)
+
+
+## Takes the start time from the settings: the fixed date/time, or the current real time.
+func _apply_time_setting() -> void:
+	_applied_time_setting = _time_setting_key()
+	var chosen: float = Game.start_time_utc()
+	unix_utc = chosen if chosen >= 0.0 else Time.get_unix_time_from_system()
+
+
+func _time_setting_key() -> String:
+	# fixed_time only matters in fixed mode; editing it in real mode must not move the clock.
+	return "real" if Game.settings.time_mode != "fixed" else "fixed|%s" % Game.settings.fixed_time
+
+
+## The player changed the date/time in the settings (also possible while paused): jump there
+## and refresh everything now. Other settings leave the running clock alone.
+func _on_settings_changed() -> void:
+	if OS.has_environment("OMNIABUS_TIME") or _time_setting_key() == _applied_time_setting:
+		return
+	_apply_time_setting()
+	refresh()
+
+
+## Re-applies sun, sky, season and weather right away after a time jump. The normal update
+## skips small sun movements and re-rolls the weather only once a day, to avoid expensive
+## sky rebuilds every frame; a jump must bypass that.
+func refresh() -> void:
+	_sun_dir_applied = Vector3.ZERO
+	_sky_elevation = 999.0
+	_season_day = -1.0
+	_update_sky()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -62,8 +93,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	match event.physical_keycode:
 		KEY_F6:
 			unix_utc -= 3600.0
+			refresh()
 		KEY_F7:
 			unix_utc += 3600.0
+			refresh()
 		KEY_F8:
 			speed_index = (speed_index + 1) % SPEEDS.size()
 
@@ -120,7 +153,7 @@ func _update_sky() -> void:
 	var to_sun := SunPosition.direction(pos.x, pos.y)
 	# Moving the sun makes Godot re-render the sky (the sun disc is part of it), which costs
 	# several ms per frame: only follow the sun once it has moved by more than 0.1 deg.
-	if _sun_dir_applied.angle_to(to_sun) > deg_to_rad(0.1):
+	if _sun_dir_applied == Vector3.ZERO or _sun_dir_applied.angle_to(to_sun) > deg_to_rad(0.1):
 		_sun_dir_applied = to_sun
 		_sun.global_transform = Transform3D(Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD), _sun.global_position)
 
