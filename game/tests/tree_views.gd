@@ -31,6 +31,10 @@ func _initialize() -> void:
 			quit(2)
 			return
 		_views.append(fields)
+	if _views.is_empty():
+		push_error("no views given")
+		quit(2)
+		return
 	change_scene_to_file("res://linz.tscn")
 
 

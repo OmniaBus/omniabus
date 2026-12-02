@@ -40,8 +40,9 @@ float hash(vec2 p) {
 float blotches(vec2 p, float period, float offset) {
 	vec2 i = floor(p);
 	vec2 f = smoothstep(0.0, 1.0, fract(p));
-	float x0 = mod(i.x, period);
-	float x1 = mod(i.x + 1.0, period);
+	// Sample mod() half a cell away from the wrap, so rounding can't miss it on any GPU.
+	float x0 = floor(mod(i.x + 0.5, period));
+	float x1 = floor(mod(i.x + 1.5, period));
 	float n = mix(mix(hash(vec2(x0, i.y) + offset), hash(vec2(x1, i.y) + offset), f.x),
 		mix(hash(vec2(x0, i.y + 1.0) + offset), hash(vec2(x1, i.y + 1.0) + offset), f.x), f.y);
 	// Spread out (mixing pulls values to 0.5) without clamping: a clamp would make whole
