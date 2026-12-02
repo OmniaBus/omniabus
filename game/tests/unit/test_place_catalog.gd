@@ -130,9 +130,6 @@ func test_terminal_stop_looks_backwards_for_the_direction() -> void:
 
 
 func test_terminal_stop_place_is_at_the_stop() -> void:
-	known_bug("place_catalog.places(): at a terminus the place moves back to the route point "
-		+ "3 points before the stop (a is reassigned and then used as the position)",
-		"position at the stop, in the lane")
 	var dir := _terminal_tile()
 	set_env("OMNIABUS_TILE", dir)
 	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)

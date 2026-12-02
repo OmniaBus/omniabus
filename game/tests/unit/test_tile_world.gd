@@ -133,9 +133,6 @@ func test_stop_names_shown() -> void:
 
 
 func test_stop_pole_stands_at_the_road_edge() -> void:
-	known_bug("tile_world._build_stops(): pole positions are keyed by JSON stop indices (float) "
-		+ "but looked up by int, so every pole falls back to the stop position on the route",
-		"label above pole")
 	var world := _world()
 	# Pole 3.8 m right of the northbound route (= east) next to "Testhausen Süd".
 	var labels := world.find_children("*", "Label3D", false, false).filter(func(l): return l.text == "Testhausen Süd")

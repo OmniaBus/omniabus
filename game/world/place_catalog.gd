@@ -32,18 +32,20 @@ static func places() -> Array:
 			var towards := String(route.name).get_slice("=>", 1).strip_edges()
 			var pts: Array = route.points
 			var offs: Array = route.get("lane_offsets", [])
-			for stop_index in route.stops:
-				var stop: Dictionary = tile.stops[stop_index]
+			for stop_ref in route.stops:
+				var stop: Dictionary = tile.stops[int(stop_ref)]
 				var p := Vector3(stop.position[0], stop.position[1], stop.position[2])
 				var i := _nearest(pts, p)
-				var a: Array = pts[i]
+				var at: Array = pts[i]
+				# Heading from the neighbouring points; at a terminus look backwards.
+				var a: Array = at
 				var b: Array = pts[mini(i + 3, pts.size() - 1)]
 				if b == a:
 					a = pts[maxi(i - 3, 0)]
-					b = pts[i]
+					b = at
 				var fwd := Vector3(b[0] - a[0], 0.0, b[2] - a[2]).normalized()
 				var lane: float = offs[i] if i < offs.size() else 0.0
-				var pos := Vector3(a[0], a[1] + 0.4, a[2]) + fwd.cross(Vector3.UP) * lane
+				var pos := Vector3(at[0], at[1] + 0.4, at[2]) + fwd.cross(Vector3.UP) * lane
 				out.append({
 					"name": stop.name, "region": region, "detail": "Haltestelle, Richtung " + towards,
 					"tile_dir": dir, "position": pos, "heading": atan2(-fwd.x, -fwd.z),
