@@ -28,6 +28,8 @@ done
 # Always a fresh scratch dir, even if XDG_DATA_HOME is set (it may be the real user data).
 XDG_DATA_HOME="$(mktemp -d /tmp/omniabus-tests.XXXXXX)"
 trap 'rm -rf "$XDG_DATA_HOME"' EXIT
+trap 'exit 130' INT  # dash skips the EXIT trap on untrapped signals
+trap 'exit 143' TERM HUP
 OMNIABUS_TEST_SCRATCH=1
 export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH
 ulimit -c 0
