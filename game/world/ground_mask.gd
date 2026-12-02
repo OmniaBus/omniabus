@@ -9,6 +9,7 @@ extends SubViewport
 
 const METRES_PER_PIXEL := 1.0
 const MAX_PIXELS := 16 * 1024 * 1024  # larger tiles get a coarser mask (RG8: 32 MB + mips)
+const MAX_SIDE := 8192  # px; the strip viewport is as wide as the mask (GPU texture limits)
 const STRIP_ROWS := 512
 
 ## Emitted once the mask is on the materials (or failed: `texture` is null).
@@ -27,6 +28,7 @@ func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 	name = "GroundMask"
 	_materials = materials
 	_texel = maxf(METRES_PER_PIXEL, sqrt(rect.size.x * rect.size.y / MAX_PIXELS))
+	_texel = maxf(_texel, maxf(rect.size.x, rect.size.y) / MAX_SIDE)  # long, narrow tiles
 	var full_size := Vector2i(maxi(ceili(rect.size.x / _texel), 1), maxi(ceili(rect.size.y / _texel), 1))
 	_rect = Rect2(rect.position, Vector2(full_size) * _texel)
 	_full = Image.create_empty(full_size.x, full_size.y, false, Image.FORMAT_RG8)

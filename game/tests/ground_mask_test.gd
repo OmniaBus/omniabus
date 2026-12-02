@@ -1,7 +1,8 @@
 # Renders the road mask (world/ground_mask.gd) for a few synthetic road/sidewalk planes and
 # checks orientation, world offset, strips and linear coverage; then loads the fixture tile
-# (tests/fixtures/tiles/mini) through tile_world.gd under an offset parent and checks the wiring. Needs a renderer (display :0);
-# on the headless display server it is skipped (the game builds no mask there either).
+# (tests/fixtures/tiles/mini) through tile_world.gd under an offset parent and checks the wiring.
+# Needs a renderer (display :0); on the headless display server it is skipped (the game builds
+# no mask there either).
 # Run: godot --path game --script res://tests/ground_mask_test.gd
 extends SceneTree
 
