@@ -30,6 +30,7 @@ func _physics_process(_delta: float) -> bool:
 			return false
 		_bus = scene.get_node("Bus")
 		_bus.external_control = true
+		_bus.parking_brake = false
 		print("--- drive test ---")
 	_t += DT
 	_phase_t += DT

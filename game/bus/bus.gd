@@ -23,6 +23,7 @@ func _ready() -> void:
 	lights.name = "Lights"
 	add_child(lights)
 	selector = 1  # start in D
+	parking_brake = true  # do not creep away before the driver is ready (Space releases)
 
 
 func _physics_process(delta: float) -> void:

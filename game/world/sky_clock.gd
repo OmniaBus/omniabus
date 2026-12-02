@@ -25,6 +25,7 @@ var _sun: DirectionalLight3D
 var _env: Environment
 var _sky: ProceduralSkyMaterial
 var _sky_elevation := 999.0  # sun elevation at the last sky colour update
+var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light
 
 
 func _ready() -> void:
@@ -74,7 +75,11 @@ func _update_sky() -> void:
 	sun_elevation = pos.x
 	sun_azimuth = pos.y
 	var to_sun := SunPosition.direction(pos.x, pos.y)
-	_sun.global_transform = Transform3D(Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD), _sun.global_position)
+	# Moving the sun makes Godot re-render the sky (the sun disc is part of it), which costs
+	# several ms per frame: only follow the sun once it has moved by more than 0.1 deg.
+	if _sun_dir_applied.angle_to(to_sun) > deg_to_rad(0.1):
+		_sun_dir_applied = to_sun
+		_sun.global_transform = Transform3D(Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD), _sun.global_position)
 
 	# Changing sky colours makes Godot rebuild the sky lighting (radiance), which is expensive:
 	# only do it when the sun has moved noticeably. The light itself follows every frame.
@@ -82,7 +87,9 @@ func _update_sky() -> void:
 	RenderingServer.global_shader_parameter_set("night_level", night_level)
 	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x)
 	_sun.light_energy = day_light
-	_sun.shadow_enabled = pos.x > 0.5
+	var shadows := pos.x > 0.5
+	if _sun.shadow_enabled != shadows:
+		_sun.shadow_enabled = shadows
 	if absf(pos.x - _sky_elevation) < 0.5:
 		return
 	_sky_elevation = pos.x

@@ -52,6 +52,7 @@ func _setup() -> bool:
 		return false
 	_bus = scene.get_node("Bus")
 	_bus.external_control = true
+	_bus.parking_brake = false
 	if _watch:
 		var banner := Label.new()
 		banner.text = "AUTOPILOT – Linie 38 Rudolfstraße → Jäger im Tal"

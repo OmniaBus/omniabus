@@ -38,7 +38,8 @@ light_energy = 1.2
 shadow_enabled = true
 shadow_bias = 0.15
 shadow_normal_bias = 2.5
-directional_shadow_max_distance = 150.0
+directional_shadow_mode = 1
+directional_shadow_max_distance = 120.0
 
 [node name="TestTrack" type="Node3D" parent="."]
 script = ExtResource("2")

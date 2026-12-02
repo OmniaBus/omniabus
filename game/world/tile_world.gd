@@ -110,8 +110,8 @@ func _load_meshes(path: String) -> Error:
 ## Level of detail: terrain chunks come in LODs (`_lod0` near … `_lod2` far); small road
 ## details fade out with distance. Ranges in metres from the camera.
 const LOD_RANGES := {
-	"lod0": Vector2(0.0, 350.0),
-	"lod1": Vector2(350.0, 1200.0),
+	"lod0": Vector2(0.0, 220.0),  # finest terrain is the costliest layer: keep it close
+	"lod1": Vector2(220.0, 1200.0),
 	"lod2": Vector2(1200.0, 0.0),  # 0 = no upper limit
 }
 const DETAIL_RANGES := {"markings": 300.0, "kerbs": 300.0, "sidewalks": 700.0, "roads": 2500.0,

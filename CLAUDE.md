@@ -48,6 +48,11 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   processes started from the session (even with setsid/nohup) get cleaned up when a turn ends.
   Never `pkill -f <pattern>` from the shell: the pattern matches the shell's own command line.
 - `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 4 route positions (no VSync).
+- `tools/perf_breakdown.sh` (`RENDERER=mobile` optional) — GPU cost per feature (shadows, MSAA,
+  fog, trees, buildings, near terrain, …) at two spots. Stop the watch service first.
+  Lessons (UHD 630, 1600×900): moving the sun every frame re-rendered the sky (~6 ms) — the
+  sky clock now only moves it after 0.1°; sun shadows ~8 ms (2 splits, 120 m); MSAA 4× ~5 ms;
+  near terrain LOD ~5 ms (range 220 m). Mobile renderer ~4 ms cheaper — candidate low preset.
   Look at screenshots after visual changes — numbers alone missed real bugs.
 - Godot rigid bodies default to linear/angular damping 0.1; vehicles must use damp mode
   REPLACE with 0 (we model drag ourselves).
