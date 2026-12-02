@@ -2,10 +2,18 @@ extends "res://tests/framework/test_case.gd"
 ## PlaceCatalog: start places from local tiles (fixture tile tests/fixtures/tiles/mini) and search.
 
 const USER_TILES := "user://tiles"
+## Tile directories the tests create under user://tiles (only these are deleted afterwards).
+const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge"]
+
+
+func before_each() -> void:
+	# PlaceCatalog also scans ~/OmniaBus/data/tiles: keep the developer's local tiles out.
+	set_env("HOME", ProjectSettings.globalize_path("user://no_home"))
 
 
 func after_each() -> void:
-	_remove_tree(ProjectSettings.globalize_path(USER_TILES))
+	for dir: String in TEST_DIRS:
+		_remove_tree(ProjectSettings.globalize_path(USER_TILES.path_join(dir)))
 
 
 func _remove_tree(path: String) -> void:
@@ -123,10 +131,14 @@ func test_terminal_stop_looks_backwards_for_the_direction() -> void:
 
 func test_terminal_stop_place_is_at_the_stop() -> void:
 	known_bug("place_catalog.places(): at a terminus the place moves back to the route point "
-		+ "3 points before the stop (a is reassigned and then used as the position)")
+		+ "3 points before the stop (a is reassigned and then used as the position)",
+		"position at the stop, in the lane")
 	var dir := _terminal_tile()
 	set_env("OMNIABUS_TILE", dir)
 	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)
+	assert_eq(places.size(), 1, "one place")
+	if places.is_empty():
+		return
 	assert_vec_near(places[0].position, Vector3(10.0, 0.4, 2.0), 1e-4, "position at the stop, in the lane")
 
 

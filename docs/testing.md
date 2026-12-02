@@ -45,8 +45,10 @@ A tiny self-written runner (`game/tests/run_unit_tests.gd`, base class
 dependency to keep in step with Godot 4.7, ~200 lines that do what we need.
 
 ```sh
-godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
+XDG_DATA_HOME=/tmp/omniabus-xdg godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
 ```
+
+The runner refuses to start without `XDG_DATA_HOME`: tests write and delete files in `user://`.
 
 - Every `test_*` method of `game/tests/unit/test_*.gd` runs on a fresh instance; tests may
   `await` (e.g. `await tree.physics_frame` before ray casts). Hooks: `before_each`, `after_each`.
@@ -54,8 +56,9 @@ godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>
   `assert_between`, `fail`.
 - **Engine/script errors fail a test** unless declared with `expect_error("fragment")` — a
   runtime error in production code aborts only that function, so it would otherwise pass silently.
-- `known_bug("…")` documents a bug that is not fixed yet: reported as `BUG`, does not fail the
-  run, but fails once the test passes (then remove the mark).
+- `known_bug("description", "symptom")` documents a bug that is not fixed yet: if every problem
+  of the test contains `symptom`, it is reported as `BUG` and does not fail the run; any other
+  problem still fails, and so does the test once it passes (then remove the mark).
 - `add_to_tree(node)` (freed after the test), `set_env(name, value)` (restored after the test),
   `game()` (the `Game` autoload), `fixture_tile_dir()`.
 - Exit code 1 on any failure.

@@ -11,6 +11,7 @@ var _expected_errors: PackedStringArray = []
 var _nodes: Array[Node] = []
 var _env := {}  # name -> previous value ("" = unset)
 var _known_bug := ""
+var _known_bug_symptom := ""
 
 
 func before_each() -> void:
@@ -48,10 +49,13 @@ static func fixture_tile_dir(name := "mini") -> String:
 	return ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/tiles").path_join(name).simplify_path()
 
 
-## Marks this test as documenting a known, not yet fixed bug: the runner reports its failure
-## as "known bug" without failing the run, and fails the run once it passes (remove the mark).
-func known_bug(description: String) -> void:
+## Marks this test as documenting a known, not yet fixed bug: if every problem of the test
+## contains `symptom` (e.g. the message of the assertion that shows the bug), the runner reports
+## it as "known bug" without failing the run. Any other problem still fails it, and so does a
+## passing test (then remove the mark).
+func known_bug(description: String, symptom: String) -> void:
 	_known_bug = description
+	_known_bug_symptom = symptom
 
 
 ## True on the dummy renderer (--headless): it keeps no MultiMesh/texture data.

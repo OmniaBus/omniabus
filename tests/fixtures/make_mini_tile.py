@@ -5,6 +5,11 @@ Tiny and made-up (no real map data), deterministic, standard library only. The m
 text glTF (`meshes.gltf`, buffers as data URI) so the fixture needs no Git LFS.
 Regenerate after a tile format change: python3 tests/fixtures/make_mini_tile.py
 
+Deviations from what the importer writes (the game does not depend on them): the meshes are
+`meshes.gltf` instead of `meshes.glb` (tile.json names the file), and all meshes form one
+chunk `*_0_0` with its node at the tile origin, although the tile spans parts of four 256 m
+chunks (the importer translates each chunk node to its own centre).
+
 Layout (tile frame, Godot axes x = east, y = up, z = -north):
 - terrain 128 x 128 m, 4 m spacing, height h(x, z) = 0.05 x - 0.02 z (rises to the east and north)
 - one north-south road along x = 0 (z from +60 to -60), following the terrain

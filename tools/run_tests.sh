@@ -58,9 +58,14 @@ if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	exit 1
 fi
 echo "=== import"
-if ! godot_headless --import >/dev/null 2>&1; then
+IMPORT_LOG="$XDG_DATA_HOME/import.log"
+if ! godot_headless --import >"$IMPORT_LOG" 2>&1; then
 	echo "first import exited non-zero (known upstream bug #111645), retrying ..."
-	godot_headless --import >/dev/null 2>&1
+	if ! godot_headless --import >"$IMPORT_LOG" 2>&1; then
+		cat "$IMPORT_LOG"
+		echo "--- import: FAILED"
+		exit 1
+	fi
 fi
 
 run smoke godot_headless --script res://tests/smoke_test.gd

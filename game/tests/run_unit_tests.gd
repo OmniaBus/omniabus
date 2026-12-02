@@ -2,8 +2,9 @@
 #   godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
 # <filter> keeps only tests whose "file::method" contains it. Exit code 1 on any failure.
 # A test also fails on unexpected engine/script errors logged while it runs (see
-# test_case.gd expect_error()). Tests write user:// — run with XDG_DATA_HOME pointing to a
-# scratch directory (tools/run_tests.sh does) so real settings stay untouched.
+# test_case.gd expect_error()). Tests write and delete in user:// (settings.cfg, tiles/), so
+# the runner refuses to start unless XDG_DATA_HOME points to a scratch directory
+# (tools/run_tests.sh sets one) — the real user data must never be touched.
 extends SceneTree
 
 const TEST_DIR := "res://tests/unit"
@@ -34,6 +35,11 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	if OS.get_environment("XDG_DATA_HOME").is_empty():
+		printerr("Refusing to run: set XDG_DATA_HOME to a scratch directory (tests write user://), "
+			+ "or use tools/run_tests.sh")
+		quit(2)
+		return
 	var filter := ""
 	for arg in OS.get_cmdline_user_args():
 		filter = arg
@@ -72,7 +78,7 @@ func _run() -> void:
 			if test._known_bug and problems.is_empty():
 				failed.append(id)
 				print("  FAIL %s: passes now, remove known_bug(\"%s\")" % [id, test._known_bug])
-			elif test._known_bug:
+			elif test._known_bug and Array(problems).all(func(p: String) -> bool: return p.contains(test._known_bug_symptom)):
 				known += 1
 				print("  BUG  %s: known bug: %s" % [id, test._known_bug])
 				for p in problems:
