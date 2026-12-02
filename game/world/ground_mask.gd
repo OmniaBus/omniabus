@@ -1,41 +1,50 @@
 extends SubViewport
 ## Top-down coverage mask of the tile's carriageways (red) and sidewalks/paths (green) for
 ## `lit_surface.gdshader`: gravel verges beside roads, worn path edges, dusty road edges and
-## gutters along kerbs. Rendered once in its own world after loading, read back and
-## mipmapped (the mip levels give the soft falloff away from the edges), then freed.
+## gutters along kerbs. Rendered once in its own world after loading, in strips of
+## `STRIP_ROWS` rows (bounds the transient multisampled render target), read back, mipmapped
+## (the mip levels give the soft falloff away from the edges), then freed.
 ## Needs a renderer: on the headless display server the ground simply has no verges.
+## Limitation: a pure top-down projection, so bridges also mark the ground below them.
 
 const METRES_PER_PIXEL := 1.0
-const MAX_SIZE := 8192  # px per side; larger tiles get a coarser mask
+const MAX_PIXELS := 16 * 1024 * 1024  # larger tiles get a coarser mask (RG8: 32 MB + mips)
+const STRIP_ROWS := 512
+
+## Emitted once the mask is on the materials (or failed: `texture` is null).
+signal finished(texture: ImageTexture)
 
 var _materials: Array
 var _rect: Rect2  # world x/z covered by the mask
-var _texel: float
+var _texel: float  # m per pixel
+var _full: Image
+var _strip := 0
+var _cam: Camera3D
 
 
 ## `rect`: world x/z area to cover; `materials` get the mask as shader parameters.
 func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 	name = "GroundMask"
 	_materials = materials
-	_texel = maxf(METRES_PER_PIXEL, maxf(rect.size.x, rect.size.y) / MAX_SIZE)
-	size = Vector2i(ceili(rect.size.x / _texel), ceili(rect.size.y / _texel))
-	_rect = Rect2(rect.position, Vector2(size) * _texel)
+	_texel = maxf(METRES_PER_PIXEL, sqrt(rect.size.x * rect.size.y / MAX_PIXELS))
+	var full_size := Vector2i(maxi(ceili(rect.size.x / _texel), 1), maxi(ceili(rect.size.y / _texel), 1))
+	_rect = Rect2(rect.position, Vector2(full_size) * _texel)
+	_full = Image.create_empty(full_size.x, full_size.y, false, Image.FORMAT_RG8)
+	size = Vector2i(full_size.x, mini(STRIP_ROWS, full_size.y))
 	own_world_3d = true
 	world_3d = World3D.new()
 	transparent_bg = true  # clears to black: no road
+	use_hdr_2d = true  # linear coverage values, not sRGB-encoded
 	msaa_3d = Viewport.MSAA_4X  # partial coverage along the edges
 	mesh_lod_threshold = 0.0
-	render_target_update_mode = SubViewport.UPDATE_ONCE
-	var cam := Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.keep_aspect = Camera3D.KEEP_HEIGHT
-	cam.size = _rect.size.y
-	cam.near = 1.0
-	cam.far = 20000.0
-	# Looking straight down, north (-z) up: image row 0 is the smallest z, column 0 the smallest x.
-	var centre := _rect.get_center()
-	cam.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(centre.x, 10000.0, centre.y))
-	add_child(cam)
+	render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_cam = Camera3D.new()
+	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	_cam.size = size.y * _texel
+	_cam.near = 1.0
+	_cam.far = 20000.0
+	add_child(_cam)
 	var road := _flat(Color(1.0, 0.0, 0.0))
 	var walk := _flat(Color(0.0, 1.0, 0.0))
 	for node in meshes.find_children("*", "MeshInstance3D", true, false):
@@ -53,24 +62,43 @@ func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 
 
 func _ready() -> void:
+	_render_strip()
+
+
+## Strip `_strip` covers image rows from `_strip * size.y`. Looking straight down, north (-z)
+## up: image row 0 is the smallest z, column 0 the smallest x.
+func _render_strip() -> void:
+	var top := _rect.position.y + _strip * size.y * _texel
+	var centre := Vector2(_rect.get_center().x, top + size.y * _texel * 0.5)
+	_cam.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(centre.x, 10000.0, centre.y))
+	render_target_update_mode = SubViewport.UPDATE_ONCE
 	# A connection (unlike an await) is dropped if the scene is freed before the frame is drawn.
-	RenderingServer.frame_post_draw.connect(_read_back, CONNECT_ONE_SHOT)
+	RenderingServer.frame_post_draw.connect(_read_strip, CONNECT_ONE_SHOT)
 
 
-func _read_back() -> void:
+func _read_strip() -> void:
 	var img := get_texture().get_image()
 	if img == null or img.is_empty():
 		push_warning("ground mask: render read-back failed, no verges")
+		finished.emit(null)
 		queue_free()
 		return
 	img.convert(Image.FORMAT_RG8)
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
+	var row := _strip * size.y
+	var rows := mini(size.y, _full.get_height() - row)
+	_full.blit_rect(img, Rect2i(0, 0, size.x, rows), Vector2i(0, row))
+	_strip += 1
+	if _strip * size.y < _full.get_height():
+		_render_strip()
+		return
+	_full.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(_full)
 	var rect := Vector4(_rect.position.x, _rect.position.y, 1.0 / _rect.size.x, 1.0 / _rect.size.y)
 	for m: ShaderMaterial in _materials:
 		m.set_shader_parameter("road_mask", tex)
 		m.set_shader_parameter("road_mask_rect", rect)
 		m.set_shader_parameter("road_mask_texel", _texel)
+	finished.emit(tex)
 	queue_free()
 
 

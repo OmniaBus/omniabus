@@ -103,6 +103,10 @@ void fragment() {
 		float lod = log2(max(length(dFdx(p)), length(dFdy(p))) / road_mask_texel);
 		vec2 near_mask = textureLod(road_mask, muv, max(lod, 0.6)).rg;  // ~1 m falloff
 		vec2 wide_mask = textureLod(road_mask, muv, max(lod, 2.0)).rg;  // ~4 m falloff
+		// Thresholds hold for the sharp levels only: fade the narrow bands out once the
+		// prefiltered mask gets coarser than they are, the dusty grass a little later.
+		float near_fade = 1.0 - smoothstep(1.5, 3.0, lod);
+		float wide_fade = 1.0 - smoothstep(3.0, 4.5, lod);
 		// Wobbly edges: fine noise plus the grain of the surface texture.
 		float n_fine = texture(ground_noise, p / 14.0).r;
 		float wobble = (n_fine - 0.5) * 0.35 + (lum_ratio - 1.0) * 0.2;
@@ -110,18 +114,18 @@ void fragment() {
 		if (edge_mode == 1) {
 			// Gravel shoulder hugging the carriageway, a narrower worn strip along paths, and
 			// a few metres of drier, dustier grass beyond.
-			float shoulder = smoothstep(0.2, 0.32, near_mask.r + wobble);
-			float worn = smoothstep(0.32, 0.45, near_mask.g * 0.7 + wobble) * 0.6;
-			float dusty = smoothstep(0.03, 0.4, max(wide_mask.r, wide_mask.g * 0.4) + wobble * 0.5);
+			float shoulder = smoothstep(0.15, 0.3, near_mask.r + wobble * 0.6);
+			float worn = smoothstep(0.25, 0.38, near_mask.g * 0.7 + wobble * 0.6) * 0.6;
+			float dusty = smoothstep(0.02, 0.25, max(wide_mask.r, wide_mask.g * 0.4) + wobble * 0.3) * wide_fade;
 			vec3 dried = mix(base, vec3(dot(base, vec3(0.4, 0.45, 0.15))) * vec3(1.15, 1.05, 0.85), 0.3);
 			base = mix(base, dried, dusty * green);
-			float bare = max(shoulder, worn);
+			float bare = max(shoulder, worn) * near_fade;
 			base = mix(base, grit, bare);
 			rough = mix(rough, 0.95, bare);
 		} else {
-			// Inside the carriageway the wide mask is ~1 and drops towards the edges. Along
-			// kerbs: a dark gutter; open edges: dust and grit washed onto the road.
-			float edge = 1.0 - smoothstep(0.5, 0.9, wide_mask.r + wobble * 0.3);
+			// Inside the carriageway the near mask is ~1 (also on narrow 3 m lanes) and drops
+			// towards the edges. Along kerbs: a dark gutter; open edges: dust and grit.
+			float edge = (1.0 - smoothstep(0.75, 0.97, near_mask.r + wobble * 0.2)) * near_fade;
 			float kerbside = smoothstep(0.05, 0.3, wide_mask.g);
 			base = mix(base, base * 0.72, edge * kerbside);
 			base = mix(base, grit * 0.8, edge * (1.0 - kerbside) * 0.4);
