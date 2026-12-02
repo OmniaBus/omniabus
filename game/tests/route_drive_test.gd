@@ -268,6 +268,8 @@ func _do_views() -> void:
 			_bus.global_position += -_bus.global_basis.z * step
 			_bus.linear_velocity = Vector3.ZERO
 			_bus.angular_velocity = Vector3.ZERO
+			# The chase camera would lag behind the creep; move it along exactly.
+			current_scene.get_node("Camera").snap()
 			_view_t = 3.0 - 2.0 * DT
 			return
 		_view_frame = 0

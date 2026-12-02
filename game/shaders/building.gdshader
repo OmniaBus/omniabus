@@ -130,10 +130,10 @@ void fragment() {
 			float sill = sill_x * pulse(fy, o.z - 0.045, o.z, wy);
 			float sill_shadow = sill_x * pulse(fy, o.z - 0.09, o.z - 0.045, wy);
 			// Reveal shadow: the glass sits back in the wall; top and one side darker. These
-			// ramps are narrow, so they fade to their mean (~0.15) before they can alias.
+			// ramps are narrow, so they fade to their mean over the glass before they can alias.
 			float reveal = smoothstep(o.w - frame_w - 0.07, o.w - frame_w, fy) * 0.5
-				+ smoothstep(o.x + frame_w + 0.05, o.x + frame_w, fx) * 0.3;
-			reveal = mix(reveal, 0.15, smoothstep(0.03, 0.1, max(wx, wy)));
+				+ (1.0 - smoothstep(o.x + frame_w, o.x + frame_w + 0.05, fx)) * 0.3;
+			reveal = mix(reveal, shop ? 0.03 : 0.045, smoothstep(0.03, 0.1, max(wx, wy)));
 
 			if (shop) {
 				float sign_band = pulse(fy, 0.80, 0.94, wy);
