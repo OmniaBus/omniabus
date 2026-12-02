@@ -33,7 +33,8 @@ The first milestone is deliberately small: **one bus, one line, in Linz (Austria
 
 ## Building
 
-Requirements: Godot 4.7.x, Python 3 with SCons, a C++17 compiler, git.
+Requirements: Godot 4.7.x, Python 3 with SCons, a C++17 compiler, git and **git-lfs**
+(textures are stored via Git LFS, ADR 0011).
 
 ```sh
 git submodule update --init --recursive
