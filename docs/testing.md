@@ -1,0 +1,72 @@
+# Testing
+
+One entry point runs everything that needs neither a GPU nor local map data — the same set
+GitHub Actions runs on every push and pull request (`.github/workflows/tests.yml`):
+
+```sh
+tools/run_tests.sh               # C++ sim tests + headless Godot tests
+tools/run_tests.sh --local-gpu   # + tests that need a real GPU (display :0) or the Linz tile
+tools/run_tests.sh --skip-cpp    # Godot tests only
+```
+
+`GODOT` overrides the Godot binary (default: the workspace-local 4.7.2 editor). Godot's user
+data (`settings.cfg`, …) goes to a scratch `XDG_DATA_HOME`, so real settings stay untouched.
+The GDExtension must be built first (`scons`).
+
+## What runs where
+
+| Suite | What | CI | Needs |
+|-------|------|----|-------|
+| `cpp-sim` | `tests/sim/*.cpp` via `scons tests`: tyre, powertrain, bus sim units + straight-line integration | yes | C++17 compiler |
+| `unit` | GDScript unit tests `game/tests/unit/test_*.gd` | yes | headless Godot |
+| `smoke`, `sun`, `season`, `datetime-live` | older single-script tests in `game/tests/` | yes | headless Godot |
+| `drive` | scripted drive with the full Jolt vehicle on the test track | yes | headless Godot |
+| `unit-gpu` | the unit tests again on the real renderer | `--local-gpu` | GPU, display `:0` |
+| `menu-flow` | menu search → start at Gründberg → pause menu | `--local-gpu` | GPU, Linz tile |
+| `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
+
+Manual tools, never automated: `tools/screenshot.sh`, `tools/perf_probe.sh`,
+`tools/perf_breakdown.sh`, view rendering of `drive_test.sh` / `route_drive_test.sh`.
+
+**Headless = dummy renderer.** It keeps no MultiMesh buffers, instance transforms or texture
+data, so `tile_world.gd` logs "Cannot set a buffer on a Multimesh that is a different size"
+when it copies tree LOD buffers — an artifact of `--headless`, not seen on a real GPU. The
+unit tests expect that error only when headless (`headless()` in `test_case.gd`).
+
+CI checks out **without Git LFS** (free plan: ~1 GB/month). Godot then logs import errors for
+the texture pointer files; no test depends on texture content. A test that really needs LFS
+assets must not run in CI unless LFS objects get cached.
+
+## GDScript unit tests
+
+A tiny self-written runner (`game/tests/run_unit_tests.gd`, base class
+`game/tests/framework/test_case.gd`) instead of GUT or gdUnit4: no addon in the project, no
+dependency to keep in step with Godot 4.7, ~200 lines that do what we need.
+
+```sh
+godot --headless --path game --script res://tests/run_unit_tests.gd [-- <filter>]
+```
+
+- Every `test_*` method of `game/tests/unit/test_*.gd` runs on a fresh instance; tests may
+  `await` (e.g. `await tree.physics_frame` before ray casts). Hooks: `before_each`, `after_each`.
+- Asserts: `assert_true/false`, `assert_eq` (type-strict), `assert_near`, `assert_vec_near`,
+  `assert_between`, `fail`.
+- **Engine/script errors fail a test** unless declared with `expect_error("fragment")` — a
+  runtime error in production code aborts only that function, so it would otherwise pass silently.
+- `known_bug("…")` documents a bug that is not fixed yet: reported as `BUG`, does not fail the
+  run, but fails once the test passes (then remove the mark).
+- `add_to_tree(node)` (freed after the test), `set_env(name, value)` (restored after the test),
+  `game()` (the `Game` autoload), `fixture_tile_dir()`.
+- Exit code 1 on any failure.
+
+## Fixture tile
+
+`tests/fixtures/tiles/mini/` is a tiny synthetic tile (format 0.3, made-up place
+"Testhausen", no real map data): planar sloped terrain, one road, one building, two stops,
+two routes, three trees, two lamps. Meshes are a text glTF so no LFS is needed. Regenerate it
+with `python3 tests/fixtures/make_mini_tile.py` after a tile format change.
+
+## C++ tests
+
+`tests/sim/` — plain C++17 without Godot, built and run by `scons tests`. Shared helpers in
+`check.h` (`check`, `check_near`), suites declared in `suites.h`.

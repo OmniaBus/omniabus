@@ -1,0 +1,6 @@
+#pragma once
+// Test suites in their own files, called from test_main.cpp.
+
+void run_tyre_tests();
+void run_powertrain_tests();
+void run_bus_sim_tests();

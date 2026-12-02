@@ -1,0 +1,75 @@
+# Builds the GDExtension and runs the automated tests headless (tools/run_tests.sh).
+# GPU- and map-data-dependent tests stay local: tools/run_tests.sh --local-gpu.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7.2
+  SCONS_VERSION: 4.11.1
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # No LFS: the tests do not need the textures (Godot only logs import errors for the
+      # pointer files), and LFS bandwidth on the free plan is ~1 GB/month.
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install SCons
+        run: pip install "scons==${SCONS_VERSION}"
+
+      # godot-cpp is pinned by the submodule commit: cache its generated bindings, objects
+      # and SCons' signature database so only our own sources are recompiled.
+      - name: Get godot-cpp commit
+        id: godot-cpp
+        run: echo "sha=$(git rev-parse HEAD:extern/godot-cpp)" >> "$GITHUB_OUTPUT"
+      - name: Cache godot-cpp build
+        uses: actions/cache@v4
+        with:
+          path: |
+            extern/godot-cpp/bin
+            extern/godot-cpp/gen
+            extern/godot-cpp/src/**/*.os
+            .sconsign.dblite
+          key: godot-cpp-${{ runner.os }}-${{ steps.godot-cpp.outputs.sha }}-scons${{ env.SCONS_VERSION }}-${{ hashFiles('SConstruct') }}
+          restore-keys: godot-cpp-${{ runner.os }}-${{ steps.godot-cpp.outputs.sha }}-scons${{ env.SCONS_VERSION }}-
+
+      - name: Build GDExtension
+        run: scons -j"$(nproc)"
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+
+      - name: Run tests
+        run: GODOT="$HOME/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" tools/run_tests.sh

@@ -77,8 +77,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
-- Tests (run after every physics change):
-  - `scons tests` — pure C++ sim tests (point-mass longitudinal model).
+- Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in
+  `game/tests/unit/`, headless scene tests); `--local-gpu` adds GPU/Linz-data tests. Details,
+  runner features (`expect_error`, `known_bug`) and the synthetic fixture tile: `docs/testing.md`.
+  New logic gets a unit test in `game/tests/unit/test_*.gd` or `tests/sim/`.
+  Individual tests (run after every physics change):
+  - `scons tests` — pure C++ sim tests (tyre, powertrain, bus sim units + point-mass drives).
   - `tools/smoke_test.sh` — extension loads, Jolt active.
   - `tools/drive_test.sh [shot_dir]` — scripted drive with the full Jolt vehicle (headless,
     fixed 120 Hz); with a directory it renders on display `:0` and saves screenshots.
