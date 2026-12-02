@@ -20,7 +20,6 @@ const PRESETS := {
 var settings := {
 	"window_mode": "windowed",  # windowed | fullscreen | borderless
 	"vsync": true,
-	"preset": "high",  # low | medium | high | custom
 	"msaa": 4,
 	"shadows": 2,
 	"view_distance": 3000.0,
@@ -57,8 +56,6 @@ func save_settings() -> void:
 
 func set_setting(key: String, value) -> void:
 	settings[key] = value
-	if key in ["msaa", "shadows", "view_distance", "render_scale"]:
-		settings.preset = "custom"
 	apply_display()
 	apply_world(get_tree().current_scene)
 	save_settings()
@@ -68,11 +65,22 @@ func set_setting(key: String, value) -> void:
 func apply_preset(preset: String) -> void:
 	for key in PRESETS[preset]:
 		settings[key] = PRESETS[preset][key]
-	settings.preset = preset
 	apply_display()
 	apply_world(get_tree().current_scene)
 	save_settings()
 	settings_changed.emit()
+
+
+## The preset matching the current values, or "custom".
+func current_preset() -> String:
+	for name in PRESETS:
+		var match_all := true
+		for key in PRESETS[name]:
+			if not is_equal_approx(float(settings[key]), float(PRESETS[name][key])):
+				match_all = false
+		if match_all:
+			return name
+	return "custom"
 
 
 func apply_display() -> void:

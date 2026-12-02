@@ -8,10 +8,15 @@ var _rows := {}
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(620, 0)
+	custom_minimum_size = Vector2(660, 0)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(640, mini(760, int(get_viewport().get_visible_rect().size.y) - 80))
+	add_child(scroll)
 	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 10)
-	add_child(box)
+	scroll.add_child(box)
 	box.add_child(_title("Einstellungen"))
 
 	box.add_child(_section("Anzeige"))
@@ -20,7 +25,7 @@ func _ready() -> void:
 	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
 
 	box.add_child(_section("Grafik"))
-	var preset := _option(box, "preset", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["custom", "Benutzerdefiniert"]])
+	var preset := _option(box, "", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["custom", "Benutzerdefiniert"]])
 	preset.item_selected.connect(func(i):
 		var key: String = preset.get_item_metadata(i)
 		if key != "custom":
@@ -32,14 +37,15 @@ func _ready() -> void:
 
 	box.add_child(_section("Zeit"))
 	_option(box, "time_mode", "Startzeit", [["real", "Aktuelle Uhrzeit"], ["fixed", "Fest"]])
-	var row := _row(box, "Datum und Uhrzeit (fest)")
-	var time_edit := LineEdit.new()
-	time_edit.text = Game.settings.fixed_time
-	time_edit.placeholder_text = "2026-06-21T08:00:00"
-	time_edit.custom_minimum_size = Vector2(240, 0)
-	time_edit.text_submitted.connect(func(t): Game.set_setting("fixed_time", t))
-	time_edit.focus_exited.connect(func(): Game.set_setting("fixed_time", time_edit.text))
-	row.add_child(time_edit)
+	var picker := preload("res://menu/date_time_picker.gd").new()
+	picker.set_iso(Game.settings.fixed_time)
+	picker.changed.connect(func(iso):
+		Game.set_setting("fixed_time", iso)
+		if Game.settings.time_mode != "fixed":
+			Game.set_setting("time_mode", "fixed")
+			_refresh())
+	box.add_child(picker)
+	_rows["fixed_time_picker"] = picker
 
 	box.add_child(_section("Audio"))
 	_slider(box, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
@@ -54,8 +60,10 @@ func _ready() -> void:
 
 func _refresh() -> void:
 	for key in _rows:
+		if not Game.settings.has(key) and key != "preset":
+			continue
 		var ctl: Control = _rows[key]
-		var value = Game.settings[key]
+		var value = Game.current_preset() if key == "preset" else Game.settings[key]
 		if ctl is OptionButton:
 			for i in ctl.item_count:
 				if ctl.get_item_metadata(i) == value:
@@ -97,12 +105,13 @@ func _option(parent: Control, key: String, caption: String, items: Array) -> Opt
 	for it in items:
 		ob.add_item(it[1])
 		ob.set_item_metadata(ob.item_count - 1, it[0])
-		if Game.settings[key] == it[0]:
+		var current = Game.settings[key] if key != "" else Game.current_preset()
+		if current == it[0]:
 			ob.select(ob.item_count - 1)
-	if key != "preset":
+	if key != "":
 		ob.item_selected.connect(func(i): Game.set_setting(key, ob.get_item_metadata(i)))
 	_row(parent, caption).add_child(ob)
-	_rows[key] = ob
+	_rows[key if key != "" else "preset"] = ob
 	return ob
 
 
