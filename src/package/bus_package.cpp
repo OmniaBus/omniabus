@@ -288,7 +288,8 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 	char quote = 0; // inside a single-line string
 	bool header = false;
 	bool line_start = true; // only blanks so far on this line
-	std::size_t i = 0;
+	// toml++ skips a UTF-8 byte order mark: so must this scan, or the first line is not a line start.
+	std::size_t i = text.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0;
 	auto fail = [&](const char *what) {
 		errors.push_back(source + ":" + std::to_string(line) + ": " + what);
 		return false;

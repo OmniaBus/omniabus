@@ -274,6 +274,13 @@ void test_validation() {
 			all = has_error(errors_with("[body]", std::string(h) + "[body]"), "table header without a key") && all;
 		}
 		check(all, "table headers without a key are refused before toml++ (it asserts)");
+		{
+			// toml++ skips a leading byte order mark: the pre-check must too.
+			VehicleDefinition bom;
+			std::vector<std::string> bom_errors;
+			parse_vehicle("\xEF\xBB\xBF[\n" + read_file(std::string(DEFAULT_DIR) + "vehicle.toml"), "vehicle.toml", bom, bom_errors);
+			check(has_error(bom_errors, "table header without a key"), "a byte order mark does not hide a header without a key");
+		}
 		all = true;
 		// A wrong idea of where a multi-line string ends must not hide a deep key from the check.
 		std::string deep = "x";
