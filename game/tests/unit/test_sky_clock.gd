@@ -10,6 +10,10 @@ func before_each() -> void:
 	_saved = game().settings.duplicate()
 	set_env("OMNIABUS_TIME", "")
 	set_env("OMNIABUS_CLOUDS", "")
+	set_env("OMNIABUS_WEATHER", "")
+	set_env("OMNIABUS_SNOW_COVER", "")
+	game().settings.weather_mode = "random"
+	game().settings.lightning = true
 
 
 func after_each() -> void:
@@ -18,7 +22,8 @@ func after_each() -> void:
 
 ## A minimal world: sun, environment with the sky shader material, the clock; optionally a
 ## world node with a tile origin. The clock starts at `local_time` (fixed time setting).
-func _clock(local_time: String, origin := {}) -> Node:
+func _clock(local_time: String, origin := {}, weather := "clear") -> Node:
+	game().settings.weather_mode = weather
 	game().settings.time_mode = "fixed"
 	game().settings.fixed_time = local_time
 	var root := Node3D.new()
@@ -129,16 +134,79 @@ func test_hour_keys_and_speed() -> void:
 	assert_eq(clock.speed_index, 0, "F8 wraps back to real time")
 
 
-func test_weather_is_fixed_per_day() -> void:
-	var clock := _clock("2026-05-10T09:00:00")
-	var sky: ShaderMaterial = clock._sky
-	var cover: float = sky.get_shader_parameter("cloud_coverage")
-	assert_between(cover, 0.15, 0.6, "random cover range")
-	clock.unix_utc += 6 * 3600.0
-	clock.refresh()
-	assert_eq(sky.get_shader_parameter("cloud_coverage"), cover, "same day, same cover")
-	var other := _clock("2026-05-10T18:00:00")
-	assert_eq(other._sky.get_shader_parameter("cloud_coverage"), cover, "deterministic per date")
+func test_random_weather_is_deterministic() -> void:
+	var a := _clock("2026-05-10T09:00:00", {}, "random")
+	var b := _clock("2026-05-10T09:00:00", {}, "random")
+	assert_eq(a._sky.get_shader_parameter("cloud_coverage"), a.weather.conditions.cover, "cover from the weather")
+	assert_eq(a.weather.type_name(), b.weather.type_name(), "same weather at the same time")
+	assert_eq(a.weather.wetness, b.weather.wetness)
+
+
+func test_fixed_weather_drives_sky_light_and_fog() -> void:
+	# The sky material is shared: check its parameters right after each clock is made.
+	var clear := _clock("2026-06-21T13:00:00")
+	var rain := _clock("2026-06-21T13:00:00", {}, "heavy_rain")
+	assert_near(rain._sky.get_shader_parameter("cloud_coverage"), 1.0, 1e-6, "full cover")
+	assert_true(rain._sky.get_shader_parameter("cloud_shade") > 0.5, "dark clouds")
+	var fog := _clock("2026-06-21T13:00:00", {}, "fog")
+	var sun_clear := clear.get_node("../Sun") as DirectionalLight3D
+	var sun_rain := rain.get_node("../Sun") as DirectionalLight3D
+	assert_true(sun_clear.shadow_enabled, "shadows in sunshine")
+	assert_false(sun_rain.shadow_enabled, "no shadows under a closed cloud deck")
+	assert_true(sun_rain.light_energy < 0.5 * sun_clear.light_energy, "overcast swallows sunlight")
+	var env_clear: Environment = clear._env
+	var env_fog: Environment = fog._env
+	assert_true(env_fog.fog_density > env_clear.fog_density + 0.012, "thick fog")
+	assert_true(rain._env.fog_density > env_clear.fog_density, "rain haze")
+	assert_near(rain.weather.wetness, 1.0, 1e-6, "soaked")
+	assert_near(rain._wet_applied, 1.0, 1e-6, "wetness global")
+	assert_true(rain._precipitation.get_node("Rain").emitting, "rain particles")
+	assert_false(rain._precipitation.get_node("Snow").emitting, "no snow particles")
+	assert_false(clear._precipitation.get_node("Rain").emitting, "dry")
+
+
+func test_fog_base_follows_the_view_distance() -> void:
+	var clock := _clock("2026-06-21T13:00:00", {}, "fog")
+	var env: Environment = clock._env
+	var before := env.fog_density
+	env.set_meta("base_fog_density", 0.01)
+	game().settings_changed.emit()
+	assert_near(env.fog_density - before, 0.01 - clock._base_fog_density, 1e-6, "weather fog on top of the new base")
+
+
+func test_weather_setting_applies_live() -> void:
+	var clock := _clock("2026-01-15T12:00:00")
+	assert_near(clock.weather.snow_cover, 0.0, 1e-6, "fixed clear: no snow")
+	game().settings.weather_mode = "snow"
+	game().settings_changed.emit()
+	assert_eq(clock.weather.type_name(), "snow")
+	assert_true(clock.weather.snow_cover > 0.99, "settled snow cover")
+	assert_true(clock._precipitation.get_node("Snow").emitting, "snowing")
+	game().settings.lightning = false
+	game().settings_changed.emit()
+	assert_false(clock.weather.lightning_enabled, "lightning setting")
+
+
+func test_weather_env_override() -> void:
+	set_env("OMNIABUS_WEATHER", "storm")
+	var clock := _clock("2026-06-21T13:00:00")
+	assert_eq(clock.weather.type_name(), "storm")
+	assert_true(clock.weather.wind_speed > 13.0, "storm wind")
+
+
+func test_clouds_drift_with_the_wind() -> void:
+	var clock := _clock("2026-06-21T13:00:00", {}, "storm")
+	clock._cloud_drift = Vector2(3000.0, 3000.0)  # away from the wrap-around
+	var before: Vector2 = clock._cloud_drift
+	clock._process(1.0)
+	var moved: Vector2 = clock._cloud_drift - before
+	assert_true(moved.length() > 30.0, "fast storm clouds (%.1f m/s)" % moved.length())
+	assert_true(moved.normalized().dot(clock.weather.wind_direction) > 0.99, "downwind")
+
+
+func test_snow_cover_override() -> void:
+	set_env("OMNIABUS_SNOW_COVER", "0.7")
+	assert_near(_clock("2026-06-21T13:00:00")._snow_applied, 0.7, 1e-6, "override")
 
 
 func test_cloud_override() -> void:
@@ -146,3 +214,34 @@ func test_cloud_override() -> void:
 	assert_near(_clock("2026-05-10T09:00:00")._sky.get_shader_parameter("cloud_coverage"), 0.9, 1e-6, "override")
 	set_env("OMNIABUS_CLOUDS", "7")
 	assert_near(_clock("2026-05-11T09:00:00")._sky.get_shader_parameter("cloud_coverage"), 1.0, 1e-6, "clamped")
+
+
+func test_drying_ground_reaches_exactly_zero() -> void:
+	var clock := _clock("2026-06-21T13:00:00", {}, "heavy_rain")
+	assert_near(clock._wet_applied, 1.0, 1e-6, "wet")
+	clock.weather.wetness = 0.003
+	clock._apply_weather()
+	clock.weather.wetness = 0.0
+	clock._apply_weather()
+	assert_eq(clock._wet_applied, 0.0, "the final 0 is applied (shaders skip their wet code)")
+
+
+func test_lightning_brightens_and_returns() -> void:
+	var clock := _clock("2026-07-20T17:00:00", {}, "thunderstorm")
+	var env: Environment = clock._env
+	var ambient := env.ambient_light_energy
+	clock.weather.flash = 1.0
+	clock._apply_weather()
+	assert_near(env.background_energy_multiplier, 2.5, 1e-6, "brighter sky")
+	assert_near(env.ambient_light_energy, ambient * 3.0, 1e-4, "brighter ambient light")
+	clock.weather.flash = 0.0
+	clock._apply_weather()
+	assert_near(env.background_energy_multiplier, 1.0, 1e-6, "sky back to normal")
+	assert_near(env.ambient_light_energy, ambient, 1e-4, "ambient back to normal")
+
+
+func test_invalid_weather_setting_falls_back_to_random() -> void:
+	var clock := _clock("2026-06-21T13:00:00", {}, "random")
+	game().settings.weather_mode = 42  # e.g. a hand-edited settings.cfg
+	game().settings_changed.emit()
+	assert_true(clock.weather.source is Weather.RandomSource, "non-string setting -> random weather")

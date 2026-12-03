@@ -4,12 +4,17 @@
 // A top-down road mask (world/ground_mask.gd) adds gravel verges beside roads, worn path edges,
 // dusty road edges and gutters along kerbs. Street-light illumination is baked into the vertex
 // colour alpha by the importer and shown as emitted light at night.
+// Weather (globals set by the sky clock): wet surfaces get darker and glossy with puddles in
+// noise "low spots" and along gutters; snow cover settles on grass first and on roads last
+// (it also melts there first), and lingers along the carriageway edges.
 shader_type spatial;
 render_mode cull_back;
 
 global uniform float night_level;
 global uniform float season_dormant;
 global uniform float season_spring;
+global uniform float weather_wetness;  // 0 dry .. 1 soaked
+global uniform float weather_snow;  // 0 none .. 1 closed snow cover
 
 uniform vec3 albedo_color : source_color = vec3(1.0);
 uniform bool use_vertex_rgb = false;  // ground cover colours from the tile (sRGB)
@@ -38,6 +43,10 @@ uniform vec4 road_mask_rect = vec4(0.0);  // world x, z of the mask corner; 1 / 
 uniform float road_mask_texel = 1.0;  // m per mask pixel
 uniform int edge_mode = 0;  // 0 none, 1 ground (verges, worn path edges), 2 carriageway (dusty edges, gutters)
 uniform vec3 verge_color : source_color = vec3(0.44, 0.42, 0.38);  // gravel and dirt
+
+uniform float wet_response = 0.0;  // how much rain darkens and smooths it (asphalt 1, grass ~0.3)
+uniform float puddle_amount = 0.0;  // puddles on paved, textured surfaces
+uniform float snow_from = 0.0;  // snow cover level where this surface starts to turn white
 
 varying vec3 world_pos;
 
@@ -74,6 +83,7 @@ void fragment() {
 
 	float rough = roughness_value;
 	float lum_ratio = 1.0;
+	vec3 n_ws = vec3(0.0, 1.0, 0.0);  // world normal; only written for textured surfaces
 	if (use_texture) {
 		vec2 uv = p / tile_size;
 		vec2 uv2 = (rotate_second_scale ? mat2(vec2(0.6, -0.8), vec2(0.8, 0.6)) * p : p) / (tile_size * 3.7)
@@ -93,9 +103,11 @@ void fragment() {
 		float tex_rough = texture_roughness - (lum_ratio - 1.0) * 0.05 + (n_mid - 0.5) * 0.12;
 		rough = clamp(mix(rough, tex_rough, 0.7), 0.0, 1.0);
 		vec3 nm = texture(normal_tex, uv).rgb * 2.0 - 1.0;
-		vec3 n_ws = normalize(vec3(nm.x * normal_strength, 1.0, -nm.y * normal_strength));
-		NORMAL = normalize((VIEW_MATRIX * vec4(n_ws, 0.0)).xyz);
+		n_ws = normalize(vec3(nm.x * normal_strength, 1.0, -nm.y * normal_strength));
 	}
+	float gutter = 0.0;  // kerbside edge of the carriageway (puddles collect here)
+	float snow_edge = 0.0;  // carriageway edges, where snow lingers
+	float n_fine = -1.0;  // fine noise, fetched by the edge code (reused for puddles)
 
 	if (edge_mode != 0 && road_mask_rect.z > 0.0) {
 		vec2 muv = (p - road_mask_rect.xy) * road_mask_rect.zw;
@@ -108,7 +120,7 @@ void fragment() {
 		float near_fade = 1.0 - smoothstep(1.5, 3.0, lod);
 		float wide_fade = 1.0 - smoothstep(3.0, 4.5, lod);
 		// Wobbly edges: fine noise plus the grain of the surface texture.
-		float n_fine = texture(ground_noise, p / 14.0).r;
+		n_fine = texture(ground_noise, p / 14.0).r;
 		float wobble = (n_fine - 0.5) * 0.35 + (lum_ratio - 1.0) * 0.2;
 		vec3 grit = verge_color * mix(1.0, lum_ratio, 0.4);
 		if (edge_mode == 1) {
@@ -128,13 +140,45 @@ void fragment() {
 			float edge = (1.0 - smoothstep(0.75, 0.97, near_mask.r + wobble * 0.2)) * near_fade;
 			float kerbside = smoothstep(0.05, 0.3, wide_mask.g);
 			base = mix(base, base * 0.72, edge * kerbside);
+			gutter = edge * kerbside;
+			snow_edge = edge;
 			base = mix(base, grit * 0.8, edge * (1.0 - kerbside) * 0.4);
 			rough = mix(rough, 0.95, edge * 0.6);
 		}
 	}
 
+	if (weather_wetness > 0.0 && wet_response > 0.0) {
+		float wet = weather_wetness * wet_response;
+		// Water fills the pores: darker and much glossier.
+		base *= mix(1.0, 0.6, wet);
+		rough = mix(rough, 0.2, wet);
+		if (puddle_amount > 0.0 && use_texture) {
+			// Puddles grow out of the low spots (fine noise) and the gutters as it gets wetter.
+			float n_p = n_fine >= 0.0 ? n_fine : texture(ground_noise, p / 14.0).r;
+			float level = n_p * 0.75 + n_mid * 0.25 + gutter * 0.3;
+			float puddle = smoothstep(0.0, 0.03, level - (1.08 - 0.45 * weather_wetness)) * puddle_amount;
+			base *= 1.0 - 0.2 * puddle;
+			rough = mix(rough, 0.03, puddle);
+			n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), puddle));
+		}
+	}
+	if (weather_snow > 0.0) {
+		float n_s = texture(ground_noise, p / 23.0).r;
+		float cover = weather_snow - snow_from + (n_s - 0.5) * 0.35 + (n_mid - 0.5) * 0.2 + snow_edge * 0.3;
+		// Only on surfaces facing up (face normal from derivatives; the tile's vertex normals
+		// are not reliable for this): kerb sides and steep embankments stay dark.
+		float up = abs(normalize(cross(dFdx(world_pos), dFdy(world_pos))).y);
+		float s = smoothstep(0.0, 0.25, cover) * smoothstep(0.55, 0.85, up);
+		base = mix(base, vec3(0.8, 0.82, 0.86) * (0.93 + 0.07 * lum_ratio), s);
+		rough = mix(rough, 0.7, s);
+		n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), s * 0.7));
+	}
+
 	ALBEDO = base;
 	ROUGHNESS = rough;
+	if (use_texture) {
+		NORMAL = normalize((VIEW_MATRIX * vec4(n_ws, 0.0)).xyz);
+	}
 	// Lit surfaces look like their own colour under warm light; a small floor keeps dark
 	// asphalt from swallowing the light completely.
 	EMISSION = (base * 0.8 + vec3(0.025)) * lamp_color * COLOR.a * lamp_strength * night_level;

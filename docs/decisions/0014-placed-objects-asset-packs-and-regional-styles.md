@@ -1,10 +1,10 @@
 # ADR 0014: Placed objects, asset packs and regional styles
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-03, all recommendations; see "Decisions" at the end)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0004 (base layer + overlay), ADR 0005 (mod index), ADR 0010 (licences),
-  ADR 0011 (asset storage), ADR 0012 (tile grid and content). Related, drafted in parallel:
-  ADR 0013 (vehicle packages) and ADR 0015 (mod index and the common package manifest).
+  ADR 0011 (asset storage), ADR 0012 (tile grid and content). Related: ADR 0013
+  (vehicle packages), ADR 0015 (mod index and the common package manifest), ADR 0016 (CDN).
 
 ## Context
 
@@ -35,7 +35,7 @@ client that never needs OSM metadata.**
 | Better model | Re-import + re-download tiles | New asset-pack version only | Re-import + re-download |
 | Size | 15.9 B/object (zstd, measured) | 9.7 B/object (zstd, measured) | Model bytes per object (or references only = B) |
 
-## Decision (proposed)
+## Decision
 
 ### 1. Tile layers carry semantics, not looks
 
@@ -130,11 +130,11 @@ lane graph (ADR 0012 step 0.8); lamps link to a lighting schedule (today: all la
   only the visual mapping is in the style.
 - **Asset packs** are versioned packages of `type = "asset-pack"` in the common package
   manifest (section 6), listing per asset the files by `sha256` (glTF, KTX2/textures) and
-  the attribution. **On the CDN** a pack is its `package.toml` stored content-addressed plus
-  each file stored under its own `sha256`, so unchanged files are shared between pack
-  versions; the `<id>-<version>.zip` of ADR 0015 is only the authoring / mod-index form.
-  **Official** packs are pinned in the release head of ADR 0012 by the `sha256` of their
-  `package.toml`; community packs come through the mod index (ADR 0015). Sources of official
+  the attribution. **On the CDN** a pack is its pack manifest (derived from `package.toml`,
+  stored content-addressed) plus each file stored under its own `sha256` (layout: ADR 0016),
+  so unchanged files are shared between pack versions; the `<id>-<version>.zip` of ADR 0015
+  is only the authoring / mod-index form. **Official** packs are pinned by the `sha256` of
+  their pack manifest in the release index that the release head names (ADR 0012, 0016); community packs come through the mod index (ADR 0015). Sources of official
   packs live in `world-assets` (Git LFS, ADR 0011). The client loads packs on demand for the regions it
   enters. A **minimal built-in fallback pack** ships with the game (in `omniabus`), so a
   tile always renders.
@@ -246,8 +246,9 @@ source      optional   OSM back-references
 ```
 
 Each part is one zstd-compressed, content-addressed object. The tile is listed in the
-content-addressed region manifest of z8 region `8/138/88`, which the release head
-lists by `sha256`; asset packs are content packages (section 6) listed the same way.
+content-addressed region manifest of z8 region `8/138/88`, which the release index (named
+by the release head) lists by `sha256`; official asset packs are listed there the same way.
+Object paths, URLs and the head / release-index documents are defined by ADR 0016.
 
 Manifest entry for one tile:
 
@@ -264,8 +265,8 @@ Manifest entry for one tile:
 ```
 
 The tile entry names no asset packs: the client picks styles from the tile's region keys
-(section 4), and the release head lists the official packs (id, version, `sha256`) for the
-whole release, so a pack update changes the head but no region manifest.
+(section 4), and the release index lists the official packs (id, version, `sha256`) for the
+whole release, so a pack update needs a new release index and head but no new tile part.
 
 (`8842/5672` is the z14 tile at 14.2872° E, 48.3292° N, the v0 tile origin; the z8 parent is
 `138/88`. Sizes are scaled by area (2.6 of 7.26 km²) from the line-38 measurements in ADR 0012
@@ -300,14 +301,14 @@ This is ADR 0012 step 0.6 (after zstd + manifest, before the global grid):
 - Packaging is shared with vehicle packages and the mod index; ADR 0013, 0014 and 0015 must
   keep the common envelope identical (ADR 0015 owns it).
 
-## Open — decisions for the maintainer
+## Decisions (maintainer, 2026-12-03)
 
-1. Generic placed objects + regional styles + asset packs as the model (recommended) vs.
-   one file type per object kind.
-2. Where the class registry lives: `world` repo (recommended — shared vocabulary of the
-   world data) vs. game repo.
-3. Region keys for style selection: country / state / city (recommended) or finer.
-4. Landmarks: may community authors contribute directly via pull request with CI + maintainer
-   review (recommended), or only curated by maintainers?
-5. One common package manifest for vehicle packages and world asset packs (recommended;
-   envelope owned by ADR 0015, vehicle fields by ADR 0013).
+All recommendations accepted:
+
+1. **Generic placed objects + regional styles + asset packs** (not one file type per object
+   kind).
+2. The **class registry lives in the `world` repo**.
+3. **Region keys** for style selection: **country / state / city**.
+4. **Community landmarks** via pull request with **CI + maintainer review**.
+5. **One common package manifest** for vehicle packages and world asset packs (envelope owned
+   by ADR 0015, vehicle fields by ADR 0013).

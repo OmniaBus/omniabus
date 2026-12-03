@@ -3,7 +3,7 @@
 # User args (after "--"): --out=<dir> [--views=<v>;<v>;…], each view
 # "<name>:<route distance m>:<height m>:<side m>:<yaw deg>:<pitch deg>[:<fov deg>]"
 # (camera placed on route 0 at that distance, raised and shifted sideways to the right,
-# yaw relative to the driving direction, positive = left).
+# yaw relative to the driving direction, positive = left). VIEW_HIDE_BUS=1 hides the bus.
 extends SceneTree
 
 const DEFAULT_VIEWS := "far_park:1450:30:0:0:-8;far_valley:3300:40:0:0:-10;alley:2400:5:0:25:12:50"
@@ -101,3 +101,4 @@ func _place() -> void:
 	var bus: RigidBody3D = _scene.get_node("Bus")
 	bus.global_transform = Transform3D(Basis(Vector3.UP, heading), p + Vector3.UP * 0.5)
 	bus.linear_velocity = Vector3.ZERO
+	bus.visible = not OS.has_environment("VIEW_HIDE_BUS")  # street views from the bus position

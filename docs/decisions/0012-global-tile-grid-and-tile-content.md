@@ -1,10 +1,10 @@
 # ADR 0012: Global tile grid and tile content
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-03, all recommendations; see "Decisions" at the end)
 - **Date:** 2026-12-03 (extended the same day after maintainer feedback)
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid
-  and tile size). Builds on ADR 0004 (overlay linked by OSM ids). Related, drafted in
-  parallel: ADR 0014 (placed objects), ADR 0016 (CDN layout on Cloudflare R2).
+  and tile size). Builds on ADR 0004 (overlay linked by OSM ids). Related: ADR 0014
+  (placed objects), ADR 0016 (CDN layout on Cloudflare R2).
 - **Amends:** ADR 0006 — its decision "the game only loads tiles, it never generates them"
   (also a [DECIDED] line in the workspace `CLAUDE.md`) is narrowed, see "Relation to
   ADR 0006" below.
@@ -122,7 +122,7 @@ tile is cut and how it is named*. All geometry inside a tile stays in true local
 Godot-native resources (`.res`/`.scn`) were rejected as a tile format: they are tied to the
 engine version and not a documented, stable interface for other tools and mods.
 
-## Decision (proposed)
+## Decision
 
 ### Grid
 
@@ -158,9 +158,10 @@ engine version and not a documented, stable interface for other tools and mods.
 - **Versioning and CDN (ADR 0006, ADR 0016):** every tile part is addressed by its content
   hash, so CDN objects are immutable and cache forever. **Region manifests** (one per z8
   region, ~100 km) list, per tile, format version, data version, size and `sha256` of each
-  part; they are content-addressed too. Each data release has **one head** that lists the
-  region manifests and the official asset packs (ADR 0014; id, version) by `sha256`. The bucket layout and URLs (Cloudflare R2 under
-  `cdn.omniabus.org`) are defined in ADR 0016, not here. The client verifies every `sha256`
+  part; they are content-addressed too. Each data release has **one head** that names the
+  release's **release index** by `sha256`; the release index lists the region manifests and
+  the official asset packs (ADR 0014; id, version) by `sha256`. The documents, bucket layout
+  and URLs (Cloudflare R2 under `cdn.omniabus.org`) are defined in ADR 0016, not here. The client verifies every `sha256`
   before use (v0 writes the hashes but never checks them).
 - **Integrity, phase 1 (maintainer decision 2026-12-03, with ADR 0016): no signing.** The
   game fetches the release head over **HTTPS from an omniabus.org domain** and verifies
@@ -226,8 +227,8 @@ engine version and not a documented, stable interface for other tools and mods.
   ~3.6 GB with 1025² heights) that the player downloads in one go and pins. Packs are just
   lists of content hashes, so they share cached files with normal streaming.
 - **Multiplayer:** the session handshake carries the game/mesher version and the data
-  release (release number + `sha256` of the release head, which pins region manifests and
-  official asset packs). All players must
+  release (release number + `sha256` of the release head, which pins — through the release
+  index — region manifests and official asset packs). All players must
   use the same data; a client with another release downloads the session's release by its
   name (allowed while it is in the retention period, see freshness) or cannot join.
 
@@ -253,9 +254,9 @@ give different results on different machines. This ADR keeps both goals but chan
 boundary: the game still **never reads raw sources and never makes a decision** (no OSM
 parsing, no network solving, no style rules, no randomness without a seed from the tile);
 it only turns already decided, compact geometry into triangles with a deterministic,
-versioned mesher. On acceptance, ADR 0006 is marked *Amended by 0012* and the two
-`CLAUDE.md` lines ("the game only *loads* at runtime, it never generates", "finished tiles")
-are reworded to "the game never decides: it loads tiles and meshes their compact geometry".
+versioned mesher. ADR 0006 is therefore marked *amended by 0012*, and the workspace
+`CLAUDE.md` says "the game never decides: it loads tiles and meshes their compact geometry"
+instead of "the game only *loads* at runtime, it never generates".
 
 ### Migration from tile v0 (0.3), small steps
 
@@ -298,7 +299,7 @@ breaking changes until the MVP).
 
 - The importer stops producing triangles step by step; its mesh code moves to C++ in the
   game. The Python mesh code may stay as a reference for tests until each step lands.
-- Download shrinks ~4× against today's zstd'd tiles with the recommended 1025² heightfield
+- Download shrinks ~4× against today's zstd'd tiles with the chosen 1025² heightfield
   (Austria ~25 GB instead of ~100 GB; ~9 GB and ~11× with 513²); the heightfield
   dominates, so its resolution away from roads is the next lever.
 - Rendering improvements no longer need a re-import or re-download.
@@ -311,16 +312,17 @@ breaking changes until the MVP).
   signing is introduced, it needs an offline key-handling process.
 - Two format majors on the CDN at times doubles storage for the deprecation window.
 
-## Open — decisions for the maintainer
+## Decisions (maintainer, 2026-12-03)
 
-1. Grid: Web-Mercator XYZ (recommended) vs. own lon/lat quadtree vs. S2.
-2. Base tile size: z14 (~1.6 km at Linz, recommended) vs. z13 (~3.3 km) vs. z15 (~0.8 km).
-3. Content: hybrid "decide in the importer, mesh in the client" (recommended; amends ADR 0006's
-   "the game never generates") vs. staying with baked triangles.
-4. Heightfield resolution: 1025² per z14 tile (~1.6 m, recommended) vs. 513² (~3.2 m,
-   ~3× smaller, coarser road embankments).
-5. First step: terrain meshed in the client by C++ (recommended, ~95 ms est. per tile, threadable)
-   or GDScript (~465 ms per tile — slower than loading the baked terrain, ~255 ms).
-6. Retention of superseded data releases (proposed: 90 days); when to introduce signing
-   (proposed: when heads are first mirrored or shipped offline).
-7. Deprecation window for old format majors after the MVP (proposed: 12 months / two releases).
+All recommendations accepted:
+
+1. Grid: **Web-Mercator XYZ** (not an own lon/lat quadtree or S2).
+2. Base tile size: **z14** (~1.6 km at Linz).
+3. Content: **hybrid "the importer decides, the game meshes"**; ADR 0006 is amended
+   accordingly ("the game never decides").
+4. Heightfield: **1025² samples per z14 tile** (~1.6 m at Linz).
+5. First step (0.4): the terrain is meshed in the client by **C++** (~95 ms est. per tile,
+   threadable), not GDScript.
+6. Superseded data releases stay on the CDN for **90 days**; signing follows the phases of
+   ADR 0016 (phase 1 unsigned, phase 2 signed heads once mirrors or offline heads need it).
+7. Old format majors are kept for **12 months or two game releases** after the MVP.

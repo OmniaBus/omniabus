@@ -2,7 +2,10 @@
 # GPU time). Run on a display: tools/perf_probe.sh [tile_dir]
 extends SceneTree
 
-const SPOTS := [0.05, 0.35, 0.55, 0.65, 0.95]  # fractions along the route (0.55: tree-lined avenue)
+# Fractions along the route (0.55: tree-lined avenue, 0.735: spruce group). OMNIABUS_PERF_SPOTS
+# ("0.7,0.8") measures other spots.
+const SPOTS := [0.05, 0.35, 0.55, 0.65, 0.95]
+var _spots: Array = SPOTS
 var _frame := 0
 var _spot := -1
 var _bus: Node3D
@@ -12,6 +15,9 @@ var _acc := {}
 
 
 func _initialize() -> void:
+	var env := OS.get_environment("OMNIABUS_PERF_SPOTS")
+	if not env.is_empty():
+		_spots = Array(env.split(",", false)).map(func(f: String) -> float: return f.to_float())
 	change_scene_to_file("res://linz.tscn")
 
 
@@ -36,7 +42,7 @@ func _process(_d: float) -> bool:
 		_acc.n = _acc.get("n", 0) + 1
 	if _frame >= 180:
 		print("spot %.0f%%: %7.0f k triangles, %4.0f draw calls, GPU %.1f ms" % [
-			SPOTS[_spot] * 100, _acc.prims / _acc.n / 1000.0, float(_acc.draws) / _acc.n, _acc.gpu / _acc.n])
+			_spots[_spot] * 100, _acc.prims / _acc.n / 1000.0, float(_acc.draws) / _acc.n, _acc.gpu / _acc.n])
 		_next()
 	return false
 
@@ -45,10 +51,10 @@ func _next() -> void:
 	_spot += 1
 	_frame = 0
 	_acc = {}
-	if _spot >= SPOTS.size():
+	if _spot >= _spots.size():
 		quit()
 		return
-	var i := int(SPOTS[_spot] * (_route.size() - 1))
+	var i := int(_spots[_spot] * (_route.size() - 1))
 	var p: Array = _route[i]
 	var q: Array = _route[mini(i + 1, _route.size() - 1)]
 	var heading := atan2(-(q[0] - p[0]), -(q[2] - p[2]))

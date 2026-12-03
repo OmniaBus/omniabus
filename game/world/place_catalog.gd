@@ -3,22 +3,53 @@ class_name PlaceCatalog
 ## Today: named bus stops per direction; every place knows its tile, position and heading.
 
 
+## Directory suffixes of unfinished or backup copies that are never listed.
+const SKIPPED_SUFFIXES := [".new", ".prev", ".bak", ".old"]
+
+static var _warned := {}  # directories of ignored copies already reported (once per run)
+
+
+## Tile directories in scan order: OMNIABUS_TILE first, then ~/OmniaBus/data/tiles and
+## user://tiles. Several copies of one tile (same tile.json "id") are listed once, the first wins.
 static func tile_dirs() -> PackedStringArray:
 	var dirs := PackedStringArray()
+	var ids := {}  # tile id -> first directory
 	var roots := [OS.get_environment("HOME").path_join("OmniaBus/data/tiles"), "user://tiles"]
+	var candidates := PackedStringArray()
 	if OS.has_environment("OMNIABUS_TILE"):
-		dirs.append(OS.get_environment("OMNIABUS_TILE"))
+		candidates.append(OS.get_environment("OMNIABUS_TILE"))
 	for root in roots:
 		var d := DirAccess.open(root)
 		if d == null:
 			continue
-		for sub in d.get_directories():
-			if sub.ends_with(".new"):
+		var subs := d.get_directories()
+		subs.sort()
+		for sub in subs:
+			if SKIPPED_SUFFIXES.any(func(suffix: String) -> bool: return sub.ends_with(suffix)):
 				continue
-			var path: String = root.path_join(sub)
-			if FileAccess.file_exists(path.path_join("tile.json")) and not dirs.has(path):
-				dirs.append(path)
+			candidates.append(root.path_join(sub))
+	for path in candidates:
+		if dirs.has(path) or not FileAccess.file_exists(path.path_join("tile.json")):
+			continue
+		var id := _tile_id(path)
+		if id != "" and ids.has(id):
+			if not _warned.has(path):
+				_warned[path] = true
+				push_warning("PlaceCatalog: tile '%s' in %s is a copy of %s, ignored" % [id, path, ids[id]])
+			continue
+		if id != "":
+			ids[id] = path
+		dirs.append(path)
 	return dirs
+
+
+## The "id" of the tile.json in `dir`, or "" (missing, not valid JSON: places() reports that).
+static func _tile_id(dir: String) -> String:
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(dir.path_join("tile.json"))) != OK or not json.data is Dictionary:
+		return ""
+	var id = json.data.get("id", "")
+	return id if id is String else ""
 
 
 static func places() -> Array:
@@ -49,9 +80,19 @@ static func places() -> Array:
 				out.append({
 					"name": stop.name, "region": region, "detail": "Haltestelle, Richtung " + towards,
 					"tile_dir": dir, "position": pos, "heading": atan2(-fwd.x, -fwd.z),
+					"line": line_of(route),
+					"towards": towards if str(route.name).contains("=>") else "",
 				})
 	out.append({"name": "Teststrecke", "region": "Entwicklung", "detail": "Physik- und Funktionstests", "test_track": true})
 	return out
+
+
+## The route's line number as shown on the displays ("38"); tolerates numeric refs in the JSON.
+static func line_of(route: Dictionary) -> String:
+	var ref: Variant = route.get("ref", "")
+	if (ref is float or ref is int) and float(ref) == floorf(float(ref)):
+		return str(int(ref))
+	return str(ref)
 
 
 static func search(all: Array, query: String) -> Array:
