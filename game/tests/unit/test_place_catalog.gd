@@ -134,6 +134,14 @@ func test_tiles_without_id_are_not_deduplicated() -> void:
 	assert_true(dirs.has(USER_TILES.path_join("a")) and dirs.has(USER_TILES.path_join("b")))
 
 
+func test_non_string_tile_ids_are_ignored() -> void:
+	set_env("OMNIABUS_TILE", "")
+	_write_tile(USER_TILES.path_join("a"), {"id": null, "name": "A", "stops": [], "routes": []})
+	_write_tile(USER_TILES.path_join("b"), {"id": [1], "name": "B", "stops": [], "routes": []})
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("a")) and dirs.has(USER_TILES.path_join("b")), "not treated as ids")
+
+
 func test_backup_directories_are_skipped() -> void:
 	set_env("OMNIABUS_TILE", "")
 	var tile := {"id": "linz38", "name": "Linz", "stops": [], "routes": []}

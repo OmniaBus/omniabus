@@ -48,7 +48,8 @@ static func _tile_id(dir: String) -> String:
 	var json := JSON.new()
 	if json.parse(FileAccess.get_file_as_string(dir.path_join("tile.json"))) != OK or not json.data is Dictionary:
 		return ""
-	return String(json.data.get("id", ""))
+	var id = json.data.get("id", "")
+	return id if id is String else ""
 
 
 static func places() -> Array:
