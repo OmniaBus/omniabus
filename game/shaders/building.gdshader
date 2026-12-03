@@ -10,6 +10,8 @@ shader_type spatial;
 render_mode cull_back;
 
 global uniform float night_level;
+global uniform float weather_wetness;  // rain darkens walls a little and makes roofs glossy
+global uniform float weather_snow;  // snow on roofs (flat ones first)
 
 uniform float bay = 2.6;  // m between window axes
 uniform float lit_share = 0.3;
@@ -186,6 +188,19 @@ void fragment() {
 		float g = dot(texture(plaster_color, fuv * 2.3).rgb, vec3(0.33)) / 0.65;
 		albedo = base_colour * mix(1.0, g, 0.5);
 		rough = 0.95;
+	}
+	if (weather_wetness > 0.0) {
+		bool wall = abs(n.y) < 0.3;
+		albedo *= 1.0 - weather_wetness * (wall ? 0.12 : 0.3);
+		rough = mix(rough, wall ? rough : 0.25, weather_wetness);
+	}
+	if (weather_snow > 0.0 && n.y > 0.3) {
+		// Steeper roofs shed snow.
+		float hold = smoothstep(0.3, 0.75, n.y);
+		float s = smoothstep(0.0, 0.2, weather_snow * hold - 0.08);
+		albedo = mix(albedo, vec3(0.8, 0.82, 0.86), s);
+		rough = mix(rough, 0.7, s);
+		n_ws = normalize(mix(n_ws, n, s));
 	}
 	ALBEDO = albedo;
 	ROUGHNESS = rough;

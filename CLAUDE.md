@@ -25,8 +25,23 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   gradient + sun glow + a flat cloud layer at 1500 m from a seamless NoiseTexture2D, self-shadowed
   toward the sun, orange cloud bases at sunset (`cloud_glow`), city glow at night. Clouds drift via
   the global `sky_cloud_offset` (set every frame): globals don't mark the sky dirty, so radiance is
-  not rebuilt (measured cost ≈ 0 ms). Cover and wind are random per date (sky clock,
-  `_update_weather`); `OMNIABUS_CLOUDS=0..1` fixes the cover for screenshots.
+  not rebuilt (measured cost ≈ 0 ms). Cover follows the weather (only re-set on a change > 0.03:
+  radiance rebuild), clouds drift with the wind; `OMNIABUS_CLOUDS=0..1` fixes the cover.
+- Weather: `world/weather.gd` (pure logic, test `tests/unit/test_weather.gd`) = types clear …
+  thunderstorm with a look each (`LOOK`: cover, gloom, fog, rain, snow, wind, gusts, lightning),
+  decided per 3 h slot by a `Weather.Source` (seasonal `RandomSource` — deterministic, slow
+  "humidity" noise, snow only below 1 °C, fog on cold-season mornings, thunderstorms on summer
+  afternoons; `FixedSource` from the setting; an online source would implement the same API),
+  blended over 30 min, plus wind with gusts, lightning (soft single pulses ≥ 6 s apart, signal
+  `thunder` as sound hook, setting `lightning`) and ground state (wetness, snow cover; re-settled
+  over 72 h after a jump). The sky clock owns it (`clock.weather`, group `game_clock`) and drives
+  light/gloom (shadows off under a closed deck), fog on top of the view-distance base
+  (`base_fog_density` meta from `Game.apply_world`), `world/precipitation.gd` (GPU rain/snow
+  around the camera) and globals `weather_wetness`, `weather_snow`, `wind` (dir.xy world x/z,
+  mean speed, gust speed m/s) read by `lit_surface` (wet/puddles/snow per material:
+  `wet_response`, `puddle_amount`, `snow_from`) and `building` (wet walls, roof snow).
+  Env: `OMNIABUS_WEATHER=<name>` (overrides the setting), `OMNIABUS_SNOW_COVER=0..1`,
+  `OMNIABUS_FLASH=0..1` (hold a lightning flash); `VIEW_HIDE_BUS=1` for `tree_views.sh`.
 - Night: global shader uniform `night_level` (project `shader_globals`, set by the sky clock).
   `shaders/lit_surface.gdshader` (terrain/roads: baked lamp light from vertex alpha),
   `shaders/building.gdshader` (procedural windows: one row per OSM storey from the ground floor,

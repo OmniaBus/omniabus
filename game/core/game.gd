@@ -27,6 +27,8 @@ var settings := {
 	"render_scale": 1.0,
 	"time_mode": "real",  # real | fixed
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
+	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
+	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
 	"master_volume": 0.8,
 }
 
@@ -120,8 +122,11 @@ func apply_world(scene: Node) -> void:
 		cam.far = float(settings.view_distance)
 	var env_node := scene.get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if env_node:
-		# Fog closes the view at the chosen distance (3000 m -> the original density).
-		env_node.environment.fog_density = 0.0006 * 3000.0 / float(settings.view_distance)
+		# Fog closes the view at the chosen distance (3000 m -> the original density). The sky
+		# clock adds weather fog on top of this base.
+		var fog := 0.0006 * 3000.0 / float(settings.view_distance)
+		env_node.environment.set_meta("base_fog_density", fog)
+		env_node.environment.fog_density = fog
 		env_node.environment.ssao_enabled = bool(settings.ssao)
 
 

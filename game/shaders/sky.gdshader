@@ -27,6 +27,8 @@ uniform float detail_scale = 1400.0;  // m per detail texture repeat
 // Extra sunlight on the clouds around sunset (set by the sky clock): the sun still lights the
 // cloud bases long after the light on the ground has faded.
 uniform float cloud_glow = 0.0;
+// Grey weather (0..1, set by the sky clock): thick, dark rain clouds without silver lining.
+uniform float cloud_shade = 0.0;
 uniform vec4 city_glow : source_color = vec4(0.45, 0.32, 0.2, 1.0);  // street lights on night clouds
 
 float cloud_density(vec2 p) {
@@ -76,8 +78,9 @@ void sky() {
 			vec3 sun_light = sun_col + LIGHT0_COLOR * cloud_glow;
 			vec3 cloud = sky_light * 0.6 + sun_light * lit * 0.85 + city_glow.rgb * night_level * 0.2;
 			// Thin cloud edges near the sun glow (forward scattering).
-			float silver = pow(max(to_sun, 0.0), 12.0) * (1.0 - dens);
+			float silver = pow(max(to_sun, 0.0), 12.0) * (1.0 - dens) * (1.0 - cloud_shade);
 			cloud += sun_light * silver * 1.5;
+			cloud *= 1.0 - cloud_shade * (0.3 + 0.35 * (1.0 - lit));
 			// Far clouds sink into the horizon haze.
 			float far = smoothstep(0.01, 0.2, dir.y);
 			col = mix(col, cloud, dens * far);
