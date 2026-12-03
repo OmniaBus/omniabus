@@ -238,3 +238,10 @@ func test_lightning_brightens_and_returns() -> void:
 	clock._apply_weather()
 	assert_near(env.background_energy_multiplier, 1.0, 1e-6, "sky back to normal")
 	assert_near(env.ambient_light_energy, ambient, 1e-4, "ambient back to normal")
+
+
+func test_invalid_weather_setting_falls_back_to_random() -> void:
+	var clock := _clock("2026-06-21T13:00:00", {}, "random")
+	game().settings.weather_mode = 42  # e.g. a hand-edited settings.cfg
+	game().settings_changed.emit()
+	assert_true(clock.weather.source is Weather.RandomSource, "non-string setting -> random weather")

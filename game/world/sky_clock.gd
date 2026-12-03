@@ -46,6 +46,9 @@ var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light 
 										# angle_to() against a zero vector is 0, so it needs the explicit check)
 var _applied_time_setting := ""  # time_mode + fixed_time the clock was last set from
 var _applied_weather_setting := ""
+var _override_cover := -1.0  # OMNIABUS_CLOUDS / _SNOW_COVER / _FLASH (0..1), -1 = none
+var _override_snow := -1.0
+var _override_flash := -1.0
 
 
 func _ready() -> void:
@@ -56,6 +59,10 @@ func _ready() -> void:
 	_sky.set_shader_parameter("cloud_scale", CLOUD_SCALE)
 	_sky.set_shader_parameter("detail_scale", DETAIL_SCALE)
 	_base_fog_density = _env.fog_density
+	# Screenshot/probe overrides are fixed for the run: read them once, not every frame.
+	_override_cover = _env_override("OMNIABUS_CLOUDS")
+	_override_snow = _env_override("OMNIABUS_SNOW_COVER")
+	_override_flash = _env_override("OMNIABUS_FLASH")
 	_apply_time_setting()
 	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
 		var local := Time.get_unix_time_from_datetime_string(OS.get_environment("OMNIABUS_TIME"))
@@ -73,11 +80,16 @@ func _ready() -> void:
 	Game.settings_changed.connect(_on_settings_changed)
 
 
+## 0..1 from an environment variable, or -1 if it is not set.
+static func _env_override(name: String) -> float:
+	return clampf(OS.get_environment(name).to_float(), 0.0, 1.0) if OS.has_environment(name) else -1.0
+
+
 ## Weather source from the settings (random or a fixed type); OMNIABUS_WEATHER overrides it
 ## (e.g. rain, for screenshots and perf probes). The ground state (wet, snow) is settled.
 func _apply_weather_setting() -> void:
 	_applied_weather_setting = _weather_setting_key()
-	var mode: String = Game.settings.weather_mode
+	var mode := str(Game.settings.weather_mode)  # settings.cfg may hold anything
 	if OS.has_environment("OMNIABUS_WEATHER"):
 		mode = OS.get_environment("OMNIABUS_WEATHER")
 	var src := Weather.source_for(mode)
@@ -191,14 +203,14 @@ func _apply_weather() -> bool:
 	var c := weather.conditions
 	var gloom: float = c.gloom
 	var cover: float = c.cover
-	if OS.has_environment("OMNIABUS_CLOUDS"):
-		cover = clampf(OS.get_environment("OMNIABUS_CLOUDS").to_float(), 0.0, 1.0)
+	if _override_cover >= 0.0:
+		cover = _override_cover
 	if _changed(cover, _cover_applied, 0.03):
 		_cover_applied = cover
 		_sky.set_shader_parameter("cloud_coverage", cover)
 	var snow := weather.snow_cover
-	if OS.has_environment("OMNIABUS_SNOW_COVER"):
-		snow = clampf(OS.get_environment("OMNIABUS_SNOW_COVER").to_float(), 0.0, 1.0)
+	if _override_snow >= 0.0:
+		snow = _override_snow
 	# The shaders skip their weather code at exactly 0: always push the final 0 (and 1).
 	if _changed(weather.wetness, _wet_applied, 0.005):
 		_wet_applied = weather.wetness
@@ -227,8 +239,8 @@ func _apply_weather() -> bool:
 	# Lightning: a soft, brief brightening of sky and ambient light (no strobe, see Weather).
 	# OMNIABUS_FLASH=0..1 holds a flash for screenshots.
 	var flash := weather.flash
-	if OS.has_environment("OMNIABUS_FLASH"):
-		flash = clampf(OS.get_environment("OMNIABUS_FLASH").to_float(), 0.0, 1.0)
+	if _override_flash >= 0.0:
+		flash = _override_flash
 	if flash != _flash_applied:
 		_flash_applied = flash
 		_env.background_energy_multiplier = 1.0 + 1.5 * _flash_applied
