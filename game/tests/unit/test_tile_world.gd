@@ -338,9 +338,34 @@ func test_unknown_ground_cover_encoding_is_unrecognized() -> void:
 	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.encoding = "uint4")), ERR_FILE_UNRECOGNIZED)
 
 
-func test_ground_cover_size_mismatch_fails() -> void:
-	expect_error("ground-cover classes for a 34 x 33 grid")
-	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.width = 34)), ERR_FILE_CORRUPT)
+func test_ground_cover_grid_must_match_the_terrain() -> void:
+	expect_error("does not match the terrain")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.width = 34)), ERR_FILE_CORRUPT, "width")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.min_z = -60.0)), ERR_FILE_CORRUPT, "origin")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.spacing = 8.0)), ERR_FILE_CORRUPT, "spacing")
+
+
+func test_terrain_without_offset_fails() -> void:
+	expect_error("terrain: offset and step are required")
+	assert_eq(_load_detached(_broken_copy(func(t): t.terrain.erase("offset"))), ERR_FILE_CORRUPT)
+
+
+func test_gltf_with_external_buffer_is_refused() -> void:
+	var dir := _broken_copy(func(_t): pass)
+	var path := dir.path_join("meshes.gltf")
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	doc.buffers[0].uri = "../elsewhere.bin"
+	var out := FileAccess.open(path, FileAccess.WRITE)
+	out.store_string(JSON.stringify(doc))
+	out.close()
+	var tile: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("tile.json")))
+	tile.meshes.sha256 = FileAccess.get_sha256(path)
+	out = FileAccess.open(dir.path_join("tile.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(tile))
+	out.close()
+	expect_error("refers to external files")
+	assert_eq(_load_detached(dir), ERR_FILE_CORRUPT)
+	assert_true(TILE_WORLD.gltf_self_contained(fixture_tile_dir().path_join("meshes.gltf")), "fixture embeds its buffer")
 
 
 func test_oversized_terrain_is_refused_before_decoding() -> void:

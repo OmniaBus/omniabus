@@ -93,7 +93,26 @@ static func verify_parts(dir: String, t: Dictionary) -> Error:
 			push_error("tile part '%s': sha256 mismatch for %s (tile.json %s, file %s)"
 				% [key, path, expected if not expected.is_empty() else "<none>", actual])
 			return ERR_FILE_CORRUPT
+		if file.get_extension().to_lower() == "gltf" and not gltf_self_contained(path):
+			push_error("tile part '%s': %s refers to external files (only data: URIs are covered by its sha256)"
+				% [key, path])
+			return ERR_FILE_CORRUPT
 	return OK
+
+
+## A text glTF whose buffers and images are all embedded (data: URIs): external files would
+## bypass the part's sha256.
+static func gltf_self_contained(path: String) -> bool:
+	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not doc is Dictionary:
+		return false
+	for list in [doc.get("buffers", []), doc.get("images", [])]:
+		if not list is Array:
+			return false
+		for item: Variant in list:
+			if item is Dictionary and item.has("uri") and not str(item.uri).begins_with("data:"):
+				return false
+	return true
 
 
 func _load_terrain(path: String) -> Error:
@@ -102,6 +121,9 @@ func _load_terrain(path: String) -> Error:
 		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), TERRAIN_ENCODING])
 		return ERR_FILE_UNRECOGNIZED
 	if not TerrainBuilder.check_grid(t):  # before decoding or building collision
+		return ERR_FILE_CORRUPT
+	if not (t.get("offset") is float and t.get("step") is float):
+		push_error("terrain: offset and step are required")
 		return ERR_FILE_CORRUPT
 	var width := int(t.width)
 	var depth := int(t.depth)
@@ -144,6 +166,16 @@ func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
 	if not g.get("palette") is Array or g.palette.is_empty():
 		push_error("ground cover without palette")
 		return ERR_FILE_UNRECOGNIZED
+	# The raster must cover the terrain exactly (format 0.4): same origin, last sample on the edge.
+	var t: Dictionary = tile.terrain
+	for axis: Array in [["width", "min_x"], ["depth", "min_z"]]:
+		var span: float = (int(t[axis[0]]) - 1) * float(t.spacing)
+		var spacing := float(g.get("spacing", 0.0))
+		var expected := ceili(span / spacing - 1e-6) + 1 if spacing > 0.0 else -1
+		if g.get(axis[1]) != t.get(axis[1]) or int(g.get(axis[0], 0)) != expected:
+			push_error("ground cover %s %s / %s %s does not match the terrain (expected %s, %d)"
+				% [axis[1], g.get(axis[1]), axis[0], g.get(axis[0]), t.get(axis[1]), expected])
+			return ERR_FILE_CORRUPT
 	var classes := FileAccess.get_file_as_bytes(dir.path_join(g.file))
 	var lamps := _lamp_records(dir)
 	var heads := PackedFloat32Array()

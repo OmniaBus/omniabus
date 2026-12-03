@@ -17,7 +17,9 @@ A tile is a directory:
 Every part is listed in `tile.json` with its `file` (a plain file name in the tile directory) and
 `sha256` (lowercase hex of the file as stored). The game verifies every part before using it
 and refuses the tile on a missing part, a missing or wrong `sha256`, or a file name with a path.
-`terrain`, `groundcover` and `meshes` are required; `lamps` and `trees` are optional.
+`terrain`, `groundcover` and `meshes` are required; `lamps` and `trees` are optional. A text glTF
+(`.gltf`, used by the test fixture) must embed all buffers and images as `data:` URIs, so the
+part's `sha256` covers everything it loads.
 
 ### `terrain.bin` (encoding `int16-le-pred2d-zstd`)
 
@@ -39,7 +41,8 @@ and refuses the tile on a missing part, a missing or wrong `sha256`, or a file n
 - Point samples, row-major, row 0 north: `value[r][c]` = class at
   `x = min(min_x + c * spacing, bounds.max_x)`, `z = min(min_z + r * spacing, bounds.max_z)`,
   `spacing` 4 m; `width = ceil((max_x - min_x) / spacing) + 1`, `depth` likewise, so the last
-  row/column lies exactly on the tile edge. `min_x/min_z` equal the terrain's.
+  row/column lies exactly on the tile edge. `min_x/min_z` equal the terrain's (the game refuses a
+raster that does not cover the terrain exactly this way).
 - `palette`: class name per value; index 0 is `"default"` (no land-use area). Names are land-use
   classes (`forest`, `wood`, `scrub`, `meadow`, `grass`, `village_green`, `park`, `garden`,
   `orchard`, `farmland`, `farmyard`, `residential`, `commercial`, `retail`, `industrial`, `railway`,
