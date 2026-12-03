@@ -57,8 +57,8 @@ Tags in `extras.omniabus`, applied by `game/bus/bus.gd`:
 - `cast_shadow: false` — no shadow for the meshes at or below the node.
 - `shadow_only: true` — this mesh only casts shadows (`ShadowProxy`).
 
-Current ranges: `LOD0` 0–40 m (≈ 26 k triangles in view), `LOD1` 40–150 m (≈ 9 k), `LOD2` from
-150 m (≈ 4 k); `LOD01` (doors, mirrors, displays) 0–150 m; `Interior` (cab) 0–30 m;
+Current ranges: `LOD0` 0–40 m (≈ 21 k triangles in view incl. wheels, doors and cab; body 14 k), `LOD1`
+40–150 m (body ≈ 7 k), `LOD2` from 150 m (body ≈ 3.5 k); `LOD01` (doors, mirrors, displays) 0–150 m; `Interior` (cab) 0–30 m;
 wheel `_LOD1` meshes from 40 m; indicators 0–150 m. Head and tail lamps have no range (visible at night from far away).
 
 ### Materials and colours

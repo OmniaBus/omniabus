@@ -211,16 +211,17 @@ func test_wheels_roll_forward_when_the_bus_drives_forward() -> void:
 	bus.external_control = true
 	bus.parking_brake = false
 	bus.throttle = 1.0
-	for _i in 120:
+	for _i in 60:
 		await tree.physics_frame
+	# The spin angle wraps to [0, 2 pi): compare the change over one physics frame.
+	var s0: float = bus.get_wheel_info(2).spin
+	await tree.physics_frame
+	var s1: float = bus.get_wheel_info(2).spin
+	assert_true(wrapf(s1 - s0, -PI, PI) > 0.0, "spin angle grows driving forward")
 	bus._process(0.0)
-	var info: Dictionary = bus.get_wheel_info(2)
-	assert_true(info.spin > 0.3, "rear wheels spun up driving forward (spin %.2f rad)" % info.spin)
-	# Rolling forward (-z): the top of the wheel moves forward, so the wheel's +y tilts towards -z.
+	# Rolling forward (-z) turns the wheel's +y towards -z: up = (0, cos s, -sin s).
 	var wheel: Node3D = bus.model.find_child("Wheel_RL")
-	var up := wheel.basis.y
-	if fmod(info.spin, TAU) < PI:
-		assert_true(up.z < 0.0, "top of the wheel moves forward")
+	assert_near(wheel.basis.y.z, -sin(s1), 1e-4, "top of the wheel moves forward")
 
 
 func test_invalid_extras_are_ignored() -> void:
