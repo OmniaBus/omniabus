@@ -4,7 +4,9 @@ class_name PackageModel
 ## package, size limit). External buffers and images it references are read the same way and
 ## inlined as data: URIs before Godot parses the file, so GLTFDocument never opens a path itself
 ## (it would hand image paths to the ResourceLoader, which also loads .tres scripts and follows
-## .import remaps). Images must be .png/.jpg/.jpeg/.webp/.ktx2, buffers .bin.
+## .import remaps). Images must be .png/.jpg/.jpeg/.webp, buffers .bin. No KTX2: Godot inflates
+## every layer of a supercompressed KTX2 file before it looks at the header (a 132 KB file took
+## 4.3 GB), so its decoded size cannot be bounded from here.
 
 const MAX_MODEL_BYTES := 128 * 1024 * 1024
 const MAX_EXTERNAL_BYTES := 64 * 1024 * 1024  # per referenced file
@@ -17,8 +19,7 @@ const MAX_IMAGE_PIXELS := 64 * 1024 * 1024  # all image entries together (~256 M
 const CHUNK_BIN := 0x004E4942
 const GLB_MAGIC := 0x46546C67  # "glTF"
 const CHUNK_JSON := 0x4E4F534A
-const IMAGE_TYPES := { "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
-	"ktx2": "image/ktx2" }
+const IMAGE_TYPES := { "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp" }
 const BUFFER_TYPES := { "bin": "application/octet-stream" }
 
 
@@ -164,7 +165,7 @@ static func _check_images(json: Dictionary, rest: PackedByteArray) -> String:
 			data = _buffer_view_bytes(json, int(image.bufferView), bin)
 		var size := image_size(data)
 		if size.x <= 0 or size.y <= 0:
-			return "images[%d]: not a readable PNG, JPEG, WebP or KTX2 image" % i
+			return "images[%d]: not a readable PNG, JPEG or WebP image" % i
 		if size.x > MAX_IMAGE_SIDE or size.y > MAX_IMAGE_SIDE:
 			return "images[%d]: %dx%d is larger than %d px per side" % [i, size.x, size.y, MAX_IMAGE_SIDE]
 		pixels += size.x * size.y
@@ -187,24 +188,22 @@ static func _buffer_view_bytes(json: Dictionary, index: int, bin: PackedByteArra
 	if not views is Array or index < 0 or index >= views.size() or not views[index] is Dictionary or not buffers is Array:
 		return PackedByteArray()
 	var view: Dictionary = views[index]
-	var b := int(view.get("buffer", -1))
+	var b := _int(view.get("buffer"), -1)
 	if b < 0 or b >= buffers.size() or not buffers[b] is Dictionary:
 		return PackedByteArray()
 	var data: PackedByteArray = _data_uri_bytes(buffers[b].uri) if buffers[b].get("uri") is String else bin
-	var start := int(view.get("byteOffset", 0))
-	var length := int(view.get("byteLength", 0))
+	var start := _int(view.get("byteOffset", 0), -1)
+	var length := _int(view.get("byteLength"), 0)
 	if start < 0 or length <= 0 or start + length > data.size():
 		return PackedByteArray()
 	return data.slice(start, start + length)
 
 
-## Width and height from a PNG, JPEG, WebP or KTX2 header; (0, 0) if unknown.
+## Width and height from a PNG, JPEG or WebP header; (0, 0) for anything else (KTX2 included).
 static func image_size(b: PackedByteArray) -> Vector2i:
 	var n := b.size()
 	if n >= 24 and b.slice(0, 8) == PackedByteArray([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
 		return Vector2i(_be32(b, 16), _be32(b, 20))
-	if n >= 28 and b.slice(0, 12) == PackedByteArray([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A]):
-		return Vector2i(b.decode_u32(20), maxi(b.decode_u32(24), 1))  # KTX2 (height 0 = 1D)
 	if n >= 30 and b.slice(0, 4).get_string_from_ascii() == "RIFF" and b.slice(8, 12).get_string_from_ascii() == "WEBP":
 		match b.slice(12, 16).get_string_from_ascii():
 			"VP8 ":
@@ -230,6 +229,11 @@ static func image_size(b: PackedByteArray) -> Vector2i:
 				return Vector2i((b[i + 7] << 8) | b[i + 8], (b[i + 5] << 8) | b[i + 6])
 			i += 2 + ((b[i + 2] << 8) | b[i + 3])
 	return Vector2i.ZERO
+
+
+## A JSON integer (parsed as float), or `fallback` for anything else (untrusted input).
+static func _int(v: Variant, fallback: int) -> int:
+	return int(v) if (v is float or v is int) and is_finite(float(v)) and absf(float(v)) < 9.0e15 else fallback
 
 
 static func _be32(b: PackedByteArray, at: int) -> int:

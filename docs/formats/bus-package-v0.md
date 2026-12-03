@@ -342,7 +342,7 @@ pins each one to a release — `id`, `repository`, `tag` (`v` + package version)
 (release asset `<id>-<version>.zip`, `package.toml` at the zip root, real model bytes, no LFS
 pointers) and the archive's `sha256`. `tools/fetch_official_packages.py` downloads the archive,
 checks the hash before opening it, checks every entry (safe relative paths, regular files, file
-types `.toml .lua .glb .png .jpg .jpeg .webp .ktx2 .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/
+types `.toml .lua .glb .png .jpg .jpeg .webp .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/
 `COPYING*`, size and compression limits) and unpacks it to the git-ignored
 `game/vehicles/<id>/`, with "keep" `.import` files so Godot neither imports nor converts the
 model (exports ship it as is). CI fetches them and runs `--check-package` on each
@@ -463,7 +463,7 @@ package for testing.
 
 **Model:** a package with `model` is shown with its own glTF file, loaded at runtime
 (`game/bus/package_model.gd`: read as a package file, ≤ 128 MiB; every external `uri` must be a
-`.png/.jpg/.jpeg/.webp/.ktx2` image or `.bin` buffer inside the package, ≤ 256 of them, ≤ 128 MiB
+`.png/.jpg/.jpeg/.webp` image (no KTX2: its layers inflate before the size is known) or `.bin` buffer inside the package, ≤ 256 of them, ≤ 128 MiB
 together; at most 64 images, each ≤ 4096 px per side and ≤ 64 M pixels together, measured from
 the image headers before decoding; textures get mipmaps at load); without one (or if it fails to load) with the built-in Linz city bus model
 (`game/assets/vehicles/bus-linz-ag/`). `[body]` sets only the collision box. Door leaves

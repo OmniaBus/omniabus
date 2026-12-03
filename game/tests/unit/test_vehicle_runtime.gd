@@ -335,6 +335,14 @@ func test_model_uri_count_and_repeats_are_bounded() -> void:
 	assert_true(r.get("error", "").contains("more than %d external URIs" % PackageModel.MAX_EXTERNAL_URIS), str(r.get("error")))
 
 
+static func ktx_header() -> PackedByteArray:
+	var ktx := PackedByteArray([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A])
+	ktx.resize(32)
+	ktx.encode_u32(20, 512)
+	ktx.encode_u32(24, 256)
+	return ktx
+
+
 func test_image_sizes_from_headers() -> void:
 	var img := Image.create(5, 3, false, Image.FORMAT_RGBA8)
 	assert_eq(PackageModel.image_size(img.save_png_to_buffer()), Vector2i(5, 3), "PNG")
@@ -345,7 +353,7 @@ func test_image_sizes_from_headers() -> void:
 	ktx.resize(32)
 	ktx.encode_u32(20, 512)
 	ktx.encode_u32(24, 256)
-	assert_eq(PackageModel.image_size(ktx), Vector2i(512, 256), "KTX2")
+	assert_eq(PackageModel.image_size(ktx), Vector2i.ZERO, "KTX2 is refused (layers inflate before the header is checked)")
 	assert_eq(PackageModel.image_size("GIF89a......".to_utf8_buffer()), Vector2i.ZERO, "unknown formats")
 
 
@@ -380,6 +388,16 @@ func test_decoded_image_size_is_bounded() -> void:
 	json.bufferViews[0].byteOffset = 4
 	r = PackageModel.inline_glb(_glb(JSON.stringify(json), bin), PKG, "")
 	assert_true(r.get("error", "").contains("not a readable PNG"), str(r.get("error")))
+	# Malformed bufferView fields are refused without script errors.
+	for bad in [{ "buffer": {} }, { "byteOffset": [1] }, { "byteLength": "9" }, { "byteOffset": 1e300 }]:
+		var broken := json.duplicate(true)
+		broken.bufferViews[0].byteOffset = 0
+		broken.bufferViews[0].merge(bad, true)
+		r = PackageModel.inline_glb(_glb(JSON.stringify(broken), bin), PKG, "")
+		assert_true(r.get("error", "").contains("not a readable PNG"), "%s -> %s" % [bad, r.get("error")])
+	_write_bytes(PKG.path_join("textures/t.ktx2"), ktx_header())
+	r = PackageModel.inline_glb(_glb('{"images":[{"uri":"textures/t.ktx2"}]}'), PKG, "")
+	assert_true(r.get("error", "").contains("only png"), "KTX2 files are not inlined: %s" % r.get("error"))
 
 
 func test_runtime_textures_get_mipmaps() -> void:
