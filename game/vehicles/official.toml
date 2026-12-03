@@ -15,3 +15,10 @@
 # sha256 = "<64 hex digits of the archive>"
 
 format = 1
+
+[[package]]
+id = "omniabus.bus-linz-ag"
+repository = "https://github.com/OmniaBus/bus-linz-ag"
+tag = "v0.1.0"
+archive = "omniabus.bus-linz-ag-0.1.0.zip"
+sha256 = "84f0b5ae128cf328a295acb553d196fb3a55ed2548011b1e9483d9b975b57754"
