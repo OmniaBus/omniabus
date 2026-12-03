@@ -2,12 +2,19 @@ extends Node3D
 ## Loads one OmniaBus tile (format v0, docs/formats/tile-v0.md) and places the bus at its spawn point.
 ## Tile directory: environment variable OMNIABUS_TILE, default ~/OmniaBus/data/tiles/linz38-dev.
 
-const SUPPORTED_FORMAT := "0.3"
+const SUPPORTED_FORMAT := "0.4"
+const TERRAIN_ENCODING := "int16-le-pred2d-zstd"
+const GROUNDCOVER_ENCODING := "uint8"
+## Parts of a tile (tile.json keys); each names its file and sha256. Required unless optional.
+const PARTS := ["terrain", "groundcover", "meshes", "lamps", "trees"]
+const OPTIONAL_PARTS := ["lamps", "trees"]
+const GroundCover := preload("res://world/ground_cover.gd")
 
 @export var bus_path: NodePath
 
 var tile: Dictionary
 var _route_line: MeshInstance3D
+var _heights: PackedFloat32Array  # decoded terrain.bin, kept until the terrain is meshed
 
 
 func _ready() -> void:
@@ -27,42 +34,121 @@ func load_tile(dir: String) -> Error:
 	var text := FileAccess.get_file_as_string(dir.path_join("tile.json"))
 	if text.is_empty():
 		return ERR_FILE_NOT_FOUND
-	tile = JSON.parse_string(text)
-	if tile == null or tile.get("format") != "omniabus-tile":
+	var parsed: Variant = JSON.parse_string(text)
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile":
 		return ERR_FILE_UNRECOGNIZED
-	if tile.format_version != SUPPORTED_FORMAT:
-		push_error("tile format %s, expected %s" % [tile.format_version, SUPPORTED_FORMAT])
+	tile = parsed
+	var t0 := Time.get_ticks_usec()
+	if tile.get("format_version") != SUPPORTED_FORMAT:
+		push_error("tile format %s, expected %s" % [tile.get("format_version"), SUPPORTED_FORMAT])
 		return ERR_FILE_UNRECOGNIZED
-	var err := _load_terrain(dir.path_join(tile.terrain.file))
+	var err := verify_parts(dir, tile)
 	if err != OK:
 		return err
-	err = _load_meshes(dir.path_join(tile.meshes.file))
+	var t1 := Time.get_ticks_usec()
+	err = _load_terrain(dir.path_join(tile.terrain.file))
 	if err != OK:
 		return err
+	var t2 := Time.get_ticks_usec()
+	err = _load_meshes(dir)
+	if err != OK:
+		return err
+	var t3 := Time.get_ticks_usec()
 	if tile.has("lamps"):
 		var lights := preload("res://world/street_lights.gd").new()
 		lights.name = "StreetLights"
 		add_child(lights)
-		lights.setup(FileAccess.get_file_as_bytes(dir.path_join(tile.lamps.file)).to_float32_array())
+		lights.setup(_lamp_records(dir))
 	if tile.has("trees"):
 		_load_trees(dir.path_join(tile.trees.file), int(tile.trees.count))
 	_build_stops()
 	_build_route_line()
-	print("tile %s loaded: %d roads, %d stops" % [tile.id, tile.roads.size(), tile.stops.size()])
+	print("tile %s loaded: %d roads, %d stops in %d ms (sha256 %d, terrain decode + collision %d, meshes %d)"
+		% [tile.id, tile.roads.size(), tile.stops.size(), (Time.get_ticks_usec() - t0) / 1000, (t1 - t0) / 1000,
+		(t2 - t1) / 1000, (t3 - t2) / 1000])
 	return OK
+
+
+## Checks that every part named in `t` (tile.json) is a plain file name in `dir` whose sha256
+## matches. Fails loudly: a tile with a missing, renamed or damaged part must not load.
+static func verify_parts(dir: String, t: Dictionary) -> Error:
+	for key in PARTS:
+		if not t.has(key):
+			if key in OPTIONAL_PARTS:
+				continue
+			push_error("tile part '%s' missing in tile.json" % key)
+			return ERR_FILE_CORRUPT
+		var part: Variant = t[key]
+		var file: String = str(part.get("file", "")) if part is Dictionary else ""
+		if file.is_empty() or file != file.get_file() or file.begins_with(".") or file.contains("\\"):
+			push_error("tile part '%s': invalid file name '%s'" % [key, file])
+			return ERR_FILE_CORRUPT
+		var path := dir.path_join(file)
+		if not FileAccess.file_exists(path):
+			push_error("tile part '%s': %s not found" % [key, path])
+			return ERR_FILE_NOT_FOUND
+		var expected := str(part.get("sha256", "")).to_lower()
+		var actual := FileAccess.get_sha256(path)
+		if expected != actual:
+			push_error("tile part '%s': sha256 mismatch for %s (tile.json %s, file %s)"
+				% [key, path, expected if not expected.is_empty() else "<none>", actual])
+			return ERR_FILE_CORRUPT
+		if key == "meshes" and not gltf_self_contained(path):
+			push_error("tile part '%s': %s refers to external files (only data: URIs are covered by its sha256)"
+				% [key, path])
+			return ERR_FILE_CORRUPT
+	return OK
+
+
+## Whether a glTF (text, or binary GLB — detected by content like GLTFDocument does, not by the
+## file name) refers to no external files: every buffer/image `uri` must be a data: URI
+## (a GLB's own BIN chunk has none). External files would bypass the part's sha256.
+static func gltf_self_contained(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var json_text := ""
+	if f.get_length() >= 20 and f.get_32() == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
+		f.seek(12)
+		var chunk_length := f.get_32()
+		if f.get_32() != 0x4E4F534A or chunk_length > f.get_length() - 20:  # "JSON"
+			return false
+		json_text = f.get_buffer(chunk_length).get_string_from_utf8()
+	else:
+		f.seek(0)
+		json_text = f.get_as_text()
+	var doc: Variant = JSON.parse_string(json_text)
+	if not doc is Dictionary:
+		return false
+	for list in [doc.get("buffers", []), doc.get("images", [])]:
+		if not list is Array:
+			return false
+		for item: Variant in list:
+			if item is Dictionary and item.has("uri") and not str(item.uri).begins_with("data:"):
+				return false
+	return true
 
 
 func _load_terrain(path: String) -> Error:
 	var t: Dictionary = tile.terrain
-	var bytes := FileAccess.get_file_as_bytes(path)
+	if t.get("encoding") != TERRAIN_ENCODING:
+		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), TERRAIN_ENCODING])
+		return ERR_FILE_UNRECOGNIZED
+	if not TerrainBuilder.check_grid(t):  # before decoding or building collision
+		return ERR_FILE_CORRUPT
+	if not (t.get("offset") is float and t.get("step") is float):
+		push_error("terrain: offset and step are required")
+		return ERR_FILE_CORRUPT
 	var width := int(t.width)
 	var depth := int(t.depth)
-	if bytes.size() != width * depth * 4:
+	_heights = TerrainBuilder.decode_heights(FileAccess.get_file_as_bytes(path), width, depth,
+		float(t.get("offset", 0.0)), float(t.get("step", 0.0)))
+	if _heights.size() != width * depth:
 		return ERR_FILE_CORRUPT
 	var shape := HeightMapShape3D.new()
 	shape.map_width = width
 	shape.map_depth = depth
-	shape.map_data = bytes.to_float32_array()
+	shape.map_data = _heights
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	var s: float = t.spacing
@@ -76,15 +162,68 @@ func _load_terrain(path: String) -> Error:
 	return OK
 
 
-func _load_meshes(path: String) -> Error:
+## lamps.bin as floats (13 per lamp), empty if the tile has none.
+func _lamp_records(dir: String) -> PackedFloat32Array:
+	if not tile.has("lamps"):
+		return PackedFloat32Array()
+	return FileAccess.get_file_as_bytes(dir.path_join(tile.lamps.file)).to_float32_array()
+
+
+## Terrain render meshes from the heightfield (C++ TerrainBuilder): chunks of 256 m, LOD 0-2
+## with skirts, ground-cover colours in the vertex RGB, street-light glow in the alpha (LOD 0-1).
+## The chunks are added below `parent` as terrain_<row>_<col>_lod<lod>, like the 0.3 glb nodes.
+func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
+	var g: Dictionary = tile.groundcover
+	if g.get("encoding") != GROUNDCOVER_ENCODING:
+		push_error("ground cover encoding %s, expected %s" % [g.get("encoding"), GROUNDCOVER_ENCODING])
+		return ERR_FILE_UNRECOGNIZED
+	if not g.get("palette") is Array or g.palette.is_empty():
+		push_error("ground cover without palette")
+		return ERR_FILE_UNRECOGNIZED
+	# The raster must cover the terrain exactly (format 0.4): same origin, last sample on the edge.
+	var t: Dictionary = tile.terrain
+	for axis: Array in [["width", "min_x"], ["depth", "min_z"]]:
+		var span: float = (int(t[axis[0]]) - 1) * float(t.spacing)
+		var spacing := float(g.get("spacing", 0.0))
+		var expected := ceili(span / spacing - 1e-6) + 1 if spacing > 0.0 else -1
+		if g.get(axis[1]) != t.get(axis[1]) or int(g.get(axis[0], 0)) != expected:
+			push_error("ground cover %s %s / %s %s does not match the terrain (expected %s, %d)"
+				% [axis[1], g.get(axis[1]), axis[0], g.get(axis[0]), t.get(axis[1]), expected])
+			return ERR_FILE_CORRUPT
+	var classes := FileAccess.get_file_as_bytes(dir.path_join(g.file))
+	var lamps := _lamp_records(dir)
+	var heads := PackedFloat32Array()
+	for i in range(0, lamps.size() - 12, 13):
+		heads.append_array([lamps[i], lamps[i + 1], lamps[i + 2]])
+	var builder := TerrainBuilder.new()
+	var chunks := builder.build(_heights, tile.terrain, classes, g, GroundCover.palette_colours(g.palette), heads)
+	_heights = PackedFloat32Array()
+	if chunks.is_empty():
+		return ERR_FILE_CORRUPT
+	for c: Dictionary in chunks:
+		var mi := MeshInstance3D.new()
+		mi.name = c.name
+		mi.mesh = c.mesh
+		mi.position = c.position
+		parent.add_child(mi)
+	var st := builder.get_last_stats()
+	print("terrain: %d chunk LODs, %d vertices, %d triangles; meshed in %.1f ms (%d threads), uploaded in %.1f ms"
+		% [st.chunks, st.vertices, st.triangles, st.mesh_ms, st.threads, st.upload_ms])
+	return OK
+
+
+func _load_meshes(dir: String) -> Error:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	var err := doc.append_from_file(path, state)
+	var err := doc.append_from_file(dir.path_join(tile.meshes.file), state)
 	if err != OK:
 		return err
 	var scene := doc.generate_scene(state)
 	scene.name = "Meshes"
 	add_child(scene)
+	err = _build_terrain_meshes(dir, scene)
+	if err != OK:
+		return err
 	var ground := _apply_materials(scene)
 	if DisplayServer.get_name() != "headless":
 		var b: Dictionary = tile.bounds

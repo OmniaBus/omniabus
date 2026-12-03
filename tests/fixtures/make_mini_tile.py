@@ -10,12 +10,19 @@ Deviations from what the importer writes (the game does not depend on them): the
 chunk `*_0_0` with its node at the tile origin, although the tile spans parts of four 256 m
 chunks (the importer translates each chunk node to its own centre).
 
+`terrain.bin` is a standard zstd frame made of raw (stored) blocks, which any zstd decoder
+reads; the standard library has no zstd compressor.
+
 Layout (tile frame, Godot axes x = east, y = up, z = -north):
-- terrain 128 x 128 m, 4 m spacing, height h(x, z) = 0.05 x - 0.02 z (rises to the east and north)
+- terrain 128 x 128 m, 4 m spacing, height h(x, z) = 0.05 x - 0.02 z (rises to the east and north),
+  int16 centimetres
+- ground cover (4 m): "forest" in the north-east quarter, "water" in a 16 m square in the
+  south-west, "default" elsewhere
 - one north-south road along x = 0 (z from +60 to -60), following the terrain
 - one box building east of the road, two stops on it, two routes (both directions)
 """
 import base64
+import hashlib
 import json
 import struct
 from pathlib import Path
@@ -24,6 +31,9 @@ OUT = Path(__file__).resolve().parent / "tiles" / "mini"
 SPACING = 4.0
 MIN_X = MIN_Z = -64.0
 WIDTH = DEPTH = 33  # samples: 128 m / 4 m + 1
+STEP = 0.01  # m per int16 unit
+OFFSET = 0.0
+GROUND_PALETTE = ["default", "forest", "water"]
 
 
 def height(x: float, z: float) -> float:
@@ -34,12 +44,42 @@ def f32(values) -> bytes:
     return struct.pack("<%df" % len(values), *values)
 
 
+def zstd_stored(data: bytes) -> bytes:
+    """A zstd frame (RFC 8878) holding `data` in raw blocks, with the content size."""
+    out = bytearray(struct.pack("<I", 0xFD2FB528))
+    out.append(0b10100000)  # 4-byte content size, single segment, no checksum, no dictionary
+    out += struct.pack("<I", len(data))
+    blocks = [data[i:i + 128 * 1024] for i in range(0, len(data), 128 * 1024)] or [b""]
+    for k, block in enumerate(blocks):
+        header = (len(block) << 3) | (0 << 1) | int(k == len(blocks) - 1)  # type 0 = raw
+        out += struct.pack("<I", header)[:3] + block
+    return bytes(out)
+
+
 def terrain_bin() -> bytes:
-    rows = []
-    for r in range(DEPTH):  # row 0 = northern edge = smallest z
-        z = MIN_Z + r * SPACING
-        rows.extend(height(MIN_X + c * SPACING, z) for c in range(WIDTH))
-    return f32(rows)
+    """int16 heights (offset + q * step), 2-D predicted (W + N - NW, modulo 2^16), zstd."""
+    q = [[round((height(MIN_X + c * SPACING, MIN_Z + r * SPACING) - OFFSET) / STEP) for c in range(WIDTH)]
+         for r in range(DEPTH)]  # row 0 = northern edge = smallest z
+    res = []
+    for r in range(DEPTH):
+        for c in range(WIDTH):
+            w = q[r][c - 1] if c else 0
+            n = q[r - 1][c] if r else 0
+            nw = q[r - 1][c - 1] if r and c else 0
+            res.append((q[r][c] - (w + n - nw)) & 0xFFFF)
+    return zstd_stored(struct.pack("<%dH" % len(res), *res))
+
+
+def ground_class(x: float, z: float) -> int:
+    if x >= 0.0 and z <= 0.0:
+        return GROUND_PALETTE.index("forest")
+    if -48.0 <= x <= -32.0 and 32.0 <= z <= 48.0:
+        return GROUND_PALETTE.index("water")
+    return 0
+
+
+def groundcover_bin() -> bytes:
+    return bytes(ground_class(MIN_X + c * SPACING, MIN_Z + r * SPACING) for r in range(DEPTH) for c in range(WIDTH))
 
 
 class Gltf:
@@ -108,8 +148,6 @@ def grid(x0, x1, z0, z1, step, lift=0.0):
 def meshes_gltf() -> str:
     g = Gltf()
     centre = (0.0, 0.0, 0.0)  # the single 256 m chunk
-    pos, idx = grid(-64.0, 64.0, -64.0, 64.0, 16.0)
-    g.add("terrain_0_0_lod0", centre, pos, idx, colors=[(0.4, 0.6, 0.2, 0.0)] * len(pos))
     pos, idx = grid(-3.0, 3.0, -60.0, 60.0, 6.0, lift=0.05)
     g.add("roads_0_0", centre, pos, idx, colors=[(1.0, 1.0, 1.0, 0.5)] * len(pos))
     # Box building 10 x 8 m, 3 storeys (9 m eaves), walls only plus a flat roof.
@@ -148,13 +186,15 @@ def main():
          -8.0, height(-8.0, -10.0) + 7.5, -10.0, 0, 8.0, height(8.0, -10.0) + 7.5, -10.0, 1),
     ]
     tile = {
-        "format": "omniabus-tile", "format_version": "0.3",
+        "format": "omniabus-tile", "format_version": "0.4",
         "id": "mini-test", "name": "Testhausen",
         "origin": {"lon": 14.0, "lat": 48.0, "orthometric_height": 300.0},
         "frame": "flat-enu-v0",
         "bounds": {"min_x": -64, "max_x": 64, "min_z": -64, "max_z": 64},
-        "terrain": {"file": "terrain.bin", "encoding": "float32-le", "width": WIDTH, "depth": DEPTH,
-                    "spacing": SPACING, "min_x": MIN_X, "min_z": MIN_Z},
+        "terrain": {"file": "terrain.bin", "encoding": "int16-le-pred2d-zstd", "width": WIDTH, "depth": DEPTH,
+                    "spacing": SPACING, "min_x": MIN_X, "min_z": MIN_Z, "offset": OFFSET, "step": STEP},
+        "groundcover": {"file": "groundcover.bin", "encoding": "uint8", "width": WIDTH, "depth": DEPTH,
+                        "spacing": SPACING, "min_x": MIN_X, "min_z": MIN_Z, "palette": GROUND_PALETTE},
         "meshes": {"file": "meshes.gltf"},
         "trees": {"file": "trees.bin", "count": len(trees)},
         "lamps": {"file": "lamps.bin", "count": len(lamps), "record_floats": 13},
@@ -170,11 +210,17 @@ def main():
         "spawn": {"position": [1.5, height(1.5, 40.0), 40.0], "heading_deg": 0.0},
         "attribution": ["Synthetic test data", "No real map data"],
     }
+    parts = {
+        "terrain": terrain_bin(),
+        "groundcover": groundcover_bin(),
+        "trees": f32([v for t in trees for v in t]),
+        "lamps": f32([v for l in lamps for v in l]),
+        "meshes": meshes_gltf().encode("utf-8"),
+    }
+    for key, data in parts.items():
+        (OUT / tile[key]["file"]).write_bytes(data)
+        tile[key]["sha256"] = hashlib.sha256(data).hexdigest()
     (OUT / "tile.json").write_text(json.dumps(tile, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    (OUT / "terrain.bin").write_bytes(terrain_bin())
-    (OUT / "trees.bin").write_bytes(f32([v for t in trees for v in t]))
-    (OUT / "lamps.bin").write_bytes(f32([v for l in lamps for v in l]))
-    (OUT / "meshes.gltf").write_text(meshes_gltf(), encoding="utf-8")
 
 
 if __name__ == "__main__":

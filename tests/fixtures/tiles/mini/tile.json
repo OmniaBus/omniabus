@@ -1,6 +1,6 @@
 {
  "format": "omniabus-tile",
- "format_version": "0.3",
+ "format_version": "0.4",
  "id": "mini-test",
  "name": "Testhausen",
  "origin": {
@@ -17,24 +17,45 @@
  },
  "terrain": {
   "file": "terrain.bin",
-  "encoding": "float32-le",
+  "encoding": "int16-le-pred2d-zstd",
   "width": 33,
   "depth": 33,
   "spacing": 4.0,
   "min_x": -64.0,
-  "min_z": -64.0
+  "min_z": -64.0,
+  "offset": 0.0,
+  "step": 0.01,
+  "sha256": "48113d7f276c63e7d8383b806cfdbcfec63d46785d5856df0cd599ade13b0229"
+ },
+ "groundcover": {
+  "file": "groundcover.bin",
+  "encoding": "uint8",
+  "width": 33,
+  "depth": 33,
+  "spacing": 4.0,
+  "min_x": -64.0,
+  "min_z": -64.0,
+  "palette": [
+   "default",
+   "forest",
+   "water"
+  ],
+  "sha256": "cc934b49a542e0eafda72f802ebb3f1c4cf019c59c8ca987cf870acaecb3453c"
  },
  "meshes": {
-  "file": "meshes.gltf"
+  "file": "meshes.gltf",
+  "sha256": "535aa8e1bef28fb301504022091851d823543cb26eed781d6a19f2c63619d8ec"
  },
  "trees": {
   "file": "trees.bin",
-  "count": 3
+  "count": 3,
+  "sha256": "15d4bbd8797144d4deaaacf6167481b03c08c7cd504d3c928398017e03fe7ee3"
  },
  "lamps": {
   "file": "lamps.bin",
   "count": 2,
-  "record_floats": 13
+  "record_floats": 13,
+  "sha256": "ccd544280f4e70d7bd2d55573e687587bf36804fd2ad2f96a15e6042736f95c8"
  },
  "roads": [
   {
