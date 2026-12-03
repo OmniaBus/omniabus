@@ -468,7 +468,10 @@ together; at most 64 images, each ≤ 4096 px per side and ≤ 64 M pixels toget
 the image headers before decoding; accessors ≤ 32 M components together and over all their references
 (primitives, morph targets, skins, animation channels), accessors without a `bufferView` ≤ 1 M,
 ≤ 4096 mesh primitives, ≤ 4096 animation channels, ≤ 4096 entries per top-level glTF array
-(nodes, meshes, …), ≤ 65536 skin joints, the node hierarchy a tree (one parent per node, no cycles); textures get mipmaps at load); without one (or if it fails to load) with the built-in Linz city bus model
+(nodes, meshes, …), ≤ 65536 skin joints, the node hierarchy a tree (one parent per node, no cycles); no animations, no morph targets and no
+glTF extensions except `GODOT_single_root`, `KHR_materials_emissive_strength`, `KHR_materials_unlit`,
+`KHR_texture_transform` (each costs time or memory out of proportion to the file size in Godot's
+importer — they come back with explicit limits when a vehicle needs them); textures get mipmaps at load); without one (or if it fails to load) with the built-in Linz city bus model
 (`game/assets/vehicles/bus-linz-ag/`). `[body]` sets only the collision box. Door leaves
 (`doors.nodes`, else `Door<n>_Front/_Rear`) turn with the package's doors (n = door number
 from the front, angles from `open_angles` or the nodes' `open_angle` extras); wheels and the

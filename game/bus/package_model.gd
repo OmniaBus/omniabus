@@ -26,6 +26,12 @@ const MAX_PRIMITIVES := 4096
 const MAX_ENTRIES := 4096  # per top-level array (nodes, meshes, materials, animations, …)
 const MAX_CHANNELS := 4096  # animation channels together
 const MAX_JOINTS := 65536  # skin joints together
+## Features a bus model does not need are refused outright: animations (Godot bakes them up to
+## the largest key time: a 560-byte file took 118 s), morph targets (each costs a pass over the
+## index buffer: 20000 empty targets took 79 s) and every extension outside this list (OMI_collider
+## built a 12 MB trimesh per node: 12 GB from an 80 KB file).
+const ALLOWED_EXTENSIONS: Array[String] = ["GODOT_single_root", "KHR_materials_emissive_strength",
+	"KHR_materials_unlit", "KHR_texture_transform"]
 const MAX_EMPTY_ACCESSOR_ELEMENTS := 1024 * 1024  # per accessor without bufferView
 const ACCESSOR_COMPONENTS := { "SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16 }
 const CHUNK_BIN := 0x004E4942
@@ -140,6 +146,8 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 		problem = _check_accessors(json)
 	if problem.is_empty():
 		problem = _check_images(json, bytes.slice(20 + json_len))
+	if problem.is_empty():
+		problem = _check_features(json)
 	if not problem.is_empty():
 		return { "error": problem }
 	if not changed:
@@ -234,6 +242,43 @@ static func _accessor_references(json: Dictionary) -> Dictionary:
 			for key in ["input", "output"]:
 				out.append(_int(samplers[index].get(key), -1))
 	return { "list": out }
+
+
+## Refuses animations, morph targets and extensions outside ALLOWED_EXTENSIONS (anywhere in the
+## document: Godot's extensions also act on node-level "extensions" objects).
+static func _check_features(json: Dictionary) -> String:
+	if not _array(json, "animations").is_empty():
+		return "animations are not supported in vehicle models"
+	for mesh in _array(json, "meshes"):
+		for prim in _array(mesh, "primitives"):
+			if not _array(prim, "targets").is_empty():
+				return "morph targets are not supported in vehicle models"
+	for key in ["extensionsUsed", "extensionsRequired"]:
+		for ext in _array(json, key):
+			if not ext in ALLOWED_EXTENSIONS:
+				return "glTF extension %s is not supported" % ext
+	return _check_extension_objects(json, 0)
+
+
+static func _check_extension_objects(value: Variant, depth: int) -> String:
+	if depth > 64:
+		return "the glTF JSON is nested too deeply"
+	if value is Dictionary:
+		var ext: Variant = value.get("extensions")
+		if ext is Dictionary:
+			for name in ext:
+				if not name in ALLOWED_EXTENSIONS:
+					return "glTF extension %s is not supported" % name
+		for v in value.values():
+			var problem := _check_extension_objects(v, depth + 1)
+			if not problem.is_empty():
+				return problem
+	elif value is Array:
+		for v in value:
+			var problem := _check_extension_objects(v, depth + 1)
+			if not problem.is_empty():
+				return problem
+	return ""
 
 
 ## Entry counts (every top-level array, skin joints together) and a tree-shaped node hierarchy.

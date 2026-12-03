@@ -485,7 +485,23 @@ func test_accessor_sizes_are_bounded() -> void:
 			{ "attributes": { "POSITION": 0, "NORMAL": 0 }, "targets": [{ "POSITION": 0 }] }] }],
 			"animations": [{ "samplers": [{ "input": 0, "output": 0 }],
 				"channels": [{ "sampler": 0, "target": { "node": 0, "path": "translation" } }] }] })), PKG, "")
-	assert_false(r.has("error"), "a few references pass: %s" % r.get("error"))
+	assert_true(r.get("error", "").contains("animations are not supported"),
+			"a few references pass the size checks, then animations are refused: %s" % r.get("error"))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "nodes": [{}], "meshes": [{ "primitives": [
+			{ "attributes": { "POSITION": 0, "NORMAL": 0 }, "targets": [{}] }] }] })), PKG, "")
+	assert_true(r.get("error", "").contains("morph targets"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "nodes": [{}], "meshes": [{ "primitives": [
+			{ "attributes": { "POSITION": 0, "NORMAL": 0 } }] }] })), PKG, "")
+	assert_false(r.has("error"), "a mesh with a few references passes: %s" % r.get("error"))
+	# Extensions: an allow-list, also for extension objects that are not declared.
+	for doc in [{ "extensionsUsed": ["OMI_collider"] }, { "extensionsRequired": ["EXT_meshopt_compression"] },
+			{ "nodes": [{ "extensions": { "OMI_collider": { "collider": 0 } } }] },
+			{ "materials": [{ "extensions": { "KHR_materials_unlit": {}, "KHR_x": {} } }] }]:
+		r = PackageModel.inline_glb(_glb(JSON.stringify(doc)), PKG, "")
+		assert_true(r.get("error", "").contains("is not supported"), "%s -> %s" % [doc, r.get("error")])
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "extensionsUsed": ["KHR_materials_emissive_strength"],
+			"materials": [{ "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": 2.0 } } }] })), PKG, "")
+	assert_false(r.has("error"), "allowed extensions pass: %s" % r.get("error"))
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "MAT4", "count": 100, "bufferView": 0 }] })), PKG, "")
 	assert_false(r.has("error"), "normal accessors pass: %s" % r.get("error"))
 
