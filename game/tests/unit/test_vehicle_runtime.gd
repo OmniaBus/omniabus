@@ -418,6 +418,24 @@ func test_accessor_sizes_are_bounded() -> void:
 		assert_true(r.get("error", "").contains("invalid count or type"), "%s -> %s" % [bad, r.get("error")])
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "SCALAR", "count": 8, "sparse": { "count": 9 } }] })), PKG, "")
 	assert_true(r.get("error", "").contains("sparse count"), str(r.get("error")))
+	# One accessor referenced by many primitives is decoded for each of them.
+	var positions := { "componentType": 5126, "type": "VEC3", "count": 333000 }
+	var prims := []
+	for i in 1000:
+		prims.append({ "attributes": { "POSITION": 0 } })
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "meshes": [{ "primitives": prims }] })), PKG, "")
+	assert_true(r.get("error", "").contains("over all references"), "1000 references: %s" % r.get("error"))
+	prims.resize(PackageModel.MAX_PRIMITIVES + 1)
+	prims.fill({ "attributes": {} })
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "meshes": [{ "primitives": prims }] })), PKG, "")
+	assert_true(r.get("error", "").contains("mesh primitives"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions],
+			"skins": [{ "inverseBindMatrices": 7 }] })), PKG, "")
+	assert_true(r.get("error", "").contains("out of range"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "meshes": [{ "primitives": [
+			{ "attributes": { "POSITION": 0, "NORMAL": 0 }, "targets": [{ "POSITION": 0 }] }] }],
+			"animations": [{ "samplers": [{ "input": 0, "output": 0 }] }] })), PKG, "")
+	assert_false(r.has("error"), "a few references pass: %s" % r.get("error"))
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "MAT4", "count": 100, "bufferView": 0 }] })), PKG, "")
 	assert_false(r.has("error"), "normal accessors pass: %s" % r.get("error"))
 

@@ -16,9 +16,11 @@ const MAX_EXTERNAL_URIS := 256
 const MAX_IMAGES := 64
 const MAX_IMAGE_SIDE := 4096
 const MAX_IMAGE_PIXELS := 64 * 1024 * 1024  # all image entries together (~256 MiB RGBA)
-## Godot decodes every accessor into its own arrays (also accessors without data, which it
-## fills with zeros): bound the elements before decoding. A bus is ~10^5-10^6 elements.
-const MAX_ACCESSOR_ELEMENTS := 32 * 1024 * 1024  # components of all accessors together
+## Godot decodes an accessor into new arrays for every place that references it (also accessors
+## without data, which it fills with zeros): bound the elements before decoding, per reference.
+## A bus is ~10^5-10^6 elements.
+const MAX_ACCESSOR_ELEMENTS := 32 * 1024 * 1024  # components, all accessors and all references
+const MAX_PRIMITIVES := 4096
 const MAX_EMPTY_ACCESSOR_ELEMENTS := 1024 * 1024  # per accessor without bufferView
 const ACCESSOR_COMPONENTS := { "SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16 }
 const CHUNK_BIN := 0x004E4942
@@ -175,7 +177,56 @@ static func _check_accessors(json: Dictionary) -> String:
 		elements += n
 		if elements > MAX_ACCESSOR_ELEMENTS:
 			return "accessors: more than %d elements together" % MAX_ACCESSOR_ELEMENTS
+	# Every reference decodes again: sum count x components over all references.
+	var refs := _accessor_references(json)
+	if refs.has("error"):
+		return refs.error
+	var referenced := 0
+	for index in refs.list:
+		if index < 0 or index >= accessors.size():
+			return "accessor reference %d out of range" % index
+		var a: Dictionary = accessors[index]
+		referenced += _int(a.get("count"), 0) * int(ACCESSOR_COMPONENTS[a.type])
+		if referenced > MAX_ACCESSOR_ELEMENTS:
+			return "accessors: more than %d elements decoded over all references" % MAX_ACCESSOR_ELEMENTS
 	return ""
+
+
+## Accessor indices in every place Godot reads them: mesh primitives (attributes, indices,
+## morph targets), skins (inverseBindMatrices), animation samplers (input, output).
+## {"list": Array[int]} or {"error": String}.
+static func _accessor_references(json: Dictionary) -> Dictionary:
+	var out: Array[int] = []
+	var primitives := 0
+	for mesh in _array(json, "meshes"):
+		for prim in _array(mesh, "primitives"):
+			primitives += 1
+			if primitives > MAX_PRIMITIVES:
+				return { "error": "more than %d mesh primitives" % MAX_PRIMITIVES }
+			for v in _dict(prim, "attributes").values():
+				out.append(_int(v, -1))
+			if prim is Dictionary and prim.has("indices"):
+				out.append(_int(prim.indices, -1))
+			for target in _array(prim, "targets"):
+				for v in (target.values() if target is Dictionary else []):
+					out.append(_int(v, -1))
+	for skin in _array(json, "skins"):
+		if skin is Dictionary and skin.has("inverseBindMatrices"):
+			out.append(_int(skin.inverseBindMatrices, -1))
+	for anim in _array(json, "animations"):
+		for sampler in _array(anim, "samplers"):
+			for key in ["input", "output"]:
+				if sampler is Dictionary and sampler.has(key):
+					out.append(_int(sampler[key], -1))
+	return { "list": out }
+
+
+static func _array(d: Variant, key: String) -> Array:
+	return d[key] if d is Dictionary and d.get(key) is Array else []
+
+
+static func _dict(d: Variant, key: String) -> Dictionary:
+	return d[key] if d is Dictionary and d.get(key) is Dictionary else {}
 
 
 ## Bounds every images[] entry (count, side, total pixels) from the image file headers, before

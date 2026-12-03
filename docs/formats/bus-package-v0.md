@@ -465,8 +465,9 @@ package for testing.
 (`game/bus/package_model.gd`: read as a package file, ≤ 128 MiB; every external `uri` must be a
 `.png/.jpg/.jpeg/.webp` image (no KTX2: its layers inflate before the size is known) or `.bin` buffer inside the package, ≤ 256 of them, ≤ 128 MiB
 together; at most 64 images, each ≤ 4096 px per side and ≤ 64 M pixels together, measured from
-the image headers before decoding; accessors ≤ 32 M components together, accessors without a
-`bufferView` ≤ 1 M; textures get mipmaps at load); without one (or if it fails to load) with the built-in Linz city bus model
+the image headers before decoding; accessors ≤ 32 M components together and over all their references
+(primitives, morph targets, skins, animations), accessors without a `bufferView` ≤ 1 M, ≤ 4096 mesh
+primitives; textures get mipmaps at load); without one (or if it fails to load) with the built-in Linz city bus model
 (`game/assets/vehicles/bus-linz-ag/`). `[body]` sets only the collision box. Door leaves
 (`doors.nodes`, else `Door<n>_Front/_Rear`) turn with the package's doors (n = door number
 from the front, angles from `open_angles` or the nodes' `open_angle` extras); wheels and the
