@@ -149,7 +149,9 @@ jobs:
           print(f"new_namespace={'true' if placed['new_namespace'] else 'false'}")
           print(f"path={placed['path']}")
           PY
-          echo "branch=$(python3 tools/omnia_index.py branch-name --source "$RUNNER_TEMP/in/source.json")" >> "$GITHUB_OUTPUT"
+          # From the placed (re-validated) entry, not from the untrusted source.json.
+          placed_path=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["path"])' "$RUNNER_TEMP/placed.json")
+          echo "branch=$(python3 tools/omnia_index.py branch-name --source "$placed_path")" >> "$GITHUB_OUTPUT"
 
       - name: Write the PR body
         env:

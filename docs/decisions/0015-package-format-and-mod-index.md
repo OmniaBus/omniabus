@@ -192,7 +192,10 @@ entry (`verify-changed`), with the **tools and policy of the base commit**:
   repository owner may publish; published entries unchanged except `yanked`; withdrawal files final;
   no entry deleted; a withdrawal is never reverted; dependencies resolve to listed,
   non-yanked versions (for added or changed entries; for published ones it is a warning, so
-  yanking or withdrawing a dependency is never blocked);
+  yanking or withdrawing a dependency is never blocked). Policy and namespace-owner rules
+  are likewise strict only for added or changed entry files: a published entry that a later
+  policy change or namespace transfer would refuse is a warning, so it can still be
+  published, depended on or withdrawn;
 - the release is **downloaded again**: the tag must still point to the recorded commit, the
   asset URL must match, the owner's account id must match the namespace;
 - the entry is **regenerated from the archive** and must be identical (so the hash, size and

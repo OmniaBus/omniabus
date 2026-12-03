@@ -214,7 +214,8 @@ class ArchiveTest(TempDir):
 
     def test_path_traversal_and_absolute(self):
         for bad in ("../evil.lua", "scripts/../../evil.lua", "/etc/evil.lua", "C:evil.lua",
-                    "scripts\\evil.lua", "scripts//evil.lua", "con.txt", "a /b.txt"):
+                    "scripts\\evil.lua", "scripts//evil.lua", "con.txt", "a /b.txt",
+                    "aux/tex.png", "textures/tex?.png", "a<b.txt", "COM\u00b9.txt", "lpt1/x.txt"):
             info = self.inspect(package_files(**{"x": None}) | {bad: "x"})
             self.assertTrue(info.problems.errors, bad)
 
@@ -226,6 +227,18 @@ class ArchiveTest(TempDir):
             zi.external_attr = (stat.S_IFLNK | 0o777) << 16
             info = self.inspect(infos=[(zi, "/etc/passwd")])
             self.assertErrorContains(info.problems, "only regular files")
+
+    def test_unicode_path_extra_field_is_refused(self):
+        # Raw name "../../evil.gd" hidden behind an Info-ZIP Unicode Path record: tools that
+        # honour the record show a harmless name, others extract the raw one.
+        name = "textures/readme.txt".encode()
+        raw = b"../../evil.gd"
+        crc = zipfile.crc32(raw) & 0xFFFFFFFF
+        extra = struct.pack("<HHB", 0x7075, 5 + len(name), 1) + struct.pack("<I", crc) + name
+        zi = zipfile.ZipInfo(raw.decode())
+        zi.extra = extra
+        info = self.inspect(infos=[(zi, "x")])
+        self.assertErrorContains(info.problems, "Unicode path record")
 
     def test_case_collision(self):
         info = self.inspect(package_files() | {"textures/A.png": b"\x89PNG"})
@@ -265,6 +278,9 @@ class ArchiveTest(TempDir):
         for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md"):
             ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
             self.assertEqual(ok.problems.errors, [], name)
+        for name in ("license_plate.png", "licenses.txt"):
+            bad = self.inspect(package_files(LICENSE=None) | {name: b"\x89PNG" if name.endswith(".png") else "x"})
+            self.assertErrorContains(bad.problems, "licence text is required")
 
     def test_manifest_errors(self):
         bad = MANIFEST.replace('license = "MIT AND CC-BY-SA-4.0"', 'license = "CC-BY-NC-4.0"')
@@ -431,14 +447,16 @@ class EntryTest(TempDir):
         e2["source"]["repository"] = "https://github.com/someone/bus-linz-ag"
         e2["source"]["asset_url"] = e2["source"]["asset_url"].replace(REPO, e2["source"]["repository"])
         self.write(e2)
-        p = oi.check_entries(self.root, POLICY)
+        p = oi.check_entries(self.root, POLICY, new_entries={(e2["id"], e2["version"])})
         self.assertTrue(any("may not publish" in x for x in p.errors), p.errors)
 
     def test_unknown_publisher(self):
         e, _ = self.entry()
         shutil.rmtree(self.root / "namespaces")
         self.write(e)
-        self.assertTrue(any("namespaces/omniabus.toml" in x for x in oi.check_entries(self.root, POLICY).errors))
+        new = {(e["id"], e["version"])}
+        self.assertTrue(any("namespaces/omniabus.toml" in x
+                            for x in oi.check_entries(self.root, POLICY, new_entries=new).errors))
 
     def test_immutability(self):
         e, _ = self.entry()
@@ -472,7 +490,10 @@ class EntryTest(TempDir):
         self.assertTrue(any("final" in x for x in oi.check_entries(self.root, POLICY, base).errors))
         # The old in-entry key is no longer accepted.
         self.write(dict(e, withdrawn={"reason": "x", "date": ADDED}))
-        self.assertTrue(any("unknown keys" in x for x in oi.check_entries(self.root, POLICY).errors))
+        self.assertTrue(any("unknown keys" in x for x in oi.check_entries(self.root, POLICY, base).errors))
+        # A yank-only edit is checked strictly too (it differs from base).
+        self.write(dict(e, yanked={"reason": "", "date": "yesterday"}))
+        self.assertTrue(any("yanked must be" in x for x in oi.check_entries(self.root, POLICY, base).errors))
 
     def test_hidden_entry_files_are_refused_and_never_indexed(self):
         e, _ = self.entry()
@@ -566,6 +587,13 @@ function <stdin:1,3> (5 instructions at 0x2)
 	2	[2]	GETFIELD 	2 2 1	; "set"
 	3	[3]	GETTABUP 	3 0 2	; _ENV "os"
 """
+
+    def test_parse_listing_is_linear(self):
+        import time
+        line = "\t1\t[1]\tGETTABUP \t0 0 0\t; " + "_ENV x;" * 40000
+        start = time.monotonic()
+        oi.parse_luac_listing(line + "\n" + line)
+        self.assertLess(time.monotonic() - start, 1.0)
 
     def test_parse_listing(self):
         read, written = oi.parse_luac_listing(self.LISTING)
@@ -804,7 +832,7 @@ class WorkflowHelperTest(TempDir):
         ef = self.tmp / "e.json"
         ef.write_text(json.dumps(e))
         sf = self.tmp / "s.json"
-        sf.write_text(json.dumps({"repository": repo, "owner_id": 42}))
+        sf.write_text(json.dumps(dict(e["source"], owner_id=42)))
         dest, new_ns = oi.place_entry(ef, sf, self.root, POLICY)
         self.assertTrue(new_ns)
         ns = (self.root / "namespaces" / "someone.toml").read_text()
@@ -818,6 +846,51 @@ class WorkflowHelperTest(TempDir):
             oi.place_entry(ef, sf, self.root, POLICY)
         self.assertFalse(oi.entry_path(self.root, "omniabus.fake", "1.0.0").exists() and
                          not oi.check_entries(self.root, POLICY).errors)
+
+    def test_place_entry_checks_every_source_key_and_pinned_id(self):
+        archive, src = self.make_release()
+        out = self.tmp / "artifact" / "entry.json"
+        self.assertEqual(self.quiet(["entry", str(archive), "--source", str(src), "--root",
+                                     str(self.root), "--out", str(out), "--added", ADDED]), 0)
+        good = json.loads(src.read_text())
+        for key, value in (("tag", "v9.9.9"), ("commit", "f" * 40), ("asset_url", "https://example.org/x.zip"),
+                           ("owner_id", True), ("owner_id", 0)):
+            src.write_text(json.dumps(dict(good, **{key: value})))
+            with self.assertRaises(ValueError, msg=key):
+                oi.place_entry(out, src, self.root, POLICY)
+        # The namespace pins OmniaBus to 364124090: another id means a re-registered account.
+        src.write_text(json.dumps(dict(good, owner_id=1)))
+        with self.assertRaisesRegex(ValueError, "pins"):
+            oi.place_entry(out, src, self.root, POLICY)
+        self.assertFalse(oi.entry_path(self.root, "omniabus.bus-linz-ag", "1.0.0").exists())
+        # branch-name works on the placed entry file.
+        src.write_text(json.dumps(good))
+        dest, _ = oi.place_entry(out, src, self.root, POLICY)
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(oi.main(["--policy", str(TEMPLATE / "policy"), "branch-name", "--source", str(dest)]), 0)
+        self.assertEqual(buf.getvalue().strip(), oi.branch_name(good["repository"], good["tag"]))
+
+    def test_published_entries_survive_policy_and_namespace_changes(self):
+        archive, src = self.make_release()
+        self.assertEqual(self.quiet(["entry", str(archive), "--source", str(src), "--root",
+                                     str(self.root), "--added", ADDED]), 0)
+        e = json.loads(oi.entry_path(self.root, "omniabus.bus-linz-ag", "1.0.0").read_text())
+        strict = oi.Policy(code_licenses={"MIT"}, asset_licenses=set(), data_licenses=set())
+        (self.root / "namespaces" / "omniabus.toml").write_text('github = ["someone-else"]\n')
+        p = oi.check_entries(self.root, strict)
+        self.assertEqual(p.errors, [])
+        self.assertTrue(any("policy changed" in w for w in p.warnings))
+        self.assertTrue(any("may not publish" in w for w in p.warnings))
+        # ... and can still be withdrawn and built into the index.
+        withdraw(self.root, e["id"], e["version"])
+        self.assertEqual(oi.check_entries(self.root, strict).errors, [])
+        idx = oi.build_index(self.root, strict, 1, ADDED)
+        self.assertTrue(idx["packages"][e["id"]]["versions"]["1.0.0"]["withdrawn"])
+        # A new or changed entry still has to pass.
+        p = oi.check_entries(self.root, strict, new_entries={(e["id"], e["version"])})
+        self.assertTrue(p.errors)
 
     def test_changed_entries(self):
         archive, src = self.make_release()

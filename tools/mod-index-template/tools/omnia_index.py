@@ -87,7 +87,9 @@ DEFAULT_EXTENSIONS = {
 }
 # Extension-less files allowed at any level (licence and credit texts).
 TEXT_BASENAMES = {"license", "licence", "copying", "notice", "authors", "credits", "readme"}
-LICENSE_BASENAMES = {"license", "licence", "copying"}
+# LICENSE, LICENSE.md, LICENSE-MIT.txt, COPYING, … (text only; not e.g. license_plate.png).
+LICENSE_FILE_RE = re.compile(r"(?i)(?:license|licence|copying)(?:[-.][a-z0-9.-]*)?")
+LICENSE_TEXT_SUFFIXES = ("", ".txt", ".md")
 # Magic numbers of executables, nested archives and Lua bytecode.
 FORBIDDEN_MAGIC = {
     b"\x7fELF": "ELF executable",
@@ -537,10 +539,26 @@ def _path_ok(name: str) -> str | None:
         return "no control or format characters"
     if any(part.endswith((" ", ".")) for part in parts):
         return "no segment may end in a space or '.' (Windows)"
-    stem = parts[-1].split(".")[0].upper()
-    if stem in {"CON", "PRN", "AUX", "NUL"} or re.fullmatch(r"(COM|LPT)[0-9]", stem):
-        return "reserved Windows file name"
+    if any(ch in name for ch in '<>"|?*'):
+        return "no characters Windows refuses (< > \" | ? *)"
+    for part in parts:
+        stem = part.split(".")[0].upper()
+        if stem in {"CON", "PRN", "AUX", "NUL"} or re.fullmatch(r"(COM|LPT)[0-9\u00b9\u00b2\u00b3]", stem):
+            return "reserved Windows file name"
     return None
+
+
+def _unicode_path_extra(extra: bytes) -> bool:
+    """True if a zip extra field holds an Info-ZIP Unicode Path/Comment record (0x7075,
+    0x6375). Tools disagree on whether they use it or the raw name, so the name the index
+    checks could differ from the one the game extracts."""
+    i = 0
+    while i + 4 <= len(extra):
+        tag, size = struct.unpack_from("<HH", extra, i)
+        if tag in (0x7075, 0x6375):
+            return True
+        i += 4 + size
+    return False
 
 
 def _ext_allowed(name: str, policy: Policy) -> bool:
@@ -580,6 +598,10 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         for zi in entries:
             name = zi.filename
             loc = f"{where}:{name}"
+            if zi.orig_filename != name or _unicode_path_extra(zi.extra):
+                p.error(loc, "the stored name differs from the Unicode path record; store names as "
+                             "UTF-8 (general purpose flag 11) without a 0x7075 extra field")
+                continue
             if zi.is_dir():
                 reason = _path_ok(name.rstrip("/"))
                 if reason:
@@ -662,8 +684,9 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         scripts = [n for n in info.files if n.lower().endswith(".lua")]
         p.extend(check_manifest(manifest, policy, bool(scripts), f"{where}:package.toml"))
 
-        if not any("/" not in n and n.lower().startswith(tuple(LICENSE_BASENAMES))
-                   for n in names) and not any(n.startswith("LICENSES/") for n in names):
+        if not any("/" not in n and LICENSE_FILE_RE.fullmatch(n)
+                   and PurePosixPath(n).suffix.lower() in LICENSE_TEXT_SUFFIXES for n in names) \
+                and not any(n.startswith("LICENSES/") for n in names):
             p.error(where, "a licence text is required at the root (LICENSE, LICENSE.md, "
                            "COPYING or a LICENSES/ directory)")
 
@@ -741,13 +764,15 @@ def lua_globals(src: bytes, luac: str) -> tuple[set[str], set[str], str | None]:
     return read, written, None
 
 
-_LUAC_GLOBAL = re.compile(r"\b(GETTABUP|SETTABUP)\b.*;\s*_ENV\s+\"((?:[^\"\\]|\\.)*)\"")
+# Anchored to luac's instruction layout (n [line] OP args ; _ENV "name"), with [^;] so
+# matching stays linear even on very long listing lines.
+_LUAC_GLOBAL = re.compile(r'\s*\d+\s+\[\d+\]\s+(GETTABUP|SETTABUP)\s[^;]*;\s*_ENV\s+"((?:[^"\\]|\\.)*)"')
 
 
 def parse_luac_listing(listing: str) -> tuple[set[str], set[str]]:
     read, written = set(), set()
     for line in listing.splitlines():
-        m = _LUAC_GLOBAL.search(line)
+        m = _LUAC_GLOBAL.match(line)
         if m:
             (read if m.group(1) == "GETTABUP" else written).add(m.group(2))
     return read, written
@@ -921,6 +946,25 @@ def load_entries(root: Path) -> dict[tuple[str, str], dict]:
     return out
 
 
+def _entry_usable(e: object) -> bool:
+    """The structure build_index, mirror and poll rely on (independent of the policy)."""
+    if not isinstance(e, dict) or not ENTRY_KEYS_REQUIRED <= e.keys():
+        return False
+    src, arc = e["source"], e["archive"]
+    return (isinstance(e["id"], str) and bool(ID_RE.fullmatch(e["id"]))
+            and isinstance(e["version"], str) and bool(SEMVER_RE.fullmatch(e["version"]))
+            and isinstance(src, dict) and isinstance(src.get("repository"), str)
+            and bool(REPO_RE.fullmatch(src["repository"])) and isinstance(src.get("tag"), str)
+            and isinstance(src.get("asset_url"), str) and src["asset_url"].startswith("https://")
+            and isinstance(arc, dict) and isinstance(arc.get("sha256"), str)
+            and bool(SHA256_RE.fullmatch(arc["sha256"])) and isinstance(arc.get("size"), int)
+            and isinstance(e["dependencies"], dict)
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in e["dependencies"].items())
+            and isinstance(e["name"], str) and isinstance(e["license"], str)
+            and isinstance(e["authors"], list) and isinstance(e["manifest_sha256"], str)
+            and isinstance(e["format_version"], str) and isinstance(e["type"], str))
+
+
 def check_entry(e: object, policy: Policy, where: str) -> Problems:
     """Validates one entry (mirrors docs/formats/mod-index-v0/entry.schema.json)."""
     p = Problems()
@@ -1004,13 +1048,13 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
     (e.g. malware) never blocks a merge or publishing."""
     p = Problems()
     if new_entries is None and base is not None:
+        # Every entry file that is new or differs from base in any byte (also yank-only
+        # edits) gets the strict checks; keyed by its path, which must match id and version.
         new_entries = set()
-        for f in changed_entries(root, base):
-            try:
-                e = json.loads(f.read_text("utf-8"))
-                new_entries.add((e["id"], e["version"]))
-            except (ValueError, UnicodeDecodeError, RecursionError, KeyError, TypeError):
-                pass
+        for f in _json_files(root, "packages"):
+            old = base / f.relative_to(root)
+            if not old.exists() or old.read_bytes() != f.read_bytes():
+                new_entries.add((f.parent.name, f.name[: -len(".json")]))
     namespaces = load_namespaces(root)
     for pub, ns in namespaces.items():
         where = f"namespaces/{pub}.toml"
@@ -1046,22 +1090,32 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
         except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             p.error(rel, f"not valid JSON: {exc}")
             continue
+        # Entries being added or changed must pass today's policy and namespace owners. A
+        # published entry was validated when it was merged (and is immutable since): a later
+        # policy change or namespace transfer only warns, so it never blocks publishing,
+        # new listings or a withdrawal of that very entry.
+        is_new = new_entries is not None and (pid, version) in new_entries
         sub = check_entry(e, policy, rel)
-        p.extend(sub)
-        if sub.errors:
-            continue
+        if sub.errors and not is_new and _entry_usable(e):
+            p.warnings.extend(f"{x} (published entry; policy changed since)" for x in sub.errors)
+            p.warnings.extend(sub.warnings)
+        else:
+            p.extend(sub)
+            if sub.errors:
+                continue
         if e["id"] != pid or pid.split(".")[0] != pub or e["version"] != version:
             p.error(rel, "path does not match id and version")
             continue
+        report = p.error if is_new else p.warn
         ns = namespaces.get(pub)
         if ns is None:
-            p.error(rel, f"publisher {pub!r} has no namespaces/{pub}.toml")
+            report(rel, f"publisher {pub!r} has no namespaces/{pub}.toml")
         else:
             owner = repo_owner(e["source"]["repository"])
             owners = ns.get("github")
             allowed = {o.lower() for o in owners if isinstance(o, str)} if isinstance(owners, list) else set()
             if owner is None or owner.lower() not in allowed:
-                p.error(rel, f"repository owner {owner!r} may not publish under {pub!r}")
+                report(rel, f"repository owner {owner!r} may not publish under {pub!r}")
         entries[(pid, version)] = e
 
     withdrawn: set[tuple[str, str]] = set()
@@ -1099,7 +1153,11 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
         if (pid, ver) in withdrawn or "yanked" in e:
             continue
         for dep, req in e["dependencies"].items():
-            if not any(requirement_matches(req, v) for v in available.get(dep, [])):
+            try:
+                ok = any(requirement_matches(req, v) for v in available.get(dep, []))
+            except ValueError:
+                ok = False  # reported by check_entry (an error for new entries)
+            if not ok:
                 # Errors only for entries being added/changed (PR validation, place-entry). In
                 # a full check (publish, build-index) a published entry whose dependency was
                 # yanked or withdrawn is a warning: it must never block a withdrawal.
@@ -1353,12 +1411,23 @@ def place_entry(entry_file: Path, source_file: Path, root: Path, policy: Policy)
     p = check_entry(entry, policy, "entry")
     if p.errors:
         raise ValueError("; ".join(p.errors))
-    if not isinstance(src.get("owner_id"), int) or src.get("repository") != entry["source"]["repository"]:
+    owner_id = src.get("owner_id") if isinstance(src, dict) else None
+    if (not isinstance(owner_id, int) or isinstance(owner_id, bool) or owner_id <= 0
+            or any(src.get(k) != entry["source"][k] for k in ("repository", "tag", "commit", "asset_url"))):
         raise ValueError("source.json does not match the entry")
     pub = entry["id"].split(".")[0]
     new_namespace = False
     ns_file = root / "namespaces" / f"{pub}.toml"
-    if not ns_file.exists():
+    if ns_file.exists():
+        ns = tomllib.loads(ns_file.read_text("utf-8"))
+        owners, ids = ns.get("github") or [], ns.get("github_ids")
+        owner = (repo_owner(entry["source"]["repository"]) or "").lower()
+        if isinstance(ids, list) and isinstance(owners, list) and len(ids) == len(owners):
+            pinned = {o.lower(): i for o, i in zip(owners, ids) if isinstance(o, str)}
+            if owner in pinned and pinned[owner] != owner_id:
+                raise ValueError(f"account {owner!r} has id {owner_id}, the namespace pins "
+                                 f"{pinned[owner]} (renamed or re-registered account?)")
+    else:
         owner = repo_owner(entry["source"]["repository"])
         ns_file.parent.mkdir(parents=True, exist_ok=True)
         ns_file.write_text(
@@ -1782,6 +1851,7 @@ def _run(a, policy: Policy) -> int:
         return 0
     if a.cmd == "branch-name":
         src = json.loads(a.source.read_text("utf-8"))
+        src = src.get("source", src)  # an entry file or a source.json
         print(branch_name(src["repository"], src["tag"]))
         return 0
     return 2
