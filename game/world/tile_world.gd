@@ -584,10 +584,21 @@ func _place_bus() -> void:
 	var bus := get_node(bus_path) as Node3D
 	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "":
 		bus.global_transform = Transform3D(Basis(Vector3.UP, Game.start_place.heading), Game.start_place.position)
+		_set_destination(bus, Game.start_place.get("line", ""), Game.start_place.get("towards", ""))
 		return
+	if not tile.get("routes", []).is_empty():
+		var route: Dictionary = tile.routes[0]
+		var name := str(route.get("name", ""))
+		var towards := name.get_slice("=>", 1).strip_edges() if name.contains("=>") else ""
+		_set_destination(bus, PlaceCatalog.line_of(route), towards)
 	var sp: Dictionary = tile.spawn
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(sp.heading_deg)), Vector3(sp.position[0], sp.position[1], sp.position[2]))
 	bus.global_transform = xf
+
+
+static func _set_destination(bus: Node, line: String, towards: String) -> void:
+	if bus.has_method("set_destination"):
+		bus.set_destination(line, towards)
 
 
 func attribution_text() -> String:

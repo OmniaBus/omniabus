@@ -80,9 +80,19 @@ static func places() -> Array:
 				out.append({
 					"name": stop.name, "region": region, "detail": "Haltestelle, Richtung " + towards,
 					"tile_dir": dir, "position": pos, "heading": atan2(-fwd.x, -fwd.z),
+					"line": line_of(route),
+					"towards": towards if str(route.name).contains("=>") else "",
 				})
 	out.append({"name": "Teststrecke", "region": "Entwicklung", "detail": "Physik- und Funktionstests", "test_track": true})
 	return out
+
+
+## The route's line number as shown on the displays ("38"); tolerates numeric refs in the JSON.
+static func line_of(route: Dictionary) -> String:
+	var ref: Variant = route.get("ref", "")
+	if (ref is float or ref is int) and float(ref) == floorf(float(ref)):
+		return str(int(ref))
+	return str(ref)
 
 
 static func search(all: Array, query: String) -> Array:
