@@ -275,7 +275,7 @@ class ArchiveTest(TempDir):
                                  "licence text is required")
         ok = self.inspect(package_files(LICENSE=None) | {"LICENSES/MIT.txt": "MIT"})
         self.assertEqual(ok.problems.errors, [])
-        for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md"):
+        for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md", "LICENSE-MIT", "COPYING-LESSER"):
             ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
             self.assertEqual(ok.problems.errors, [], name)
         for name in ("license_plate.png", "licenses.txt"):
@@ -491,7 +491,7 @@ class EntryTest(TempDir):
         # The old in-entry key is no longer accepted.
         self.write(dict(e, withdrawn={"reason": "x", "date": ADDED}))
         self.assertTrue(any("unknown keys" in x for x in oi.check_entries(self.root, POLICY, base).errors))
-        # A yank-only edit is checked strictly too (it differs from base).
+        # The yank notice of a yank-only edit is checked strictly too.
         self.write(dict(e, yanked={"reason": "", "date": "yesterday"}))
         self.assertTrue(any("yanked must be" in x for x in oi.check_entries(self.root, POLICY, base).errors))
 
@@ -888,6 +888,12 @@ class WorkflowHelperTest(TempDir):
         self.assertEqual(oi.check_entries(self.root, strict).errors, [])
         idx = oi.build_index(self.root, strict, 1, ADDED)
         self.assertTrue(idx["packages"][e["id"]]["versions"]["1.0.0"]["withdrawn"])
+        # A yank-only edit against base is still allowed after such changes.
+        base = self.tmp / "base"
+        shutil.copytree(self.root, base)
+        dest = oi.entry_path(self.root, e["id"], e["version"])
+        dest.write_text(json.dumps(dict(e, yanked={"reason": "broken doors", "date": ADDED})))
+        self.assertEqual(oi.check_entries(self.root, strict, base).errors, [])
         # A new or changed entry still has to pass.
         p = oi.check_entries(self.root, strict, new_entries={(e["id"], e["version"])})
         self.assertTrue(p.errors)

@@ -566,7 +566,7 @@ def _ext_allowed(name: str, policy: Policy) -> bool:
     suffix = PurePosixPath(base).suffix.lower()
     if suffix in policy.extensions:
         return True
-    if suffix == "" and base.lower() in TEXT_BASENAMES:
+    if suffix == "" and (base.lower() in TEXT_BASENAMES or LICENSE_FILE_RE.fullmatch(base)):
         return True
     return False
 
@@ -1048,13 +1048,11 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
     (e.g. malware) never blocks a merge or publishing."""
     p = Problems()
     if new_entries is None and base is not None:
-        # Every entry file that is new or differs from base in any byte (also yank-only
-        # edits) gets the strict checks; keyed by its path, which must match id and version.
-        new_entries = set()
-        for f in _json_files(root, "packages"):
-            old = base / f.relative_to(root)
-            if not old.exists() or old.read_bytes() != f.read_bytes():
-                new_entries.add((f.parent.name, f.name[: -len(".json")]))
+        # New entries and entries whose immutable keys differ from base get the strict checks
+        # (keyed by path, which must match id and version). A yank-only edit is not "new":
+        # yanking must stay possible after a policy change or namespace transfer; the yank
+        # notice itself is still checked strictly below.
+        new_entries = {(f.parent.name, f.name[: -len(".json")]) for f in changed_entries(root, base)}
     namespaces = load_namespaces(root)
     for pub, ns in namespaces.items():
         where = f"namespaces/{pub}.toml"
@@ -1096,6 +1094,9 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
         # new listings or a withdrawal of that very entry.
         is_new = new_entries is not None and (pid, version) in new_entries
         sub = check_entry(e, policy, rel)
+        if not is_new and "yanked" in e and not notice_ok(e["yanked"]):
+            p.error(rel, "yanked must be {reason: 1-500 characters, date: UTC timestamp}")
+            continue
         if sub.errors and not is_new and _entry_usable(e):
             p.warnings.extend(f"{x} (published entry; policy changed since)" for x in sub.errors)
             p.warnings.extend(sub.warnings)

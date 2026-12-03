@@ -83,8 +83,10 @@ compression ratio ≤ 200 (zip bombs), only the file types of the allow-list (`.
 **Never Godot resources** (`.gd .tscn .tres .res .scn .pck`: they can embed GDScript, so
 "loading a model" would become "running code") and nothing with an executable, nested-archive
 or Lua-bytecode magic number. glTF files may reference only files inside the package (or
-`data:` URIs). The index additionally requires a **licence text** at the root (`LICENSE*`,
-`COPYING*` or `LICENSES/`) — ADR 0013 only recommends it. Limits (tunable in
+`data:` URIs). The index additionally requires a **licence text** at the root — `LICENSE`, `LICENCE` or
+`COPYING`, optionally with a `-`/`.` suffix and no extension, `.txt` or `.md` (`LICENSE`,
+`LICENSE-MIT`, `COPYING.md`; `COPYING.LESSER` must be renamed, e.g. `COPYING-LESSER`), or a
+`LICENSES/` directory — ADR 0013 only recommends it. Limits (tunable in
 `policy/limits.toml`): 256 MiB archive, 512 MiB unpacked, 256 MiB per file, 4096 files,
 64 KiB manifest, 256 KiB per script.
 
