@@ -189,6 +189,18 @@ func test_terminal_stop_looks_backwards_for_the_direction() -> void:
 	assert_eq(places[0].towards, "B", "destination for the displays")
 
 
+func test_route_without_arrow_or_with_numeric_ref() -> void:
+	var dir := USER_TILES.path_join("edge")
+	_write_tile(dir, {"name": "Edge", "stops": [{"name": "Ende", "position": [10.0, 0.0, 0.0]}],
+		"routes": [{"name": "Bus 38", "ref": 38, "points": [[0, 0, 0], [5, 0, 0], [10, 0, 0]],
+			"stops": [0], "lane_offsets": [2.0, 2.0, 2.0]}]})
+	set_env("OMNIABUS_TILE", dir)
+	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)
+	assert_eq(places.size(), 1)
+	assert_eq(places[0].line, "38", "numeric ref becomes text")
+	assert_eq(places[0].towards, "", "no \"=>\": no destination")
+
+
 func test_terminal_stop_place_is_at_the_stop() -> void:
 	var dir := _terminal_tile()
 	set_env("OMNIABUS_TILE", dir)

@@ -191,6 +191,37 @@ func test_destination_text_fits_the_panels() -> void:
 		assert_true(text.x * label.pixel_size > 0.5 * panel_width, display + ": long text fills the panel")
 
 
+func test_text_keeps_the_panel_range() -> void:
+	var bus := add_to_tree(BUS_SCENE.instantiate())
+	bus.set_destination("38", "Jäger im Tal")
+	var label := bus.model.find_child("Display_Front_Text", true, false) as Label3D
+	var panel := label.get_parent() as GeometryInstance3D
+	assert_near(label.visibility_range_end, panel.visibility_range_end, 1e-6, "same end as the panel")
+	assert_near(label.visibility_range_end_margin, panel.visibility_range_end_margin, 1e-6, "same margin")
+
+
+func test_tail_lamps_brake_and_lights() -> void:
+	var bus := add_to_tree(BUS_SCENE.instantiate())
+	bus.external_control = true
+	var lights: Node = bus.get_node("Lights")
+	lights.mode = 2  # OFF
+	var tail := (bus.model.find_child("Light_Tail_L") as MeshInstance3D).material_override as BaseMaterial3D
+	bus.brake = 0.0
+	lights._process(0.0)
+	assert_near(tail.emission_energy_multiplier, 0.0, 1e-6, "dark: no brake, lights off")
+	bus.brake = 1.0
+	lights._process(0.0)
+	assert_true(tail.emission_energy_multiplier > 1.0, "brake light on even with the lights off")
+	lights.mode = 1  # ON
+	bus.brake = 0.0
+	lights._process(0.0)
+	var lit := tail.emission_energy_multiplier
+	assert_true(lit > 0.0, "tail light on with the lights")
+	bus.brake = 1.0
+	lights._process(0.0)
+	assert_true(tail.emission_energy_multiplier > lit, "braking brighter than the tail light")
+
+
 func test_destination_before_ready_is_shown() -> void:
 	var bus := BUS_SCENE.instantiate()
 	bus.set_destination("33", "Pleschinger See")
