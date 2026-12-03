@@ -48,8 +48,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   instance colour). Cores sample a blurred atlas level, alpha-tested and solid only where they
   face the camera (clumps of foliage, no faceted block); they drop their leaves in noise blotches
   (noise only while leaves fall — in autumn it cost ~1.5 ms); the LOD 2 core shows bare twigs in
-  winter. Near conifers: bent two-segment sprays + an upright card each, no core (it read as a
-  dark cone); cone cores need surface normals (normals from the centre made them black below).
+  winter. Near conifers: bent two-segment sprays, no core (it read as a dark cone; an
+  upright card per spray cost up to 3 ms in the spruce group, `OMNIABUS_PERF_SPOTS=0.735`); cone cores need surface normals (normals from the centre made them black below).
   Cost is card overdraw (~4–6 ms in tree-heavy views on the UHD 630); LOD distances barely
   matter. `textureLod` on the cards cost ~2 ms more than `texture` — measure shader changes with
   `perf_probe.sh`. Ground cover dulls in winter in `lit_surface.gdshader`.
@@ -104,7 +104,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   Long runs the user should watch: start them with `systemd-run --user --unit=<name> …` —
   processes started from the session (even with setsid/nohup) get cleaned up when a turn ends.
   Never `pkill -f <pattern>` from the shell: the pattern matches the shell's own command line.
-- `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 4 route positions (no VSync).
+- `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 5 route positions (no VSync;
+  `OMNIABUS_PERF_SPOTS=0.72,0.735` = other route fractions, 0.735 = spruce group).
 - `tools/perf_breakdown.sh` (`RENDERER=mobile` optional) — GPU cost per feature (shadows, MSAA,
   fog, trees, buildings, near terrain, …) at two spots. Stop the watch service first.
   Lessons (UHD 630, 1600×900): moving the sun every frame re-rendered the sky (~6 ms) — the

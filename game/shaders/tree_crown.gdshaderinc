@@ -109,7 +109,7 @@ void fragment() {
 		vec3 leaves = mix(summer, spring, season_spring);
 		float turn = season_autumn * 1.6 - seed * 0.6;  // trees turn at slightly different times
 #ifdef CORE
-		turn += (edge - 0.3) * 0.8;  // inner foliage turns clump by clump (noise costs ~1.5 ms)
+		turn += (edge - 0.3) * 0.8 * season_autumn;  // inner foliage turns clump by clump (noise costs ~1.5 ms)
 #endif
 		leaves = mix(leaves, autumn_col * lum, clamp(turn, 0.0, 1.0));
 		col = mix(col, leaves * mix(0.85, 1.15, seed), leaf);

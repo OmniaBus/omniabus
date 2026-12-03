@@ -381,16 +381,16 @@ func _broadleaf_cards(st: SurfaceTool, rng: RandomNumberGenerator, centre: Vecto
 
 ## Conifer crown: tiers of drooping sprays around the trunk, shorter towards the top, each
 ## tier turned randomly, plus a crossed pair of upright cards as the leader. Near trees bend
-## every spray (a flatter inner and a hanging outer segment) and add an upright card along it,
-## so the tiers keep their volume seen from below and from the side.
+## every spray (a flatter inner and a hanging outer segment), so the tiers keep their volume
+## (an extra upright card per spray cost up to 3 ms in the spruce group: overdraw).
 ## Normals follow the crown's cone; the sprays are dark at the trunk and light at the tips.
 func _conifer_cards(st: SurfaceTool, rng: RandomNumberGenerator, near: bool) -> void:
-	var tiers := 13 if near else 6
+	var tiers := 10 if near else 6
 	for w in tiers:
 		var t := (w + rng.randf_range(-0.2, 0.2)) / tiers
 		var y := lerpf(0.12, 0.84, t)
 		var length := lerpf(0.25, 0.06, t)
-		var count := 6 if near else 5
+		var count := 7 if near else 5
 		var offset := rng.randf_range(0.0, TAU)
 		for k in count:
 			var a := offset + TAU * k / count + rng.randf_range(-0.3, 0.3)
@@ -411,10 +411,7 @@ func _conifer_cards(st: SurfaceTool, rng: RandomNumberGenerator, near: bool) -> 
 			var mid := (occlusion.x + occlusion.y) * 0.5
 			for seg in [[start, inner, Vector2(occlusion.x, mid), Vector2(1.0, 0.5)],
 					[start + inner, outer, Vector2(mid, occlusion.y), Vector2(0.5, 0.0)]]:
-				var seg_along: Vector3 = seg[1]
-				var up := seg_along.cross(side).normalized() * l * 0.45
-				_card(st, seg[0], seg_along, across, 0.0, 1.0, Vector3.ZERO, 0.0, seg[2], true, seg[3])
-				_card(st, seg[0], seg_along, up, 0.0, 1.0, Vector3.ZERO, 0.0, seg[2] * 0.9, true, seg[3])
+				_card(st, seg[0], seg[1], across, 0.0, 1.0, Vector3.ZERO, 0.0, seg[2], true, seg[3])
 	for a in [0.0, PI * 0.5]:
 		var across := Vector3(cos(a), 0.0, sin(a)) * 0.12
 		_card(st, Vector3(0.0, 0.78, 0.0), Vector3(0.0, 0.22, 0.0), across, 0.0, 1.0,
