@@ -311,6 +311,11 @@ def vehicle_rules(d: dict) -> list[tuple[list, str]]:
 			out.append((["tyres"], f"no [tyres.{ref}] for the axles"))
 		if isinstance(ref, str) and isinstance(other, str) and other != ref:
 			out.append((["axles", 1, "tyre"], "format 0.1 uses one tyre model for all axles"))
+	susp = d.get("suspension")
+	if isinstance(susp, dict) and isinstance(susp.get("kneeling"), dict):
+		low, nominal = susp["kneeling"].get("lowering"), susp.get("nominal_length")
+		if _is_number(low) and _is_number(nominal) and low >= nominal:
+			out.append((["suspension", "kneeling", "lowering"], f"must be less than suspension.nominal_length ({nominal} m)"))
 	for key in LISTS:
 		items = d.get(key)
 		if not isinstance(items, list):
@@ -527,6 +532,9 @@ SELF_TEST_CASES = [
 	("format 0.2", "package.toml", 'format_version = "0.1"', 'format_version = "0.2"', None),
 	("sounds need 0.2", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "buzzer"\nkind = "buzzer"\n[scripts]',
 			'needs format_version "0.2"'),
+	("kneeling travel", "vehicle.toml", "nominal_length = 0.35",
+			'nominal_length = 0.1\n[suspension.kneeling]\nside = "right"\nlowering = 0.15\nlower_time = 1.0\nraise_time = 1.0',
+			"must be less than suspension.nominal_length"),
 	("sound kind", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "b"\nkind = "siren"\n[scripts]', "kind"),
 ]
 

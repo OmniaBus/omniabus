@@ -65,7 +65,8 @@ var _display_labels: Array[Label3D] = []
 var _destination := ["", ""]
 # Displays the scripts write (package displays bound to a node): name, panel, kind, label, text.
 var _script_displays: Array[Dictionary] = []
-# Lamps on model nodes: [lamp name, [[MeshInstance3D, material before], …], lit material, lit?]
+# Lamps on model nodes: [output name, [mesh state, …], lit material, lit?]. Mesh state (shared
+# by all lamps on that mesh): {mesh, original: material before any lamp lit it, lit: {material: true}}
 var _lamp_nodes: Array = []
 # Doors: name, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
 var _doors: Array[Dictionary] = []
@@ -243,14 +244,12 @@ func _apply_script_outputs() -> void:
 			d.text = text
 			_show_script_display(d)
 	for lamp_node in _lamp_nodes:
-		var lit := lamp(lamp_node[0]) > 0.5
+		var value: Variant = scripts.get_output(lamp_node[0])
+		var lit: bool = (value is float or value is int) and value > 0.5
 		if lit != lamp_node[3]:
 			lamp_node[3] = lit
 			for m in lamp_node[1]:
-				# Remember the material it had (bus_lights.gd may own it) and give it back.
-				if lit:
-					m[1] = m[0].material_override
-				m[0].material_override = lamp_node[2] if lit else m[1]
+				_set_lamp_mesh(m, lamp_node[2], lit)
 	if sounds:
 		sounds.update(scripts)
 
@@ -366,6 +365,7 @@ static func display_facing(kind: String, panel: MeshInstance3D) -> Vector3:
 func _build_lamp_nodes() -> void:
 	if package == null or model == null:
 		return
+	var states := {}  # MeshInstance3D -> shared mesh state
 	for l in package.get_lights():
 		if l.nodes.is_empty() or not LAMP_COLORS.has(l.kind):
 			continue
@@ -373,7 +373,9 @@ func _build_lamp_nodes() -> void:
 		for node_name in l.nodes:
 			var mesh := model.find_child(node_name) as MeshInstance3D
 			if mesh:
-				meshes.append([mesh, null])
+				if not states.has(mesh):
+					states[mesh] = { "mesh": mesh, "original": null, "lit": {} }
+				meshes.append(states[mesh])
 			else:
 				push_warning("Bus package: light %s: model has no mesh node %s" % [l.name, node_name])
 		if meshes.is_empty():
@@ -383,7 +385,19 @@ func _build_lamp_nodes() -> void:
 		mat.emission_enabled = true
 		mat.emission = LAMP_COLORS[l.kind]
 		mat.emission_energy_multiplier = 3.0
-		_lamp_nodes.append([l.name, meshes, mat, false])
+		_lamp_nodes.append(["lamp." + l.name, meshes, mat, false])
+
+
+## Lights or unlights one lamp on a mesh several lamps may share: the mesh glows while any of
+## them is lit and gets back the material it had before (bus_lights.gd may own it).
+static func _set_lamp_mesh(state: Dictionary, mat: Material, lit: bool) -> void:
+	if lit:
+		if state.lit.is_empty():
+			state.original = state.mesh.material_override
+		state.lit[mat] = true
+	else:
+		state.lit.erase(mat)
+	state.mesh.material_override = state.original if state.lit.is_empty() else state.lit.keys().back()
 
 
 ## Door leaves of the model: the package's door `nodes`, else the model's Door<n>_Front/_Rear

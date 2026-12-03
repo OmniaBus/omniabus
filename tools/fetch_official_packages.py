@@ -26,6 +26,7 @@ import sys
 import tomllib
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parent.parent
@@ -230,7 +231,7 @@ def main(argv: list[str]) -> int:
 				raise FetchError(f"{zip_path}: larger than {MAX_ARCHIVE} bytes")
 			files, _ = check_entries(data, zip_path.name)
 			unpack(data, files, zip_path.name, target, None)
-		except (FetchError, OSError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+		except (FetchError, OSError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError, zlib.error, EOFError) as e:
 			print(f"fetch_official_packages: {e}", file=sys.stderr)
 			return 1
 		print(f"{zip_path}: unpacked to {target}")
@@ -253,7 +254,7 @@ def main(argv: list[str]) -> int:
 		try:
 			install(download(archive_url(pin)), pin, args.dest)
 			print(f"{pin['id']} {pin['tag']}: installed to {target}")
-		except (FetchError, OSError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+		except (FetchError, OSError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError, zlib.error, EOFError) as e:
 			print(f"fetch_official_packages: {pin['id']}: {e}", file=sys.stderr)
 			failed = True
 	if not pins:

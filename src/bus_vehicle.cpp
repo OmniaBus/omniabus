@@ -203,7 +203,7 @@ void BusVehicle::_integrate_forces(PhysicsDirectBodyState3D *p_state) {
 
 		// Kneeling lets air out of the springs: a shorter free length lowers the body there by
 		// the same amount (equal compression on both sides, so the anti-roll bar does not resist).
-		const double rest = w.rest_length - kneeling_.offset(i);
+		const double rest = std::max(w.rest_length - kneeling_.offset(i), 0.01);
 		w.grounded = false;
 		w.compression = 0.0;
 		w.length = rest;

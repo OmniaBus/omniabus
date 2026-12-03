@@ -103,7 +103,8 @@ simulated in format 0.1**.
 `mount_height` (m, spring mount above the ground at nominal ride height), `nominal_length`
 (m, mount to wheel centre), `natural_frequency` (Hz), `damping_ratio`. Spring rates follow
 from mass, centre of mass and natural frequency.
-`[suspension.kneeling]` *opt.*: `side` (`"left"`, `"right"`, `"both"`), `lowering` (m),
+`[suspension.kneeling]` *opt.*: `side` (`"left"`, `"right"`, `"both"`), `lowering` (m, less than
+`nominal_length`),
 `lower_time`, `raise_time` (s). Declares the script output `kneel` (bool, true = lower) and the
 input `kneel.position` (0 = ride height … 1 = fully lowered). The air springs of the wheels on
 `side` lose `lowering` of their free length over `lower_time` (the body there drops by that much;

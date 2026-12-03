@@ -247,6 +247,13 @@ void test_validation() {
 		check(k.kneeling.enabled && k.kneeling.right && !k.kneeling.left && k.kneeling.lowering == 0.07 &&
 						k.kneeling.lower_time == 2.0 && k.kneeling.raise_time == 3.0,
 				"kneeling parameters are kept for the suspension");
+		std::string deep = text;
+		deep.replace(deep.find("lowering = 0.07"), 15, "lowering = 0.15");
+		deep.replace(deep.find("nominal_length = 0.35"), 21, "nominal_length = 0.1");
+		VehicleDefinition kd;
+		std::vector<std::string> ke;
+		check(!parse_vehicle(deep, "vehicle.toml", kd, ke) && has_error(ke, "must be less than suspension.nominal_length"),
+				"kneeling must leave spring travel");
 	}
 	{
 		const std::string sounds = "[scripts]";

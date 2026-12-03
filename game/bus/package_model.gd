@@ -8,6 +8,8 @@ class_name PackageModel
 
 const MAX_MODEL_BYTES := 128 * 1024 * 1024
 const MAX_EXTERNAL_BYTES := 64 * 1024 * 1024  # per referenced file
+const MAX_INLINED_BYTES := 128 * 1024 * 1024  # all referenced files together
+const MAX_EXTERNAL_URIS := 256
 const GLB_MAGIC := 0x46546C67  # "glTF"
 const CHUNK_JSON := 0x4E4F534A
 const IMAGE_TYPES := { "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
@@ -35,7 +37,30 @@ static func load_model(pkg: BusPackage) -> Dictionary:
 	var root := doc.generate_scene(state) as Node3D
 	if root == null:
 		return { "error": "%s: the glTF scene is empty" % rel }
+	_add_mipmaps(root, {})
 	return { "scene": root }
+
+
+## Runtime glTF textures come without mipmaps (the editor import would add them): generate
+## them, otherwise distant textures shimmer (like the imported model's, docs: Textures).
+static func _add_mipmaps(node: Node, done: Dictionary) -> void:
+	if node is MeshInstance3D and node.mesh:
+		for i in node.mesh.get_surface_count():
+			var mat := node.mesh.surface_get_material(i) as BaseMaterial3D
+			if mat == null or done.has(mat):
+				continue
+			done[mat] = true
+			for t in BaseMaterial3D.TEXTURE_MAX:
+				var tex := mat.get_texture(t) as ImageTexture
+				if tex == null or done.has(tex):
+					continue
+				done[tex] = true
+				var img := tex.get_image()
+				if img and not img.has_mipmaps() and not img.is_compressed():
+					img.generate_mipmaps()
+					tex.set_image(img)
+	for child in node.get_children():
+		_add_mipmaps(child, done)
 
 
 ## Checks a binary glTF 2.0 file and replaces every external buffer/image URI by a data: URI
@@ -53,6 +78,9 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 	if not json is Dictionary:
 		return { "error": "the JSON chunk does not parse" }
 	var changed := false
+	var cache := {}  # package path -> data: URI (a file referenced twice is read once)
+	var total := 0
+	var count := 0
 	for key in ["buffers", "images"]:
 		var list: Variant = json.get(key, [])
 		if not list is Array:
@@ -74,10 +102,18 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 			var ext := path.get_extension().to_lower()
 			if not types.has(ext):
 				return { "error": "%s: uri \"%s\": only %s files" % [key, uri, ", ".join(types.keys())] }
-			var f: Dictionary = BusPackage.read_file(root, path, MAX_EXTERNAL_BYTES)
-			if f.has("error"):
-				return { "error": "%s: uri \"%s\": %s" % [key, uri, f.error] }
-			item.uri = "data:%s;base64,%s" % [types[ext], Marshalls.raw_to_base64(f.data)]
+			count += 1
+			if count > MAX_EXTERNAL_URIS:
+				return { "error": "more than %d external URIs" % MAX_EXTERNAL_URIS }
+			if not cache.has(path):
+				var f: Dictionary = BusPackage.read_file(root, path, MAX_EXTERNAL_BYTES)
+				if f.has("error"):
+					return { "error": "%s: uri \"%s\": %s" % [key, uri, f.error] }
+				total += f.data.size()
+				if total > MAX_INLINED_BYTES:
+					return { "error": "referenced files larger than %d bytes together" % MAX_INLINED_BYTES }
+				cache[path] = "data:%s;base64,%s" % [types[ext], Marshalls.raw_to_base64(f.data)]
+			item.uri = cache[path]
 			if key == "images":
 				item.erase("mimeType")
 			changed = true

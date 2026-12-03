@@ -660,6 +660,11 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		if (kneeling.present()) {
 			read_kneeling(kneeling, d.kneeling);
 			d.has_kneeling = true;
+			// The springs lose `lowering` of their free length: it must leave travel.
+			if (d.kneeling.lowering >= sp.nominal_length && kneeling.table()->get("lowering")) {
+				kneeling.error(kneeling.table()->get("lowering"), "lowering",
+						"must be less than suspension.nominal_length (" + num(sp.nominal_length) + " m)");
+			}
 		}
 		s.finish();
 	}

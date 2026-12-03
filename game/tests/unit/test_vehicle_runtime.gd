@@ -305,6 +305,39 @@ func test_route_inputs_drive_script_displays() -> void:
 	assert_false(front.visible, "empty text turns it dark")
 
 
+func test_model_uri_count_and_repeats_are_bounded() -> void:
+	_make_package()
+	_write(PKG.path_join("textures/a.png"), "png")
+	var r := PackageModel.inline_glb(_glb('{"images":[{"uri":"textures/a.png"},{"uri":"textures/a.png"}]}'), PKG, "")
+	var json: Dictionary = JSON.parse_string(r.data.slice(20, 20 + r.data.decode_u32(12)).get_string_from_utf8())
+	assert_eq(json.images[0].uri, json.images[1].uri, "a file referenced twice is inlined from one read")
+	var many := []
+	for i in PackageModel.MAX_EXTERNAL_URIS + 1:
+		many.append({ "uri": "textures/a.png" })
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "images": many })), PKG, "")
+	assert_true(r.get("error", "").contains("more than %d external URIs" % PackageModel.MAX_EXTERNAL_URIS), str(r.get("error")))
+
+
+func test_lamps_sharing_a_mesh() -> void:
+	# indicator and hazard both on Indicator_FL: the mesh glows while either is lit and gets its
+	# own material back only when both are off, whatever the order.
+	var bus_script := preload("res://bus/bus.gd")
+	var mesh := MeshInstance3D.new()
+	var own := StandardMaterial3D.new()
+	mesh.material_override = own
+	var state := { "mesh": mesh, "original": null, "lit": {} }
+	var indicator := StandardMaterial3D.new()
+	var hazard := StandardMaterial3D.new()
+	bus_script._set_lamp_mesh(state, indicator, true)
+	bus_script._set_lamp_mesh(state, hazard, true)
+	assert_true(mesh.material_override == hazard, "lit by the last lamp")
+	bus_script._set_lamp_mesh(state, indicator, false)
+	assert_true(mesh.material_override == hazard, "still lit while hazard is on")
+	bus_script._set_lamp_mesh(state, hazard, false)
+	assert_true(mesh.material_override == own, "own material back")
+	mesh.free()
+
+
 func test_route_set_before_the_bus_is_ready() -> void:
 	# linz.tscn places the bus (and sets the route) before the bus's _ready ran.
 	set_env("OMNIABUS_BUS", _make_package())

@@ -27,14 +27,14 @@ func setup(bus: Node3D, defs: Array) -> void:
 			push_warning("Bus package: sound %s: model has no node %s" % [d.name, d.node])
 		player.position = bus.to_local(node.global_position) if node and bus.is_inside_tree() else bus.driver_eye
 		add_child(player)
-		_sounds[d.name] = { "kind": d.kind, "player": player, "on": false }
+		_sounds[d.name] = { "kind": d.kind, "player": player, "on": false, "output": "sound." + d.name }
 
 
 ## Follows the outputs of the scripts (VehicleScriptHost).
 func update(scripts: VehicleScriptHost) -> void:
 	for sound_name in _sounds:
 		var s: Dictionary = _sounds[sound_name]
-		var on := bool(scripts.get_output("sound." + sound_name))
+		var on := bool(scripts.get_output(s.output))
 		if on == s.on:
 			continue
 		s.on = on
