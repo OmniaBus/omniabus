@@ -275,6 +275,15 @@ void test_validation() {
 		}
 		check(all, "table headers without a key are refused before toml++ (it asserts)");
 		{
+			// toml++ asserts when a bracket closes the wrong kind; the pre-check refuses it first.
+			const char *const mismatched[] = { "x = [}\n", "x = [1,}\n", "x = [[}]]\n", "x = {a = [}]}\n" };
+			bool refused = true;
+			for (const char *m : mismatched) {
+				refused = has_error(errors_with("[body]", std::string(m) + "[body]"), "mismatched brackets") && refused;
+			}
+			check(refused, "mismatched brackets are refused before toml++ (it asserts)");
+		}
+		{
 			// toml++ skips a leading byte order mark: the pre-check must too.
 			VehicleDefinition bom;
 			std::vector<std::string> bom_errors;

@@ -285,6 +285,7 @@ constexpr int MAX_BRACKET_DEPTH = 16;
 
 bool key_depth_ok(std::string_view text, const std::string &source, std::vector<std::string> &errors) {
 	int line = 1, dots = 0, brackets = 0;
+	char open[MAX_BRACKET_DEPTH + 1] = {}; // kinds of the open brackets ('[' or '{')
 	char quote = 0; // inside a single-line string
 	bool header = false;
 	bool line_start = true; // only blanks so far on this line
@@ -355,15 +356,21 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 				return fail("table header without a key");
 			}
 			brackets = 1;
+			open[0] = '[';
 			header = true;
 			dots = 0;
 		} else if (c == '[' || c == '{') {
 			if (++brackets > MAX_BRACKET_DEPTH) {
 				return fail("arrays or inline tables nested deeper than 16 levels");
 			}
+			open[brackets - 1] = c;
 			header = header || (c == '[' && brackets == 1);
 			dots = 0;
 		} else if (c == ']' || c == '}') {
+			// toml++ asserts when a bracket closes the wrong kind (`x = [}`).
+			if (brackets > 0 && open[brackets - 1] != (c == ']' ? '[' : '{')) {
+				return fail("mismatched brackets");
+			}
 			brackets = std::max(0, brackets - 1);
 			dots = 0;
 			if (brackets == 0) {

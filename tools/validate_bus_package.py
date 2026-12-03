@@ -106,6 +106,7 @@ def key_depth_problem(text: str) -> str | None:
 	MAX_BRACKET_DEPTH (the game's TOML parser recurses per level)."""
 	line, dots, brackets, quote, header, i, n = 1, 0, 0, "", False, 0, len(text)
 	line_start = True
+	opened: list[str] = []  # kinds of the open brackets
 	if text.startswith("\ufeff"):
 		i = 1  # byte order mark, skipped by the game's TOML parser
 	while i < n:
@@ -156,14 +157,19 @@ def key_depth_problem(text: str) -> str | None:
 			nxt = text[k] if k < n else "\n"
 			if not (nxt.isascii() and (nxt.isalnum() or nxt in "_-\"'")):
 				return f"line {line}: table header without a key"
-			brackets, header, dots = 1, True, 0
+			brackets, header, dots, opened = 1, True, 0, ["["]
 		elif c in "[{":
 			brackets += 1
+			opened.append(c)
 			if brackets > MAX_BRACKET_DEPTH:
 				return f"line {line}: arrays or inline tables nested deeper than {MAX_BRACKET_DEPTH} levels"
 			header = header or (c == "[" and brackets == 1)
 			dots = 0
 		elif c in "]}":
+			if opened and opened[-1] != ("[" if c == "]" else "{"):
+				return f"line {line}: mismatched brackets"
+			if opened:
+				opened.pop()
 			brackets = max(0, brackets - 1)
 			dots = 0
 			if brackets == 0:
@@ -493,6 +499,9 @@ SELF_TEST_CASES = [
 	("deep inline tables", "vehicle.toml", "[body]", '[body]\nx = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = { a = 1', "nested deeper than 16"),
 	("header without key", "vehicle.toml", "[body]", "[\n[body]", "table header without a key"),
 	("header after BOM", "vehicle.toml", "# Vehicle definition", "\ufeff[\n# Vehicle definition", "table header without a key"),
+	("mismatched brackets 0", "vehicle.toml", "[body]", 'x = [}\n[body]', "mismatched brackets"),
+	("mismatched brackets 1", "vehicle.toml", "[body]", 'x = [1,}\n[body]', "mismatched brackets"),
+	("mismatched brackets 2", "vehicle.toml", "[body]", 'x = {a = [}]}\n[body]', "mismatched brackets"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
 ]
