@@ -1,0 +1,297 @@
+#include "terrain/terrain_mesher.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <thread>
+
+namespace omnia::terrain {
+
+namespace {
+
+// int16 arithmetic modulo 2^16 (well defined through uint16_t).
+inline int16_t wrap(uint32_t v) {
+	return static_cast<int16_t>(static_cast<uint16_t>(v & 0xFFFFu));
+}
+
+inline uint32_t u(int16_t v) {
+	return static_cast<uint16_t>(v);
+}
+
+inline uint32_t prediction(const int16_t *q, int width, int r, int c) {
+	const uint32_t w = c > 0 ? u(q[size_t(r) * width + c - 1]) : 0u;
+	const uint32_t n = r > 0 ? u(q[size_t(r - 1) * width + c]) : 0u;
+	const uint32_t nw = (r > 0 && c > 0) ? u(q[size_t(r - 1) * width + c - 1]) : 0u;
+	return w + n - nw;
+}
+
+// A distance in whole samples, at least 1 and at most `limit`.
+int samples_for(double metres, double spacing, int limit) {
+	const double n = std::round(metres / spacing);
+	return std::isfinite(n) ? static_cast<int>(std::clamp(n, 1.0, double(std::max(limit, 1)))) : 1;
+}
+
+// Vertex rows (or columns) of a chunk from sample i0 to i1 (inclusive) every `step` samples,
+// always ending exactly on i1 (like the 0.3 importer).
+std::vector<int> grid_lines(int i0, int i1, int step) {
+	std::vector<int> v;
+	for (int i = i0; i <= i1; i += step) {
+		v.push_back(i);
+	}
+	if (v.back() != i1) {
+		v.push_back(i1);
+	}
+	return v;
+}
+
+// Importer colours were stored as uint8 by truncation; keep the exact same values.
+inline float quantise(double v) {
+	return static_cast<float>(std::floor(std::clamp(v, 0.0, 1.0) * 255.0) / 255.0);
+}
+
+ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,
+		const MeshParams &params, int r0, int r1, int c0, int c1, int chunk_samples, int lod) {
+	const double s = hf.spacing;
+	const int step = samples_for(params.lod_spacing[lod], s, std::max(hf.width, hf.depth));
+	const std::vector<int> rows = grid_lines(r0, r1, step);
+	const std::vector<int> cols = grid_lines(c0, c1, step);
+	const int nr = static_cast<int>(rows.size());
+	const int nc = static_cast<int>(cols.size());
+
+	ChunkMesh m;
+	m.row = r0 / chunk_samples;
+	m.col = c0 / chunk_samples;
+	m.lod = lod;
+	m.grid_rows = nr;
+	m.grid_cols = nc;
+	m.centre_x = hf.min_x + (c0 + c1) * 0.5 * s;
+	m.centre_z = hf.min_z + (r0 + r1) * 0.5 * s;
+
+	// Border ring (clockwise in index space: top row, right column, bottom row, left column).
+	std::vector<int> ring;
+	for (int j = 0; j < nc; ++j) {
+		ring.push_back(j);
+	}
+	for (int i = 1; i < nr; ++i) {
+		ring.push_back(i * nc + nc - 1);
+	}
+	for (int j = nc - 2; j >= 0; --j) {
+		ring.push_back((nr - 1) * nc + j);
+	}
+	for (int i = nr - 2; i > 0; --i) {
+		ring.push_back(i * nc);
+	}
+	const size_t n_top = size_t(nr) * nc;
+	const size_t n_all = n_top + ring.size();
+	m.positions.resize(n_all * 3);
+	m.normals.resize(n_all * 3);
+	m.colours.resize(n_all * 4);
+
+	for (int i = 0; i < nr; ++i) {
+		const int r = rows[i];
+		// Normals from central differences over one LOD step on the whole raster, so they
+		// match across chunk borders.
+		const int ra = std::max(r - step, 0), rb = std::min(r + step, hf.depth - 1);
+		for (int j = 0; j < nc; ++j) {
+			const int c = cols[j];
+			const int ca = std::max(c - step, 0), cb = std::min(c + step, hf.width - 1);
+			const double dhdx = (hf.at(r, cb) - hf.at(r, ca)) / ((cb - ca) * s);
+			const double dhdz = (hf.at(rb, c) - hf.at(ra, c)) / ((rb - ra) * s);
+			const double len = std::sqrt(dhdx * dhdx + 1.0 + dhdz * dhdz);
+			const size_t k = size_t(i) * nc + j;
+			const double x = hf.min_x + c * s, y = hf.at(r, c), z = hf.min_z + r * s;
+			m.positions[k * 3 + 0] = static_cast<float>(x - m.centre_x);
+			m.positions[k * 3 + 1] = static_cast<float>(y);
+			m.positions[k * 3 + 2] = static_cast<float>(z - m.centre_z);
+			m.normals[k * 3 + 0] = static_cast<float>(-dhdx / len);
+			m.normals[k * 3 + 1] = static_cast<float>(1.0 / len);
+			m.normals[k * 3 + 2] = static_cast<float>(-dhdz / len);
+		}
+	}
+	// Skirt: the ring lowered by the skirt depth, with the normals of the ring above.
+	for (size_t k = 0; k < ring.size(); ++k) {
+		const size_t src = ring[k], dst = n_top + k;
+		for (int a = 0; a < 3; ++a) {
+			m.positions[dst * 3 + a] = m.positions[src * 3 + a];
+			m.normals[dst * 3 + a] = m.normals[src * 3 + a];
+		}
+		m.positions[dst * 3 + 1] -= static_cast<float>(params.skirt_depth[lod]);
+	}
+	const bool lit = lamps != nullptr && !lamps->empty() && lod < params.lit_lods;
+	for (size_t k = 0; k < n_all; ++k) {
+		const double x = m.positions[k * 3 + 0] + m.centre_x;
+		const double y = m.positions[k * 3 + 1];
+		const double z = m.positions[k * 3 + 2] + m.centre_z;
+		const std::array<float, 3> rgb = ground != nullptr ? ground->colour_at(x, z) : DEFAULT_GROUND;
+		for (int a = 0; a < 3; ++a) {
+			m.colours[k * 4 + a] = quantise(rgb[a]);
+		}
+		m.colours[k * 4 + 3] = lit ? quantise(lamps->at(x, y, z)) : 0.0f;
+	}
+
+	// Two triangles per grid cell, clockwise seen from above, then the skirt walls.
+	m.indices.reserve(size_t(nr - 1) * (nc - 1) * 6 + ring.size() * 6);
+	for (int i = 0; i + 1 < nr; ++i) {
+		for (int j = 0; j + 1 < nc; ++j) {
+			const int32_t a = i * nc + j, b = a + 1, c = a + nc, d = c + 1;
+			m.indices.insert(m.indices.end(), { a, b, c, b, d, c });
+		}
+	}
+	const int32_t nring = static_cast<int32_t>(ring.size());
+	for (int32_t k = 0; k < nring; ++k) {
+		const int32_t nxt = (k + 1) % nring;
+		const int32_t top = ring[k], top_n = ring[nxt];
+		const int32_t low = static_cast<int32_t>(n_top) + k, low_n = static_cast<int32_t>(n_top) + nxt;
+		m.indices.insert(m.indices.end(), { top, low, top_n, top_n, low, low_n });
+	}
+	return m;
+}
+
+} // namespace
+
+std::vector<int16_t> unpredict(const int16_t *residuals, int width, int depth) {
+	std::vector<int16_t> q(size_t(width) * size_t(depth));
+	for (int r = 0; r < depth; ++r) {
+		for (int c = 0; c < width; ++c) {
+			const size_t k = size_t(r) * width + c;
+			q[k] = wrap(u(residuals[k]) + prediction(q.data(), width, r, c));
+		}
+	}
+	return q;
+}
+
+std::vector<int16_t> predict(const int16_t *q, int width, int depth) {
+	std::vector<int16_t> res(size_t(width) * size_t(depth));
+	for (int r = 0; r < depth; ++r) {
+		for (int c = 0; c < width; ++c) {
+			const size_t k = size_t(r) * width + c;
+			res[k] = wrap(u(q[k]) - prediction(q, width, r, c));
+		}
+	}
+	return res;
+}
+
+std::array<float, 3> GroundCover::colour_at(double x, double z) const {
+	if (width <= 0 || depth <= 0 || palette.empty()) {
+		return DEFAULT_GROUND;
+	}
+	const long c = std::clamp(std::lround((x - min_x) / spacing), 0L, long(width - 1));
+	const long r = std::clamp(std::lround((z - min_z) / spacing), 0L, long(depth - 1));
+	const uint8_t k = classes[size_t(r) * width + c];
+	return k < palette.size() ? palette[k] : palette[0];
+}
+
+LampLight::LampLight(const std::vector<float> &heads, double min_x, double min_z, double max_x, double max_z) {
+	if (!(std::isfinite(min_x) && std::isfinite(min_z) && std::isfinite(max_x) && std::isfinite(max_z)) ||
+			max_x < min_x || max_z < min_z) {
+		return;
+	}
+	min_x -= REACH;
+	min_z -= REACH;
+	max_x += REACH;
+	max_z += REACH;
+	for (size_t i = 0; i + 2 < heads.size(); i += 3) {
+		const float x = heads[i], y = heads[i + 1], z = heads[i + 2];
+		if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && x >= min_x && x <= max_x && z >= min_z &&
+				z <= max_z) {
+			heads_.insert(heads_.end(), { x, y, z });
+		}
+	}
+	const size_t n = heads_.size() / 3;
+	if (n == 0) {
+		return;
+	}
+	// Cells at least REACH wide (at() looks at the 3 x 3 cells around a point), coarser if the
+	// area would need more than MAX_LAMP_CELLS.
+	const double area = (max_x - min_x) * (max_z - min_z);
+	cell_ = std::max(REACH, std::sqrt(area / double(MAX_LAMP_CELLS)) * 1.01);
+	min_cx_ = static_cast<int64_t>(std::floor(min_x / cell_));
+	min_cz_ = static_cast<int64_t>(std::floor(min_z / cell_));
+	cols_ = static_cast<int64_t>(std::floor(max_x / cell_)) - min_cx_ + 1;
+	rows_ = static_cast<int64_t>(std::floor(max_z / cell_)) - min_cz_ + 1;
+	std::vector<size_t> cell_of(n);
+	cell_start_.assign(size_t(cols_ * rows_) + 1, 0);
+	for (size_t i = 0; i < n; ++i) {
+		const int64_t cx = std::clamp<int64_t>(static_cast<int64_t>(std::floor(heads_[i * 3] / cell_)) - min_cx_, 0, cols_ - 1);
+		const int64_t cz = std::clamp<int64_t>(static_cast<int64_t>(std::floor(heads_[i * 3 + 2] / cell_)) - min_cz_, 0, rows_ - 1);
+		cell_of[i] = size_t(cz * cols_ + cx);
+		++cell_start_[cell_of[i] + 1];
+	}
+	for (size_t k = 1; k < cell_start_.size(); ++k) {
+		cell_start_[k] += cell_start_[k - 1];
+	}
+	order_.resize(n);
+	std::vector<size_t> fill(cell_start_.begin(), cell_start_.end() - 1);
+	for (size_t i = 0; i < n; ++i) {
+		order_[fill[cell_of[i]]++] = i;
+	}
+}
+
+float LampLight::at(double x, double y, double z) const {
+	if (heads_.empty() || !std::isfinite(x) || !std::isfinite(z)) {
+		return 0.0f;
+	}
+	const int64_t cx = static_cast<int64_t>(std::floor(x / cell_)) - min_cx_;
+	const int64_t cz = static_cast<int64_t>(std::floor(z / cell_)) - min_cz_;
+	if (cx < -1 || cz < -1 || cx > cols_ || cz > rows_) {
+		return 0.0f; // farther than one cell (>= REACH) from every lamp
+	}
+	double e = 0.0;
+	for (int64_t gz = std::max<int64_t>(cz - 1, 0); gz <= std::min<int64_t>(cz + 1, rows_ - 1); ++gz) {
+		for (int64_t gx = std::max<int64_t>(cx - 1, 0); gx <= std::min<int64_t>(cx + 1, cols_ - 1); ++gx) {
+			const size_t cell = size_t(gz * cols_ + gx);
+			for (size_t k = cell_start_[cell]; k < cell_start_[cell + 1]; ++k) {
+				const float *p = &heads_[size_t(order_[k]) * 3];
+				const double dx = p[0] - x, dh = p[1] - y, dz = p[2] - z;
+				const double horizontal = dx * dx + dz * dz;
+				if (horizontal > REACH * REACH || dh <= 0.5) {
+					continue;
+				}
+				const double ratio = dh / std::sqrt(horizontal + dh * dh);
+				e += ratio * ratio * ratio;
+			}
+		}
+	}
+	return static_cast<float>(std::clamp(e / MAX_LEVEL, 0.0, 1.0));
+}
+
+std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,
+		const MeshParams &params, int threads) {
+	struct Job {
+		int r0, r1, c0, c1, lod;
+	};
+	std::vector<Job> jobs;
+	if (hf.width < 2 || hf.depth < 2 || hf.h.size() != size_t(hf.width) * size_t(hf.depth) ||
+			!(hf.spacing > 0.0) || !std::isfinite(hf.spacing)) {
+		return {};
+	}
+	const int chunk = samples_for(params.chunk_size, hf.spacing, std::max(hf.width, hf.depth));
+	for (int r0 = 0; r0 < hf.depth - 1; r0 += chunk) {
+		for (int c0 = 0; c0 < hf.width - 1; c0 += chunk) {
+			const int r1 = std::min(r0 + chunk, hf.depth - 1), c1 = std::min(c0 + chunk, hf.width - 1);
+			for (int lod = 0; lod < static_cast<int>(params.lod_spacing.size()); ++lod) {
+				jobs.push_back({ r0, r1, c0, c1, lod });
+			}
+		}
+	}
+	std::vector<ChunkMesh> out(jobs.size());
+	std::atomic<size_t> next{ 0 };
+	auto work = [&]() {
+		for (size_t k = next++; k < jobs.size(); k = next++) {
+			const Job &j = jobs[k];
+			out[k] = mesh_chunk(hf, ground, lamps, params, j.r0, j.r1, j.c0, j.c1, chunk, j.lod);
+		}
+	};
+	const int n = std::clamp(threads, 1, 64);
+	std::vector<std::thread> pool;
+	for (int t = 1; t < n; ++t) {
+		pool.emplace_back(work);
+	}
+	work();
+	for (std::thread &t : pool) {
+		t.join();
+	}
+	return out;
+}
+
+} // namespace omnia::terrain

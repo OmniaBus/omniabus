@@ -1,0 +1,171 @@
+#include "terrain_builder.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+#include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include "terrain/terrain_mesher.h"
+
+using namespace godot;
+namespace ot = omnia::terrain;
+
+namespace {
+
+double ms_since(std::chrono::steady_clock::time_point start) {
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+bool valid_grid(const Dictionary &d, const char *what) {
+	const int64_t w = d.get("width", 0), h = d.get("depth", 0);
+	const double s = d.get("spacing", 0.0);
+	if (w < 2 || h < 2 || w > TerrainBuilder::MAX_SIDE || h > TerrainBuilder::MAX_SIDE || !(s >= 0.01 && s <= 1000.0)) {
+		UtilityFunctions::push_error(String("terrain: invalid ") + what + " grid " + Variant(d).stringify());
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
+void TerrainBuilder::_bind_methods() {
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("decode_heights", "file", "width", "depth", "offset", "step"),
+			&TerrainBuilder::decode_heights);
+	ClassDB::bind_method(D_METHOD("build", "heights", "terrain", "classes", "ground", "palette", "lamp_heads"),
+			&TerrainBuilder::build);
+	ClassDB::bind_method(D_METHOD("get_last_stats"), &TerrainBuilder::get_last_stats);
+}
+
+PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
+		double offset, double step) {
+	if (width < 2 || depth < 2 || width > MAX_SIDE || depth > MAX_SIDE || !(step > 0.0)) {
+		UtilityFunctions::push_error(vformat("terrain.bin: invalid size %d x %d or step %f", width, depth, step));
+		return {};
+	}
+	const int64_t bytes = width * depth * 2;
+	const PackedByteArray raw = file.decompress(bytes, FileAccess::COMPRESSION_ZSTD);
+	if (raw.size() != bytes) {
+		UtilityFunctions::push_error(vformat("terrain.bin: zstd data decodes to %d bytes, expected %d (%d x %d int16)",
+				raw.size(), bytes, width, depth));
+		return {};
+	}
+	std::vector<int16_t> residuals(size_t(width * depth));
+	std::memcpy(residuals.data(), raw.ptr(), size_t(bytes)); // little-endian hosts only (all targets)
+	const std::vector<int16_t> q = ot::unpredict(residuals.data(), int(width), int(depth));
+	PackedFloat32Array out;
+	out.resize(width * depth);
+	float *h = out.ptrw();
+	for (size_t i = 0; i < q.size(); ++i) {
+		h[i] = static_cast<float>(offset + q[i] * step);
+	}
+	return out;
+}
+
+Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary &terrain, const PackedByteArray &classes,
+		const Dictionary &ground, const PackedColorArray &palette, const PackedFloat32Array &lamp_heads) {
+	last_stats = Dictionary();
+	if (!valid_grid(terrain, "terrain")) {
+		return {};
+	}
+	ot::Heightfield hf;
+	hf.width = int(int64_t(terrain["width"]));
+	hf.depth = int(int64_t(terrain["depth"]));
+	hf.spacing = terrain["spacing"];
+	hf.min_x = terrain["min_x"];
+	hf.min_z = terrain["min_z"];
+	if (heights.size() != int64_t(hf.width) * hf.depth) {
+		UtilityFunctions::push_error(vformat("terrain: %d heights for a %d x %d grid", heights.size(), hf.width, hf.depth));
+		return {};
+	}
+	hf.h.assign(heights.ptr(), heights.ptr() + heights.size());
+
+	ot::GroundCover gc;
+	const bool has_ground = !ground.is_empty();
+	if (has_ground) {
+		if (!valid_grid(ground, "ground-cover")) {
+			return {};
+		}
+		gc.width = int(int64_t(ground["width"]));
+		gc.depth = int(int64_t(ground["depth"]));
+		gc.spacing = ground["spacing"];
+		gc.min_x = ground["min_x"];
+		gc.min_z = ground["min_z"];
+		if (classes.size() != int64_t(gc.width) * gc.depth || palette.is_empty() || palette.size() > 256) {
+			UtilityFunctions::push_error(vformat("terrain: %d ground-cover classes for a %d x %d grid, palette of %d",
+					classes.size(), gc.width, gc.depth, palette.size()));
+			return {};
+		}
+		gc.classes.assign(classes.ptr(), classes.ptr() + classes.size());
+		for (int64_t i = 0; i < palette.size(); ++i) {
+			const Color c = palette[i];
+			gc.palette.push_back({ c.r, c.g, c.b });
+		}
+	}
+	const double min_x = hf.min_x, min_z = hf.min_z;
+	if (!std::isfinite(min_x) || !std::isfinite(min_z) || std::abs(min_x) > 1e7 || std::abs(min_z) > 1e7) {
+		UtilityFunctions::push_error(vformat("terrain: invalid grid origin %f, %f", min_x, min_z));
+		return {};
+	}
+	const ot::LampLight lamps(std::vector<float>(lamp_heads.ptr(), lamp_heads.ptr() + lamp_heads.size()), min_x, min_z,
+			min_x + (hf.width - 1) * hf.spacing, min_z + (hf.depth - 1) * hf.spacing);
+
+	const auto start = std::chrono::steady_clock::now();
+	const int threads = int(std::max(1u, std::thread::hardware_concurrency()));
+	const std::vector<ot::ChunkMesh> chunks = ot::mesh_terrain(hf, has_ground ? &gc : nullptr, &lamps, ot::MeshParams(), threads);
+	const double mesh_ms = ms_since(start);
+
+	const auto upload = std::chrono::steady_clock::now();
+	Array out;
+	int64_t vertices = 0, triangles = 0;
+	for (const ot::ChunkMesh &c : chunks) {
+		const int64_t n = int64_t(c.vertex_count());
+		PackedVector3Array pos, nrm;
+		PackedColorArray col;
+		PackedInt32Array idx;
+		pos.resize(n);
+		nrm.resize(n);
+		col.resize(n);
+		idx.resize(int64_t(c.indices.size()));
+		Vector3 *p = pos.ptrw();
+		Vector3 *q = nrm.ptrw();
+		Color *k = col.ptrw();
+		for (int64_t i = 0; i < n; ++i) {
+			p[i] = Vector3(c.positions[i * 3], c.positions[i * 3 + 1], c.positions[i * 3 + 2]);
+			q[i] = Vector3(c.normals[i * 3], c.normals[i * 3 + 1], c.normals[i * 3 + 2]);
+			k[i] = Color(c.colours[i * 4], c.colours[i * 4 + 1], c.colours[i * 4 + 2], c.colours[i * 4 + 3]);
+		}
+		std::memcpy(idx.ptrw(), c.indices.data(), c.indices.size() * sizeof(int32_t));
+		Array arrays;
+		arrays.resize(Mesh::ARRAY_MAX);
+		arrays[Mesh::ARRAY_VERTEX] = pos;
+		arrays[Mesh::ARRAY_NORMAL] = nrm;
+		arrays[Mesh::ARRAY_COLOR] = col;
+		arrays[Mesh::ARRAY_INDEX] = idx;
+		Ref<ArrayMesh> mesh;
+		mesh.instantiate();
+		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		Dictionary d;
+		d["name"] = vformat("terrain_%d_%d_lod%d", c.row, c.col, c.lod);
+		d["lod"] = c.lod;
+		d["position"] = Vector3(real_t(c.centre_x), 0.0, real_t(c.centre_z));
+		d["mesh"] = mesh;
+		out.push_back(d);
+		vertices += n;
+		triangles += int64_t(c.indices.size() / 3);
+	}
+	last_stats["mesh_ms"] = mesh_ms;
+	last_stats["upload_ms"] = ms_since(upload);
+	last_stats["threads"] = threads;
+	last_stats["chunks"] = int64_t(chunks.size());
+	last_stats["vertices"] = vertices;
+	last_stats["triangles"] = triangles;
+	return out;
+}

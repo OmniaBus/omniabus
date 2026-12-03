@@ -120,6 +120,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
 - Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
   (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
   importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).
+  Since tile 0.4 the terrain is meshed by the game: `src/terrain/terrain_mesher.*` (pure C++,
+  tests in `tests/sim/test_terrain.cpp`) behind the GDExtension class `TerrainBuilder`
+  (`decode_heights`, `build` on worker threads; Linz: ~15–30 ms meshing + ~60 ms ArrayMesh
+  creation). Ground colours per class: `world/ground_cover.gd`. `tile_world.gd` verifies every
+  part's sha256 before loading and logs the load time split. The Jolt heightfield collision body
+  takes ~3.8 s to build on the Linz tile (also before 0.4).
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in

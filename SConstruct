@@ -13,12 +13,12 @@ LUA_SOURCES = ["extern/lua/src/" + f + ".c" for f in [
     "lauxlib", "lbaselib", "lmathlib", "lstrlib", "ltablib", "lutf8lib",
 ]]
 EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/"]
-OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp"]
+OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp", "src/terrain/*.cpp"]
 
 # "scons tests" builds and runs the pure C++ simulation tests without Godot.
 if "tests" in COMMAND_LINE_TARGETS:
     test_env = Environment(CXXFLAGS=["-std=c++17", "-O2", "-Wall", "-Wextra"], CFLAGS=["-std=gnu99", "-O2"],
-                           CPPPATH=EXTRA_CPPPATH)
+                           CPPPATH=EXTRA_CPPPATH, LIBS=["pthread"])
     cpp = [f for pattern in OWN_SOURCES + ["tests/sim/*.cpp"] for f in Glob(pattern, strings=True)]
     objs = [
         test_env.Object("build/tests/" + os.path.splitext(str(f))[0] + ".o", f)

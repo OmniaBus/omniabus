@@ -10,7 +10,8 @@
 #      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
 #      test on the fixture tile
 # --local-gpu additionally runs what needs a real GPU on display :0 (serialised with
-#   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev):
+#   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev, or
+#   OMNIABUS_LINZ_TILE):
 #   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
 #   test and the line 38 autopilot drive.
 #
@@ -22,6 +23,7 @@ set -eu
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
 PYTHON="${PYTHON:-$([ -x "$HOME/OmniaBus/.tools/venv/bin/python" ] && echo "$HOME/OmniaBus/.tools/venv/bin/python" || echo python3)}"
+LINZ_TILE="${OMNIABUS_LINZ_TILE:-$HOME/OmniaBus/data/tiles/linz38-dev}"  # tile for the --local-gpu Linz tests
 SCONS="${SCONS:-$(command -v scons || echo "$HOME/OmniaBus/.tools/venv/bin/scons")}"
 LOCAL_GPU=0
 CPP=1
@@ -113,11 +115,13 @@ if [ "$LOCAL_GPU" = 1 ]; then
 	}
 	run unit-gpu gpu --script res://tests/run_unit_tests.gd
 	run ground-mask gpu --script res://tests/ground_mask_test.gd
-	if [ -d "$HOME/OmniaBus/data/tiles/linz38-dev" ]; then
-		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$HOME/OmniaBus/data/tiles/linz38-dev" \
+	if [ -d "$LINZ_TILE" ]; then
+		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$LINZ_TILE" \
 			timeout 600 tools/tree_multimesh_test.sh
-		run menu-flow gpu --script res://tests/menu_flow_test.gd
-		run route-drive godot_headless --fixed-fps 120 --script res://tests/route_drive_test.gd
+		run menu-flow env OMNIABUS_TILE="$LINZ_TILE" DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock \
+			timeout 600 "$GODOT" --path game --script res://tests/menu_flow_test.gd
+		run route-drive env OMNIABUS_TILE="$LINZ_TILE" timeout 600 "$GODOT" --headless --path game \
+			--fixed-fps 120 --script res://tests/route_drive_test.gd
 	else
 		echo "no local Linz tile: skipping the Linz tree MultiMesh test, menu flow and route drive"
 	fi

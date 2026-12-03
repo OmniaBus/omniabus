@@ -17,7 +17,7 @@ The GDExtension must be built first (`scons`).
 
 | Suite | What | CI | Needs |
 |-------|------|----|-------|
-| `cpp-sim` | `tests/sim/*.cpp` via `scons tests`: tyre, powertrain, bus sim units + straight-line integration, Lua sandbox (limits, escapes), bus package loader (default package = built-in parameters) | yes | C++17 compiler |
+| `cpp-sim` | `tests/sim/*.cpp` via `scons tests`: tyre, powertrain, bus sim units + straight-line integration, terrain decoder/mesher, Lua sandbox (limits, escapes), bus package loader (default package = built-in parameters) | yes | C++17 compiler |
 | `bus-package-schema` | bus package JSON Schemas (`docs/formats/schemas/`) + `tools/validate_bus_package.py --self-test`: negative cases mirroring `tests/sim/test_bus_package.cpp`, then validates `game/vehicles/default` | yes | Python 3.11+ with `jsonschema` (`PYTHON` overrides; default the workspace venv, else `python3`; skipped locally without `jsonschema`) |
 | `unit` | GDScript unit tests `game/tests/unit/test_*.gd` | yes | headless Godot |
 | `smoke`, `sun`, `season`, `datetime-live` | older single-script tests in `game/tests/` | yes | headless Godot |
@@ -71,12 +71,14 @@ default `~/.local/share`). `run_tests.sh` always creates a fresh scratch dir.
 
 ## Fixture tile
 
-`tests/fixtures/tiles/mini/` is a tiny synthetic tile (format 0.3, made-up place
-"Testhausen", no real map data): planar sloped terrain, one road, one building, two stops,
-two routes, three trees, two lamps. Meshes are a text glTF so no LFS is needed. Regenerate it
+`tests/fixtures/tiles/mini/` is a tiny synthetic tile (format 0.4, made-up place
+"Testhausen", no real map data): planar sloped terrain (int16 heightfield in a zstd frame of
+raw blocks — the standard library has no zstd compressor), ground cover with three classes, one
+road, one building, two stops, two routes, three trees, two lamps, sha256 for every part. Meshes are a text glTF so no LFS is needed. Regenerate it
 with `python3 tests/fixtures/make_mini_tile.py` after a tile format change.
 
 ## C++ tests
 
-`tests/sim/` — plain C++17 without Godot, built and run by `scons tests`. Shared helpers in
+`tests/sim/` — plain C++17 without Godot, built and run by `scons tests` (driving simulation
+and the terrain decoder/mesher in `src/terrain/`). Shared helpers in
 `check.h` (`check`, `check_near`), suites declared in `suites.h`.
