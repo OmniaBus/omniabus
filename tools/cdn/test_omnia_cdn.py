@@ -209,6 +209,32 @@ class HeadFloorTests(unittest.TestCase):
             self.assertEqual(json.loads(out)["file"], str(d / "b.json"))
             rc, out, _ = run_cli("head-floor", "--trusted", d / "missing.json", "--root-key", root)
             self.assertEqual(json.loads(out), {"file": None, "release": 0, "generated": None})
+            doc = oc.revoke(self.root, d / "rev.json", "world-a", "leaked", NOW, new=True)
+            (d / "rev.json").write_text(json.dumps(doc))
+            rc, out, err = run_cli("head-floor", "--trusted", d / "a.json", "--live", d / "b.json",
+                                   "--root-key", root, "--revocations", d / "rev.json", "--now", oc.ts(NOW))
+            self.assertEqual((rc, json.loads(out)["release"]), (0, 0), err)
+            self.assertIn("revoked", err)
+
+    def test_revocations_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            root = oc.public_b64(self.root)
+            one = oc.revoke(self.root, d / "l.json", "k-1", "x", NOW, new=True)
+            (d / "one.json").write_text(json.dumps(one))
+            (d / "l.json").write_text(json.dumps(one))
+            two = oc.revoke(self.root, d / "l.json", "k-2", "y", NOW)
+            (d / "two.json").write_text(json.dumps(two))
+            rc, _, err = run_cli("revocations-check", "--list", d / "two.json", "--published",
+                                 d / "one.json", "--root-key", root)
+            self.assertEqual(rc, 0, err)
+            rc, _, err = run_cli("revocations-check", "--list", d / "one.json", "--published",
+                                 d / "two.json", "--root-key", root)
+            self.assertEqual(rc, 1, "a stale commit must not un-revoke keys")
+            other = oc.public_b64(Ed25519PrivateKey.generate())
+            rc, _, err = run_cli("revocations-check", "--list", d / "two.json", "--root-key", other)
+            self.assertEqual(rc, 1)
+            self.assertIn("not signed", err)
 
 
 @unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
@@ -241,6 +267,9 @@ class CliTests(unittest.TestCase):
                                  "--mirrors", d / "mirrors.json", "--out", d / "typo.json")
             self.assertEqual(rc, 1, "release number must match the release index")
             self.assertIn("dispatch typo", err)
+            rc, _, err = run_cli("head", "--release-index", d / "index.json", "--release", 3,
+                                 "--major", 2, "--mirrors", d / "mirrors.json", "--out", d / "typo.json")
+            self.assertEqual(rc, 1, "format major must match the release index")
             rc, _, err = run_cli("head", "--release-index", d / "index.json", "--release", 3,
                                  "--mirrors", d / "mirrors.json", "--out", d / "head.json")
             self.assertEqual(rc, 0, err)
@@ -306,6 +335,28 @@ class HeadTests(unittest.TestCase):
             oc.make_head(SHA, 1, 1, 1, [], NOW, 90)
 
 
+class CheckObjectsTests(unittest.TestCase):
+    def test_references_must_be_listed(self):
+        a, b, c = "a" * 64, "b" * 64, "c" * 64
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            manifest = d / "manifests" / "1" / "8" / "1" / "1" / f"{a}.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"14/1/1": {"parts": {"terrain": {"sha256": b}}}}))
+            index = d / "release.json"
+            index.write_text(json.dumps({"format": "release-v0", "regions": {"8/1/1": {"sha256": a}},
+                                         "attribution": {"sha256": c}}))
+            listed = [f"manifests/1/8/1/1/{a}.json", f"tiles/1/14/1/1/{b}.terrain.zst",
+                      f"sources/{c}.json"]
+            self.assertEqual(oc.check_objects(index, listed, d), [])
+            self.assertEqual(oc.check_objects(index, listed[:1] + listed[2:], d), [b])
+            (d / "obj").write_text("\n".join(listed[1:]))
+            rc, _, err = run_cli("check-objects", "--release-index", index, "--objects", d / "obj",
+                                 "--content", d)
+            self.assertEqual(rc, 1)
+            self.assertIn("GC would delete", err)
+
+
 class GcTests(unittest.TestCase):
     def setUp(self):
         self.old = oc.ts(NOW - dt.timedelta(days=200))
@@ -348,8 +399,10 @@ class GcTests(unittest.TestCase):
         paths = ["heads/1/h_old.json", "releases/1/r1.json", "tiles/1/14/1/1/t1.terrain.zst",
                  "tiles/1/14/1/1/t2.terrain.zst"]
         plan = oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7,
-                          pinned={"heads/1/h_old.json"})
+                          max_fraction=1, pinned={"heads/1/h_old.json"})
         self.assertEqual(plan, [])
+        unpinned = oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7, max_fraction=1)
+        self.assertIn("tiles/1/14/1/1/t1.terrain.zst", unpinned)
         with self.assertRaisesRegex(ValueError, "pinned"):
             oc.gc_plan([], self.heads, self.objects, NOW, 90, 7, pinned={"heads/1/gone.json"})
 

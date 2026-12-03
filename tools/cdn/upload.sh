@@ -5,6 +5,8 @@
 #                                              upload.sh content out/cdn cdn:omniabus-cdn
 #   upload.sh [--apply] check LIST REMOTE      every key in LIST (a release's .objects file)
 #                                              exists on REMOTE (read-only, always runs)
+#   upload.sh [--apply] object FILE REMOTEKEY  one immutable object (no bucket listing), e.g.
+#                                              upload.sh object head/head.json cdn:omniabus-cdn/heads/1/<sha256>.json
 #   upload.sh [--apply] pointer FILE REMOTEKEY mutable pointer, e.g.
 #                                              upload.sh pointer head/head.json cdn:omniabus-cdn/latest/world-1.json
 #
@@ -60,6 +62,17 @@ content)
 	# shellcheck disable=SC2086
 	rclone copy $DRY $RCLONE_OPTS --fast-list --immutable --checksum --transfers 16 --checkers 32 \
 		--header-upload "$IMMUTABLE" "$SRC" "$DEST"
+	;;
+object)
+	[ -f "$SRC" ] || { echo "no such file: $SRC" >&2; exit 2; }
+	name=${DEST##*/}
+	addr=$(printf '%s' "$name" | sed -n 's/^\([0-9a-f]\{64\}\)\..*/\1/p')
+	if [ -n "$addr" ] && [ "$addr" != "$(sha256sum "$SRC" | cut -d' ' -f1)" ]; then
+		echo "refusing to upload: $SRC does not hash to $name" >&2
+		exit 1
+	fi
+	# shellcheck disable=SC2086
+	rclone copyto $DRY $RCLONE_OPTS --immutable --checksum --header-upload "$IMMUTABLE" "$SRC" "$DEST"
 	;;
 check)
 	[ -f "$SRC" ] || { echo "no such objects list: $SRC" >&2; exit 2; }

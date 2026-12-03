@@ -20,9 +20,6 @@ esac
 MAJOR="${MAJOR:-1}"
 here=$(dirname "$0")
 sha=$(sha256sum "$DIR/head.json" | cut -d' ' -f1)
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/heads/$MAJOR"
-cp "$DIR/head.json" "$stage/heads/$MAJOR/$sha.json"
-"$here/upload.sh" --apply content "$stage" "$REMOTE"
+# A single object: no listing of the bucket (copy --fast-list would list all of it).
+"$here/upload.sh" --apply object "$DIR/head.json" "$REMOTE/heads/$MAJOR/$sha.json"
 "$here/upload.sh" --apply pointer "$POINTER" "$REMOTE/latest/world-$MAJOR.$3"

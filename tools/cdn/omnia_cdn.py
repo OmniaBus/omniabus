@@ -21,6 +21,8 @@ In CI (signing key from env OMNIA_SIGNING_KEY, base64 32-byte seed):
   verify FILE --root-key B64 [--role R] [--revocations FILE] [--now TS]
   head-floor [--trusted HEAD] [--live HEAD] --root-key B64 [--major 1] [--revocations FILE]
                                            newest validly signed head (JSON)
+  check-objects --release-index F --objects F --content DIR   .objects covers every reference
+  revocations-check --list F [--published F] --root-key B64   signed, not older than published
   cert-status --cert CERT.json [--warn-days 21]    exit 1 if expiring soon or expired
   gc-plan --listing LS.json --heads DIR --objects DIR --pin HEADKEY [--retention-days 90]
 
@@ -304,6 +306,41 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
     return best, best_name, problems
 
 
+def check_objects(release_index: Path, objects: list[str], content: Path) -> list[str]:
+    """sha256 references the objects list does not cover (GC keeps only what it lists).
+
+    Walks the release index and every JSON document it reaches through the local content tree
+    (region manifests, pack manifests): each "sha256" value must name a key in `objects`
+    (basename `<sha256>.<ext>`)."""
+    by_sha: dict[str, str] = {}
+    for key in objects:
+        name = key.rsplit("/", 1)[-1]
+        if HEX64.match(name[:64]) and name[64:65] == ".":
+            by_sha.setdefault(name[:64], key)
+    missing, seen = [], set()
+    todo = [json.loads(release_index.read_bytes())]
+    while todo:
+        stack = [todo.pop()]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if k == "sha256" and isinstance(v, str):
+                        if v in seen:
+                            continue
+                        seen.add(v)
+                        key = by_sha.get(v)
+                        if key is None:
+                            missing.append(v)
+                        elif key.endswith(".json") and (content / key).is_file():
+                            todo.append(json.loads((content / key).read_bytes()))
+                    else:
+                        stack.append(v)
+            elif isinstance(node, list):
+                stack.extend(node)
+    return sorted(missing)
+
+
 # --- garbage collection ---------------------------------------------------------------------
 
 def gc_plan(listing: list[dict], heads: dict[str, dict], objects: dict[str, list[str]],
@@ -416,6 +453,14 @@ def main(argv=None) -> int:
     p.add_argument("--role", default="world", choices=ROLES)
     p.add_argument("--revocations", type=Path)
     p.add_argument("--now")
+    p = sub.add_parser("check-objects")
+    p.add_argument("--release-index", type=Path, required=True)
+    p.add_argument("--objects", type=Path, required=True, help="the release's .objects list")
+    p.add_argument("--content", type=Path, required=True, help="local content tree (bucket layout)")
+    p = sub.add_parser("revocations-check")
+    p.add_argument("--list", type=Path, required=True, help="committed keys/revocations.json")
+    p.add_argument("--published", type=Path, help="the list currently on the CDN, if any")
+    p.add_argument("--root-key", required=True)
     p = sub.add_parser("cert-status")
     p.add_argument("--cert", type=Path, required=True)
     p.add_argument("--warn-days", type=int, default=21)
@@ -521,6 +566,22 @@ def _run(a) -> int:
             print(f"::warning::ignored {problem}", file=sys.stderr)
         print(json.dumps({"file": name, "release": head["release"] if head else 0,
                           "generated": head["generated"] if head else None}))
+    elif a.cmd == "check-objects":
+        missing = check_objects(a.release_index, a.objects.read_text("utf-8").split(), a.content)
+        if missing:
+            raise ValueError(f"{len(missing)} referenced object(s) not in the objects list "
+                             f"(GC would delete them): {', '.join(missing[:5])}")
+        print("objects list covers every reference")
+    elif a.cmd == "revocations-check":
+        _, _, _, Ed25519PublicKey = _crypto()
+        root_pub = Ed25519PublicKey.from_public_bytes(unb64(a.root_key))
+        serial, revoked = load_revocations(a.list, root_pub)
+        if a.published and a.published.exists():
+            old_serial, old_revoked = load_revocations(a.published, root_pub)
+            if serial < old_serial or not old_revoked <= revoked:
+                raise ValueError(f"committed list (serial {serial}) is older than the published one "
+                                 f"(serial {old_serial}) or drops revoked keys: refusing")
+        print(f"revocation list ok: serial {serial}, {len(revoked)} revoked")
     elif a.cmd == "cert-status":
         cert = json.loads(a.cert.read_text("utf-8"))
         left = parse_ts(cert["not_after"]) - now

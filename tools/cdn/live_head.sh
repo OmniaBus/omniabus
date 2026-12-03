@@ -26,6 +26,7 @@ if printf '%s\n' "$top" | grep -qx 'latest/'; then
 fi
 # The last unsigned (phase 1) release, if any: the first signed release must be higher.
 echo 0 > "$DIR/unsigned_release"
+echo 0 > "$DIR/live_release_raw"
 if printf '%s\n' "$names" | grep -qx "world-$MAJOR.json"; then
 	rclone cat --s3-no-check-bucket "$REMOTE/latest/world-$MAJOR.json" \
 		| python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))' > "$DIR/unsigned_release"
@@ -39,8 +40,13 @@ if printf '%s\n' "$names" | grep -qx "world-$MAJOR.sig"; then
 	case "$sha" in
 	*[!0-9a-f]*|"") echo "::warning::live pointer is unreadable" ;;
 	*)
-		if rclone lsf --s3-no-check-bucket --files-only "$REMOTE/heads/$MAJOR/" | grep -qx "$sha.json"; then
+		# Captured outside the condition: a listing error must abort, not read as "missing".
+		heads=$(rclone lsf --s3-no-check-bucket --files-only --include "$sha.json" "$REMOTE/heads/$MAJOR/")
+		if printf '%s\n' "$heads" | grep -qx "$sha.json"; then
 			rclone copyto --s3-no-check-bucket "$REMOTE/heads/$MAJOR/$sha.json" "$DIR/live/head.json"
+			# Unverified release number, only for an explicit recovery (`recover` input).
+			python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["release"]))' \
+				"$DIR/live/head.json" > "$DIR/live_release_raw" 2>/dev/null || true
 		else
 			echo "::warning::live pointer names a missing head $sha"
 		fi

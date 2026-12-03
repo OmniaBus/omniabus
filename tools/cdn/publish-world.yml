@@ -24,6 +24,10 @@ on:
         description: Nothing has been published yet (only for the very first release)
         type: boolean
         default: false
+      recover:
+        description: The live pointer cannot be trusted (leaked token) - skip the comparison (README)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -73,6 +77,7 @@ jobs:
       BUCKET: cdn:${{ vars.CDN_BUCKET }}
       RELEASE: ${{ inputs.release }}
       FIRST_RELEASE: ${{ inputs.first_release }}
+      RECOVER: ${{ inputs.recover }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -85,6 +90,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rclone
       - name: Refuse a release that is not newer than the live one
         run: |
+          # Bounded: clients refuse a release more than 100 above the highest they have seen.
+          if [ "$RELEASE" -lt 1 ] || [ "$RELEASE" -gt 2000000000 ]; then echo "::error::release out of range" >&2; exit 1; fi
+          if [ "$RECOVER" = true ]; then
+            echo "::warning::recovery: not comparing with the live pointer (choose a release above what players saw)"
+            exit 0
+          fi
           # Listing errors abort; only a pointer that is really absent counts as "nothing live".
           # (Listings are captured outside conditions so that an error stops the step.)
           live=0
@@ -106,12 +117,16 @@ jobs:
             exit 1
           fi
           [ "$RELEASE" -gt "$live" ] || { echo "::error::release $RELEASE <= live $live" >&2; exit 1; }
+          [ "$live" = 0 ] || [ "$RELEASE" -le $((live + 100)) ] \
+            || { echo "::error::release $RELEASE jumps more than 100 above $live (clients refuse it)" >&2; exit 1; }
       - name: Place the release index and its objects list
         run: |
           sha=$(sha256sum out/release.json | cut -d' ' -f1)
           mkdir -p "out/cdn/releases/$MAJOR"
           cp out/release.json "out/cdn/releases/$MAJOR/$sha.json"
           cp out/release.objects "out/cdn/releases/$MAJOR/$sha.objects"
+      - name: Check that the objects list covers every reference (GC keeps only what it lists)
+        run: python3 tools/cdn/omnia_cdn.py check-objects --release-index out/release.json --objects out/release.objects --content out/cdn
       - name: Upload content (immutable, idempotent)
         run: tools/cdn/upload.sh --apply content out/cdn "$BUCKET"
       - name: Check that every object of the release is present

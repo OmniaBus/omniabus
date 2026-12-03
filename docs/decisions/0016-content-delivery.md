@@ -216,10 +216,12 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
 - **Phase 2 — what is live is decided by signatures, not by the bucket.** After each successful switch
   the job keeps the signed head as a GitHub artifact (`world-head`, 90 days). Before publishing
   or re-signing, it takes the **newest head that verifies** against the root public key
-  (`keys/root.pub`, revocations from `keys/revocations.json`; certificate valid when the head
-  was generated) among two sources: that artifact from the workflow's last `schedule` or
-  `workflow_dispatch` run of this repository on `main` (never a `pull_request` run, which runs
-  the PR's version of the workflow), and the head the bucket's pointer names. A forged head
+  (`keys/root.pub`, revocations from `keys/revocations.json`) among two sources: that
+  artifact from the workflow's last `schedule` or `workflow_dispatch` run of this repository
+  on `main` (never a `pull_request` run, which runs the PR's version of the workflow) —
+  accepted if its certificate was valid when the head was generated, so an expired head can
+  be renewed — and the head the bucket's pointer names — accepted only if its certificate is
+  also valid *now*, so a leaked retired key cannot back-date a head into renewal. A forged head
   fails verification and a replayed older one never wins, so neither an R2 token nor a pull
   request can get a stale or planted head renewed with the current key; a lost artifact
   upload cannot roll back either, because the live pointer still counts. The release floor
@@ -228,6 +230,18 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   back to older data; "nothing published yet" is accepted only when the pointer is really
   absent, and the first release must say so explicitly (`first_release`). The certificate
   expiry warning runs after the re-sign, so a warning never stops it.
+- **Revoking the key that signed the live head** leaves no valid head to renew. The daily job
+  publishes the revocation list first (verified against the root key and never older than
+  the published one), independently of the head; it then fails visibly, and the maintainer
+  publishes the next release with the new key by dispatching with `recover` — the one case in
+  which the release number is not compared with a valid live head (it must still exceed the
+  last unsigned release).
+- **Bounded release numbers.** Clients refuse a head whose `release` is more than 100 above the
+  highest they have seen; the workflows refuse such a jump and numbers outside 1…2·10⁹. A
+  planted or mistyped huge number therefore never becomes a client's no-rollback mark.
+- **The objects list must be complete:** before uploading, the job checks that every sha256
+  the release index and the region and pack manifests reference is in the release's
+  `.objects` list (`check-objects`) — GC keeps nothing else.
 - **Phase 2 — signing (ADR 0012 scheme, shared with ADR 0015):** Ed25519. An **offline root key** —
   public half compiled into the game — certifies **signing keys** for exactly one **role**
   (`world`, `mod-index`, `staging`) with a validity of at most 366 days (proposed: **90 days**);
@@ -260,7 +274,9 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
     `tools/cdn/publish-world-signed.yml` is the phase-2 workflow template.
 
 In phase 1 a leaked R2 token is handled by rotating it (new token, new secrets, delete the
-old one) and re-publishing the last release.
+old one) and re-publishing the last release under a new number above the one players saw
+(dispatch with `recover` if the bucket's pointer was replaced; a planted number more than 100
+above the real one was refused by clients anyway).
 
 ### 5. Mirrors (phase 2)
 
@@ -291,13 +307,15 @@ No mirrors in phase 1: without signatures a mirror would have to be trusted.
 Details stay with ADR 0012 ("Delivery, cache and sessions"); the CDN side needs:
 
 - **Bootstrap, phase 1:** fetch `latest/world-<major>.json` from `cdn.omniabus.org` over
-  HTTPS (with `If-None-Match`), refuse a `release` lower than the highest seen, then the
-  release index and region manifests by hash.
+  HTTPS (with `If-None-Match`), refuse a `release` lower than the highest seen or more than
+  100 above it, then the release index and region manifests by hash.
 - **Bootstrap, phase 2:** fetch `latest/world-<major>.sig` (with `If-None-Match`), fetch the head by
   hash, verify certificate chain, role, revocation, signature, then the head rules: not
   expired, `generated` within the certificate validity and at most one day in the future, and
   `(release, generated)` not lower than the highest the client has seen (**no rollback**; a
-  leaked key cannot push that mark into the future). Then the release index and region
+  leaked key cannot push that mark into the future, and `release` may rise by at most 100). The
+  client stores the mark with the key id that set it; when that key is revoked, the mark falls
+  back to the highest one set by a key that is still valid. Then the release index and region
   manifests by hash. A multiplayer session pins a release by the head hash (allowed within the
   retention period).
 - **Downloads:** HTTP keep-alive, 4–8 parallel requests, exponential backoff with jitter,

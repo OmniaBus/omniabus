@@ -164,6 +164,11 @@ old one) and check that `latest/world-1.sig` names the head of the last publish 
 steps apply when the daily job reports a pointer it did not write.
 A lost or compromised **root** key needs a game release with a new root — hence two copies.
 
+If the revoked key signed the live head, no valid head is left: the daily job publishes the
+revocation list and then fails on purpose. Publish the next release with the new key by
+dispatching `publish-world` with `recover: true` (and a release number above the last one
+players saw).
+
 ## 6. Publishing (what the templates do)
 
 Phase 1 (`publish-world.yml`):
