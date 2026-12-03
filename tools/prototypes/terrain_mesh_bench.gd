@@ -12,6 +12,8 @@ const CHUNK_M := 256.0
 const LOD_SPACING := [4.0, 16.0, 64.0]
 const SKIRT := [2.0, 6.0, 15.0]
 
+var _t_upload := 0  # µs spent in ArrayMesh.add_surface_from_arrays
+
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -42,8 +44,8 @@ func _init() -> void:
 				verts += m[1]
 				tris += m[2]
 	var t_mesh := Time.get_ticks_usec() - t0
-	print("terrain %dx%d @ %.1f m: read %.1f ms, meshed %d chunk-LODs (%d verts, %d tris) in %.1f ms (GDScript)"
-			% [d, w, s, t_read / 1000.0, meshes, verts, tris, t_mesh / 1000.0])
+	print("terrain %dx%d @ %.1f m: read %.1f ms, meshed %d chunk-LODs (%d verts, %d tris) in %.1f ms (GDScript; of which ArrayMesh creation %.1f ms)"
+			% [d, w, s, t_read / 1000.0, meshes, verts, tris, t_mesh / 1000.0, _t_upload / 1000.0])
 
 	var glbs: Array = [dir.path_join(meta.meshes.file)]
 	glbs.append_array(args.slice(1))
@@ -141,6 +143,8 @@ func _chunk_mesh(h: PackedFloat32Array, w: int, d: int, s: float, min_x: float, 
 	arrays[Mesh.ARRAY_NORMAL] = nrm
 	arrays[Mesh.ARRAY_COLOR] = col
 	arrays[Mesh.ARRAY_INDEX] = idx
+	var t0 := Time.get_ticks_usec()
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_t_upload += Time.get_ticks_usec() - t0
 	return [mesh, pos.size(), idx.size() / 3]

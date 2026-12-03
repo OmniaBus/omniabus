@@ -23,29 +23,31 @@ OSM, 13 653 trees). Scripts in `tools/prototypes/` (see the README there); zstd 
 
 | Component | Raw MB | zstd MB | Vertices | Triangles |
 |-----------|-------:|--------:|---------:|----------:|
-| glb: terrain LOD 0 (4 m) | 19.60 | 2.03 | 499 212 | 967 890 |
-| glb: terrain LOD 1 + 2 | 1.68 | 0.21 | 44 799 | 79 596 |
-| glb: buildings | 10.79 | 0.92 | 385 404 | 128 468 |
-| glb: roads + sidewalks + kerbs + markings | 11.89 | 4.34 | 434 263 | 410 824 |
+| glb: terrain LOD 0 (4 m) | 8.22 | 2.03 | 499 212 | 967 890 |
+| glb: terrain LOD 1 + 2 | 0.74 | 0.21 | 44 799 | 79 596 |
+| glb: buildings | 10.78 | 0.92 | 385 404 | 128 468 |
+| glb: roads + sidewalks + kerbs + markings | 11.88 | 4.34 | 434 263 | 410 824 |
 | glb: JSON chunk | 0.81 | — | | |
 | `terrain.bin` (2 m float32, collision) | 7.27 | 6.08 | | |
 | `trees.bin` + `lamps.bin` + `tile.json` | 0.75 | 0.28 | | |
 | **Total** | **40.34** | **13.9** (glb as a whole: 7.51) | | |
 
-- **Terrain is two thirds of the glb** (21.3 of 32.3 MB), and the same heights are shipped a
-  second time as `terrain.bin` for collision. Most terrain bytes are `uint32` indices of a
-  regular grid (11.6 MB for LOD 0) — pure redundancy.
+- **Terrain is ~28 % of the glb** (9.0 of 32.3 MB; trimesh already shares one index buffer
+  between equally sized chunks), and the same heights are shipped a second time as
+  `terrain.bin` (7.3 MB float32) for collision — together 16.2 MB, 40 % of the tile.
+  Compressed, terrain is the largest part: 2.2 MB (glb) + 6.1 MB (`terrain.bin`) of 13.9 MB.
 - **Heightfield as int16 centimetres:** 3.64 MB raw, max error 5 mm (RMS 2.9 mm); with a
   2-D predictor (west + north − northwest) and zstd: **1.29 MB** (float32 + zstd: 6.08 MB).
-  The same at 4 m (render LOD 0 spacing): 0.46 MB. The tile spans −25…+268 m around its base
+  The same at 4 m (render LOD 0 spacing): 0.43 MB (coarser grids compress less per
+  sample: 0.95 vs 0.71 B). The tile spans −25…+268 m around its base
   height; int16 cm covers ±327 m, so mountain tiles need a per-tile offset and step
   (e.g. 2 cm → 1 310 m range).
 - **Ground cover** (baked into terrain vertex colours today) as a 4 m `uint8` class raster:
   455 KB raw, **23 KB** zstd, 18 classes.
 - **Compact descriptions** (OSM-id + attribute bytes + centimetre int32 delta coordinates,
   roads with an int16 height per vertex, column-wise, zstd): buildings **0.17 MB**
-  (32 B per building) vs. 10.79 MB baked (0.92 MB zstd); roads and paths **0.20 MB**
-  (6.5 B per highway node) vs. 11.89 MB baked (4.34 MB zstd). Junction polygons and
+  (32 B per building) vs. 10.78 MB baked (0.92 MB zstd); roads and paths **0.20 MB**
+  (6.5 B per highway node) vs. 11.88 MB baked (4.34 MB zstd). Junction polygons and
   cross-section details would add to this; the order of magnitude will not change.
 - **Mesh compression for glTF does not help in the client today:** Godot 4.7.2's runtime
   `GLTFDocument` refuses files that require `KHR_mesh_quantization`, `EXT_meshopt_compression`
@@ -53,10 +55,17 @@ OSM, 13 653 trees). Scripts in `tools/prototypes/` (see the README there); zstd 
   positions), 7.3 MB (meshopt, 16-bit), 3.6 MB (Draco, default quantisation) for the 32.3 MB glb — but only zstd on
   the whole file (7.5 MB) is usable without our own decoder.
 - **Meshing the terrain in the client** (same 378 chunk-LODs, 544 011 vertices, 1 047 486
-  triangles as the baked glb, plus normals): **GDScript ~460 ms** (ArrayMesh creation incl.,
-  headless and on the UHD 630), **C++ ~12 ms** for the arrays (without GPU upload).
-  For comparison, loading today's `meshes.glb` through `GLTFDocument` takes **~580 ms**
-  (parse + `generate_scene`). One 256 m chunk with 3 LODs costs ~3.7 ms in GDScript.
+  triangles as the baked glb, plus normals), UHD 630, like for like:
+
+  | Terrain of the line-38 tile | Time |
+  |---|---:|
+  | Load baked terrain (terrain-only glb via `GLTFDocument`, parse + `generate_scene`) | ~255 ms |
+  | Mesh in GDScript (arrays ~380 ms + `ArrayMesh` creation ~82 ms) | ~465 ms |
+  | Mesh in C++ (arrays ~12 ms, measured without Godot) + the same `ArrayMesh` creation | ~95 ms (est.) |
+
+  GDScript meshing is slower than loading the baked terrain; C++ is ~2.5× faster than loading
+  and can run on worker threads per chunk. (The whole `meshes.glb` loads in ~555 ms; without
+  terrain ~310 ms.)
 
 ### Extrapolation (zstd, same density per km² / per building / per highway node)
 
@@ -68,9 +77,9 @@ centre is denser than the suburbs).
 | Region | Baked v0, raw | Baked v0, zstd | Step 1 (terrain from heightfield), zstd | Compact, zstd |
 |--------|-------------:|---------------:|----------------------------------------:|--------------:|
 | Line-38 tile (7.3 km²) | 40 MB | 14 MB | 7 MB | 2 MB |
-| Linz city (~96 km²) | 0.5 GB | 0.14 GB | 0.05 GB | 0.02 GB |
-| Linz extract (214 km²) | 1.1 GB | 0.31 GB | 0.10 GB | 0.04 GB |
-| Austria | ~350 GB | ~100 GB | ~20 GB | ~15 GB |
+| Linz city (~96 km²) | 0.34 GB | 0.14 GB | 0.05 GB | 0.02 GB |
+| Linz extract (214 km²) | 0.76 GB | 0.31 GB | 0.10 GB | 0.04 GB |
+| Austria | ~210 GB | ~100 GB | ~20 GB | ~15 GB |
 
 With compact content, the 2 m heightfield is ~90 % of the bytes (Austria: ~15 GB, of which
 buildings 0.14 GB and roads 0.18 GB). Alpine terrain compresses worse than Linz, so the
@@ -99,7 +108,7 @@ tile is cut and how it is named*. All geometry inside a tile stays in true local
 |---|---|---|---|
 | What the tile holds | glTF meshes per chunk/LOD + collision heightfield | Heightfield, ground-cover raster, road centrelines + cross-section profile + node heights, junction polygons, building footprint + height + levels + roof + style seed, vegetation/lamp placements — all **decisions** taken by the importer | Compact for procedural bulk (terrain, roads, buildings); glTF only for hand-made or irregular things (POIs from `world-assets`, special structures) |
 | Download (Austria, zstd) | ~100 GB | ~15 GB | ~15 GB + POIs |
-| Load time | glb parse ~580 ms per tile on the main thread today | C++ mesher on worker threads; terrain ~12 ms + upload; GDScript would be ~460 ms | as compact |
+| Load time (terrain of the line-38 tile) | ~255 ms glb load on the main thread (whole tile ~555 ms) | C++ mesher on worker threads: ~95 ms est. incl. `ArrayMesh` creation; GDScript ~465 ms | as compact |
 | Visual improvement (better kerbs, LODs, facade detail) | Re-import **and re-download** every tile | Game update; tiles unchanged | as compact for procedural content |
 | Overlay / editor / mods | Overlay works on importer input; editing needs an importer run | Edit a description, re-mesh locally in milliseconds | as compact |
 | Determinism (multiplayer, overlay) | Triangles identical for everyone | Mesher must be deterministic and versioned; physics-relevant geometry (collision) must be bit-identical between clients of one game version | as compact |
@@ -115,8 +124,8 @@ engine version and not a documented, stable interface for other tools and mods.
 
 - **Web-Mercator XYZ tiles as the global address grid.** Base tiles are **zoom 14**
   (~1.6 km square around Linz, ~2.6 km², ~32 000 tiles for Austria, ~36 for Linz city).
-  Coarser levels of the same quadtree carry far content: **z12** (~6.5 km, 8 m heights, merged
-  building silhouettes), **z10** (~26 km, 32 m heights), **z8** (~104 km, 128 m heights for
+  Coarser levels of the same quadtree carry far content: **z12** (~6.5 km, ~6.4 m heights at Linz,
+  merged building silhouettes), **z10** (~26 km, ~25 m heights), **z8** (~104 km, ~100 m heights for
   mountain horizons such as the Alps seen from Linz). Finer levels (z15) stay possible for
   very dense content without changing the scheme.
 - **Tile ID:** `z/x/y` (string in files and URLs; packed into 64 bits in code:
@@ -124,8 +133,10 @@ engine version and not a documented, stable interface for other tools and mods.
 - **Local frame:** each tile keeps its own ENU frame (ADR 0007) with the origin at the tile's
   centre (lon/lat of the centre, ellipsoidal height 0) — a true ENU frame (`frame: "enu-v1"`),
   not v0's flat approximation, so neighbour transforms are the exact rigid transforms via ECEF.
-  Between neighbouring z14 tiles at Linz this is a rotation of ~0.015°; ignoring it would show
-  as 5 cm of curvature drop at a tile edge, which is why it is not ignored.
+  Between neighbouring z14 tiles at Linz this is a rotation of ~0.015° (north/south
+  neighbour) to ~0.022° about the Earth's axis (east/west neighbour: tilt plus a heading
+  change from meridian convergence); ignoring it would show as 5 cm of curvature drop at a
+  tile edge, which is why it is not ignored.
 - **Floating origin:** the scene origin is the frame of the tile the player is in; crossing
   into a neighbour rebases with that tile's ECEF-derived transform (ADR 0007 rebasing
   service). Gravity follows the current tile's up.
@@ -139,7 +150,7 @@ engine version and not a documented, stable interface for other tools and mods.
   1.6 m at Linz, 2.4 m at the equator; parents use the same count, so each level halves the
   resolution). int16 with a per-tile offset and step (≤ 2 cm), predictor + zstd. That is
   ~1.6× the samples of the 2 m grid measured above: ~0.75 MB per z14 tile at Linz, Austria
-  ~24 GB of terrain (513² would be ~6 GB).
+  ~24 GB of terrain (513² would be ~8 GB: coarser grids compress less per sample).
 - **Versioning and CDN (ADR 0006):** every tile file is addressed by its content hash
   (`tiles/<format-major>/<z>/<x>/<y>/<sha256>.<ext>`), so CDN objects are immutable and cache
   forever. Only small **manifests** change: one per z8 region (~100 km) listing, per tile,
@@ -173,8 +184,8 @@ breaking changes until the MVP).
    C++ terrain mesher (LODs and skirts as today); add a ground-cover raster (`uint8`, 4 m) with
    a palette in `tile.json`; the baked street-light glow on terrain is computed in the client
    from `lamps.bin` (roads keep their baked alpha until step 4). Verify sha256 on load.
-   Line-38 tile: 40.3 → ~13 MB (−68 %; heightfield zstd-packed, the rest raw), ~7 MB with
-   every part zstd-compressed.
+   Line-38 tile: 40.3 → ~25 MB (−37 %; heightfield zstd-packed, the rest raw), 13.9 → ~7 MB
+   (−50 %) with every part zstd-compressed.
 2. **0.5 — zstd + manifest:** every part zstd-compressed, a manifest per tile set; record DEM
    fill info (v0 roadmap item).
 3. **0.6 — global grid:** importer cuts z14 tiles with `z/x/y` ids and `enu-v1` frames
@@ -208,6 +219,6 @@ breaking changes until the MVP).
 3. Content: hybrid "decide in the importer, mesh in the client" (recommended) vs. staying
    with baked triangles.
 4. Heightfield resolution: 1025² per z14 tile (~1.6 m, recommended) vs. 513² (~3.2 m,
-   ~4× smaller, coarser road embankments).
-5. First step: terrain meshed in the client by C++ (recommended) or GDScript (~460 ms per
-   tile on the main thread).
+   ~3× smaller, coarser road embankments).
+5. First step: terrain meshed in the client by C++ (recommended, ~95 ms est. per tile, threadable)
+   or GDScript (~465 ms per tile — slower than loading the baked terrain, ~255 ms).

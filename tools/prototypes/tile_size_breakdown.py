@@ -53,6 +53,9 @@ def glb_breakdown(path: Path):
             mesh_name[n["mesh"]] = n.get("name", f"mesh{n['mesh']}")
     per = defaultdict(lambda: {"bytes": 0, "vertices": 0, "triangles": 0, "meshes": 0,
                                "attr_bytes": defaultdict(int), "blob": bytearray()})
+    # trimesh shares identical accessors between meshes (e.g. one index buffer for all
+    # equally sized terrain chunks): count each accessor's bytes once, for its first user.
+    seen = set()
     for mi, mesh in enumerate(doc["meshes"]):
         name = mesh_name.get(mi, mesh.get("name", f"mesh{mi}"))
         prefix = name.split("_")[0]
@@ -66,17 +69,20 @@ def glb_breakdown(path: Path):
                 accs["INDICES"] = prim["indices"]
             for attr, ai in accs.items():
                 acc = doc["accessors"][ai]
-                v = views[acc["bufferView"]]
-                start = v.get("byteOffset", 0) + acc.get("byteOffset", 0)
-                n = acc["count"] * COMPONENT_SIZE[acc["componentType"]] * TYPE_COUNT[acc["type"]]
-                p["bytes"] += n
-                p["attr_bytes"][attr] += n
-                p["blob"] += binary[start:start + n]
+                if ai not in seen:
+                    seen.add(ai)
+                    v = views[acc["bufferView"]]
+                    start = v.get("byteOffset", 0) + acc.get("byteOffset", 0)
+                    n = acc["count"] * COMPONENT_SIZE[acc["componentType"]] * TYPE_COUNT[acc["type"]]
+                    p["bytes"] += n
+                    p["attr_bytes"][attr] += n
+                    p["blob"] += binary[start:start + n]
                 if attr == "POSITION":
                     p["vertices"] += acc["count"]
                 if attr == "INDICES":
                     p["triangles"] += acc["count"] // 3
     json_bytes = len(json.dumps(doc).encode())
+    assert sum(p["bytes"] for p in per.values()) <= len(binary), "accessor bytes exceed the BIN chunk"
     return per, total, json_bytes
 
 
@@ -117,6 +123,11 @@ def heightfield_report(tile_dir: Path, meta: dict):
     d4 = h4.astype(np.int32)
     delta4 = np.concatenate([d4[:, :1], np.diff(d4, axis=1)], axis=1).astype("<i2")
     out["int16cm_4m_delta_zstd19"] = zstd_size(delta4.tobytes(), 19)
+    p4 = np.zeros_like(d4)
+    p4[1:, 1:] = d4[1:, :-1] + d4[:-1, 1:] - d4[:-1, :-1]
+    p4[0, 1:] = d4[0, :-1]
+    p4[1:, 0] = d4[:-1, 0]
+    out["int16cm_4m_pred2d_zstd19"] = zstd_size((d4 - p4).astype("<i2").tobytes(), 19)
     return out
 
 
