@@ -131,6 +131,8 @@ func _apply_visibility_ranges(root: Node) -> void:
 		var n := String(mi.name)
 		if n.begins_with("terrain"):
 			var r: Vector2 = LOD_RANGES.get(n.get_slice("_", 3), Vector2.ZERO)
+			if LOD_RANGES.has(n.get_slice("_", 3)):
+				mi.set_meta("terrain_lod", int(n.get_slice("_", 3).trim_prefix("lod")))  # see Game.apply_terrain_quality
 			mi.visibility_range_begin = r.x
 			mi.visibility_range_end = r.y
 			mi.visibility_range_begin_margin = 10.0
@@ -206,6 +208,7 @@ func _load_trees(path: String, count: int) -> void:
 			var inst := MultiMeshInstance3D.new()
 			inst.multimesh = mm
 			inst.position = centre
+			inst.set_meta("tree_lod", lod)  # Game.apply_tree_quality sets the ranges below per quality level
 			inst.visibility_range_begin = TREE_LODS[lod]
 			inst.visibility_range_end = TREE_LODS[lod + 1] if lod + 1 < TREE_LODS.size() else TREE_RANGE
 			if lod + 1 == TREE_LODS.size():
@@ -451,17 +454,28 @@ func _apply_materials(root: Node) -> Array[ShaderMaterial]:
 	grass.set_shader_parameter("macro_amount", 0.5)
 	grass.set_shader_parameter("macro_hue", 1.0)
 	grass.set_shader_parameter("edge_mode", 1)
+	grass.set_shader_parameter("wet_response", 0.3)
 	var asphalt := _surface(surface, Color(0.27, 0.27, 0.28), false, 0.85)
 	_texture(asphalt, "asphalt", 5.0, Vector3(0.195, 0.195, 0.195), 0.524, 0.7)
 	asphalt.set_shader_parameter("macro_amount", 0.15)
 	asphalt.set_shader_parameter("edge_mode", 2)
+	asphalt.set_shader_parameter("wet_response", 1.0)
+	asphalt.set_shader_parameter("puddle_amount", 1.0)
+	asphalt.set_shader_parameter("snow_from", 0.55)
 	var paving := _surface(surface, Color(0.55, 0.54, 0.52), false, 0.9)
 	_texture(paving, "paving", 2.5, Vector3(0.275, 0.268, 0.243), 0.517, 0.6)
 	paving.set_shader_parameter("detail_amount", 0.5)
 	paving.set_shader_parameter("macro_amount", 0.12)
 	paving.set_shader_parameter("rotate_second_scale", false)
+	paving.set_shader_parameter("wet_response", 0.9)
+	paving.set_shader_parameter("puddle_amount", 0.6)
+	paving.set_shader_parameter("snow_from", 0.3)
 	var kerb := _surface(surface, Color(0.68, 0.68, 0.66), false, 0.9)
+	kerb.set_shader_parameter("wet_response", 0.8)
+	kerb.set_shader_parameter("snow_from", 0.3)
 	var paint := _surface(surface, Color(0.92, 0.92, 0.92), false, 0.6)
+	paint.set_shader_parameter("wet_response", 0.6)
+	paint.set_shader_parameter("snow_from", 0.55)
 	var building := ShaderMaterial.new()
 	building.shader = building_shader
 	for map in ["color", "normal", "roughness"]:
@@ -570,10 +584,21 @@ func _place_bus() -> void:
 	var bus := get_node(bus_path) as Node3D
 	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "":
 		bus.global_transform = Transform3D(Basis(Vector3.UP, Game.start_place.heading), Game.start_place.position)
+		_set_destination(bus, Game.start_place.get("line", ""), Game.start_place.get("towards", ""))
 		return
+	if not tile.get("routes", []).is_empty():
+		var route: Dictionary = tile.routes[0]
+		var name := str(route.get("name", ""))
+		var towards := name.get_slice("=>", 1).strip_edges() if name.contains("=>") else ""
+		_set_destination(bus, PlaceCatalog.line_of(route), towards)
 	var sp: Dictionary = tile.spawn
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(sp.heading_deg)), Vector3(sp.position[0], sp.position[1], sp.position[2]))
 	bus.global_transform = xf
+
+
+static func _set_destination(bus: Node, line: String, towards: String) -> void:
+	if bus.has_method("set_destination"):
+		bus.set_destination(line, towards)
 
 
 func attribution_text() -> String:

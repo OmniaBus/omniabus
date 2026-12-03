@@ -61,6 +61,12 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends lua5.4
 
+      # The CDN tool tests (tools/cdn, ADR 0016) skip without these; in CI a skip fails.
+      - name: Install cryptography (hash-pinned) and rclone
+        run: |
+          pip install --require-hashes --no-deps -r tools/cdn/requirements.txt
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends rclone
+
       # godot-cpp is pinned by the submodule commit: cache its generated bindings, objects
       # and SCons' signature database so only our own sources are recompiled.
       - name: Get godot-cpp commit

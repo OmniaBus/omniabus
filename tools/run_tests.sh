@@ -3,7 +3,7 @@
 #
 # Default (also what CI runs, no GPU and no local map data needed):
 #   0. Python unit tests of the mod-index tools (tools/mod-index-template, ADR 0015)
-#   1. C++ driving-simulation tests (scons tests)
+#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn)
 #   2. Godot import (retried once: upstream crash #111645 on a cold import)
 #   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
 #      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
@@ -60,6 +60,19 @@ run mod-index env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
 if [ "$CPP" = 1 ]; then
 	run cpp-sim "$SCONS" -Q tests
 fi
+# CDN tools (ADR 0016); signature tests are skipped without the `cryptography` package,
+# which CI installs (tools/cdn/requirements.txt) — there a skip fails the run.
+cdn_tests() {
+	status=0
+	python3 -B -m unittest discover -s tools/cdn -p 'test_*.py' >"$XDG_DATA_HOME/cdn-tests.log" 2>&1 || status=$?
+	cat "$XDG_DATA_HOME/cdn-tests.log"
+	if [ -n "${CI:-}" ] && grep -q 'skipped=' "$XDG_DATA_HOME/cdn-tests.log"; then
+		echo "CDN signature tests were skipped in CI (cryptography missing)"
+		return 1
+	fi
+	return "$status"
+}
+run cdn-tools cdn_tests
 
 if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	echo "GDExtension not built (game/bin/linux): run scons first" >&2

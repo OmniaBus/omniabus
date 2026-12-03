@@ -28,7 +28,8 @@ The GDExtension must be built first (`scons`).
 | `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
 
 Manual tools, never automated: `tools/screenshot.sh`, `tools/perf_probe.sh`,
-`tools/perf_breakdown.sh`, view rendering of `drive_test.sh` / `route_drive_test.sh`.
+`tools/perf_breakdown.sh` (both follow `OMNIABUS_PRESET` / `OMNIABUS_SETTINGS`, see
+`docs/graphics-settings.md`), view rendering of `drive_test.sh` / `route_drive_test.sh`.
 
 **Headless = dummy renderer.** It keeps no MultiMesh instance data or texture data: reading
 `MultiMesh.buffer` or instance transforms back returns nothing, so tests check those only on the
