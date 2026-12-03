@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""Keys, signatures, release heads and garbage collection for the CDN (ADR 0016).
+
+Signing scheme of ADR 0012 (same certificate and message format as the mod index's
+`sign_index.py`, ADR 0015): Ed25519; an offline **root key** certifies short-lived signing
+keys for exactly one role; signed messages are domain-separated by role.
+
+Offline, on the machine that holds the root key (never in CI):
+  root-init --out ROOT.pem                 new root key, passphrase-encrypted PKCS#8 PEM
+  root-pub --root ROOT.pem                 print the root public key (base64)
+  certify --root ROOT.pem --pub B64 --role ROLE --key-id ID [--days 90] [--out CERT.json]
+  revoke --root ROOT.pem --list REVOCATIONS.json --key-id ID --reason TEXT [--new]
+
+On the online machine (the seed goes straight into a GitHub environment secret):
+  keygen --seed-out SEED                   new signing key: base64 seed (mode 600), prints pub
+
+In CI (signing key from env OMNIA_SIGNING_KEY, base64 32-byte seed):
+  head --release-index FILE --release N --mirrors MIRRORS.json --out HEAD.json
+  head --from-head OLD.json --mirrors MIRRORS.json --out HEAD.json        (daily re-sign)
+  sign FILE --cert CERT.json               writes FILE.sig (envelope, see `sign`)
+  verify FILE --root-key B64 [--role R] [--revocations FILE] [--now TS]
+  head-floor HEAD... --root-key B64 [--revocations FILE]   newest validly signed head (JSON)
+  cert-status --cert CERT.json [--warn-days 21]    exit 1 if expiring soon or expired
+  gc-plan --listing LS.json --heads DIR --objects DIR [--retention-days 90] [--grace-days 7]
+
+Root passphrase: prompted, or env OMNIA_ROOT_PASSPHRASE (tests only).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as _dt
+import getpass
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ROLES = ("world", "mod-index", "staging")
+SIG_VERSION = "0.1"
+MAX_CERT_DAYS = 366
+TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# Prefixes the garbage collector may delete from. latest/ and keys/ are never touched.
+GC_PREFIXES = ("tiles/", "manifests/", "releases/", "heads/", "packs/", "assets/", "sources/")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+# --- helpers --------------------------------------------------------------------------------
+
+def canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def b64(b: bytes) -> str:
+    return base64.b64encode(b).decode()
+
+
+def unb64(s: str) -> bytes:
+    return base64.b64decode(s, validate=True)
+
+
+def ts(t: _dt.datetime) -> str:
+    return t.astimezone(_dt.timezone.utc).strftime(TS_FORMAT)
+
+
+def parse_ts(s: str) -> _dt.datetime:
+    return _dt.datetime.strptime(s, TS_FORMAT).replace(tzinfo=_dt.timezone.utc)
+
+
+def utcnow() -> _dt.datetime:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0)
+
+
+def sig_message(role: str, data: bytes) -> bytes:
+    return b"omniabus-sig-v0\x00" + role.encode() + b"\x00" + data
+
+
+def cert_message(cert: dict) -> bytes:
+    return b"omniabus-cert-v0\x00" + canonical({k: v for k, v in cert.items() if k != "root_signature"})
+
+
+def revocations_message(body: dict) -> bytes:
+    return b"omniabus-revocations-v0\x00" + canonical(body)
+
+
+def _crypto():
+    # Imported lazily: gc-plan, head and cert-status work with the standard library only.
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    return InvalidSignature, serialization, Ed25519PrivateKey, Ed25519PublicKey
+
+
+def public_b64(key) -> str:
+    _, ser, _, _ = _crypto()
+    return b64(key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw))
+
+
+def write_secret(path: Path, data: bytes) -> None:
+    """Creates a new file readable only by the owner; never overwrites."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def passphrase(confirm: bool) -> bytes:
+    env = os.environ.get("OMNIA_ROOT_PASSPHRASE")
+    if env is not None:
+        return env.encode()
+    p = getpass.getpass("Root key passphrase: ")
+    if confirm and p != getpass.getpass("Repeat passphrase: "):
+        raise ValueError("passphrases differ")
+    if confirm and len(p) < 12:
+        raise ValueError("use a passphrase of at least 12 characters")
+    return p.encode()
+
+
+def load_root(path: Path):
+    _, ser, Ed25519PrivateKey, _ = _crypto()
+    key = ser.load_pem_private_key(path.read_bytes(), password=passphrase(False))
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("root key is not an Ed25519 key")
+    return key
+
+
+def signing_key_from_env():
+    _, _, Ed25519PrivateKey, _ = _crypto()
+    seed = os.environ.pop("OMNIA_SIGNING_KEY", "")
+    if not seed:
+        raise ValueError("OMNIA_SIGNING_KEY is not set")
+    return Ed25519PrivateKey.from_private_bytes(unb64(seed.strip()))
+
+
+# --- certificates and revocations -----------------------------------------------------------
+
+def make_certificate(root, pub_b64: str, key_id: str, role: str, not_before: _dt.datetime,
+                     days: int) -> dict:
+    if role not in ROLES:
+        raise ValueError(f"unknown role {role!r} (known: {', '.join(ROLES)})")
+    if not 1 <= days <= MAX_CERT_DAYS:
+        raise ValueError(f"validity must be 1..{MAX_CERT_DAYS} days")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,63}", key_id):
+        raise ValueError("key id: 3-64 chars of a-z 0-9 . _ -")
+    if len(unb64(pub_b64)) != 32:
+        raise ValueError("public key must be 32 bytes (base64)")
+    cert = {"key_id": key_id, "public_key": pub_b64, "role": role,
+            "not_before": ts(not_before), "not_after": ts(not_before + _dt.timedelta(days=days))}
+    cert["root_signature"] = b64(root.sign(cert_message(cert)))
+    return cert
+
+
+def check_certificate(cert: dict, root_pub, now: _dt.datetime, revoked: set[str]) -> None:
+    InvalidSignature, _, _, _ = _crypto()
+    try:
+        root_pub.verify(unb64(cert["root_signature"]), cert_message(cert))
+    except (InvalidSignature, ValueError, KeyError) as e:
+        raise ValueError("certificate not signed by the root key") from e
+    if cert["key_id"] in revoked:
+        raise ValueError(f"signing key {cert['key_id']} is revoked")
+    if not parse_ts(cert["not_before"]) <= now <= parse_ts(cert["not_after"]):
+        raise ValueError("signing certificate expired or not yet valid")
+
+
+def load_revocations(path: Path | None, root_pub) -> tuple[int, set[str]]:
+    """Returns (serial, revoked key ids) of a root-signed list; (0, {}) without a file."""
+    if path is None or not path.exists():
+        return 0, set()
+    InvalidSignature, _, _, _ = _crypto()
+    doc = json.loads(path.read_bytes())
+    body = doc["list"]
+    try:
+        root_pub.verify(unb64(doc["root_signature"]), revocations_message(body))
+    except (InvalidSignature, ValueError, KeyError) as e:
+        raise ValueError("revocation list not signed by the root key") from e
+    return int(body["serial"]), {r["key_id"] for r in body["revoked"]}
+
+
+def revoke(root, path: Path, key_id: str, reason: str, now: _dt.datetime,
+           new: bool = False) -> dict:
+    """Adds key_id to the root-signed list at path. A missing file is an error unless new=True:
+    starting over from an outdated copy would drop earlier revocations and reset the serial."""
+    if path.exists() == new:
+        raise ValueError(f"{path} already exists" if new else
+                         f"{path} not found: copy the current list here (or pass --new for the first one)")
+    root_pub = root.public_key()
+    serial, _ = load_revocations(path, root_pub)
+    body = json.loads(path.read_bytes())["list"] if path.exists() else {
+        "format": "revocations-v0", "serial": 0, "revoked": []}
+    if any(r["key_id"] == key_id for r in body["revoked"]):
+        raise ValueError(f"{key_id} is already revoked")
+    body["revoked"].append({"key_id": key_id, "reason": reason, "date": ts(now)})
+    body["serial"] = serial + 1
+    body["issued"] = ts(now)
+    return {"list": body, "root_signature": b64(root.sign(revocations_message(body)))}
+
+
+# --- signatures -----------------------------------------------------------------------------
+
+def sign(data: bytes, key, cert: dict) -> dict:
+    """Detached signature envelope. `sha256` locates the signed file on the CDN
+    (content address); the signature covers the bytes themselves."""
+    if cert.get("public_key") != public_b64(key):
+        raise ValueError("signing key does not match the certificate")
+    return {"sig_version": SIG_VERSION, "key_id": cert["key_id"],
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "signature": b64(key.sign(sig_message(cert["role"], data))), "certificate": cert}
+
+
+def verify(data: bytes, envelope: dict, root_pub, now: _dt.datetime, role: str,
+           revoked: set[str] = frozenset()) -> None:
+    """What the game does before it trusts a signed file: hash, certificate chain, role,
+    validity, revocation, signature."""
+    InvalidSignature, _, _, Ed25519PublicKey = _crypto()
+    if envelope.get("sig_version") != SIG_VERSION:
+        raise ValueError("unknown signature envelope version")
+    if envelope.get("sha256") != hashlib.sha256(data).hexdigest():
+        raise ValueError("file does not match the signature envelope")
+    cert = envelope["certificate"]
+    check_certificate(cert, root_pub, now, revoked)
+    if cert["role"] != role or envelope.get("key_id") != cert["key_id"]:
+        raise ValueError(f"certificate role is {cert['role']!r}, expected {role!r}")
+    pub = Ed25519PublicKey.from_public_bytes(unb64(cert["public_key"]))
+    try:
+        pub.verify(unb64(envelope["signature"]), sig_message(role, data))
+    except (InvalidSignature, ValueError) as e:
+        raise ValueError("bad signature") from e
+
+
+# --- release heads --------------------------------------------------------------------------
+
+def make_head(release_index_sha: str, release_index_size: int, release: int, major: int,
+              mirrors: list, now: _dt.datetime, days: int) -> dict:
+    if not HEX64.match(release_index_sha):
+        raise ValueError("release index sha256 must be 64 lowercase hex digits")
+    if release < 1 or major < 0:
+        raise ValueError("release must be >= 1, major >= 0")
+    if not 1 <= days <= 30:
+        raise ValueError("head validity must be 1..30 days")
+    for m in mirrors:
+        if not isinstance(m, dict) or not str(m.get("url", "")).startswith("https://") \
+                or not str(m["url"]).endswith("/"):
+            raise ValueError("every mirror needs an https:// url ending in '/'")
+    return {"format": "head-v0", "channel": "world", "major": major, "release": release,
+            "release_index": {"sha256": release_index_sha, "size": release_index_size},
+            "generated": ts(now), "expires": ts(now + _dt.timedelta(days=days)),
+            "mirrors": mirrors}
+
+
+def check_head(head: dict, cert: dict, now: _dt.datetime, seen: tuple[int, str] | None) -> None:
+    """Freshness rules of ADR 0016 (on top of `verify`): not expired, generated inside the
+    certificate validity and not in the future (bounded no-rollback mark), and never older
+    than the newest head the client has seen."""
+    generated = parse_ts(head["generated"])
+    if not parse_ts(cert["not_before"]) <= generated <= parse_ts(cert["not_after"]) \
+            or generated > now + _dt.timedelta(days=1):
+        raise ValueError("head generation time is not plausible")
+    if parse_ts(head["expires"]) < now:
+        raise ValueError("head expired (stale mirror?)")
+    if seen is not None and (head["release"], head["generated"]) < seen:
+        raise ValueError("head is older than one already seen (rollback)")
+
+
+def head_floor(candidates: list[tuple[str, bytes, dict]], root_pub, now: _dt.datetime,
+               role: str = "world", revoked: set[str] = frozenset()) -> tuple[dict | None, str | None, list[str]]:
+    """The newest validly signed head among candidates (name, head bytes, envelope).
+
+    Used by the publish/re-sign jobs to find what is live: the last head the workflow signed
+    (artifact) and the head the bucket's pointer names. Each must be signed through the root
+    key by a non-revoked certificate that was valid when the head was generated (an expired
+    head may still be renewed); anything else is ignored and reported. Taking the newest means
+    a replayed older head (planted pointer, stale artifact) can never roll the release back.
+    Returns (head, name, problems)."""
+    best, best_name, problems = None, None, []
+    for name, data, envelope in candidates:
+        try:
+            head = json.loads(data)
+            if not isinstance(head, dict) or head.get("format") != "head-v0":
+                raise ValueError("not a head-v0 document")
+            generated = parse_ts(head["generated"])
+            if generated > now + _dt.timedelta(days=1):
+                raise ValueError("head generated in the future")
+            verify(data, envelope, root_pub, generated, role, revoked)
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+            problems.append(f"{name}: {e}")
+            continue
+        if best is None or (head["release"], head["generated"]) > (best["release"], best["generated"]):
+            best, best_name = head, name
+    return best, best_name, problems
+
+
+# --- garbage collection ---------------------------------------------------------------------
+
+def gc_plan(listing: list[dict], heads: dict[str, dict], objects: dict[str, list[str]],
+            now: _dt.datetime, retention_days: int, grace_days: int,
+            max_fraction: float = 0.5) -> list[str]:
+    """Keys under GC_PREFIXES that no retained release references.
+
+    listing: `rclone lsjson -R` entries (Path, ModTime, IsDir). heads: key -> head document.
+    objects: release index sha256 -> keys that release needs (`releases/<major>/<sha>.objects`).
+    A head is retained if it is the newest of its format major, or was generated inside the
+    retention window; a retained head keeps itself, its release index and everything in its
+    objects list. Objects younger than the grace period are kept (an upload in progress has no
+    head yet) — the listing must carry upload times (`rclone lsjson --use-server-modtime`),
+    and GC must not overlap a publish (same concurrency group): content that is reused by a
+    new release keeps its old upload time.
+    """
+    if not heads:
+        raise ValueError("no heads found: refusing to plan (would delete everything)")
+    cutoff = now - _dt.timedelta(days=retention_days)
+    newest: dict[int, str] = {}
+    for key, head in heads.items():
+        best = newest.get(head["major"])
+        if best is None or (head["release"], head["generated"]) > \
+                (heads[best]["release"], heads[best]["generated"]):
+            newest[head["major"]] = key
+    keep: set[str] = set()
+    for key, head in heads.items():
+        if key not in newest.values() and parse_ts(head["generated"]) < cutoff:
+            continue
+        sha = head["release_index"]["sha256"]
+        if sha not in objects:
+            raise ValueError(f"objects list of release index {sha} is missing: refusing to plan")
+        keep.add(key)
+        keep.add(f"releases/{head['major']}/{sha}.json")
+        keep.add(f"releases/{head['major']}/{sha}.objects")
+        keep.update(objects[sha])
+    grace = now - _dt.timedelta(days=grace_days)
+    managed, delete = 0, []
+    for entry in listing:
+        path = entry["Path"]
+        if entry.get("IsDir") or not path.startswith(GC_PREFIXES):
+            continue
+        managed += 1
+        if path in keep:
+            continue
+        mtime = _dt.datetime.fromisoformat(entry["ModTime"].replace("Z", "+00:00"))
+        if mtime > grace:
+            continue
+        delete.append(path)
+    if managed and len(delete) > max_fraction * managed:
+        raise ValueError(f"plan deletes {len(delete)} of {managed} objects (> {max_fraction:.0%}): "
+                         "refusing; check the inputs or raise --max-fraction")
+    return sorted(delete)
+
+
+# --- command line ---------------------------------------------------------------------------
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="omnia_cdn", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("root-init")
+    p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("root-pub")
+    p.add_argument("--root", type=Path, required=True)
+    p = sub.add_parser("keygen")
+    p.add_argument("--seed-out", type=Path, required=True)
+    p = sub.add_parser("certify")
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--pub", required=True, help="signing public key, base64")
+    p.add_argument("--role", required=True, choices=ROLES)
+    p.add_argument("--key-id", required=True)
+    p.add_argument("--days", type=int, default=90)
+    p.add_argument("--not-before", help="UTC start (YYYY-MM-DDTHH:MM:SSZ), default now")
+    p.add_argument("--out", type=Path)
+    p = sub.add_parser("revoke")
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--list", type=Path, required=True)
+    p.add_argument("--key-id", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--new", action="store_true", help="start the first list")
+    p = sub.add_parser("head")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--release-index", type=Path)
+    src.add_argument("--from-head", type=Path, help="re-sign: keep release and release index")
+    p.add_argument("--release", type=int)
+    p.add_argument("--major", type=int, default=1)
+    p.add_argument("--mirrors", type=Path, required=True)
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("sign")
+    p.add_argument("file", type=Path)
+    p.add_argument("--cert", type=Path, required=True)
+    p = sub.add_parser("verify")
+    p.add_argument("file", type=Path)
+    p.add_argument("--root-key", required=True)
+    p.add_argument("--role", default="world", choices=ROLES)
+    p.add_argument("--revocations", type=Path)
+    p.add_argument("--now")
+    p = sub.add_parser("head-floor")
+    p.add_argument("files", type=Path, nargs="+", help="head files (FILE.sig next to each; missing ones are skipped)")
+    p.add_argument("--root-key", required=True)
+    p.add_argument("--role", default="world", choices=ROLES)
+    p.add_argument("--revocations", type=Path)
+    p.add_argument("--now")
+    p = sub.add_parser("cert-status")
+    p.add_argument("--cert", type=Path, required=True)
+    p.add_argument("--warn-days", type=int, default=21)
+    p = sub.add_parser("gc-plan")
+    p.add_argument("--listing", type=Path, required=True, help="rclone lsjson -R output")
+    p.add_argument("--heads", type=Path, required=True, help="dir with heads/<major>/*.json")
+    p.add_argument("--objects", type=Path, required=True, help="dir with releases/<major>/*.objects")
+    p.add_argument("--retention-days", type=int, default=90)
+    p.add_argument("--grace-days", type=int, default=7)
+    p.add_argument("--max-fraction", type=float, default=0.5)
+    p.add_argument("--now")
+    a = ap.parse_args(argv)
+    try:
+        return _run(a)
+    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+
+def _run(a) -> int:
+    now = parse_ts(a.now) if getattr(a, "now", None) else utcnow()
+    if a.cmd == "root-init":
+        _, ser, Ed25519PrivateKey, _ = _crypto()
+        key = Ed25519PrivateKey.generate()
+        pem = key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
+                                ser.BestAvailableEncryption(passphrase(True)))
+        write_secret(a.out, pem)
+        print(public_b64(key))
+    elif a.cmd == "root-pub":
+        print(public_b64(load_root(a.root)))
+    elif a.cmd == "keygen":
+        _, ser, Ed25519PrivateKey, _ = _crypto()
+        key = Ed25519PrivateKey.generate()
+        seed = key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+        write_secret(a.seed_out, b64(seed).encode())
+        print(public_b64(key))
+    elif a.cmd == "certify":
+        start = parse_ts(a.not_before) if a.not_before else now
+        cert = make_certificate(load_root(a.root), a.pub, a.key_id, a.role, start, a.days)
+        text = json.dumps(cert, indent=2, sort_keys=True) + "\n"
+        if a.out:
+            a.out.write_text(text, "utf-8")
+        else:
+            sys.stdout.write(text)
+    elif a.cmd == "revoke":
+        doc = revoke(load_root(a.root), a.list, a.key_id, a.reason, now, a.new)
+        a.list.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", "utf-8")
+        print(f"{a.list}: serial {doc['list']['serial']}")
+    elif a.cmd == "head":
+        mirrors = json.loads(a.mirrors.read_text("utf-8"))["mirrors"]
+        if a.from_head:
+            old = json.loads(a.from_head.read_bytes())
+            head = make_head(old["release_index"]["sha256"], old["release_index"]["size"],
+                             old["release"], old["major"], mirrors, now, a.days)
+        else:
+            if a.release is None:
+                raise ValueError("--release is required with --release-index")
+            data = a.release_index.read_bytes()
+            head = make_head(hashlib.sha256(data).hexdigest(), len(data), a.release, a.major,
+                             mirrors, now, a.days)
+        a.out.write_bytes(canonical(head))
+        print(a.out)
+    elif a.cmd == "sign":
+        cert = json.loads(a.cert.read_text("utf-8"))
+        envelope = sign(a.file.read_bytes(), signing_key_from_env(), cert)
+        out = a.file.with_name(a.file.name + ".sig")
+        out.write_bytes(canonical(envelope))
+        print(out)
+    elif a.cmd == "verify":
+        _, _, _, Ed25519PublicKey = _crypto()
+        root_pub = Ed25519PublicKey.from_public_bytes(unb64(a.root_key))
+        _, revoked = load_revocations(a.revocations, root_pub)
+        data = a.file.read_bytes()
+        envelope = json.loads(a.file.with_name(a.file.name + ".sig").read_bytes())
+        verify(data, envelope, root_pub, now, a.role, revoked)
+        doc = json.loads(data)
+        if isinstance(doc, dict) and doc.get("format") == "head-v0":
+            check_head(doc, envelope["certificate"], now, None)
+        print("signature ok")
+    elif a.cmd == "head-floor":
+        _, _, _, Ed25519PublicKey = _crypto()
+        root_pub = Ed25519PublicKey.from_public_bytes(unb64(a.root_key))
+        _, revoked = load_revocations(a.revocations, root_pub)
+        candidates = []
+        for f in a.files:
+            sig = f.with_name(f.name + ".sig")
+            if f.exists() and sig.exists():
+                try:
+                    candidates.append((str(f), f.read_bytes(), json.loads(sig.read_bytes())))
+                except json.JSONDecodeError as e:
+                    print(f"::warning::{f}: unreadable signature: {e}", file=sys.stderr)
+        head, name, problems = head_floor(candidates, root_pub, now, a.role, revoked)
+        for problem in problems:
+            print(f"::warning::ignored {problem}", file=sys.stderr)
+        print(json.dumps({"file": name, "release": head["release"] if head else 0,
+                          "generated": head["generated"] if head else None}))
+    elif a.cmd == "cert-status":
+        cert = json.loads(a.cert.read_text("utf-8"))
+        left = parse_ts(cert["not_after"]) - now
+        print(f"{cert['key_id']} ({cert['role']}): valid until {cert['not_after']} ({left.days} days)")
+        if left < _dt.timedelta(days=a.warn_days):
+            print("::warning::signing certificate expires soon: certify a new signing key (tools/cdn/README.md)")
+            return 1
+    elif a.cmd == "gc-plan":
+        listing = json.loads(a.listing.read_text("utf-8"))
+        heads = {f"heads/{p.relative_to(a.heads).as_posix()}": json.loads(p.read_bytes())
+                 for p in sorted(a.heads.rglob("*.json"))}
+        objects = {p.stem: p.read_text("utf-8").split()
+                   for p in sorted(a.objects.rglob("*.objects"))}
+        for key in gc_plan(listing, heads, objects, now, a.retention_days, a.grace_days,
+                           a.max_fraction):
+            print(key)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

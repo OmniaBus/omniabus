@@ -1,0 +1,362 @@
+"""Unit tests for omnia_cdn.py (stdlib unittest, no network).
+
+Run: python3 -m unittest discover -s tools/cdn -p 'test_*.py'
+Key and signature tests need the `cryptography` package and are skipped without it.
+"""
+
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import stat
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import omnia_cdn as oc
+
+try:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+except ImportError:  # pragma: no cover
+    Ed25519PrivateKey = None
+
+NOW = dt.datetime(2026, 12, 3, 12, 0, 0, tzinfo=dt.timezone.utc)
+SHA = "a" * 64
+
+
+def run_cli(*args) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = oc.main([str(a) for a in args])
+    return rc, out.getvalue(), err.getvalue()
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
+class SignatureTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Ed25519PrivateKey.generate()
+        self.key = Ed25519PrivateKey.generate()
+        self.cert = oc.make_certificate(self.root, oc.public_b64(self.key), "world-2026-12",
+                                        "world", NOW - dt.timedelta(days=1), 90)
+        self.data = b'{"format":"head-v0"}'
+
+    def test_sign_verify_round_trip(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        self.assertEqual(env["sha256"], hashlib.sha256(self.data).hexdigest())
+        oc.verify(self.data, env, self.root.public_key(), NOW, "world")
+
+    def test_compatible_with_mod_index_message_format(self):
+        # ADR 0015's sign_index.py signs b"omniabus-sig-v0\0" + role + b"\0" + data.
+        env = oc.sign(self.data, self.key, self.cert)
+        self.key.public_key().verify(oc.unb64(env["signature"]),
+                                     b"omniabus-sig-v0\x00world\x00" + self.data)
+
+    def test_tampered_data_rejected(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            oc.verify(self.data + b" ", env, self.root.public_key(), NOW, "world")
+        env["sha256"] = hashlib.sha256(self.data + b" ").hexdigest()
+        with self.assertRaisesRegex(ValueError, "bad signature"):
+            oc.verify(self.data + b" ", env, self.root.public_key(), NOW, "world")
+
+    def test_wrong_role_rejected(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        with self.assertRaisesRegex(ValueError, "role"):
+            oc.verify(self.data, env, self.root.public_key(), NOW, "mod-index")
+
+    def test_foreign_root_rejected(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        other = Ed25519PrivateKey.generate()
+        with self.assertRaisesRegex(ValueError, "root key"):
+            oc.verify(self.data, env, other.public_key(), NOW, "world")
+
+    def test_edited_certificate_rejected(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        env["certificate"] = dict(self.cert, not_after="2099-01-01T00:00:00Z")
+        with self.assertRaisesRegex(ValueError, "root key"):
+            oc.verify(self.data, env, self.root.public_key(), NOW, "world")
+
+    def test_expired_and_revoked_rejected(self):
+        env = oc.sign(self.data, self.key, self.cert)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            oc.verify(self.data, env, self.root.public_key(), NOW + dt.timedelta(days=100), "world")
+        with self.assertRaisesRegex(ValueError, "revoked"):
+            oc.verify(self.data, env, self.root.public_key(), NOW, "world", {"world-2026-12"})
+
+    def test_key_must_match_certificate(self):
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            oc.sign(self.data, Ed25519PrivateKey.generate(), self.cert)
+
+    def test_certificate_limits(self):
+        pub = oc.public_b64(self.key)
+        for kwargs, msg in (({"days": 400}, "validity"), ({"role": "tiles"}, "role"),
+                            ({"key_id": "A B"}, "key id")):
+            args = dict(pub_b64=pub, key_id="k-1", role="world", not_before=NOW, days=90)
+            args.update(kwargs)
+            with self.assertRaisesRegex(ValueError, msg):
+                oc.make_certificate(self.root, **args)
+
+    def test_revocation_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "revocations.json"
+            with self.assertRaisesRegex(ValueError, "not found"):
+                oc.revoke(self.root, path, "world-2026-12", "leaked", NOW)
+            doc = oc.revoke(self.root, path, "world-2026-12", "leaked", NOW, new=True)
+            path.write_text(json.dumps(doc))
+            serial, revoked = oc.load_revocations(path, self.root.public_key())
+            self.assertEqual((serial, revoked), (1, {"world-2026-12"}))
+            doc = oc.revoke(self.root, path, "world-2027-03", "test", NOW)
+            path.write_text(json.dumps(doc))
+            self.assertEqual(oc.load_revocations(path, self.root.public_key())[0], 2)
+            with self.assertRaisesRegex(ValueError, "already"):
+                oc.revoke(self.root, path, "world-2026-12", "again", NOW)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                oc.revoke(self.root, path, "world-2027-06", "new list", NOW, new=True)
+            doc["list"]["revoked"].pop()
+            path.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ValueError, "not signed"):
+                oc.load_revocations(path, self.root.public_key())
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
+class HeadFloorTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Ed25519PrivateKey.generate()
+        self.key = Ed25519PrivateKey.generate()
+        self.cert = oc.make_certificate(self.root, oc.public_b64(self.key), "world-a", "world",
+                                        NOW - dt.timedelta(days=60), 90)
+
+    def signed(self, release, generated, key=None, cert=None):
+        head = oc.make_head(SHA, 10, release, 1, [], generated, 7)
+        data = oc.canonical(head)
+        return data, oc.sign(data, key or self.key, cert or self.cert)
+
+    def test_newest_valid_head_wins(self):
+        old = self.signed(3, NOW - dt.timedelta(days=20))
+        new = self.signed(4, NOW - dt.timedelta(days=1))
+        head, name, problems = oc.head_floor([("live", *old), ("artifact", *new)],
+                                             self.root.public_key(), NOW)
+        self.assertEqual((head["release"], name, problems), (4, "artifact", []))
+
+    def test_expired_head_still_counts(self):
+        # The re-sign job must be able to renew a head whose 7-day expiry has passed.
+        expired = self.signed(5, NOW - dt.timedelta(days=20))
+        head, _, _ = oc.head_floor([("a", *expired)], self.root.public_key(), NOW)
+        self.assertEqual(head["release"], 5)
+
+    def test_forged_revoked_and_future_heads_ignored(self):
+        good = self.signed(2, NOW - dt.timedelta(days=1))
+        rogue = Ed25519PrivateKey.generate()
+        rogue_cert = oc.make_certificate(rogue, oc.public_b64(rogue), "world-a", "world",
+                                         NOW - dt.timedelta(days=60), 90)
+        forged = self.signed(999, NOW, rogue, rogue_cert)
+        future = self.signed(998, NOW + dt.timedelta(days=3))
+        tampered_data, tampered_env = self.signed(997, NOW)
+        tampered_data = tampered_data.replace(b'"release":997', b'"release":996')
+        head, name, problems = oc.head_floor(
+            [("good", *good), ("forged", *forged), ("future", *future),
+             ("tampered", tampered_data, tampered_env)], self.root.public_key(), NOW)
+        self.assertEqual((head["release"], name, len(problems)), (2, "good", 3))
+        head, _, problems = oc.head_floor([("good", *good)], self.root.public_key(), NOW,
+                                          revoked={"world-a"})
+        self.assertIsNone(head)
+        self.assertIn("revoked", problems[0])
+
+    def test_generated_outside_certificate_validity_ignored(self):
+        # A head counts only if its certificate was valid when the head was generated.
+        late = self.signed(9, NOW + dt.timedelta(hours=1))
+        short = oc.make_certificate(self.root, oc.public_b64(self.key), "world-b", "world",
+                                    NOW - dt.timedelta(days=10), 5)
+        data, env = self.signed(9, NOW - dt.timedelta(days=1), cert=short)
+        head, _, problems = oc.head_floor([("late-cert", data, env)], self.root.public_key(), NOW)
+        self.assertIsNone(head)
+        self.assertIn("expired", problems[0])
+        self.assertIsNotNone(oc.head_floor([("ok", *late)], self.root.public_key(), NOW)[0])
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for name, (data, env) in (("a.json", self.signed(3, NOW - dt.timedelta(days=2))),
+                                      ("b.json", self.signed(4, NOW - dt.timedelta(days=1)))):
+                (d / name).write_bytes(data)
+                (d / (name + ".sig")).write_bytes(oc.canonical(env))
+            root = oc.public_b64(self.root)
+            rc, out, err = run_cli("head-floor", d / "a.json", d / "b.json", d / "missing.json",
+                                   "--root-key", root, "--now", oc.ts(NOW))
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)["file"], str(d / "b.json"))
+            rc, out, _ = run_cli("head-floor", d / "missing.json", "--root-key", root)
+            self.assertEqual(json.loads(out), {"file": None, "release": 0, "generated": None})
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
+class CliTests(unittest.TestCase):
+    def test_offline_and_ci_flow(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            os.environ["OMNIA_ROOT_PASSPHRASE"] = "correct horse battery"
+            try:
+                rc, root_pub, _ = run_cli("root-init", "--out", d / "root.pem")
+                self.assertEqual(rc, 0)
+                self.assertEqual(stat.S_IMODE((d / "root.pem").stat().st_mode), 0o600)
+                self.assertIn(b"ENCRYPTED", (d / "root.pem").read_bytes())
+                rc, _, err = run_cli("root-init", "--out", d / "root.pem")
+                self.assertEqual(rc, 1, "must never overwrite a root key")
+                rc, pub, _ = run_cli("keygen", "--seed-out", d / "seed")
+                self.assertEqual(stat.S_IMODE((d / "seed").stat().st_mode), 0o600)
+                rc, _, _ = run_cli("certify", "--root", d / "root.pem", "--pub", pub.strip(),
+                                   "--role", "world", "--key-id", "world-test",
+                                   "--out", d / "cert.json")
+                self.assertEqual(rc, 0)
+                os.environ["OMNIA_ROOT_PASSPHRASE"] = "wrong passphrase"
+                rc, _, err = run_cli("root-pub", "--root", d / "root.pem")
+                self.assertEqual(rc, 1)
+            finally:
+                del os.environ["OMNIA_ROOT_PASSPHRASE"]
+            (d / "index.json").write_bytes(b'{"format":"release-v0"}')
+            (d / "mirrors.json").write_text('{"mirrors": [{"url": "https://m.example/omniabus/"}]}')
+            rc, _, err = run_cli("head", "--release-index", d / "index.json", "--release", 3,
+                                 "--mirrors", d / "mirrors.json", "--out", d / "head.json")
+            self.assertEqual(rc, 0, err)
+            os.environ["OMNIA_SIGNING_KEY"] = (d / "seed").read_text()
+            rc, _, err = run_cli("sign", d / "head.json", "--cert", d / "cert.json")
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("OMNIA_SIGNING_KEY", os.environ, "seed must be dropped after use")
+            rc, out, err = run_cli("verify", d / "head.json", "--root-key", root_pub.strip())
+            self.assertEqual((rc, out.strip()), (0, "signature ok"), err)
+            rc, _, _ = run_cli("verify", d / "head.json", "--root-key", root_pub.strip(),
+                               "--role", "mod-index")
+            self.assertEqual(rc, 1)
+            later = oc.ts(oc.utcnow() + dt.timedelta(days=10))
+            rc, _, err = run_cli("verify", d / "head.json", "--root-key", root_pub.strip(), "--now", later)
+            self.assertEqual(rc, 1, "an expired head must fail")
+            self.assertIn("expired", err)
+            rc, out, _ = run_cli("cert-status", "--cert", d / "cert.json", "--warn-days", 21)
+            self.assertEqual(rc, 0, out)
+            rc, out, _ = run_cli("cert-status", "--cert", d / "cert.json", "--warn-days", 100)
+            self.assertEqual(rc, 1)
+            # Daily re-sign keeps release and index, refreshes the times.
+            rc, _, err = run_cli("head", "--from-head", d / "head.json", "--mirrors",
+                                 d / "mirrors.json", "--out", d / "head2.json")
+            self.assertEqual(rc, 0, err)
+            h1, h2 = (json.loads((d / n).read_bytes()) for n in ("head.json", "head2.json"))
+            self.assertEqual((h1["release"], h1["release_index"]), (h2["release"], h2["release_index"]))
+
+
+class HeadTests(unittest.TestCase):
+    CERT = {"not_before": "2026-12-01T00:00:00Z", "not_after": "2027-03-01T00:00:00Z"}
+
+    def head(self, release=5, now=NOW, days=7):
+        return oc.make_head(SHA, 100, release, 1, [], now, days)
+
+    def test_fresh_head_accepted(self):
+        oc.check_head(self.head(), self.CERT, NOW, None)
+        oc.check_head(self.head(), self.CERT, NOW, (5, oc.ts(NOW)))
+
+    def test_expired_head_rejected(self):
+        with self.assertRaisesRegex(ValueError, "expired"):
+            oc.check_head(self.head(), self.CERT, NOW + dt.timedelta(days=8), None)
+
+    def test_rollback_rejected(self):
+        with self.assertRaisesRegex(ValueError, "rollback"):
+            oc.check_head(self.head(release=4), self.CERT, NOW, (5, oc.ts(NOW - dt.timedelta(days=3))))
+        with self.assertRaisesRegex(ValueError, "rollback"):  # same release, older re-sign
+            oc.check_head(self.head(), self.CERT, NOW, (5, oc.ts(NOW + dt.timedelta(hours=1))))
+
+    def test_future_generation_rejected(self):
+        future = self.head(now=NOW + dt.timedelta(days=2))
+        with self.assertRaisesRegex(ValueError, "plausible"):
+            oc.check_head(future, self.CERT, NOW, None)
+        outside = self.head(now=dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc), days=30)
+        with self.assertRaisesRegex(ValueError, "plausible"):
+            oc.check_head(outside, self.CERT, NOW, None)
+
+    def test_head_input_checks(self):
+        with self.assertRaisesRegex(ValueError, "sha256"):
+            oc.make_head("A" * 64, 1, 1, 1, [], NOW, 7)
+        with self.assertRaisesRegex(ValueError, "mirror"):
+            oc.make_head(SHA, 1, 1, 1, [{"url": "http://insecure.example/"}], NOW, 7)
+        with self.assertRaisesRegex(ValueError, "validity"):
+            oc.make_head(SHA, 1, 1, 1, [], NOW, 90)
+
+
+class GcTests(unittest.TestCase):
+    def setUp(self):
+        self.old = oc.ts(NOW - dt.timedelta(days=200))
+        self.recent = oc.ts(NOW - dt.timedelta(days=10))
+        self.heads = {
+            "heads/1/h_old.json": {"major": 1, "release": 1, "generated": self.old,
+                                   "release_index": {"sha256": "r1"}},
+            "heads/1/h_new.json": {"major": 1, "release": 2, "generated": self.recent,
+                                   "release_index": {"sha256": "r2"}},
+        }
+        self.objects = {"r1": ["tiles/1/14/1/1/t1.terrain.zst", "tiles/1/14/1/1/shared.meta.json"],
+                        "r2": ["tiles/1/14/1/1/t2.terrain.zst", "tiles/1/14/1/1/shared.meta.json"]}
+
+    def listing(self, paths, mtime=None):
+        mtime = (mtime or self.old).replace("Z", ".123456789Z")  # rclone: nanoseconds
+        return [{"Path": p, "ModTime": mtime, "IsDir": False} for p in paths]
+
+    def test_unreferenced_old_objects_deleted(self):
+        paths = ["heads/1/h_old.json", "heads/1/h_new.json", "releases/1/r1.json",
+                 "releases/1/r1.objects", "releases/1/r2.json", "releases/1/r2.objects",
+                 "tiles/1/14/1/1/t1.terrain.zst", "tiles/1/14/1/1/t2.terrain.zst",
+                 "tiles/1/14/1/1/shared.meta.json", "latest/world-1.sig", "keys/revocations.json"]
+        plan = oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7, max_fraction=1)
+        self.assertEqual(plan, ["heads/1/h_old.json", "releases/1/r1.json",
+                                "releases/1/r1.objects", "tiles/1/14/1/1/t1.terrain.zst"])
+
+    def test_newest_head_kept_even_if_old(self):
+        heads = {"heads/1/h_old.json": self.heads["heads/1/h_old.json"]}
+        plan = oc.gc_plan(self.listing(["heads/1/h_old.json", "tiles/1/14/1/1/t1.terrain.zst"]),
+                          heads, self.objects, NOW, 90, 7)
+        self.assertEqual(plan, [])
+
+    def test_newest_head_kept_per_major(self):
+        heads = dict(self.heads)
+        heads["heads/2/h2.json"] = {"major": 2, "release": 9, "generated": self.recent,
+                                    "release_index": {"sha256": "r9"}}
+        heads["heads/1/h_new.json"] = dict(heads["heads/1/h_new.json"], generated=self.old)
+        objects = dict(self.objects, r9=["tiles/2/14/1/1/t9.terrain.zst"])
+        paths = ["heads/1/h_new.json", "tiles/1/14/1/1/t2.terrain.zst", "tiles/2/14/1/1/t9.terrain.zst"]
+        self.assertEqual(oc.gc_plan(self.listing(paths), heads, objects, NOW, 90, 7), [])
+
+    def test_grace_period_protects_uploads_in_progress(self):
+        listing = self.listing(["tiles/1/14/1/1/new.terrain.zst"], mtime=oc.ts(NOW - dt.timedelta(days=1)))
+        listing += self.listing(["tiles/1/14/1/1/t2.terrain.zst"])
+        self.assertEqual(oc.gc_plan(listing, self.heads, self.objects, NOW, 90, 7), [])
+
+    def test_refuses_without_heads_or_objects(self):
+        with self.assertRaisesRegex(ValueError, "no heads"):
+            oc.gc_plan([], {}, {}, NOW, 90, 7)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            oc.gc_plan([], self.heads, {"r1": []}, NOW, 90, 7)
+
+    def test_refuses_mass_deletion(self):
+        paths = [f"tiles/1/14/9/9/x{i}.terrain.zst" for i in range(10)] + ["tiles/1/14/1/1/t2.terrain.zst"]
+        with self.assertRaisesRegex(ValueError, "refusing"):
+            oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7)
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for key, head in self.heads.items():
+                p = d / key
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps(head))
+            for sha, keys in self.objects.items():
+                p = d / "releases" / "1" / f"{sha}.objects"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("\n".join(keys) + "\n")
+            (d / "ls.json").write_text(json.dumps(self.listing(
+                ["tiles/1/14/1/1/t1.terrain.zst", "tiles/1/14/1/1/t2.terrain.zst",
+                 "heads/1/h_new.json", "releases/1/r2.json"])))
+            rc, out, err = run_cli("gc-plan", "--listing", d / "ls.json", "--heads", d / "heads",
+                                   "--objects", d / "releases", "--now", oc.ts(NOW))
+            self.assertEqual((rc, out.split()), (0, ["tiles/1/14/1/1/t1.terrain.zst"]), err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 # Runs the automated tests. Usage: tools/run_tests.sh [--local-gpu] [--skip-cpp]
 #
 # Default (also what CI runs, no GPU and no local map data needed):
-#   1. C++ driving-simulation tests (scons tests)
+#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn)
 #   2. Godot import (retried once: upstream crash #111645 on a cold import)
 #   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
 #      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
@@ -56,6 +56,8 @@ godot_headless() {
 if [ "$CPP" = 1 ]; then
 	run cpp-sim "$SCONS" -Q tests
 fi
+# CDN tools (ADR 0016); signature tests are skipped without the `cryptography` package.
+run cdn-tools python3 -B -m unittest discover -s tools/cdn -p 'test_*.py'
 
 if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	echo "GDExtension not built (game/bin/linux): run scons first" >&2
