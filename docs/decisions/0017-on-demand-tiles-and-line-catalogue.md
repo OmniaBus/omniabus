@@ -75,7 +75,8 @@ possible later by comparing two independent builds (determinism, §6), not now.
 ## Decision (proposed)
 
 **Option D:** on-demand building (B) as the general mechanism, with curated regions that are
-built in full by the normal release job (Linz now, Austria once the formats are stable).
+built eagerly — first in line of the warm set at every recipe change (§2) — instead of only
+on request (Linz now, Austria once the formats are stable).
 Both write the same tile entries, so the client does not care how a tile was made.
 
 ### 1. Line catalogue
@@ -191,15 +192,17 @@ Both write the same tile entries, so the client does not care how a tile was mad
   schedules a rebuild, which re-uploads the identical parts — the entry stays valid.
 - **Recipe change** (monthly OSM refresh, importer release, DEM set change, style change):
   1. The source job (§5) prepares the new snapshot and the catalogue.
-  2. The release job writes a mutable marker `warming/<major>.json` naming the new recipe,
-     then builds the **warm set** under it (requested in the last 90 days, or on a line
-     selected in that time; the Worker keeps these counters, §4) and the curated regions.
-     It does not run its own build matrix: it hands the tile list to the coordinator (§4) as
-     lowest-priority work and waits until it is built, so warming never takes the job slots
-     reserved for players.
-  3. Only then the new release (new recipe) goes live and the marker is removed. Unchanged
-     tiles cost upload nothing: identical bytes have identical hashes, so `rclone
-     --immutable` skips them.
+  2. A short release-job run writes a mutable marker `warming/<major>.json` naming the new
+     recipe and hands the **warm set** to the coordinator (§4) as lowest-priority work:
+     curated regions first, then tiles requested in the last 90 days or on a line selected
+     in that time (the Worker keeps these counters). It runs no build matrix of its own, so
+     warming never takes the job slots reserved for players, and it does not wait (a job
+     may run 6 h at most); folds of the live recipe keep running meanwhile.
+  3. A scheduled check in the release repository (daily) publishes the new release (new
+     recipe) and removes the marker once the coordinator reports the warm set complete —
+     or after **7 days at most**: what is not built by then follows on request and keeps
+     building in the background at lowest priority. Unchanged tiles cost upload nothing:
+     identical bytes have identical hashes, so `rclone --immutable` skips them.
   Warming can take longer than GC's 7-day grace period (a large warm set, §10), so **GC keeps
   as roots** (amendment to ADR 0016 §3): every tile entry and the parts it names under the
   recipe of a live or retained release *and* under the recipe in `warming/<major>.json`
@@ -333,9 +336,12 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
   in the queue. With ~14 jobs and ~3–4 min per tile including job overhead (one job per
   tile), that is roughly **~250 tiles per hour** for players. Warm-set and curated builds
   get only the ~5 unreserved slots: bundled (several tiles per job, 4 vCPUs) that is
-  **~100–150 tiles per hour**, ~17 000–25 000 per week. A curated Austria (~32 000 tiles)
-  therefore takes ~9–13 days per recipe, so curated countries may be refreshed less often
-  than monthly. Throughput, not money, is the limit (§10).
+  **~100–150 tiles per hour**, ~17 000–25 000 per week — the whole warm set, curated
+  regions included, of one recipe change (§2: at most 7 days of warming). A curated Austria
+  (~32 000 tiles) alone needs ~9–13 days, so it does not fit completely: its tiles go first
+  and the rest follow after the switch. Keeping a whole country of that size rebuilt before
+  every switch needs more build capacity for warming (a self-hosted runner or VPS, option
+  C). Throughput, not money, is the limit (§10).
 - **GitHub terms (risk):** GitHub's terms for Actions restrict it to producing, testing,
   deploying and publishing the repository's project and name "serverless computing" as not
   allowed. Building and publishing the project's own map data in batches is the former;
@@ -544,8 +550,8 @@ On-demand building needs tiles that can be built **one at a time**:
 
 ## Decisions for the maintainer
 
-1. **Approach:** on-demand building for the world + curated regions built in full (option
-   D). *Recommendation: yes.* Alternatives: only pre-built countries (A), own VPS (C).
+1. **Approach:** on-demand building for the world + curated regions built eagerly, first in
+   the warm set (option D). *Recommendation: yes.* Alternatives: only pre-built countries (A), own VPS (C).
 2. **Build backend:** Cloudflare Worker with one coordinator Durable Object + GitHub
    Actions (`workflow_dispatch` via a GitHub App with only Actions: write, installed only on
    a separate `tile-builder` repository), after the maintainer has checked GitHub's Actions
@@ -559,9 +565,11 @@ On-demand building needs tiles that can be built **one at a time**:
 4. **Versioning:** recipe + per-tile overlay digest + write-once tile entries + daily fold
    (same release number, new `fold` serial); warm set (90 days) rebuilt before a new recipe
    goes live, protected from GC while warming; per-session fallback to the previous recipe
-   with a swap once the new one covers the 3×3. *Recommendation: yes* — with a **warm-set
-   cap** (e.g. the 15 000 most requested tiles) once a refresh no longer fits into about a
-   week (§4/§10, from ~20 000 visited tiles); tiles beyond it are rebuilt on request.
+   with a swap once the new one covers the 3×3; switch after at most 7 days of warming.
+   *Recommendation: yes* — with a **warm-set cap** (e.g. 15 000 tiles, curated tiles
+   counted first) once a refresh no longer fits into that week (§4/§10, from ~20 000
+   tiles); tiles beyond it are rebuilt on request. A curated Austria needs more warming
+   capacity than that (§4).
 5. **Recipe cadence:** monthly OSM snapshot (with the catalogue). *Recommendation: monthly;*
    an importer release may start a new recipe in between.
 6. **Source shards:** extracts are kept in any case (~3.50 USD/month). Shards for all regions
