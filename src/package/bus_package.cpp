@@ -335,6 +335,15 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 			const std::size_t end = text.find('\n', i);
 			i = end == std::string_view::npos ? text.size() : end;
 			continue;
+		} else if (c == ':' ||
+				(c == '-' && i >= 4 && i + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 1])) &&
+						std::isdigit(static_cast<unsigned char>(text[i - 1])) &&
+						std::isdigit(static_cast<unsigned char>(text[i - 2])) &&
+						std::isdigit(static_cast<unsigned char>(text[i - 3])) &&
+						std::isdigit(static_cast<unsigned char>(text[i - 4])))) {
+			// Dates and times (1979-05-27, 07:32:00) are not used by the format, and toml++'s
+			// date-time parser asserts on some malformed ones: refuse them outside strings.
+			return fail("dates and times are not supported");
 		} else if (c == '.') {
 			if (++dots > MAX_KEY_DEPTH && header) {
 				return fail("keys nested deeper than 32 levels");

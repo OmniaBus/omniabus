@@ -141,6 +141,11 @@ def key_depth_problem(text: str) -> str | None:
 			end = text.find("\n", i)
 			i = n if end < 0 else end
 			continue
+		elif c == ":" or (c == "-" and i >= 4 and text[i - 4:i].isdigit() and text[i - 4:i].isascii()
+				and text[i + 1:i + 2].isdigit()):
+			# Mirror of the game: dates and times are not used by the format (toml++ asserts on
+			# some malformed ones), so they are refused outside strings.
+			return f"line {line}: dates and times are not supported"
 		elif c == ".":
 			dots += 1
 			if dots > MAX_KEY_DEPTH and header:
@@ -502,6 +507,9 @@ SELF_TEST_CASES = [
 	("mismatched brackets 0", "vehicle.toml", "[body]", 'x = [}\n[body]', "mismatched brackets"),
 	("mismatched brackets 1", "vehicle.toml", "[body]", 'x = [1,}\n[body]', "mismatched brackets"),
 	("mismatched brackets 2", "vehicle.toml", "[body]", 'x = {a = [}]}\n[body]', "mismatched brackets"),
+	("bare date 0", "vehicle.toml", "[body]", 'x = 1979-05-27t:\n[body]', "dates and times are not supported"),
+	("bare date 1", "vehicle.toml", "[body]", 'x = 1979-05-27 2\n[body]', "dates and times are not supported"),
+	("bare date 2", "vehicle.toml", "[body]", 'x = 07:32:00\n[body]', "dates and times are not supported"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
 ]

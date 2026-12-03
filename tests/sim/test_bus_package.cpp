@@ -284,6 +284,17 @@ void test_validation() {
 			check(refused, "mismatched brackets are refused before toml++ (it asserts)");
 		}
 		{
+			const char *const dates[] = { "x = 1979-05-27t:\n", "x = 1979-05-27 2\n", "x = 1979-05-27\n", "x = 07:32:00\n" };
+			bool refused = true;
+			for (const char *d : dates) {
+				refused = has_error(errors_with("[body]", std::string(d) + "[body]"), "dates and times are not supported") && refused;
+			}
+			check(refused, "bare dates and times are refused before toml++ (its date parser asserts)");
+			check(errors_with("[body]", "[body]\n# 2026-12-03 07:30 note\n").size() == 0 ||
+							!has_error(errors_with("[body]", "[body]\n# 2026-12-03 07:30 note\n"), "dates"),
+					"dates in comments and strings are fine");
+		}
+		{
 			// toml++ skips a leading byte order mark: the pre-check must too.
 			VehicleDefinition bom;
 			std::vector<std::string> bom_errors;

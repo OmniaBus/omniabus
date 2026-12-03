@@ -340,7 +340,8 @@ gets a test in `tests/sim/test_lua_sandbox.cpp`.
   From 1.0: new optional keys → MINOR, anything else → MAJOR.
 - The script API version (`scripts.api`) is versioned separately; format 0.1 supports API 0.
 - Keys may be nested at most 32 levels (dotted keys and table headers) and arrays/inline tables
-  at most 16 levels (checked before parsing).
+  at most 16 levels, brackets must close their own kind, and TOML dates/times are not allowed
+  outside strings (all checked before parsing: the parser asserts on some malformed input).
   Switch keys are key names (letters, digits, `+`, space); paths contain no control characters.
 - **Strict:** unknown keys, wrong types (`true` is not `1`, `2.5` is not an integer), values
   out of range and references to missing tables or files are errors, reported as
