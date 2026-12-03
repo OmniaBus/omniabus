@@ -1,0 +1,12 @@
+# Mod index ownership (ADR 0015). Together with a ruleset on main ("require review from code
+# owners", "require status checks: validate / entries", no bypass for the index bot) this is
+# what protects the index: validate.yml runs the PR's own workflow file, so only reviewed
+# changes to tools, policy and workflows can make it pass.
+*                @OmniaBus/index-maintainers
+/packages/       @OmniaBus/index-reviewers @OmniaBus/index-maintainers
+# A withdrawal deletes the archive from the CDN and disables installed copies: maintainers only.
+/withdrawals/    @OmniaBus/index-maintainers
+/namespaces/     @OmniaBus/index-maintainers
+/policy/         @OmniaBus/index-maintainers
+/.github/        @OmniaBus/index-maintainers
+/tools/          @OmniaBus/index-maintainers

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/OmniaBus/omniabus/docs/formats/mod-index-v0/index.schema.json",
+  "title": "OmniaBus compact mod index, version 0.1",
+  "description": "What the in-game mod browser downloads: https://cdn-mods.omniabus.org/v0/index.json (canonical JSON: sorted keys, no whitespace, UTF-8). Built from all entries on every merge (ADR 0015). Phase 1 is unsigned (sha256 + HTTPS); phase 2 adds a detached index.json.sig and an `expires` key as index_version 0.2 — 0.x clients ignore unknown top-level keys.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["index_version", "release", "generated", "packages"],
+  "properties": {
+    "index_version": { "const": "0.1" },
+    "release": { "type": "integer", "minimum": 1, "description": "Generation time in Unix seconds; strictly increasing. The game keeps its cached index if a downloaded one has a lower release." },
+    "generated": { "$ref": "entry.schema.json#/$defs/timestamp" },
+    "packages": {
+      "type": "object",
+      "propertyNames": { "$ref": "package-manifest.schema.json#/$defs/package_id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["versions"],
+        "properties": {
+          "versions": {
+            "type": "object",
+            "propertyNames": { "$ref": "package-manifest.schema.json#/$defs/version" },
+            "additionalProperties": { "$ref": "#/$defs/version_entry" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size", "manifest_sha256", "format_version"],
+      "properties": {
+        "sha256": { "$ref": "entry.schema.json#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 1 },
+        "manifest_sha256": { "$ref": "entry.schema.json#/$defs/sha256" },
+        "format_version": { "$ref": "package-manifest.schema.json#/properties/format_version" },
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "kind": { "type": "string" },
+        "license": { "type": "string" },
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" },
+        "homepage": { "type": "string" },
+        "game_version": { "type": "string" },
+        "dependencies": { "$ref": "package-manifest.schema.json#/properties/dependencies" },
+        "yanked": { "const": true },
+        "withdrawn": { "const": true },
+        "withdrawn_reason": { "type": "string", "maxLength": 500, "description": "Shown to players whose installed copy the game disables." }
+      },
+      "if": { "required": ["withdrawn"] },
+      "then": { "required": ["withdrawn_reason"], "maxProperties": 6 },
+      "else": { "required": ["name", "type", "license", "authors", "dependencies"] }
+    }
+  }
+}

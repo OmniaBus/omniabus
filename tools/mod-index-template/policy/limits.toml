@@ -1,0 +1,27 @@
+# Size limits and accepted file and package types of the mod index (ADR 0015).
+# Raising a limit costs CDN storage and player bandwidth: maintainer decision.
+
+[limits]
+max_archive_bytes = 268435456    # 256 MiB, the zip as downloaded
+max_unpacked_bytes = 536870912   # 512 MiB, all files unpacked
+max_file_bytes = 268435456       # 256 MiB per file
+max_files = 4096
+max_ratio = 200                  # uncompressed/compressed per file above 1 MiB (zip bombs)
+max_manifest_bytes = 65536       # package.toml
+max_script_bytes = 262144        # per .lua file (the game's limit, bus-package-v0)
+max_gltf_json_bytes = 16777216   # JSON part of a .glb/.gltf
+
+[extensions]
+# Everything else is refused. Never add Godot resources (.tscn .tres .res .scn .gd .pck):
+# they can embed GDScript, so loading them would run untrusted code. No native libraries.
+allowed = [".toml", ".lua", ".glb", ".gltf", ".bin", ".png", ".jpg", ".jpeg", ".webp", ".ktx2",
+           ".ogg", ".wav", ".md", ".txt", ".json"]
+
+[types]
+# Package types the index lists. New types (and vehicle kinds) are added together with their
+# format ADR and validator. "asset-pack" (ADR 0014) is enabled once its validator exists.
+allowed = ["vehicle"]
+
+[types.kinds]
+# Required `kind` of each type that has kinds. Vehicles: "bus" now; later "tram", "trolleybus".
+vehicle = ["bus"]

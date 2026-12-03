@@ -16,3 +16,4 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0009](0009-importer-python-library-with-thin-front-ends.md) | Importer in Python: library with thin front ends (CLI now, GUI later) | Accepted |
 | [0010](0010-licensing.md) | Licensing: GPL-3.0-or-later with a mod exception | Accepted |
 | [0011](0011-asset-storage.md) | Asset storage: textures in the game repo via LFS, imagery via CDN, world-assets repo | Accepted |
+| [0015](0015-package-format-and-mod-index.md) | One package concept and the mod index (index helper, validation, CDN index) | Proposed |

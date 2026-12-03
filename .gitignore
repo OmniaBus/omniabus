@@ -63,3 +63,4 @@ godot-cpp/bin/
 .DS_Store
 Thumbs.db
 .cache/
+__pycache__/

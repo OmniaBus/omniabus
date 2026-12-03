@@ -2,6 +2,7 @@
 # Runs the automated tests. Usage: tools/run_tests.sh [--local-gpu] [--skip-cpp]
 #
 # Default (also what CI runs, no GPU and no local map data needed):
+#   0. Python unit tests of the mod-index tools (tools/mod-index-template, ADR 0015)
 #   1. C++ driving-simulation tests (scons tests)
 #   2. Godot import (retried once: upstream crash #111645 on a cold import)
 #   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
@@ -52,6 +53,9 @@ run() {  # run <name> <command...>
 godot_headless() {
 	timeout 600 "$GODOT" --headless --path game "$@"
 }
+
+run mod-index env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -q \
+	-s tools/mod-index-template/tools -p 'test_*.py'
 
 if [ "$CPP" = 1 ]; then
 	run cpp-sim "$SCONS" -Q tests

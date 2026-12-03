@@ -1,0 +1,96 @@
+# Publishing (ADR 0015): after a merge to main, copy every listed archive to the CDN by its
+# sha256, delete withdrawn ones and rebuild the compact index. Phase 1 is unsigned: integrity
+# comes from the sha256 of every archive in the index and HTTPS from cdn-mods.omniabus.org
+# (signing is phase 2, ADR 0015 section 6.1). Also runs weekly to retry archives that could
+# not be fetched before.
+#
+# Security: runs only on main (push/schedule/dispatch), in the `publish` environment
+# (deployment branch policy: main; secrets: the CDN credentials — whoever holds them can
+# change the index, so they get the care a signing key would).
+# It parses no package content: it reads the reviewed entry files, downloads archives as
+# opaque bytes and accepts them only if size and sha256 equal the entry. It restores no
+# caches and downloads no artifacts of other workflows (no cache/artifact poisoning).
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths: ["packages/**", "withdrawals/**", "namespaces/**", "policy/**"]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: publish
+    env:
+      # rclone remote "cdn" from environment variables: Cloudflare R2 (ADR 0016) — bucket
+      # omniabus-mods (vars.CDN_BUCKET), served as https://cdn-mods.omniabus.org/. The world
+      # bucket (omniabus-cdn, cdn.omniabus.org) is separate; this job has no access to it.
+      RCLONE_CONFIG_CDN_TYPE: s3
+      RCLONE_CONFIG_CDN_PROVIDER: ${{ vars.CDN_PROVIDER }}
+      RCLONE_CONFIG_CDN_ENDPOINT: ${{ vars.CDN_ENDPOINT }}
+      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      CDN_PREFIX: cdn:${{ vars.CDN_BUCKET }}/v0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends rclone
+
+      - name: Check all entries
+        run: python3 tools/omnia_index.py check-entries --root .
+
+      # The CDN is the source of truth for published archives: only new ones are fetched
+      # from the package repositories. One that cannot be fetched (repository deleted, asset
+      # replaced, outage) is left out of this index with a warning instead of blocking
+      # publishing — and withdrawals — for everybody.
+      - name: Download and verify new archives (size + sha256 of the entry)
+        run: |
+          # Exit code 3 = directory not found (first run); any other failure must stop here,
+          # or every archive would be fetched again and those of deleted repositories dropped.
+          rc=0
+          rclone lsf "$CDN_PREFIX/packages" > "$RUNNER_TEMP/have.txt" || rc=$?
+          if [ "$rc" -eq 3 ]; then : > "$RUNNER_TEMP/have.txt"; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          python3 tools/omnia_index.py mirror --root . --out-dir "$RUNNER_TEMP/cdn/packages" \
+            --have "$RUNNER_TEMP/have.txt" --failed "$RUNNER_TEMP/failed.txt"
+
+      - name: Upload archives (content-addressed, existing objects are never modified)
+        run: rclone copy --immutable --checksum "$RUNNER_TEMP/cdn/packages" "$CDN_PREFIX/packages"
+
+      - name: Delete withdrawn archives
+        run: |
+          python3 tools/omnia_index.py list-withdrawn --root . | while read -r digest; do
+            rclone deletefile "$CDN_PREFIX/packages/${digest}.zip" || true
+          done
+
+      - name: Build the index
+        run: |
+          mkdir -p "$RUNNER_TEMP/index"
+          python3 tools/omnia_index.py build-index --root . \
+            --skip-digests "$RUNNER_TEMP/failed.txt" --out "$RUNNER_TEMP/index/index.json"
+
+      # One object, replaced atomically. Short cache lifetime so merges and withdrawals reach
+      # players within minutes. (Phase 2 adds v0/index.json.sig next to it.)
+      - name: Upload the index
+        run: |
+          rclone copyto --header-upload "Cache-Control: public, max-age=300" \
+            --header-upload "Content-Type: application/json" \
+            "$RUNNER_TEMP/index/index.json" "$CDN_PREFIX/index.json"

@@ -21,6 +21,7 @@ env:
   # From the release's SHA512-SUMS.txt; update together with GODOT_VERSION.
   GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
   SCONS_VERSION: 4.11.1
+  JSONSCHEMA_VERSION: 4.26.0
 
 jobs:
   linux:
@@ -52,6 +53,12 @@ jobs:
 
       - name: Install SCons
         run: pip install "scons==${SCONS_VERSION}"
+      # Optional extras of the mod-index tool tests (schema agreement); a Lua compiler for
+      # the parse-only script check. Without them those tests are skipped.
+      - name: Install mod-index test extras
+        run: |
+          pip install "jsonschema==${JSONSCHEMA_VERSION}"
+          sudo apt-get install -y --no-install-recommends lua5.4
 
       # godot-cpp is pinned by the submodule commit: cache its generated bindings, objects
       # and SCons' signature database so only our own sources are recompiled.

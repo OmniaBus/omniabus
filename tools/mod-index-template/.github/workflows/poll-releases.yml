@@ -1,0 +1,66 @@
+# Hourly: new releases of repositories that already have a listed package go through the
+# index helper (ADR 0015). Modders need no token and no setup beyond publishing a release
+# with the package archive (see action/ and examples/). First listings: issue form.
+name: poll-releases
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: poll-releases
+  cancel-in-progress: false
+
+jobs:
+  find:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      requests: ${{ steps.poll.outputs.requests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - id: poll
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A release with an index/<owner>/<repo>/<tag> branch was already tried: open PR,
+          # or closed (rejected) — the branch stays, delete it to retry.
+          git ls-remote --heads origin 'refs/heads/index/*' | sed 's|.*refs/heads/||' > "$RUNNER_TEMP/branches.txt"
+          # A failed attempt files a "Listing failed: <repo> <tag>" issue: not retried while
+          # the issue exists (open or closed).
+          gh issue list --repo "$GITHUB_REPOSITORY" --label listing-failed --state all --limit 1000 \
+            --json title --jq '.[].title | select(startswith("Listing failed: ")) | ltrimstr("Listing failed: ")' \
+            > "$RUNNER_TEMP/failed.txt"
+          python3 tools/omnia_index.py poll --root . --limit 10 \
+            --skip-branches "$RUNNER_TEMP/branches.txt" --skip-failed "$RUNNER_TEMP/failed.txt" \
+            > "$RUNNER_TEMP/requests.json"
+          echo "requests=$(cat "$RUNNER_TEMP/requests.json")" >> "$GITHUB_OUTPUT"
+
+  index:
+    needs: find
+    if: needs.find.outputs.requests != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        request: ${{ fromJSON(needs.find.outputs.requests) }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/index-helper.yml
+    with:
+      repository: ${{ matrix.request.repository }}
+      tag: ${{ matrix.request.tag }}
