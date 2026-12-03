@@ -82,7 +82,7 @@ centre is denser than the suburbs).
 | Line-38 tile (7.3 km²) | 40 MB | 14 MB | 7 MB | 2 MB |
 | Linz city (~96 km²) | 0.34 GB | 0.14 GB | 0.05 GB | 0.02 GB |
 | Linz extract (214 km²) | 0.76 GB | 0.31 GB | 0.10 GB | 0.04 GB |
-| Austria | ~210 GB | ~100 GB | ~20 GB | ~15 GB |
+| Austria | ~210 GB | ~100 GB | ~20 GB | ~15 GB (2 m grid) |
 
 With compact content, the 2 m heightfield is ~90 % of the bytes (Austria: ~15 GB, of which
 buildings 0.14 GB and roads 0.18 GB). Alpine terrain compresses worse than Linz, so the
@@ -110,7 +110,7 @@ tile is cut and how it is named*. All geometry inside a tile stays in true local
 | | **Baked triangles (today)** | **Compact descriptions, meshed in the client** | **Hybrid** |
 |---|---|---|---|
 | What the tile holds | glTF meshes per chunk/LOD + collision heightfield | Heightfield, ground-cover raster, road centrelines + cross-section profile + node heights, junction polygons, building footprint + height + levels + roof + style seed, vegetation/lamp placements — all **decisions** taken by the importer | Compact for procedural bulk (terrain, roads, buildings); glTF only for hand-made or irregular things (POIs from `world-assets`, special structures) |
-| Download (Austria, zstd) | ~100 GB | ~15 GB | ~15 GB + POIs |
+| Download (Austria, zstd) | ~100 GB | ~25 GB (1025² heights; 513²: ~9 GB) | as compact + POIs |
 | Load time (terrain of the line-38 tile) | ~255 ms glb load on the main thread (whole tile ~555 ms) | C++ mesher on worker threads: ~95 ms est. incl. `ArrayMesh` creation; GDScript ~465 ms | as compact |
 | Visual improvement (better kerbs, LODs, facade detail) | Re-import **and re-download** every tile | Game update; tiles unchanged | as compact for procedural content |
 | Overlay / editor / mods | Overlay works on importer input; editing needs an importer run | Edit a description, re-mesh locally in milliseconds | as compact |
@@ -218,8 +218,9 @@ breaking changes until the MVP).
 
 - The importer stops producing triangles step by step; its mesh code moves to C++ in the
   game. The Python mesh code may stay as a reference for tests until each step lands.
-- Download shrinks ~4–7× against today's zstd'd tiles (Austria ~15–25 GB instead of ~100 GB,
-  depending on the heightfield resolution); the heightfield dominates, so its resolution away from roads is the next lever.
+- Download shrinks ~4× against today's zstd'd tiles with the recommended 1025² heightfield
+  (Austria ~25 GB instead of ~100 GB; ~9 GB and ~11× with 513²); the heightfield
+  dominates, so its resolution away from roads is the next lever.
 - Rendering improvements no longer need a re-import or re-download.
 - A debugging tool that dumps a client-meshed tile as glb is needed.
 - The z14 tile size varies with latitude (2.45 km at the equator, 1.22 km at 60°); acceptable
