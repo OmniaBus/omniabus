@@ -1,13 +1,12 @@
 # ADR 0016: Content delivery — Cloudflare R2, URL layout, publishing, mirrors
 
-- **Status:** Proposed (provider **decided** by the maintainer 2026-12-03: domain
-  `omniabus.org` at Cloudflare, CDN = Cloudflare R2; **phasing decided** the same day: no
-  signing and no cache/WAF tuning at the start, see §0; everything else is proposed)
+- **Status:** Accepted (2026-12-03, by the maintainer: provider — domain `omniabus.org` at
+  Cloudflare, CDN = Cloudflare R2 —, phasing (§0) and the decisions listed at the end)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN, attribution),
   ADR 0012 (grid, manifests, Ed25519 signing scheme — proposed), ADR 0014 (asset packs, CDN
   example layout — proposed), ADR 0015 (mod index publishing — proposed), ADR 0013 (vehicle
-  packages — proposed).
+  packages — accepted).
 - **Refines:** the CDN example layout of ADR 0014 §7 (region manifests become content-addressed;
   one signed head per release instead of one `.sig` per manifest, see §2).
 
@@ -25,7 +24,7 @@ Expected volume (ADR 0012): Linz MVP < 1 GB; Austria with compact tiles ~25 GB p
 release (alpine terrain up to ~40 GB), plus asset packs, mod archives and the ODbL sources.
 Traffic is unknown but egress is free on R2; cost is storage and operation counts.
 
-## Decision (proposed)
+## Decision
 
 ### 0. Phases (maintainer decision 2026-12-03)
 
@@ -386,13 +385,15 @@ wired into any workflow), `tools/cdn/publish-world-signed.yml` (phase 2), `tools
 - ADR 0014 §7's example layout (`manifests/1/8/138/88.json` + `.sig`) is replaced by §2 on
   acceptance; ADR 0015 can adopt the field name `sha256` in its envelope.
 
-## Open — decisions for the maintainer
+## Decisions (maintainer, 2026-12-03)
 
-1. Two buckets/hostnames (`cdn.omniabus.org`, `cdn-mods.omniabus.org`, recommended) vs. one
-   bucket with a shared token.
-2. Staging bucket `omniabus-staging` now, or later.
-3. Retention of superseded releases: 90 days (ADR 0012 proposal).
-4. Phase 2 (when it starts): signing-key validity 90 days (recommended) vs. 180 days; a manual
-   approval step for world releases would need a second environment for the unattended daily
-   re-sign — worth it, or is write access to the repository enough?
-5. When traffic grows: cache rule and rate limit (1000 requests / 10 s per IP as a start).
+1. **Two buckets and hostnames:** `omniabus-cdn` on `cdn.omniabus.org` (world data) and
+   `omniabus-mods` on `cdn-mods.omniabus.org` (mod index, ADR 0015).
+2. **Staging bucket later:** `omniabus-staging` (and the `staging` role) are created when they
+   are needed.
+3. **Retention:** superseded releases stay available for **90 days** after they were
+   superseded.
+4. **Phase-2 details are decided when phase 2 starts.** Current leaning: 90-day signing keys
+   and no manual approval step (write access to the release repository is the gate).
+5. **Cache rule and rate limit later,** once traffic grows (1000 requests / 10 s per IP as the
+   starting value).
