@@ -565,3 +565,14 @@ func test_slider_changes_save_after_a_pause() -> void:
 	cfg.load(PATH)
 	assert_eq(cfg.get_value("settings", "view_distance"), 1500.0)
 	game()._save_timer.stop()
+
+
+func test_flush_writes_a_pending_slider_save() -> void:
+	game().set_setting("view_distance", 1111.0)
+	game().set_setting("view_distance", 1700.0, false)
+	game().flush_settings()
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	assert_eq(cfg.get_value("settings", "view_distance"), 1700.0)
+	assert_true(game()._save_timer.is_stopped())
+	game().flush_settings()  # nothing pending: harmless

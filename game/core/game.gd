@@ -90,6 +90,7 @@ var renderer_override := ""
 var _env_original := {}
 var _defaults := {}
 var _save_timer: Timer
+var _shadow_level := 0  # last applied shadow atlas level (the server calls are skipped when unchanged)
 
 ## Place chosen in the menu: {tile_dir, name, position: Vector3, heading: float} or {}.
 var start_place := {}
@@ -204,9 +205,16 @@ func _apply_all(persist := true) -> void:
 	settings_changed.emit()
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and _save_timer != null and not _save_timer.is_stopped():
+## Writes a pending (deferred) save now: before quitting or restarting.
+func flush_settings() -> void:
+	if _save_timer != null and not _save_timer.is_stopped():
+		_save_timer.stop()
 		save_settings()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		flush_settings()
 
 
 ## The preset matching the current values, or "custom".
@@ -285,6 +293,7 @@ static func restart_args(args: PackedStringArray) -> PackedStringArray:
 
 
 func restart() -> void:
+	flush_settings()
 	OS.create_process(OS.get_executable_path(), restart_args(OS.get_cmdline_args()))
 	get_tree().quit()
 
@@ -315,6 +324,9 @@ func apply_graphics(vp: Viewport) -> void:
 		"fsr2": Viewport.SCALING_3D_MODE_FSR2}.get(g.upscaler, Viewport.SCALING_3D_MODE_BILINEAR)
 	vp.scaling_3d_scale = g.render_scale
 	var level := clampi(int(settings.shadows), 1, 2)
+	if level == _shadow_level:
+		return
+	_shadow_level = level
 	RenderingServer.directional_shadow_atlas_set_size(SHADOW_ATLAS_SIZE[level], true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_LOW if level == 1 else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
