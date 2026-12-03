@@ -551,7 +551,8 @@ On-demand building needs tiles that can be built **one at a time**:
 ## Decisions for the maintainer
 
 1. **Approach:** on-demand building for the world + curated regions built eagerly, first in
-   the warm set (option D). *Recommendation: yes.* Alternatives: only pre-built countries (A), own VPS (C).
+   the warm set (option D). *Recommendation: yes.* Alternatives: only pre-built countries
+   (A), own VPS (C).
 2. **Build backend:** Cloudflare Worker with one coordinator Durable Object + GitHub
    Actions (`workflow_dispatch` via a GitHub App with only Actions: write, installed only on
    a separate `tile-builder` repository), after the maintainer has checked GitHub's Actions
