@@ -93,17 +93,31 @@ static func verify_parts(dir: String, t: Dictionary) -> Error:
 			push_error("tile part '%s': sha256 mismatch for %s (tile.json %s, file %s)"
 				% [key, path, expected if not expected.is_empty() else "<none>", actual])
 			return ERR_FILE_CORRUPT
-		if file.get_extension().to_lower() == "gltf" and not gltf_self_contained(path):
+		if key == "meshes" and not gltf_self_contained(path):
 			push_error("tile part '%s': %s refers to external files (only data: URIs are covered by its sha256)"
 				% [key, path])
 			return ERR_FILE_CORRUPT
 	return OK
 
 
-## A text glTF whose buffers and images are all embedded (data: URIs): external files would
-## bypass the part's sha256.
+## Whether a glTF (text, or binary GLB — detected by content like GLTFDocument does, not by the
+## file name) refers to no external files: every buffer/image `uri` must be a data: URI
+## (a GLB's own BIN chunk has none). External files would bypass the part's sha256.
 static func gltf_self_contained(path: String) -> bool:
-	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var json_text := ""
+	if f.get_length() >= 20 and f.get_32() == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
+		f.seek(12)
+		var chunk_length := f.get_32()
+		if f.get_32() != 0x4E4F534A or chunk_length > f.get_length() - 20:  # "JSON"
+			return false
+		json_text = f.get_buffer(chunk_length).get_string_from_utf8()
+	else:
+		f.seek(0)
+		json_text = f.get_as_text()
+	var doc: Variant = JSON.parse_string(json_text)
 	if not doc is Dictionary:
 		return false
 	for list in [doc.get("buffers", []), doc.get("images", [])]:

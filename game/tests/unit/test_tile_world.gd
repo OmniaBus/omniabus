@@ -368,6 +368,50 @@ func test_gltf_with_external_buffer_is_refused() -> void:
 	assert_true(TILE_WORLD.gltf_self_contained(fixture_tile_dir().path_join("meshes.gltf")), "fixture embeds its buffer")
 
 
+## Writes a GLB with `json` as its JSON chunk (and a 4-byte BIN chunk) to user://.
+func _glb(json: Dictionary) -> String:
+	var text := JSON.stringify(json).to_utf8_buffer()
+	while text.size() % 4:
+		text.append(0x20)
+	var body := PackedByteArray()
+	for v in [0x46546C67, 2, 12 + 8 + text.size() + 8 + 4, text.size(), 0x4E4F534A]:
+		var w := PackedByteArray()
+		w.resize(4)
+		w.encode_u32(0, v)
+		body.append_array(w)
+	body.append_array(text)
+	for v in [4, 0x004E4942, 0]:
+		var w := PackedByteArray()
+		w.resize(4)
+		w.encode_u32(0, v)
+		body.append_array(w)
+	var path := "user://test_mesh.glb"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(body)
+	f.close()
+	return path
+
+
+func test_external_uris_are_found_in_glb_and_renamed_gltf() -> void:
+	var asset := {"version": "2.0"}
+	assert_true(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}]})),
+		"GLB with only its BIN chunk")
+	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}],
+		"images": [{"uri": "../x.png"}]})), "GLB with an external image")
+	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4},
+		{"uri": "other.bin", "byteLength": 4}]})), "GLB with a second, external buffer")
+	# A text glTF named .glb is parsed as text.
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(fixture_tile_dir().path_join("meshes.gltf")))
+	doc.buffers[0].uri = "../elsewhere.bin"
+	var f := FileAccess.open("user://renamed.glb", FileAccess.WRITE)
+	f.store_string(JSON.stringify(doc))
+	f.close()
+	assert_false(TILE_WORLD.gltf_self_contained("user://renamed.glb"), "text glTF renamed to .glb")
+	assert_false(TILE_WORLD.gltf_self_contained("user://no_such_file.glb"), "missing file")
+	for p in ["user://test_mesh.glb", "user://renamed.glb"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
 func test_oversized_terrain_is_refused_before_decoding() -> void:
 	expect_error("vertices (limit")
 	var dir := _broken_copy(func(t): t.terrain.width = 4097; t.terrain.depth = 4097)

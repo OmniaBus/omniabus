@@ -17,9 +17,10 @@ A tile is a directory:
 Every part is listed in `tile.json` with its `file` (a plain file name in the tile directory) and
 `sha256` (lowercase hex of the file as stored). The game verifies every part before using it
 and refuses the tile on a missing part, a missing or wrong `sha256`, or a file name with a path.
-`terrain`, `groundcover` and `meshes` are required; `lamps` and `trees` are optional. A text glTF
-(`.gltf`, used by the test fixture) must embed all buffers and images as `data:` URIs, so the
-part's `sha256` covers everything it loads.
+`terrain`, `groundcover` and `meshes` are required; `lamps` and `trees` are optional. The meshes part
+(GLB, or a text glTF as in the test fixture) must not refer to external files: every buffer and
+image `uri` is a `data:` URI (a GLB's own BIN chunk has none), so the part's `sha256` covers
+everything it loads.
 
 ### `terrain.bin` (encoding `int16-le-pred2d-zstd`)
 
