@@ -22,19 +22,37 @@ func _ready() -> void:
 	box.add_child(_section("Anzeige"))
 	_option(box, "window_mode", "Anzeigemodus", [["windowed", "Fenster"], ["fullscreen", "Vollbild"], ["borderless", "Randloses Vollbild"]])
 	_check(box, "vsync", "VSync")
-	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+	_option(box, "fps_limit", "Bildrate begrenzen", [[0, "Unbegrenzt"], [30, "30 fps"], [60, "60 fps"], [90, "90 fps"], [120, "120 fps"], [144, "144 fps"], [240, "240 fps"]])
+	_option(box, "renderer", "Renderer", [["forward_plus", "Forward+ (Standard)"], ["mobile", "Mobile (schneller)"]])
+	var restart_row := _row(box, "")
+	var restart_note := Label.new()
+	restart_note.text = "Neustart erforderlich"
+	restart_note.add_theme_color_override("font_color", Color(1.0, 0.8, 0.35))
+	restart_row.add_child(restart_note)
+	var restart := Button.new()
+	restart.text = "Jetzt neu starten"
+	restart.pressed.connect(Game.restart)
+	restart_row.add_child(restart)
+	restart_row.visible = false
+	_rows["restart_row"] = restart_row
 
 	box.add_child(_section("Grafik"))
-	var preset := _option(box, "", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["custom", "Benutzerdefiniert"]])
+	var preset := _option(box, "", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["ultra", "Ultra"], ["custom", "Benutzerdefiniert"]])
 	preset.item_selected.connect(func(i):
 		var key: String = preset.get_item_metadata(i)
 		if key != "custom":
 			Game.apply_preset(key)
 			_refresh())
-	_option(box, "msaa", "Kantenglättung", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])
-	_option(box, "shadows", "Schatten", [[0, "Aus"], [1, "Nah"], [2, "Weit"]])
-	_check(box, "ssao", "Umgebungsverdeckung (SSAO)")
-	_slider(box, "view_distance", "Sichtweite", 800.0, 3000.0, 100.0, func(v): return "%d m" % roundi(v))
+	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+	_option(box, "upscaler", "Hochskalierung", [["bilinear", "Bilinear"], ["fsr1", "FSR 1"], ["fsr2", "FSR 2 (nur Forward+)"]])
+	_option(box, "msaa", "Kantenglättung (MSAA)", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])
+	_option(box, "aa_post", "Nachglättung", [["off", "Aus"], ["fxaa", "FXAA"], ["taa", "TAA (nur Forward+)"]])
+	_option(box, "shadows", "Schatten", [[0, "Aus"], [1, "Niedrig"], [2, "Hoch"]])
+	_slider(box, "shadow_distance", "Schattenweite", 30.0, 300.0, 10.0, func(v): return "%d m" % roundi(v))
+	_check(box, "ssao", "Umgebungsverdeckung (SSAO, nur Forward+)")
+	_slider(box, "view_distance", "Sichtweite", 800.0, 5000.0, 100.0, func(v): return "%d m" % roundi(v))
+	_option(box, "tree_quality", "Baumqualität", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
+	_option(box, "terrain_quality", "Geländedetail", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
 
 	box.add_child(_section("Zeit"))
 	_option(box, "time_mode", "Startzeit", [["real", "Aktuelle Uhrzeit"], ["fixed", "Fest"]])
@@ -91,6 +109,7 @@ func _ready() -> void:
 	back.pressed.connect(func(): closed.emit())
 	box.add_child(back)
 	Game.settings_changed.connect(_refresh)
+	_refresh()
 
 
 func _refresh() -> void:
@@ -107,6 +126,14 @@ func _refresh() -> void:
 			ctl.set_pressed_no_signal(value)
 		elif ctl is HSlider:
 			ctl.set_value_no_signal(value)
+	# Options the running renderer lacks are greyed out; a changed renderer needs a restart.
+	var advanced := Game.supports_advanced_effects()
+	(_rows["ssao"] as CheckButton).disabled = not advanced
+	for key in ["aa_post", "upscaler"]:
+		var ob: OptionButton = _rows[key]
+		for i in ob.item_count:
+			ob.set_item_disabled(i, not advanced and ob.get_item_metadata(i) in ["taa", "fsr2"])
+	(_rows["restart_row"] as Control).visible = Game.needs_restart()
 
 
 func _format_when(iso: String) -> String:
@@ -179,7 +206,7 @@ func _slider(parent: Control, key: String, caption: String, lo: float, hi: float
 	v.custom_minimum_size = Vector2(60, 0)
 	s.value_changed.connect(func(x):
 		v.text = fmt.call(x)
-		Game.set_setting(key, x))
+		Game.set_setting(key, x, false))
 	row.add_child(s)
 	row.add_child(v)
 	_rows[key] = s

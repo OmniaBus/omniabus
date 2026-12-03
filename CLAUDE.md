@@ -90,8 +90,11 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   roughness fetch). Cost measured +0.1–0.5 ms on the UHD 630. Buildings get plaster on
   walls, roof tiles on pitched roofs, procedural window frames/sills/mullions, plinth, cornice.
 - Post-processing: AgX tonemapping + contrast/saturation adjustment; SSAO is its own setting
-  (on in the high preset, ~10 ms on the UHD 630). Glow was dropped (~7 ms, little gain).
-  First start on an integrated GPU selects the medium preset.
+  (~10 ms on the UHD 630). Glow was dropped (~7 ms, little gain).
+- Graphics presets Low/Medium/High/Ultra + Custom, all options live except the renderer (Forward+ /
+  Mobile, via `user://override.cfg`): `docs/graphics-settings.md` (settings table, measured ms per
+  preset on the UHD 630). First start on an integrated GPU selects Low (~12 ms). FSR 1 costs 3–6 ms,
+  TAA 4–6 ms, FSR 2 ~17 ms there. Tools: `OMNIABUS_PRESET=…` / `OMNIABUS_SETTINGS="k=v,…"` in memory.
 - **Stop the watch/game service before measuring performance** — a second Godot instance on
   `:0` skewed every measurement by 5–8 ms once.
 - The perf overlay no longer shows "physics" time: Godot's monitor includes waiting for the

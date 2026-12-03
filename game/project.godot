@@ -9,6 +9,7 @@ config/name="OmniaBus"
 config/description="Open-source bus simulator."
 run/main_scene="res://menu/main_menu.tscn"
 config/features=PackedStringArray("4.7")
+config/project_settings_override="user://override.cfg"
 
 [autoload]
 
