@@ -279,7 +279,9 @@ func test_env_preset_overrides_in_memory_only() -> void:
 	set_env("OMNIABUS_PRESET", "bogus")
 	_fresh.settings = GAME_SCRIPT.new().settings
 	_fresh.load_settings()
-	assert_true(_fresh.current_preset() != "low")
+	# An unknown preset name changes nothing: the result is the first-start default (which is
+	# "low" on an integrated GPU, so it cannot be compared with "low" directly).
+	assert_eq(_fresh.settings, _expected_first_start())
 
 
 func test_effective_graphics_on_forward_plus() -> void:

@@ -3,12 +3,13 @@ extends "res://tests/framework/test_case.gd"
 
 const USER_TILES := "user://tiles"
 ## Tile directories the tests create under user://tiles (only these are deleted afterwards).
-const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge"]
+const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge", "copy", "linz.prev", "linz", "a", "b", "x.bak", "y.old"]
 
 
 func before_each() -> void:
 	# PlaceCatalog also scans ~/OmniaBus/data/tiles: keep the developer's local tiles out.
 	set_env("HOME", ProjectSettings.globalize_path("user://no_home"))
+	PlaceCatalog._warned.clear()
 
 
 func after_each() -> void:
@@ -97,6 +98,60 @@ func test_env_tile_inside_scanned_root_is_not_listed_twice() -> void:
 	_write_tile(USER_TILES.path_join("good"), {"name": "Edge", "stops": [], "routes": []})
 	set_env("OMNIABUS_TILE", USER_TILES.path_join("good"))
 	assert_eq(Array(PlaceCatalog.tile_dirs()).count(USER_TILES.path_join("good")), 1)
+
+
+func test_copies_of_one_tile_id_are_listed_once() -> void:
+	set_env("OMNIABUS_TILE", "")
+	var tile := {"id": "linz38", "name": "Linz", "stops": [], "routes": []}
+	_write_tile(USER_TILES.path_join("a"), tile)
+	_write_tile(USER_TILES.path_join("b"), tile)  # same id: a copy
+	_write_tile(USER_TILES.path_join("copy"), {"id": "other", "name": "Other", "stops": [], "routes": []})
+	expect_error("is a copy of")
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("a")), "first copy (sorted) kept")
+	assert_false(dirs.has(USER_TILES.path_join("b")), "second copy dropped")
+	assert_true(dirs.has(USER_TILES.path_join("copy")), "a different id stays")
+	PlaceCatalog.tile_dirs()  # a second scan does not warn again (an unexpected error would fail the test)
+
+
+func test_env_tile_wins_over_a_scanned_copy_of_the_same_id() -> void:
+	var tile := {"id": "linz38", "name": "Linz", "stops": [], "routes": []}
+	_write_tile(USER_TILES.path_join("a"), tile)
+	_write_tile(USER_TILES.path_join("b"), tile)
+	set_env("OMNIABUS_TILE", USER_TILES.path_join("b"))
+	expect_error("is a copy of")
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_eq(dirs[0], USER_TILES.path_join("b"))
+	assert_false(dirs.has(USER_TILES.path_join("a")))
+
+
+func test_tiles_without_id_are_not_deduplicated() -> void:
+	set_env("OMNIABUS_TILE", "")
+	var tile := {"name": "Edge", "stops": [], "routes": []}
+	_write_tile(USER_TILES.path_join("a"), tile)
+	_write_tile(USER_TILES.path_join("b"), tile)
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("a")) and dirs.has(USER_TILES.path_join("b")))
+
+
+func test_non_string_tile_ids_are_ignored() -> void:
+	set_env("OMNIABUS_TILE", "")
+	_write_tile(USER_TILES.path_join("a"), {"id": null, "name": "A", "stops": [], "routes": []})
+	_write_tile(USER_TILES.path_join("b"), {"id": [1], "name": "B", "stops": [], "routes": []})
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("a")) and dirs.has(USER_TILES.path_join("b")), "not treated as ids")
+
+
+func test_backup_directories_are_skipped() -> void:
+	set_env("OMNIABUS_TILE", "")
+	var tile := {"id": "linz38", "name": "Linz", "stops": [], "routes": []}
+	_write_tile(USER_TILES.path_join("linz"), tile)
+	for backup in ["linz.prev", "x.bak", "y.old"]:
+		_write_tile(USER_TILES.path_join(backup), {"id": "bak-" + backup, "name": "B", "stops": [], "routes": []})
+	var dirs := PlaceCatalog.tile_dirs()
+	assert_true(dirs.has(USER_TILES.path_join("linz")))
+	for backup in ["linz.prev", "x.bak", "y.old"]:
+		assert_false(dirs.has(USER_TILES.path_join(backup)), backup + " skipped")
 
 
 func test_invalid_tile_json_is_skipped() -> void:
