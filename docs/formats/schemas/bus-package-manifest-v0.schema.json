@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-package-manifest-v0.schema.json",
-  "title": "OmniaBus package manifest (package.toml), package format 0.1",
+  "title": "OmniaBus package manifest (package.toml), package format 0.1 and 0.2",
   "description": "Manifest of an OmniaBus package (docs/formats/bus-package-v0.md, ADR 0013). The TOML file is validated as the equivalent JSON data. Authoritative validator: src/package/bus_package.cpp (parse_manifest).",
-  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: format_version is checked first and a different MAJOR or a newer MINOR stops all further checks; the files named by definition and model must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262, not before a trailing newline). Differences to the game: the game parses MAJOR.MINOR and semantic versions with sscanf, which also accepts leading zeros, whitespace or signs ('00.1', ' 1.2.3'); this schema does not. 'errorMessage' is a non-standard annotation with the game's error text.",
+  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: format_version is checked first and a different MAJOR or a newer MINOR stops all further checks; the files named by definition and model must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262, not before a trailing newline). Differences to the game: the game parses MAJOR.MINOR with sscanf, which also accepts leading zeros, whitespace or signs ('00.1'); this schema does not. Versions follow SemVer 2.0 without +build metadata (the mod index refuses it). 'errorMessage' is a non-standard annotation with the game's error text.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,9 +21,9 @@
     "format_version": {
       "type": "string",
       "maxLength": 16,
-      "pattern": "^0\\.[01]$",
-      "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.1)",
-      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.1.",
+      "pattern": "^0\\.[012]$",
+      "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.2)",
+      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.2.",
       "minLength": 1
     },
     "id": {
@@ -39,9 +39,9 @@
     "version": {
       "type": "string",
       "maxLength": 64,
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][\\s\\S]*)?$",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
       "errorMessage": "must be a semantic version like \"1.2.0\"",
-      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release / +build suffix).",
+      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release suffix; no +build metadata).",
       "minLength": 1
     },
     "type": {
@@ -103,10 +103,8 @@
         "errorMessage": "is not a valid package id"
       },
       "additionalProperties": {
-        "type": "string",
-        "maxLength": 64,
-        "description": "Version requirement, e.g. \">=1.2\".",
-        "minLength": 1
+        "$ref": "#/$defs/requirement",
+        "description": "Version requirement, e.g. \">=1.2\"."
       }
     },
     "repository": {
@@ -124,10 +122,8 @@
       "minLength": 1
     },
     "game_version": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64,
-      "description": "Optional requirement on the game version, e.g. \">=0.3\" (common envelope, ADR 0015)."
+      "$ref": "#/$defs/requirement",
+      "description": "Optional requirement on the game version, e.g. \">=0.3\" (common envelope, ADR 0015); the game refuses the package if its own version does not match."
     },
     "kind": {
       "type": "string",
@@ -158,6 +154,14 @@
       "minLength": 1,
       "maxLength": 256,
       "errorMessage": "must be a non-empty string (max 256 bytes)"
+    },
+    "requirement": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[ \\t]*(?:\\*|[xX]|(?:[<>]=?|[=^~])?[ \\t]*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)[ \\t]*(?:,[ \\t]*(?:\\*|[xX]|(?:[<>]=?|[=^~])?[ \\t]*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)[ \\t]*)*$",
+      "description": "Version requirement in Cargo syntax (ADR 0015): comma-separated comparators, e.g. \">=1.2, <2\", \"^1.4\", \"~1.4.2\", \"=2.0.0\", \"*\".",
+      "errorMessage": "is not a version requirement"
     }
   }
 }

@@ -32,7 +32,19 @@ public:
 	Array get_displays() const;
 	Array get_switches() const;
 	Array get_instruments() const;
+	Array get_sounds() const;
+	// Every model node the definition names: [{"key": "axles[0].wheel_nodes[1]", "node": "Wheel_FR"}, …].
+	Array get_node_bindings() const;
+	// Kneeling parameters ({} without [suspension.kneeling]): side, lowering, lower_time, raise_time.
+	Dictionary get_kneeling() const;
 	PackedStringArray get_script_paths() const;
+
+	// The game's SemVer version (project setting application/config/version, ADR 0015).
+	static String get_game_version();
+	// True if `version` satisfies the requirement (Cargo syntax, e.g. ">=0.1, <0.3").
+	static bool version_matches(const String &p_requirement, const String &p_version);
+	// Reads a package file like read_text(); returns {"data": PackedByteArray} or {"error": String}.
+	static Dictionary read_file(const String &p_root, const String &p_relative, int64_t p_max_bytes);
 
 	const omnia::package::VehicleDefinition &definition() const { return definition_; }
 

@@ -724,15 +724,18 @@ def build_interior():
                                        (-1.22, 1.42, -5.95), (-0.30, 1.42, -5.95), (-0.30, 1.28, -5.45), (-1.22, 1.28, -5.45)])
     hexahedron(mesh, "Cab_Black", [(-0.30, floor_y, -5.98), (1.18, floor_y, -5.98), (1.18, floor_y, -5.72), (-0.30, floor_y, -5.72),
                                        (-0.30, 0.95, -6.0), (1.18, 0.95, -5.95), (1.18, 0.92, -5.78), (-0.30, 0.92, -5.78)])
-    # Driver's seat on a pedestal (eye point of the driver camera: -0.75, 2.3, -4.9).
-    box(mesh, "Cab_Black", (-0.88, 0.62, -4.75), (-0.62, 1.22, -4.50), "xXzZ")
-    box(mesh, "Seat", (-1.0, 1.22, -4.92), (-0.50, 1.36, -4.40))
-    hexahedron(mesh, "Seat", [(-1.0, 1.30, -4.46), (-0.50, 1.30, -4.46), (-0.50, 1.30, -4.32), (-1.0, 1.30, -4.32),
-                              (-0.98, 2.05, -4.36), (-0.52, 2.05, -4.36), (-0.52, 2.05, -4.24), (-0.98, 2.05, -4.24)])
+    # Driver's seat on a pedestal, cushion 0.5 m above the platform (eye point DRIVER_EYE).
+    box(mesh, "Cab_Black", (-0.88, 0.62, -4.75), (-0.62, 0.98, -4.50), "xXzZ")
+    box(mesh, "Seat", (-1.0, 0.98, -4.92), (-0.50, 1.12, -4.40))
+    hexahedron(mesh, "Seat", [(-1.0, 1.06, -4.46), (-0.50, 1.06, -4.46), (-0.50, 1.06, -4.32), (-1.0, 1.06, -4.32),
+                              (-0.98, 1.85, -4.36), (-0.52, 1.85, -4.36), (-0.52, 1.85, -4.24), (-0.98, 1.85, -4.24)])
     return mesh
 
 
 STEER_POS = (-0.75, 1.50, -5.36)
+# Seated driver's eye (node DriverEye, the driver camera): ~0.85 m above the cushion, above the
+# middle of the seat.
+DRIVER_EYE = (-0.75, 1.95, -4.65)
 STEER_TILT = math.radians(35.0)  # column axis leans back from vertical towards the driver
 
 
@@ -1001,6 +1004,7 @@ def build(out_path):
     tilt = rot_x(STEER_TILT)  # local +Y -> up and back (+z) towards the driver
     interior.append(g.node("SteeringWheel", count("SteeringWheel", sw), translation=STEER_POS,
                            rotation=mat_to_quat(tilt), extras={"omniabus": {"role": "steering_wheel", "axis": [0, 1, 0]}}))
+    interior.append(g.node("DriverEye", translation=DRIVER_EYE, extras={"omniabus": {"role": "driver_eye"}}))
     lod_children[0].append(g.node("Interior", children=interior, extras={"omniabus": {
         "visibility_range": list(LOD_RANGES["Interior"]), "cast_shadow": False}}))
     wipers = [("Wiper_L", (-0.98, WINDSCREEN[1] + 0.05, ZF - 0.012), 0.95), ("Wiper_R", (0.12, WINDSCREEN[1] + 0.03, ZF - 0.012), 0.95)]

@@ -9,11 +9,12 @@
 #include <vector>
 
 #include "sim/bus_params.h"
+#include "sim/kneeling.h"
 
 namespace omnia::package {
 
 constexpr int FORMAT_MAJOR = 0;
-constexpr int FORMAT_MINOR = 1;
+constexpr int FORMAT_MINOR = 2; // 0.2 = 0.1 + [[sounds]]
 
 struct Vec3 {
 	double x = 0.0, y = 0.0, z = 0.0;
@@ -71,6 +72,12 @@ struct Switch {
 	std::string name, kind, key, node;
 };
 
+// Warning sounds (format 0.2): output "sound.<name>" (bool). A buzzer sounds while the output is
+// true, a chime rings once when it turns true.
+struct Sound {
+	std::string name, kind, node;
+};
+
 struct Instrument {
 	std::string name, node, source, axis;
 	double input_min = 0.0, input_max = 1.0, angle_min = 0.0, angle_max = 0.0;
@@ -82,11 +89,13 @@ struct VehicleDefinition {
 	std::string steering_wheel_node;
 	double steering_wheel_ratio = 0.0; // steering wheel angle / road wheel angle
 	bool has_kneeling = false; // [suspension.kneeling] present: output "kneel"
+	omnia::sim::KneelingParams kneeling; // enabled = has_kneeling
 	std::vector<Axle> axles;
 	std::vector<Door> doors;
 	std::vector<Light> lights;
 	std::vector<Display> displays;
 	std::vector<Switch> switches;
+	std::vector<Sound> sounds;
 	std::vector<Instrument> instruments;
 	int script_api = 0;
 	std::vector<std::string> scripts; // relative paths
@@ -95,7 +104,9 @@ struct VehicleDefinition {
 // Both return false and append human-readable messages ("vehicle.toml:12: axles[1].track: …")
 // to `errors` if the file is invalid. Unknown keys are errors (typos must not pass silently).
 bool parse_manifest(std::string_view text, const std::string &source, Manifest &out, std::vector<std::string> &errors);
-bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &out, std::vector<std::string> &errors);
+// format_minor: the manifest's format version (keys added by later minors are refused before).
+bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &out, std::vector<std::string> &errors,
+		int format_minor = FORMAT_MINOR);
 
 // A package-relative path: forward slashes, no "..", not absolute, no backslashes or colons.
 bool is_safe_relative_path(std::string_view path);
