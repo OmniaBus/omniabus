@@ -20,6 +20,7 @@ func before_each() -> void:
 
 func after_each() -> void:
 	game().settings = _saved_settings
+	game()._env_original = {}
 	game().apply_display()  # undo viewport changes of set_setting/apply_preset (no-op headless)
 	if _had_file:
 		var f := FileAccess.open(PATH, FileAccess.WRITE)
@@ -490,3 +491,77 @@ func test_terrain_quality_sets_chunk_switch_distances() -> void:
 	_fresh.apply_world(scene)
 	assert_eq(scene.get_child(0).visibility_range_end, GAME_SCRIPT.TERRAIN_QUALITY[0].lod0, "clamped")
 	scene.free()
+
+
+# --- review round 1: env overrides, validation, deferred save ---
+
+func test_env_override_is_not_saved_but_player_changes_are() -> void:
+	var g := game()
+	g.settings.merge(GAME_SCRIPT.PRESETS.high, true)
+	g.settings.renderer = "forward_plus"
+	set_env("OMNIABUS_PRESET", "low")
+	set_env("OMNIABUS_SETTINGS", "renderer=mobile")
+	g.apply_env_overrides()
+	assert_eq(g.settings.renderer, "mobile", "override active in memory")
+	g.set_setting("vsync", false)  # an unrelated change saves the file
+	var cfg := ConfigFile.new()
+	assert_eq(cfg.load(PATH), OK)
+	assert_eq(cfg.get_value("settings", "renderer"), "forward_plus", "override not on disk")
+	assert_eq(cfg.get_value("settings", "msaa"), 4, "preset override not on disk")
+	assert_eq(cfg.get_value("settings", "vsync"), false, "the player's change is saved")
+	assert_false(FileAccess.file_exists(GAME_SCRIPT.OVERRIDE_PATH), "no renderer override file either")
+	g.set_setting("msaa", 2)
+	cfg.load(PATH)
+	assert_eq(cfg.get_value("settings", "msaa"), 2, "a key the player changed is saved")
+	assert_eq(cfg.get_value("settings", "shadows"), 2, "other overridden keys still original")
+
+
+func test_apply_preset_overwrites_env_override_on_disk() -> void:
+	set_env("OMNIABUS_SETTINGS", "msaa=0")
+	game().apply_env_overrides()
+	game().apply_preset("medium")
+	var cfg := ConfigFile.new()
+	assert_eq(cfg.load(PATH), OK)
+	assert_eq(cfg.get_value("settings", "msaa"), 2)
+
+
+func test_load_sanitizes_out_of_range_and_unknown_values() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("settings", "view_distance", 0.0)
+	cfg.set_value("settings", "render_scale", 7.0)
+	cfg.set_value("settings", "renderer", "vulkan9")
+	cfg.set_value("settings", "msaa", 3)
+	cfg.set_value("settings", "aa_post", 5)
+	cfg.set_value("settings", "tree_quality", 99)
+	cfg.set_value("settings", "fps_limit", -5)
+	cfg.save(PATH)
+	_fresh.load_settings()
+	assert_eq(_fresh.settings.view_distance, 800.0)
+	assert_eq(_fresh.settings.render_scale, 1.0)
+	assert_eq(_fresh.settings.renderer, "forward_plus")
+	assert_eq(_fresh.settings.msaa, 4)
+	assert_eq(_fresh.settings.aa_post, "off")
+	assert_eq(_fresh.settings.tree_quality, 3)
+	assert_eq(_fresh.settings.fps_limit, 0)
+	assert_false(_fresh.needs_restart() and _fresh.renderer_override == "forward_plus")
+
+
+func test_valid_values_survive_sanitizing() -> void:
+	_fresh.settings.merge(GAME_SCRIPT.PRESETS.ultra, true)
+	_fresh.settings.msaa = 2.0
+	_fresh.sanitize_settings()
+	assert_eq(_fresh.current_preset(), "ultra")
+
+
+func test_slider_changes_save_after_a_pause() -> void:
+	game().set_setting("view_distance", 1111.0)  # persisted
+	game().set_setting("view_distance", 1500.0, false)
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	assert_eq(cfg.get_value("settings", "view_distance"), 1111.0, "not written during the drag")
+	assert_eq(game().settings.view_distance, 1500.0, "but applied")
+	assert_false(game()._save_timer.is_stopped())
+	game()._save_timer.timeout.emit()
+	cfg.load(PATH)
+	assert_eq(cfg.get_value("settings", "view_distance"), 1500.0)
+	game()._save_timer.stop()

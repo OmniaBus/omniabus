@@ -44,6 +44,19 @@ const TERRAIN_QUALITY := [
 	{"lod0": 300.0, "lod1": 2000.0},
 ]
 
+## Valid ranges / options of the settings (anything else read from the file is reset).
+const RANGES := {
+	"render_scale": Vector2(0.5, 1.0), "shadow_distance": Vector2(30.0, 300.0),
+	"view_distance": Vector2(800.0, 5000.0), "fps_limit": Vector2(0, 1000),
+	"tree_quality": Vector2(0, 3), "terrain_quality": Vector2(0, 3), "shadows": Vector2(0, 2),
+	"master_volume": Vector2(0.0, 1.0),
+}
+const CHOICES := {
+	"msaa": [0, 2, 4], "aa_post": ["off", "fxaa", "taa"], "upscaler": ["bilinear", "fsr1", "fsr2"],
+	"renderer": ["forward_plus", "mobile"], "window_mode": ["windowed", "fullscreen", "borderless"],
+	"time_mode": ["real", "fixed"],
+}
+
 const SHADOW_ATLAS_SIZE := [0, 2048, 4096]  # by shadows level
 const OVERRIDE_PATH := "user://override.cfg"  # project_settings_override: carries the renderer choice
 
@@ -72,11 +85,26 @@ var settings := {
 ## Tests: pretend this renderer is running.
 var renderer_override := ""
 
+## Values the settings had before an env override (see apply_env_overrides): saved instead of the
+## override, until the player changes that setting.
+var _env_original := {}
+var _defaults := {}
+var _save_timer: Timer
+
 ## Place chosen in the menu: {tile_dir, name, position: Vector3, heading: float} or {}.
 var start_place := {}
 
 
+func _init() -> void:
+	_defaults = settings.duplicate()
+
+
 func _ready() -> void:
+	_save_timer = Timer.new()
+	_save_timer.one_shot = true
+	_save_timer.wait_time = 0.6
+	_save_timer.timeout.connect(save_settings)
+	add_child(_save_timer)
 	load_settings()
 	apply_display()
 	get_tree().node_added.connect(_on_node_added)
@@ -91,13 +119,33 @@ func load_settings() -> void:
 	else:
 		for key in settings:
 			settings[key] = cfg.get_value("settings", key, settings[key])
+	sanitize_settings()
 	apply_env_overrides()
+
+
+## Brings values read from a hand-edited or old file back into range (a wrong type or an unknown
+## option falls back to the default).
+func sanitize_settings() -> void:
+	for key in _defaults:
+		var d = _defaults[key]
+		var v = settings[key]
+		var number := typeof(d) in [TYPE_INT, TYPE_FLOAT]
+		if (number and typeof(v) not in [TYPE_INT, TYPE_FLOAT]) or (not number and typeof(v) != typeof(d)):
+			settings[key] = d
+	for key in RANGES:
+		settings[key] = clampf(float(settings[key]), RANGES[key].x, RANGES[key].y) if typeof(_defaults[key]) == TYPE_FLOAT \
+				else clampi(int(settings[key]), int(RANGES[key].x), int(RANGES[key].y))
+	for key in CHOICES:
+		if settings[key] not in CHOICES[key]:
+			settings[key] = _defaults[key]
 
 
 ## Tools (perf probes, screenshots), in memory only: OMNIABUS_PRESET=low|medium|high|ultra, then
 ## OMNIABUS_SETTINGS="key=value,key=value" (values converted to the type of the setting).
 func apply_env_overrides() -> void:
 	var forced := OS.get_environment("OMNIABUS_PRESET")
+	for key in PRESETS.get(forced, {}):
+		_remember_original(key)
 	if PRESETS.has(forced):
 		settings.merge(PRESETS[forced], true)
 	for pair in OS.get_environment("OMNIABUS_SETTINGS").split(",", false):
@@ -105,6 +153,7 @@ func apply_env_overrides() -> void:
 		if kv.size() != 2 or not settings.has(kv[0]):
 			push_warning("OMNIABUS_SETTINGS: ignoring '%s'" % pair)
 			continue
+		_remember_original(kv[0])
 		match typeof(settings[kv[0]]):
 			TYPE_BOOL: settings[kv[0]] = kv[1] in ["1", "true", "on"]
 			TYPE_INT: settings[kv[0]] = int(kv[1])
@@ -112,29 +161,52 @@ func apply_env_overrides() -> void:
 			_: settings[kv[0]] = kv[1]
 
 
+func _remember_original(key: String) -> void:
+	if not _env_original.has(key):
+		_env_original[key] = settings[key]
+
+
+## The value of `key` that goes to disk: the player's, not an env override's.
+func _saved_value(key: String):
+	return _env_original.get(key, settings[key])
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	for key in settings:
-		cfg.set_value("settings", key, settings[key])
+		cfg.set_value("settings", key, _saved_value(key))
 	cfg.save(SETTINGS_PATH)
 	write_renderer_override()
 
 
-func set_setting(key: String, value) -> void:
+## Applies a change at once. `persist` = false (sliders) defers the disk write by a moment, so a
+## drag does not write the file on every tick.
+func set_setting(key: String, value, persist := true) -> void:
 	settings[key] = value
-	_apply_all()
+	_env_original.erase(key)
+	_apply_all(persist)
 
 
 func apply_preset(preset: String) -> void:
 	settings.merge(PRESETS[preset], true)
+	for key in PRESETS[preset]:
+		_env_original.erase(key)
 	_apply_all()
 
 
-func _apply_all() -> void:
+func _apply_all(persist := true) -> void:
 	apply_display()
 	apply_world(get_tree().current_scene)
-	save_settings()
+	if persist or _save_timer == null:
+		save_settings()
+	else:
+		_save_timer.start()
 	settings_changed.emit()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _save_timer != null and not _save_timer.is_stopped():
+		save_settings()
 
 
 ## The preset matching the current values, or "custom".
@@ -190,7 +262,7 @@ func effective_graphics() -> Dictionary:
 ## setting application/config/project_settings_override. Forward+ is the project default, so its
 ## choice just removes the file.
 func write_renderer_override() -> void:
-	if String(settings.renderer) == "mobile":
+	if String(_saved_value("renderer")) == "mobile":
 		var cfg := ConfigFile.new()
 		cfg.set_value("rendering", "renderer/rendering_method", "mobile")
 		cfg.save(OVERRIDE_PATH)

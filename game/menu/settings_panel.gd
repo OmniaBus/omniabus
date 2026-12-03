@@ -206,7 +206,7 @@ func _slider(parent: Control, key: String, caption: String, lo: float, hi: float
 	v.custom_minimum_size = Vector2(60, 0)
 	s.value_changed.connect(func(x):
 		v.text = fmt.call(x)
-		Game.set_setting(key, x))
+		Game.set_setting(key, x, false))
 	row.add_child(s)
 	row.add_child(v)
 	_rows[key] = s
