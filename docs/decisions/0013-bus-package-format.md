@@ -81,8 +81,9 @@ reproduced exactly.
    run at the physics rate (120 Hz) — with many AI buses a lower script rate may be needed.
 9. Script API style: string-named signals (`vehicle.set("lamp.stop_request", 1)`) rather than
    generated objects (`lamps.stop_request:set(1)`); outputs must be declared by the definition.
-10. Node naming convention for models (proposal in the format doc; to be aligned with the
-    glTF bus model).
+10. Node names: the normative list in the format doc adopts the names of the first bus model
+    (`Wheel_FL`, `Door1_Front`, `Light_Head_L`, `Display_Front`, `SteeringWheel`, …;
+    `Needle_*`, `Switch_*`, `Lamp_*`, `Kneel` reserved).
 11. License of the default package: CC0 as an example package (ADR 0010 also allows reading it
     as a game asset, which would be CC BY-SA 4.0).
 
