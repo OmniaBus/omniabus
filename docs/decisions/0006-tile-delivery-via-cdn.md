@@ -1,6 +1,8 @@
 # ADR 0006: Pre-built tiles delivered via CDN, not git
 
-- **Status:** Accepted
+- **Status:** Accepted, **amended by [ADR 0012](0012-global-tile-grid-and-tile-content.md)**
+  (the game never *decides*: it loads tiles and meshes their compact geometry; it still
+  never reads raw sources)
 - **Date:** 2026-12-02
 
 ## Context

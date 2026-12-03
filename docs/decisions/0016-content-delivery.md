@@ -4,17 +4,18 @@
   Cloudflare, CDN = Cloudflare R2 —, phasing (§0) and the decisions listed at the end)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN, attribution),
-  ADR 0012 (grid, manifests, Ed25519 signing scheme — proposed), ADR 0014 (asset packs, CDN
-  example layout — proposed), ADR 0015 (mod index publishing — proposed), ADR 0013 (vehicle
-  packages — accepted).
-- **Refines:** the CDN example layout of ADR 0014 §7 (region manifests become content-addressed;
-  one signed head per release instead of one `.sig` per manifest, see §2).
+  ADR 0012 (grid, manifests, phased signing — accepted), ADR 0014 (asset packs, tile parts —
+  accepted), ADR 0015 (mod index publishing — accepted), ADR 0013 (vehicle packages —
+  accepted).
+- **Refines:** ADR 0012/0014 delivery: owns the CDN paths and the head / release-index
+  documents that ADR 0014 §7 refers to (region manifests content-addressed; in phase 2 one
+  signed head per release, see §2).
 
 ## Context
 
 ADR 0006 decided that finished tiles go through a CDN, not git; ADR 0011 added baked imagery;
-ADR 0012/0014 describe content-addressed tile parts, region manifests and asset packs signed
-with Ed25519; ADR 0015 publishes mod archives and a signed index to "the CDN" through any
+ADR 0012/0014 describe content-addressed tile parts, region manifests and asset packs, with
+Ed25519 signing as a later phase; ADR 0015 publishes mod archives and a signed index to "the CDN" through any
 S3-compatible store. None of them fixes the host, the URL layout, how uploads are secured, or
 what the maintainer has to set up. The maintainer registered `omniabus.org` at Cloudflare and
 chose **Cloudflare R2** (S3-compatible object storage, no egress fees, served through
@@ -101,7 +102,7 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
 - **Phase 2 — one signature per publish.** The pointer `latest/world-<major>.sig` is a signature
   envelope (§4) over the head; the head names the release index by sha256; the release index
   names every region manifest and pack manifest by sha256; those name every file by sha256.
-  So one signature covers everything (this satisfies ADR 0012's "every manifest is signed"
+  So one signature covers everything (ADR 0012's signing phase is satisfied
   transitively), there is never a window in which a client could pair a new manifest with an
   old signature, and switching a release is a **single object write**. (ADR 0015 signs its
   index the same way: `v0/index.json` + `v0/index.json.sig`.)
