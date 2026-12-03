@@ -32,7 +32,7 @@ func _ready() -> void:
 	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
 
 	var help := Label.new()
-	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  O Türen  B Halt  Esc Menü"
 	help.add_theme_font_size_override("font_size", 16)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 6)
@@ -64,6 +64,9 @@ func _process(_delta: float) -> void:
 		"   WÜ" if _bus.is_lockup_engaged() else "",
 		"   (P)" if _bus.parking_brake else "",
 	]
+	var telltales := _telltales()
+	if not telltales.is_empty():
+		_status.text += "\n" + telltales
 	var clock := get_tree().get_first_node_in_group("game_clock")
 	if clock:
 		_status.text += "\n" + clock.local_time_text()
@@ -72,6 +75,20 @@ func _process(_delta: float) -> void:
 	_brake_bar.value = _bus.brake
 	if _debug.visible:
 		_debug.text = _debug_text()
+
+
+## Dashboard lamps switched by the bus package's scripts.
+func _telltales() -> String:
+	if not _bus.has_method("lamp"):
+		return ""
+	var lit := PackedStringArray()
+	if _bus.lamp("stop_request") > 0.5:
+		lit.append("HALT")
+	if _bus.lamp("door_open") > 0.5:
+		lit.append("TÜR")
+	if _bus.lamp("door_warning") > 0.5:
+		lit.append("⚠")
+	return "   ".join(lit)
 
 
 func _gear_text() -> String:

@@ -1,0 +1,173 @@
+# Vehicle definition of the OmniaBus default bus (bus package format 0.1,
+# docs/formats/bus-package-v0.md). It reproduces the parameters that were hard-coded in
+# src/sim/bus_params.h, game/bus/bus.tscn and game/bus/bus.gd; the C++ and GDScript tests
+# compare both.
+#
+# Units: SI everywhere (m, kg, s, N, N*m, rad, Pa, W, V, A, C); engine and turbine speeds in
+# rpm, only in keys ending in "_rpm".
+# Positions: vehicle frame, the same as the bus model (docs/formats/bus-package-v0.md):
+# +X right, +Y up, -Z forward; origin on the ground below the middle of the body, at nominal
+# ride height.
+
+[body]
+mass = 13000.0                    # kg, as driven (empty bus + driver)
+center_of_mass = [0.0, 1.1, 0.54]
+# inertia = [Ixx, Iyy, Izz]       # optional, kg*m^2 about the centre of mass; default: from the box
+length = 12.135                   # collision box and placeholder body
+width = 2.55
+height = 2.75
+ground_clearance = 0.35           # underside of the box above the ground
+friction = 0.3                    # body against walls and kerbs (not the tyres)
+drag_coefficient = 0.7
+frontal_area = 7.4                # m^2
+
+[steering]
+max_angle = 0.80                  # rad, inner front wheel at full lock (~46 deg)
+
+[suspension]
+mount_height = 0.83               # spring mount above the ground at nominal ride height
+nominal_length = 0.35             # mount to wheel centre at nominal ride height
+natural_frequency = 1.2           # Hz, air suspension
+damping_ratio = 0.3
+
+# Axles from front to rear. Format 0.1 supports exactly two (solo bus).
+[[axles]]
+name = "front"
+z = -3.2625                       # 2.805 m behind the front face of the 12.135 m body
+track = 2.10
+wheel_radius = 0.478              # 275/70 R22.5
+wheel_inertia = 12.0              # kg*m^2 per wheel
+steered = true
+driven = false
+brake_torque = 10000.0            # N*m per wheel at full service brake
+parking_brake_torque = 0.0
+anti_roll = 60000.0               # N/m
+tyre = "default"
+
+[[axles]]
+name = "rear"
+z = 2.5825                        # wheelbase 5.845 m
+track = 1.80
+wheel_radius = 0.478
+wheel_inertia = 25.0              # twin tyres are simulated as one wheel per side
+steered = false
+driven = true
+brake_torque = 12500.0
+parking_brake_torque = 15000.0
+anti_roll = 80000.0
+tyre = "default"
+twin_tyres = true
+
+# Simplified Pacejka "Magic Formula" F = D sin(C atan(Bx - E(Bx - atan(Bx)))), D = mu * Fz.
+[tyres.default]
+mu = 0.9                          # peak friction, dry asphalt
+bx = 10.0                         # longitudinal, x = slip ratio
+cx = 1.9
+ex = 0.97
+by = 8.0                          # lateral, x = slip angle in rad
+cy = 1.9
+ey = 0.97
+rolling_resistance = 0.008
+low_speed_threshold = 2.0         # m/s, slip denominator floor (numerics)
+
+[engine]
+type = "diesel"
+# Full-load torque curve: [rpm, N*m] pairs with increasing rpm. ~220 kW / 1200 N*m.
+full_load = [
+	[500.0, 600.0], [1000.0, 1100.0], [1200.0, 1200.0], [1600.0, 1200.0],
+	[1800.0, 1130.0], [2000.0, 1030.0], [2200.0, 940.0], [2400.0, 0.0],
+]
+idle_rpm = 600.0
+governor_rpm = 2300.0             # fuel is cut above this speed
+inertia = 1.5                     # kg*m^2, crankshaft + flywheel + converter pump
+drag_torque_base = 40.0           # N*m, motoring friction at 0 rpm
+drag_torque_per_rpm = 0.045       # N*m per rpm
+idle_gain = 8.0                   # N*m per rpm below idle (idle governor)
+
+# 6-speed torque-converter automatic (ZF EcoLife class).
+[transmission]
+type = "torque_converter_automatic"
+ratios = [3.36, 1.91, 1.42, 1.00, 0.72, 0.62]
+reverse_ratio = 4.0
+final_drive = 5.74
+efficiency = 0.94
+output_inertia = 4.0              # kg*m^2 at the wheels (shafts, differential)
+speed_limiter = 22.22222222222222 # m/s (80 km/h)
+
+[transmission.converter]
+capacity = 0.0427                 # pump torque = capacity * (w_pump^2 - w_turbine^2)
+stall_torque_ratio = 1.9
+coupling_speed_ratio = 0.85       # torque multiplication ends here
+lockup_min_gear = 2
+lockup_engage_turbine_rpm = 1100.0
+lockup_release_rpm = 850.0
+
+[transmission.shifting]
+min_upshift_interval = 1.2        # s
+min_downshift_interval = 0.4      # s
+first_gear_speed = 1.5            # m/s, below this the gearbox drops to 1st
+upshift_rpm = [1300.0, 1900.0]    # turbine rpm at [no throttle, full throttle]
+downshift_rpm = [650.0, 1000.0]
+
+# Doors (right-hand traffic: doors on the right).
+[[doors]]
+name = "front"
+side = "right"
+z = -5.2
+width = 1.25
+height = 2.4
+open_time = 2.5
+close_time = 3.0
+
+[[doors]]
+name = "middle"
+side = "right"
+z = -0.6
+width = 1.25
+height = 2.4
+open_time = 2.5
+close_time = 3.0
+
+[[doors]]
+name = "rear"
+side = "right"
+z = 3.6
+width = 1.25
+height = 2.4
+open_time = 2.5
+close_time = 3.0
+
+# Lamps scripts may switch: output "lamp.<name>" (0..1).
+[[lights]]
+name = "stop_request"
+kind = "telltale"                 # dashboard lamp
+
+[[lights]]
+name = "door_warning"
+kind = "telltale"
+
+[[lights]]
+name = "door_open"
+kind = "telltale"
+
+# Destination displays: output "display.<name>" (text).
+[[displays]]
+name = "front"
+kind = "destination"
+text = ""
+
+# Switches: pressing one sends the event "switch.<name>" to the scripts.
+[[switches]]
+name = "doors"
+kind = "push"
+key = "O"
+
+[[switches]]
+name = "stop_request"
+kind = "push"
+key = "B"                         # stands in for a passenger until passengers exist
+
+# Lua scripts, each in its own sandbox (ADR 0003).
+[scripts]
+api = 0
+files = ["scripts/doors.lua"]
