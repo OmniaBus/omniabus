@@ -85,6 +85,12 @@ func _write(path: String, text: String) -> void:
 	f.store_string(text)
 
 
+func _write_bytes(path: String, data: PackedByteArray) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(data)
+
+
 ## A package with the Linz model, kneeling, sounds and script displays in `dir`. `edit` may
 ## change vehicle.toml, `manifest_edit` package.toml.
 func _make_package(dir := PKG, edit := Callable(), manifest_edit := Callable(), script := SCRIPT) -> String:
@@ -223,22 +229,25 @@ func test_model_uris_must_stay_inside_the_package() -> void:
 
 func test_model_files_are_inlined_as_data_uris() -> void:
 	_make_package()
-	_write(PKG.path_join("textures/a+b.png"), "png bytes")
+	var png := Image.create(2, 2, false, Image.FORMAT_RGBA8).save_png_to_buffer()
+	_write_bytes(PKG.path_join("textures/a+b.png"), png)
 	_write(PKG.path_join("textures/a b.png"), "other")
-	var r := PackageModel.inline_glb(_glb('{"images":[{"uri":"textures/a+b.png"},{"uri":"data:image/png;base64,AA=="}],"x":0.1234567890123}'), PKG, "")
+	var inline_uri := "data:image/png;base64," + Marshalls.raw_to_base64(png)
+	var r := PackageModel.inline_glb(_glb(JSON.stringify({ "images": [{ "uri": "textures/a+b.png" }, { "uri": inline_uri }],
+			"x": 0.1234567890123 }, "", false, true)), PKG, "")
 	assert_false(r.has("error"), str(r))
 	var bytes: PackedByteArray = r.data
 	assert_eq(bytes.decode_u32(8), bytes.size(), "glb length")
 	assert_eq(bytes.decode_u32(12) % 4, 0, "JSON chunk aligned")
 	var json: Dictionary = JSON.parse_string(bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8())
-	assert_eq(json.images[0].uri, "data:image/png;base64," + Marshalls.raw_to_base64("png bytes".to_utf8_buffer()),
+	assert_eq(json.images[0].uri, "data:image/png;base64," + Marshalls.raw_to_base64(png),
 			"'+' kept like Godot's own file decoding; no path left for the ResourceLoader")
-	assert_eq(json.images[1].uri, "data:image/png;base64,AA==", "data: URIs stay")
+	assert_eq(json.images[1].uri, inline_uri, "data: URIs stay")
 	assert_eq(json.x, 0.1234567890123, "full float precision")
 
 
-## A minimal .glb with the given JSON chunk.
-func _glb(json: String) -> PackedByteArray:
+## A minimal .glb with the given JSON chunk (and BIN chunk).
+func _glb(json: String, bin := PackedByteArray()) -> PackedByteArray:
 	var j := json.to_utf8_buffer()
 	while j.size() % 4 != 0:
 		j.append(0x20)
@@ -250,6 +259,14 @@ func _glb(json: String) -> PackedByteArray:
 	out.encode_u32(12, j.size())
 	out.encode_u32(16, PackageModel.CHUNK_JSON)
 	out.append_array(j)
+	if not bin.is_empty():
+		var header := PackedByteArray()
+		header.resize(8)
+		header.encode_u32(0, bin.size())
+		header.encode_u32(4, PackageModel.CHUNK_BIN)
+		out.append_array(header)
+		out.append_array(bin)
+		out.encode_u32(8, out.size())
 	return out
 
 
@@ -307,7 +324,7 @@ func test_route_inputs_drive_script_displays() -> void:
 
 func test_model_uri_count_and_repeats_are_bounded() -> void:
 	_make_package()
-	_write(PKG.path_join("textures/a.png"), "png")
+	_write_bytes(PKG.path_join("textures/a.png"), Image.create(2, 2, false, Image.FORMAT_RGBA8).save_png_to_buffer())
 	var r := PackageModel.inline_glb(_glb('{"images":[{"uri":"textures/a.png"},{"uri":"textures/a.png"}]}'), PKG, "")
 	var json: Dictionary = JSON.parse_string(r.data.slice(20, 20 + r.data.decode_u32(12)).get_string_from_utf8())
 	assert_eq(json.images[0].uri, json.images[1].uri, "a file referenced twice is inlined from one read")
@@ -316,6 +333,88 @@ func test_model_uri_count_and_repeats_are_bounded() -> void:
 		many.append({ "uri": "textures/a.png" })
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "images": many })), PKG, "")
 	assert_true(r.get("error", "").contains("more than %d external URIs" % PackageModel.MAX_EXTERNAL_URIS), str(r.get("error")))
+
+
+func test_image_sizes_from_headers() -> void:
+	var img := Image.create(5, 3, false, Image.FORMAT_RGBA8)
+	assert_eq(PackageModel.image_size(img.save_png_to_buffer()), Vector2i(5, 3), "PNG")
+	assert_eq(PackageModel.image_size(img.save_jpg_to_buffer()), Vector2i(5, 3), "JPEG")
+	assert_eq(PackageModel.image_size(img.save_webp_to_buffer(false)), Vector2i(5, 3), "WebP lossless")
+	assert_eq(PackageModel.image_size(img.save_webp_to_buffer(true)), Vector2i(5, 3), "WebP lossy")
+	var ktx := PackedByteArray([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A])
+	ktx.resize(32)
+	ktx.encode_u32(20, 512)
+	ktx.encode_u32(24, 256)
+	assert_eq(PackageModel.image_size(ktx), Vector2i(512, 256), "KTX2")
+	assert_eq(PackageModel.image_size("GIF89a......".to_utf8_buffer()), Vector2i.ZERO, "unknown formats")
+
+
+func test_decoded_image_size_is_bounded() -> void:
+	_make_package()
+	# A PNG header claiming 20000 x 20000 px: refused before anything is decoded.
+	var png := Image.create(4, 4, false, Image.FORMAT_RGBA8).save_png_to_buffer()
+	var huge := png.duplicate()
+	for at in [16, 20]:
+		huge[at] = 0
+		huge[at + 1] = 0
+		huge[at + 2] = 0x4E
+		huge[at + 3] = 0x20
+	var uri := "data:image/png;base64," + Marshalls.raw_to_base64(huge)
+	var r := PackageModel.inline_glb(_glb(JSON.stringify({ "images": [{ "uri": uri }] })), PKG, "")
+	assert_true(r.get("error", "").contains("20000x20000 is larger than 4096"), str(r.get("error")))
+	# The same small image referenced by too many entries.
+	var ok_uri := "data:image/png;base64," + Marshalls.raw_to_base64(png)
+	var many := []
+	for i in PackageModel.MAX_IMAGES + 1:
+		many.append({ "uri": ok_uri })
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "images": many })), PKG, "")
+	assert_true(r.get("error", "").contains("more than %d images" % PackageModel.MAX_IMAGES), str(r.get("error")))
+	# Images in the BIN chunk (bufferView) are measured too; garbage is refused.
+	var bin := png.duplicate()
+	while bin.size() % 4 != 0:
+		bin.append(0)
+	var json := { "buffers": [{ "byteLength": bin.size() }], "bufferViews": [{ "buffer": 0, "byteLength": png.size() }],
+			"images": [{ "bufferView": 0, "mimeType": "image/png" }] }
+	r = PackageModel.inline_glb(_glb(JSON.stringify(json), bin), PKG, "")
+	assert_false(r.has("error"), "a 4x4 PNG in the BIN chunk: %s" % r.get("error"))
+	json.bufferViews[0].byteOffset = 4
+	r = PackageModel.inline_glb(_glb(JSON.stringify(json), bin), PKG, "")
+	assert_true(r.get("error", "").contains("not a readable PNG"), str(r.get("error")))
+
+
+func test_runtime_textures_get_mipmaps() -> void:
+	_make_package()
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	var mat := StandardMaterial3D.new()
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.5, 0.5, 1.0))
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.normal_enabled = true
+	mat.normal_texture = ImageTexture.create_from_image(img)
+	mesh.mesh.material = mat
+	var root := Node3D.new()
+	root.add_child(mesh)
+	mesh.owner = root
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	assert_eq(doc.append_from_scene(root, state), OK)
+	assert_eq(doc.write_to_filesystem(state, ProjectSettings.globalize_path(PKG.path_join("model.glb"))), OK)
+	root.free()
+	var pkg := BusPackage.new()
+	assert_eq(pkg.load(PKG), OK)
+	var loaded := PackageModel.load_model(pkg)
+	assert_true(loaded.has("scene"), str(loaded.get("error")))
+	var textures := 0
+	for m in loaded.scene.find_children("*", "MeshInstance3D", true, false):
+		var surface_mat := (m as MeshInstance3D).mesh.surface_get_material(0) as BaseMaterial3D
+		for t in [BaseMaterial3D.TEXTURE_ALBEDO, BaseMaterial3D.TEXTURE_NORMAL]:
+			var tex := surface_mat.get_texture(t) if surface_mat else null
+			if tex:
+				textures += 1
+				assert_true(tex.get_image().has_mipmaps(), "texture %d has mipmaps" % t)
+	assert_eq(textures, 2, "albedo and normal map survived the round trip")
+	loaded.scene.free()
 
 
 func test_lamps_sharing_a_mesh() -> void:
