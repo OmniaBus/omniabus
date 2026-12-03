@@ -131,6 +131,8 @@ func _apply_visibility_ranges(root: Node) -> void:
 		var n := String(mi.name)
 		if n.begins_with("terrain"):
 			var r: Vector2 = LOD_RANGES.get(n.get_slice("_", 3), Vector2.ZERO)
+			if LOD_RANGES.has(n.get_slice("_", 3)):
+				mi.set_meta("terrain_lod", int(n.get_slice("_", 3).trim_prefix("lod")))  # see Game.apply_terrain_quality
 			mi.visibility_range_begin = r.x
 			mi.visibility_range_end = r.y
 			mi.visibility_range_begin_margin = 10.0
@@ -206,6 +208,7 @@ func _load_trees(path: String, count: int) -> void:
 			var inst := MultiMeshInstance3D.new()
 			inst.multimesh = mm
 			inst.position = centre
+			inst.set_meta("tree_lod", lod)  # Game.apply_tree_quality sets the ranges below per quality level
 			inst.visibility_range_begin = TREE_LODS[lod]
 			inst.visibility_range_end = TREE_LODS[lod + 1] if lod + 1 < TREE_LODS.size() else TREE_RANGE
 			if lod + 1 == TREE_LODS.size():

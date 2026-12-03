@@ -9,28 +9,68 @@ const MENU_SCENE := "res://menu/main_menu.tscn"
 const WORLD_SCENE := "res://linz.tscn"
 const TEST_TRACK_SCENE := "res://main.tscn"
 
-## Quality presets: msaa (0 off, 2, 4), shadows (0 off, 1 near, 2 far), view distance (m),
-## render scale.
+## Quality presets. msaa: 0 off, 2, 4. aa_post: off | fxaa | taa. upscaler: bilinear | fsr1 | fsr2
+## (render_scale < 1 renders smaller and upscales; FSR 2 and TAA need Forward+). shadows: 0 off,
+## 1 low, 2 high (atlas size + filter) up to shadow_distance (m). view_distance (m) = camera far +
+## fog. tree_quality / terrain_quality index TREE_QUALITY / TERRAIN_QUALITY. FSR 1/2 and TAA cost
+## 3-17 ms on an Intel UHD 630, so no preset uses them. Not part of a preset: window mode, vsync,
+## fps_limit, renderer, time, audio.
 const PRESETS := {
-	"low": {"msaa": 0, "shadows": 0, "ssao": false, "view_distance": 1200.0, "render_scale": 0.75},
-	"medium": {"msaa": 2, "shadows": 1, "ssao": false, "view_distance": 2000.0, "render_scale": 1.0},
-	"high": {"msaa": 4, "shadows": 2, "ssao": true, "view_distance": 3000.0, "render_scale": 1.0},
+	"low": {"msaa": 0, "aa_post": "fxaa", "upscaler": "bilinear", "render_scale": 0.75, "shadows": 0,
+		"shadow_distance": 60.0, "ssao": false, "view_distance": 1200.0, "tree_quality": 0, "terrain_quality": 0},
+	"medium": {"msaa": 2, "aa_post": "off", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 1,
+		"shadow_distance": 60.0, "ssao": false, "view_distance": 2000.0, "tree_quality": 1, "terrain_quality": 1},
+	"high": {"msaa": 4, "aa_post": "off", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 2,
+		"shadow_distance": 120.0, "ssao": true, "view_distance": 3000.0, "tree_quality": 2, "terrain_quality": 2},
+	"ultra": {"msaa": 4, "aa_post": "fxaa", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 2,
+		"shadow_distance": 250.0, "ssao": true, "view_distance": 5000.0, "tree_quality": 3, "terrain_quality": 3},
 }
+
+## Tree LOD starts (m, LOD 0/1/2) and the distance beyond which trees fade out, per tree_quality.
+## tile_world.gd tags every tree MultiMeshInstance3D with the meta "tree_lod".
+const TREE_QUALITY := [
+	{"lods": [0.0, 40.0, 110.0], "range": 380.0},
+	{"lods": [0.0, 70.0, 180.0], "range": 500.0},
+	{"lods": [0.0, 100.0, 250.0], "range": 650.0},
+	{"lods": [0.0, 130.0, 320.0], "range": 850.0},
+]
+
+## End distance (m) of the finest (LOD 0) and middle (LOD 1) terrain chunks per terrain_quality.
+## tile_world.gd tags terrain meshes with the meta "terrain_lod" (0..2).
+const TERRAIN_QUALITY := [
+	{"lod0": 100.0, "lod1": 700.0},
+	{"lod0": 150.0, "lod1": 1000.0},
+	{"lod0": 220.0, "lod1": 1200.0},
+	{"lod0": 300.0, "lod1": 2000.0},
+]
+
+const SHADOW_ATLAS_SIZE := [0, 2048, 4096]  # by shadows level
+const OVERRIDE_PATH := "user://override.cfg"  # project_settings_override: carries the renderer choice
 
 var settings := {
 	"window_mode": "windowed",  # windowed | fullscreen | borderless
 	"vsync": true,
+	"fps_limit": 0,  # 0 = unlimited
+	"renderer": "forward_plus",  # forward_plus | mobile (applies after a restart)
 	"msaa": 4,
+	"aa_post": "off",
+	"upscaler": "bilinear",
+	"render_scale": 1.0,
 	"shadows": 2,
+	"shadow_distance": 120.0,
 	"ssao": true,
 	"view_distance": 3000.0,
-	"render_scale": 1.0,
+	"tree_quality": 2,
+	"terrain_quality": 2,
 	"time_mode": "real",  # real | fixed
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
 	"master_volume": 0.8,
 }
+
+## Tests: pretend this renderer is running.
+var renderer_override := ""
 
 ## Place chosen in the menu: {tile_dir, name, position: Vector3, heading: float} or {}.
 var start_place := {}
@@ -45,13 +85,31 @@ func _ready() -> void:
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
-		# First start: integrated GPUs get the medium preset.
+		# First start: integrated GPUs get the low preset (medium is ~23 ms on an Intel UHD 630).
 		if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
-			for key in PRESETS.medium:
-				settings[key] = PRESETS.medium[key]
-		return
-	for key in settings:
-		settings[key] = cfg.get_value("settings", key, settings[key])
+			settings.merge(PRESETS.low, true)
+	else:
+		for key in settings:
+			settings[key] = cfg.get_value("settings", key, settings[key])
+	apply_env_overrides()
+
+
+## Tools (perf probes, screenshots), in memory only: OMNIABUS_PRESET=low|medium|high|ultra, then
+## OMNIABUS_SETTINGS="key=value,key=value" (values converted to the type of the setting).
+func apply_env_overrides() -> void:
+	var forced := OS.get_environment("OMNIABUS_PRESET")
+	if PRESETS.has(forced):
+		settings.merge(PRESETS[forced], true)
+	for pair in OS.get_environment("OMNIABUS_SETTINGS").split(",", false):
+		var kv := pair.split("=", true, 1)
+		if kv.size() != 2 or not settings.has(kv[0]):
+			push_warning("OMNIABUS_SETTINGS: ignoring '%s'" % pair)
+			continue
+		match typeof(settings[kv[0]]):
+			TYPE_BOOL: settings[kv[0]] = kv[1] in ["1", "true", "on"]
+			TYPE_INT: settings[kv[0]] = int(kv[1])
+			TYPE_FLOAT: settings[kv[0]] = float(kv[1])
+			_: settings[kv[0]] = kv[1]
 
 
 func save_settings() -> void:
@@ -59,19 +117,20 @@ func save_settings() -> void:
 	for key in settings:
 		cfg.set_value("settings", key, settings[key])
 	cfg.save(SETTINGS_PATH)
+	write_renderer_override()
 
 
 func set_setting(key: String, value) -> void:
 	settings[key] = value
-	apply_display()
-	apply_world(get_tree().current_scene)
-	save_settings()
-	settings_changed.emit()
+	_apply_all()
 
 
 func apply_preset(preset: String) -> void:
-	for key in PRESETS[preset]:
-		settings[key] = PRESETS[preset][key]
+	settings.merge(PRESETS[preset], true)
+	_apply_all()
+
+
+func _apply_all() -> void:
 	apply_display()
 	apply_world(get_tree().current_scene)
 	save_settings()
@@ -83,14 +142,83 @@ func current_preset() -> String:
 	for name in PRESETS:
 		var match_all := true
 		for key in PRESETS[name]:
-			if not is_equal_approx(float(settings[key]), float(PRESETS[name][key])):  # bool -> 0/1
+			var want = PRESETS[name][key]
+			var have = settings[key]
+			if want is String:
+				match_all = match_all and have == want
+			elif not is_equal_approx(float(have), float(want)):  # bool -> 0/1
 				match_all = false
 		if match_all:
 			return name
 	return "custom"
 
 
+## "forward_plus" / "mobile" / "gl_compatibility": the renderer this process runs on.
+func active_renderer() -> String:
+	return renderer_override if renderer_override != "" else RenderingServer.get_current_rendering_method()
+
+
+## The renderer setting differs from the running one (takes effect after a restart).
+func needs_restart() -> bool:
+	return String(settings.renderer) != active_renderer()
+
+
+## Mobile renderer: no SSAO, FSR 2 and TAA are Forward+ only.
+func supports_advanced_effects() -> bool:
+	return active_renderer() == "forward_plus"
+
+
+## Graphics values as actually applied: the settings with what the running renderer lacks removed.
+func effective_graphics() -> Dictionary:
+	var g := {
+		"msaa": int(settings.msaa),
+		"aa_post": String(settings.aa_post),
+		"upscaler": String(settings.upscaler),
+		"render_scale": clampf(float(settings.render_scale), 0.5, 1.0),
+		"ssao": bool(settings.ssao),
+	}
+	if not supports_advanced_effects():
+		g.ssao = false
+		if g.aa_post == "taa":
+			g.aa_post = "fxaa"
+		if g.upscaler == "fsr2":
+			g.upscaler = "fsr1"
+	return g
+
+
+## Renderer for the next start: user://override.cfg is read at startup through the project
+## setting application/config/project_settings_override. Forward+ is the project default, so its
+## choice just removes the file.
+func write_renderer_override() -> void:
+	if String(settings.renderer) == "mobile":
+		var cfg := ConfigFile.new()
+		cfg.set_value("rendering", "renderer/rendering_method", "mobile")
+		cfg.save(OVERRIDE_PATH)
+	elif FileAccess.file_exists(OVERRIDE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(OVERRIDE_PATH))
+
+
+## Command line for restarting the game: the current one minus an explicit --rendering-method,
+## which would override the saved renderer choice.
+static func restart_args(args: PackedStringArray) -> PackedStringArray:
+	var out := PackedStringArray()
+	var i := 0
+	while i < args.size():
+		if args[i] == "--rendering-method":
+			i += 2
+			continue
+		out.append(args[i])
+		i += 1
+	return out
+
+
+func restart() -> void:
+	OS.create_process(OS.get_executable_path(), restart_args(OS.get_cmdline_args()))
+	get_tree().quit()
+
+
 func apply_display() -> void:
+	apply_graphics(get_viewport())
 	if DisplayServer.get_name() == "headless":
 		return
 	match settings.window_mode:
@@ -102,19 +230,32 @@ func apply_display() -> void:
 			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.vsync else DisplayServer.VSYNC_DISABLED)
-	var vp := get_viewport()
-	vp.msaa_3d = {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}.get(int(settings.msaa), Viewport.MSAA_4X)
-	vp.scaling_3d_scale = float(settings.render_scale)
+	Engine.max_fps = maxi(0, int(settings.fps_limit))
 
 
-## Applies world-related settings to a freshly loaded scene (sun shadows, view distance).
+## Anti-aliasing, upscaling and shadow quality: everything that lives on the viewport / renderer.
+func apply_graphics(vp: Viewport) -> void:
+	var g := effective_graphics()
+	vp.msaa_3d = {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X}.get(g.msaa, Viewport.MSAA_4X)
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if g.aa_post == "fxaa" else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.use_taa = g.aa_post == "taa"
+	vp.scaling_3d_mode = {"bilinear": Viewport.SCALING_3D_MODE_BILINEAR, "fsr1": Viewport.SCALING_3D_MODE_FSR,
+		"fsr2": Viewport.SCALING_3D_MODE_FSR2}.get(g.upscaler, Viewport.SCALING_3D_MODE_BILINEAR)
+	vp.scaling_3d_scale = g.render_scale
+	var level := clampi(int(settings.shadows), 1, 2)
+	RenderingServer.directional_shadow_atlas_set_size(SHADOW_ATLAS_SIZE[level], true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_LOW if level == 1 else RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+
+
+## Applies world-related settings to a freshly loaded scene (sun shadows, view distance, trees).
 func apply_world(scene: Node) -> void:
 	if scene == null:
 		return
 	var sun := scene.get_node_or_null("Sun") as DirectionalLight3D
 	if sun:
 		sun.set_meta("shadows_allowed", int(settings.shadows) > 0)
-		sun.directional_shadow_max_distance = 60.0 if int(settings.shadows) == 1 else 120.0
+		sun.directional_shadow_max_distance = float(settings.shadow_distance)
 		if int(settings.shadows) == 0:
 			sun.shadow_enabled = false
 	var cam := scene.get_node_or_null("Camera") as Camera3D
@@ -127,7 +268,35 @@ func apply_world(scene: Node) -> void:
 		var fog := 0.0006 * 3000.0 / float(settings.view_distance)
 		env_node.environment.set_meta("base_fog_density", fog)
 		env_node.environment.fog_density = fog
-		env_node.environment.ssao_enabled = bool(settings.ssao)
+		env_node.environment.ssao_enabled = effective_graphics().ssao
+	apply_tree_quality(scene)
+	apply_terrain_quality(scene)
+
+
+## Distances at which the terrain chunks switch between their LODs.
+func apply_terrain_quality(scene: Node) -> void:
+	var q: Dictionary = TERRAIN_QUALITY[clampi(int(settings.terrain_quality), 0, TERRAIN_QUALITY.size() - 1)]
+	for node in scene.find_children("terrain*", "MeshInstance3D", true, false):
+		if not node.has_meta("terrain_lod"):
+			continue
+		match int(node.get_meta("terrain_lod")):
+			0: node.visibility_range_end = q.lod0
+			1:
+				node.visibility_range_begin = q.lod0
+				node.visibility_range_end = q.lod1
+			2: node.visibility_range_begin = q.lod1
+
+
+## Tree LOD distances and fade-out range of every tree chunk below `scene`.
+func apply_tree_quality(scene: Node) -> void:
+	var q: Dictionary = TREE_QUALITY[clampi(int(settings.tree_quality), 0, TREE_QUALITY.size() - 1)]
+	var lods: Array = q.lods
+	for node in scene.find_children("*", "MultiMeshInstance3D", true, false):
+		if not node.has_meta("tree_lod"):
+			continue
+		var lod: int = node.get_meta("tree_lod")
+		node.visibility_range_begin = lods[lod]
+		node.visibility_range_end = lods[lod + 1] if lod + 1 < lods.size() else q.range
 
 
 ## Local start time as unix UTC, or -1 for "now".

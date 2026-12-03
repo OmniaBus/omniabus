@@ -93,6 +93,7 @@ func test_meshes_get_materials_and_visibility_ranges() -> void:
 	if terrain == null or roads == null or buildings == null:
 		return
 	assert_eq(terrain.visibility_range_end, 220.0, "terrain lod0 range")
+	assert_eq(terrain.get_meta("terrain_lod"), 0, "terrain chunks are tagged for Game.apply_terrain_quality")
 	assert_eq(roads.visibility_range_end, 2500.0, "road range")
 	assert_eq(buildings.visibility_range_end, 1800.0, "building range")
 	for mi in [terrain, roads, buildings]:
