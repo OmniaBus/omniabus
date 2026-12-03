@@ -27,6 +27,12 @@ func _world() -> Node3D:
 	var root := Node3D.new()
 	var bus := Node3D.new()
 	bus.name = "Bus"
+	# Records what the tile world shows on the destination displays.
+	var recorder := GDScript.new()
+	recorder.source_code = "extends Node3D\nvar destination := []\n" \
+		+ "func set_destination(line: String, towards: String) -> void:\n\tdestination = [line, towards]\n"
+	recorder.reload()
+	bus.set_script(recorder)
 	root.add_child(bus)
 	var world: Node3D = TILE_WORLD.new()
 	world.name = "World"
@@ -180,6 +186,7 @@ func test_bus_placed_at_spawn() -> void:
 	var bus := world.get_node("../Bus") as Node3D
 	assert_vec_near(bus.global_position, Vector3(1.5, _h(1.5, 40.0), 40.0), 1e-4, "spawn position")
 	assert_vec_near(-bus.global_transform.basis.z, Vector3(0, 0, -1), 1e-4, "heading 0 = north")
+	assert_eq(bus.destination, ["T1", "Testhausen Nord"], "first route's line and destination shown")
 
 
 func test_bus_placed_at_start_place() -> void:
@@ -188,6 +195,15 @@ func test_bus_placed_at_start_place() -> void:
 	var bus := world.get_node("../Bus") as Node3D
 	assert_vec_near(bus.global_position, Vector3(5, 1, -7), 1e-4, "start place position")
 	assert_vec_near(-bus.global_transform.basis.z, Vector3(-1, 0, 0), 1e-4, "heading pi/2 = west")
+	assert_eq(bus.destination, ["", ""], "start place without a line: displays dark")
+
+
+func test_start_place_line_shown_on_the_displays() -> void:
+	game().start_place = {"tile_dir": fixture_tile_dir(), "position": Vector3(5, 1, -7), "heading": 0.0,
+		"line": "38", "towards": "Jäger im Tal"}
+	var world := _world()
+	var bus := world.get_node("../Bus") as Node3D
+	assert_eq(bus.destination, ["38", "Jäger im Tal"], "start place line and direction")
 
 
 ## Copies the fixture to user://test_tile, applying `edit` to tile.json and `terrain` bytes.

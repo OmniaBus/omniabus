@@ -7,6 +7,10 @@ set -eu
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
 ulimit -c 0
+if [ $# -lt 1 ]; then
+	echo "usage: tools/bus_views.sh <out_dir> [\"name:distance:height:azimuth[:fov[:x:y:z]];…\"] [extra args]" >&2
+	exit 2
+fi
 mkdir -p "$1"
 OUT="$(realpath "$1")"
 VIEWS="${2:-}"

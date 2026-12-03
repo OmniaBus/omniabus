@@ -3,7 +3,9 @@
 Generic two-axle low-floor solo bus (proportions of a Mercedes-Benz Citaro / MAN Lion's City)
 in a "Linz Linien"-like look: glossy black upper body and window band, silver skirt, orange
 cant-rail stripe and front corners, white roof. Reference: the LINZ AG LINIEN
-"schwarz-silber-orange" livery from their press kits. No logos or trademarks are used.
+"schwarz-silber-orange" livery from their press kits. No logos or trademarks are used. This is
+an independent fan-made model, not affiliated with or endorsed by LINZ AG, Mercedes-Benz or MAN;
+their names are trademarks of their owners and appear here only to describe the reference.
 
 This folder is self-contained (no game code) so it can move 1:1 into the package repository
 `OmniaBus/bus-linz-ag` as a package of type `vehicle`, kind `bus`. The package format (definition file, Lua scripts) and the normative list
@@ -57,7 +59,7 @@ Tags in `extras.omniabus`, applied by `game/bus/bus.gd`:
 
 Current ranges: `LOD0` 0–40 m (≈ 26 k triangles in view), `LOD1` 40–150 m (≈ 9 k), `LOD2` from
 150 m (≈ 4 k); `LOD01` (doors, mirrors, displays) 0–150 m; `Interior` (cab) 0–30 m;
-wheel `_LOD1` meshes from 40 m. Lamps have no range (visible at night from far away).
+wheel `_LOD1` meshes from 40 m; indicators 0–150 m. Head and tail lamps have no range (visible at night from far away).
 
 ### Materials and colours
 

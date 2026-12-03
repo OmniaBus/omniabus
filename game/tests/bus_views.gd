@@ -43,6 +43,10 @@ func _initialize() -> void:
 			quit(2)
 			return
 		_views.append(fields)
+	if _views.is_empty():
+		push_error("no views given")
+		quit(2)
+		return
 	change_scene_to_file(_scene_path)
 
 
@@ -101,8 +105,7 @@ func _place() -> void:
 	var centre := xf * target
 	cam.global_position = xf * (Vector3(target.x, 0.0, target.z) + dir * float(v[1]) + Vector3(0.0, float(v[2]), 0.0))
 	cam.look_at(centre, Vector3.UP)
-	if v.size() > 4:
-		cam.fov = float(v[4])
+	cam.fov = float(v[4]) if v.size() > 4 else 70.0
 
 
 func _park_on_route() -> void:

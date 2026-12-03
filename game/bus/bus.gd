@@ -102,6 +102,7 @@ func set_destination(line: String, towards: String) -> void:
 		label.text = text
 		label.font_size = DISPLAY_FONT_SIZE
 		label.modulate = DISPLAY_COLOR
+		label.font = ThemeDB.fallback_font  # the font measured below
 		label.outline_size = 0
 		label.shaded = false
 		label.double_sided = false
@@ -109,7 +110,7 @@ func set_destination(line: String, towards: String) -> void:
 		label.visibility_range_end = 150.0
 		# Fit the text into the panel (75 % of its height, at most 94 % of its width).
 		var width := maxf(absf(box.size.dot(facing.cross(Vector3.UP))), 0.01)
-		var text_px := ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, DISPLAY_FONT_SIZE)
+		var text_px := label.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, DISPLAY_FONT_SIZE)
 		label.pixel_size = minf(box.size.y * 0.75 / DISPLAY_FONT_SIZE, width * 0.94 / maxf(text_px.x, 1.0))
 		# Label3D shows its text towards +z: turn it to the panel's facing.
 		label.basis = Basis(Vector3.UP, atan2(facing.x, facing.z))
@@ -144,7 +145,13 @@ func _build_body() -> void:
 ## Instances the bus model (tools/models/make_bus.py, node names in
 ## game/assets/vehicles/bus-linz-ag/README.md) and applies the render settings stored in its nodes.
 func _build_model() -> void:
-	model = model_scene.instantiate()
+	var root: Node = model_scene.instantiate() if model_scene else null
+	model = root as Node3D
+	if model == null:
+		push_error("bus model scene is missing or its root is not a Node3D")
+		if root:
+			root.free()
+		model = Node3D.new()  # empty model: the bus still drives, just invisible
 	model.name = "Model"
 	add_child(model)
 	_apply_render_settings(model, Vector2(-1.0, -1.0), true)
@@ -164,13 +171,18 @@ func _build_model() -> void:
 ## by the meshes below a node) and `shadow_only` (that node only); turns on vertex colours.
 static func _apply_render_settings(node: Node, inherited: Vector2, shadow: bool) -> void:
 	var range_ := inherited
-	var extras: Variant = node.get_meta("extras") if node.has_meta("extras") else null
-	if extras is Dictionary and extras.has("omniabus"):
-		var tags: Dictionary = extras.omniabus
-		if tags.has("visibility_range"):
-			var r: Array = tags.visibility_range
+	var shadow_only := false
+	var tags := _omniabus_tags(node)
+	if tags.has("visibility_range"):
+		var r: Variant = tags.visibility_range
+		if _valid_range(r):
 			range_ = Vector2(r[0], r[1])
-		shadow = tags.get("cast_shadow", shadow)
+		else:
+			push_warning("bus model node %s: ignoring invalid visibility_range %s" % [node.name, r])
+	if tags.get("cast_shadow") is bool:
+		shadow = tags.cast_shadow
+	if tags.get("shadow_only") is bool:
+		shadow_only = tags.shadow_only
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh:
 		_use_vertex_colours((node as MeshInstance3D).mesh)
 	if node is GeometryInstance3D:
@@ -181,12 +193,29 @@ static func _apply_render_settings(node: Node, inherited: Vector2, shadow: bool)
 			# A short hysteresis margin keeps LODs from flickering at the switch distance.
 			g.visibility_range_begin_margin = 2.0 if range_.x > 0.0 else 0.0
 			g.visibility_range_end_margin = 2.0 if range_.y > 0.0 else 0.0
-		if extras is Dictionary and extras.get("omniabus", {}).get("shadow_only", false):
+		if shadow_only:
 			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		elif not shadow:
 			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for child in node.get_children():
 		_apply_render_settings(child, range_, shadow)
+
+
+## The node's `extras.omniabus` dictionary from the glTF (empty if missing or malformed).
+static func _omniabus_tags(node: Node) -> Dictionary:
+	var extras: Variant = node.get_meta("extras") if node.has_meta("extras") else null
+	if extras is Dictionary and extras.get("omniabus") is Dictionary:
+		return extras.omniabus
+	return {}
+
+
+## [begin, end] in metres: finite, begin >= 0, end 0 (= unlimited) or > begin.
+static func _valid_range(r: Variant) -> bool:
+	if not (r is Array and r.size() == 2 and (r[0] is float or r[0] is int) and (r[1] is float or r[1] is int)):
+		return false
+	var b := float(r[0])
+	var e := float(r[1])
+	return is_finite(b) and is_finite(e) and b >= 0.0 and (e == 0.0 or e > b)
 
 
 ## glTF vertex colours (COLOR_0) carry the paint colours, but Godot's importer does not turn

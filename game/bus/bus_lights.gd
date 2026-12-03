@@ -15,7 +15,7 @@ var _bus: BusVehicle
 var _beams: Array[SpotLight3D] = []
 var _head_mat := StandardMaterial3D.new()
 var _tail_mat := StandardMaterial3D.new()
-var _window_mat: StandardMaterial3D  # the model's "Window" material, glows with the interior light
+var _window_mat: BaseMaterial3D  # the model's "Window" material, glows with the interior light
 
 
 func _ready() -> void:
@@ -67,10 +67,13 @@ func _process(_delta: float) -> void:
 		Mode.AUTO:
 			var clock := get_tree().get_first_node_in_group("game_clock")
 			want = clock != null and clock.sun_elevation < 4.0
-	_apply(want)
+	if want != lights_on:
+		_apply(want)
 	# Brake lights: tail lamps brighten while braking, even with the lights off.
 	var braking := _bus.brake > 0.05
-	_tail_mat.emission_energy_multiplier = (2.5 if braking else 0.0) + (1.0 if lights_on else 0.0)
+	var tail := (2.5 if braking else 0.0) + (1.0 if lights_on else 0.0)
+	if tail != _tail_mat.emission_energy_multiplier:
+		_tail_mat.emission_energy_multiplier = tail
 
 
 func _apply(on: bool) -> void:
@@ -97,14 +100,14 @@ func _lamp(lamp_name: String, mat: Material) -> MeshInstance3D:
 func _hook_windows() -> void:
 	for body_name in ["Body_LOD0", "Body_LOD1", "Body_LOD2"]:
 		var body := _bus.model.find_child(body_name) as MeshInstance3D
-		if body == null:
+		if body == null or body.mesh == null:
 			continue
 		for i in body.mesh.get_surface_count():
-			var mat := body.mesh.surface_get_material(i)
+			var mat := body.mesh.surface_get_material(i) as BaseMaterial3D
 			if mat == null or mat.resource_name != "Window":
 				continue
 			if _window_mat == null:
-				_window_mat = mat.duplicate() as StandardMaterial3D
+				_window_mat = mat.duplicate() as BaseMaterial3D
 				_window_mat.emission_enabled = true
 				_window_mat.emission = Color(1.0, 0.9, 0.72)
 			body.set_surface_override_material(i, _window_mat)

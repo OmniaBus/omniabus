@@ -115,7 +115,10 @@ func test_wheels_and_steering_wheel_follow_the_vehicle() -> void:
 		var info: Dictionary = bus.get_wheel_info(i)
 		var wheel: Node3D = bus.model.find_child(bus.WHEEL_NODES[i])
 		assert_vec_near(wheel.position, info.position, 1e-5, "wheel %d position" % i)
-		assert_vec_near(wheel.rotation, Vector3(-info.spin, info.steer, 0.0), 1e-4, "wheel %d spin + steer" % i)
+		# The axle (+x) turns with the steering only; the spin is about the axle.
+		assert_vec_near(wheel.basis.x, Basis(Vector3.UP, info.steer).x, 1e-4, "wheel %d axle follows steer" % i)
+		var spun := Basis(Vector3.UP, info.steer) * Basis(Vector3.RIGHT, -info.spin)
+		assert_vec_near(wheel.basis.y, spun.y, 1e-4, "wheel %d spin about the axle" % i)
 	assert_true(absf(bus.get_wheel_info(0).steer) > 0.1, "front wheels steered")
 	var sw: Node3D = bus.model.find_child("SteeringWheel")
 	var expected: Basis = bus._steering_rest * Basis(Vector3.UP, 0.5 * bus.STEERING_WHEEL_LOCK)
@@ -201,3 +204,48 @@ func test_model_without_optional_nodes_does_not_crash() -> void:
 	add_to_tree(bus)
 	bus._process(0.0)
 	assert_eq(bus.get_node("Lights").find_children("*", "SpotLight3D", false, false).size(), 1, "one beam left")
+
+
+func test_wheels_roll_forward_when_the_bus_drives_forward() -> void:
+	var bus := add_to_tree(BUS_SCENE.instantiate())
+	bus.external_control = true
+	bus.parking_brake = false
+	bus.throttle = 1.0
+	for _i in 120:
+		await tree.physics_frame
+	bus._process(0.0)
+	var info: Dictionary = bus.get_wheel_info(2)
+	assert_true(info.spin > 0.3, "rear wheels spun up driving forward (spin %.2f rad)" % info.spin)
+	# Rolling forward (-z): the top of the wheel moves forward, so the wheel's +y tilts towards -z.
+	var wheel: Node3D = bus.model.find_child("Wheel_RL")
+	var up := wheel.basis.y
+	if fmod(info.spin, TAU) < PI:
+		assert_true(up.z < 0.0, "top of the wheel moves forward")
+
+
+func test_invalid_extras_are_ignored() -> void:
+	expect_error("ignoring invalid visibility_range")
+	var node := MeshInstance3D.new()
+	node.mesh = BoxMesh.new()
+	node.set_meta("extras", {"omniabus": {"visibility_range": ["far", 3], "cast_shadow": "no"}})
+	var bad_range := MeshInstance3D.new()
+	bad_range.set_meta("extras", {"omniabus": {"visibility_range": [50.0, 10.0]}})
+	node.add_child(bad_range)
+	var not_a_dict := MeshInstance3D.new()
+	not_a_dict.set_meta("extras", {"omniabus": [1, 2]})
+	node.add_child(not_a_dict)
+	BUS_SCENE.instantiate().get_script()._apply_render_settings(node, Vector2(-1.0, -1.0), true)
+	assert_near(node.visibility_range_end, 0.0, 1e-6, "wrong types: no range")
+	assert_eq(node.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "non-bool cast_shadow ignored")
+	assert_near(bad_range.visibility_range_begin, 0.0, 1e-6, "begin > end rejected")
+	node.free()
+
+
+func test_missing_model_scene_does_not_crash() -> void:
+	expect_error("bus model scene is missing")
+	expect_error("bus model has no")  # the empty model has no wheels and lamps either
+	var bus := BUS_SCENE.instantiate()
+	bus.model_scene = null
+	add_to_tree(bus)
+	bus._process(0.0)
+	assert_true(bus.model != null, "empty model in place")

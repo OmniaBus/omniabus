@@ -61,6 +61,9 @@ func test_one_place_per_stop_and_direction() -> void:
 	])
 	for p in places:
 		assert_eq(p.region, "Testhausen", "region = tile name")
+		assert_eq(p.line, "T1", "line from the route ref")
+	assert_eq(places.map(func(p): return p.towards), ["Testhausen Nord", "Testhausen Nord",
+		"Testhausen Süd", "Testhausen Süd"], "destination for the displays")
 
 
 func test_place_stands_in_the_driving_lane_facing_along_the_route() -> void:
@@ -182,6 +185,8 @@ func test_terminal_stop_looks_backwards_for_the_direction() -> void:
 	# Driving east (+x): right = +z (south); heading = atan2(-1, 0) = -pi/2.
 	assert_near(places[0].heading, -PI / 2.0, 1e-6, "heading east")
 	assert_eq(places[0].detail, "Haltestelle, Richtung B")
+	assert_eq(places[0].line, "", "route without ref: no line")
+	assert_eq(places[0].towards, "B", "destination for the displays")
 
 
 func test_terminal_stop_place_is_at_the_stop() -> void:

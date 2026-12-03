@@ -1037,7 +1037,10 @@ def build(out_path):
     for name in ("Light_Head_L", "Light_Head_R", "Light_Tail_L", "Light_Tail_R",
                  "Indicator_FL", "Indicator_FR", "Indicator_RL", "Indicator_RR"):
         role = "indicator" if name.startswith("Indicator") else ("headlight" if "Head" in name else "tail_light")
-        lights.append(g.node(name, count(name, loose.pop(name)), extras={"omniabus": {"role": role}}))
+        tags = {"role": role}
+        if role == "indicator":
+            tags["visibility_range"] = list(LOD_RANGES["LOD01"])  # not driven yet: no far draw calls
+        lights.append(g.node(name, count(name, loose.pop(name)), extras={"omniabus": tags}))
     children.append(g.node("Lights", children=lights, extras=NO_SHADOW))
     assert not loose, "unplaced body parts: %s" % sorted(loose)
 
