@@ -2,7 +2,8 @@
 # Runs the automated tests. Usage: tools/run_tests.sh [--local-gpu] [--skip-cpp]
 #
 # Default (also what CI runs, no GPU and no local map data needed):
-#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn)
+#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn), official package
+#      fetch tool tests
 #   2. bus package schema check (tools/validate_bus_package.py --self-test, needs jsonschema)
 #   3. Godot import (retried once: upstream crash #111645 on a cold import)
 #   4. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
@@ -37,7 +38,9 @@ trap 'rm -rf "$XDG_DATA_HOME"' EXIT
 trap 'exit 130' INT  # dash skips the EXIT trap on untrapped signals
 trap 'exit 143' TERM HUP
 OMNIABUS_TEST_SCRATCH=1
-export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH
+# The tests expect the built-in default bus, also where official packages were fetched.
+OMNIABUS_BUS="${OMNIABUS_BUS:-res://vehicles/default}"
+export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH OMNIABUS_BUS
 ulimit -c 0
 
 FAILED=""
@@ -78,6 +81,7 @@ cdn_tests() {
 	return "$status"
 }
 run cdn-tools cdn_tests
+run fetch-official-packages python3 -B -m unittest discover -s tools -p 'test_fetch_official_packages.py'
 
 if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	echo "GDExtension not built (game/bin/linux): run scons first" >&2
@@ -100,6 +104,15 @@ run sun godot_headless --script res://tests/sun_test.gd
 run season godot_headless --script res://tests/season_test.gd
 run datetime-live godot_headless --script res://tests/datetime_live_test.gd
 run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
+# Headless package check (--check-package) of the built-in and every fetched official package.
+check_packages() {
+	status=0
+	for pkg in game/vehicles/*/package.toml; do
+		godot_headless -- --check-package "$(pwd)/$(dirname "$pkg")" || status=1
+	done
+	return "$status"
+}
+run check-packages check_packages
 run tree-multimesh env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini" \
 	timeout 600 tools/tree_multimesh_test.sh
 

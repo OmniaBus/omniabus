@@ -1,7 +1,12 @@
-# Bus package format v0 (`format_version` "0.1")
+# Bus package format v0 (`format_version` "0.1", "0.2")
 
 > **Status: accepted** (ADR 0013, 2026-12-03). v0 is experimental:
 > breaking changes are allowed until the MVP; every change bumps `format_version`.
+>
+> **0.2** (game 0.1.0) = 0.1 + `[[sounds]]`. The game loads 0.1 and 0.2 packages; a 0.1 package
+> must not use 0.2 keys. Also new in game 0.1.0, for both versions: the package `model` is
+> loaded, kneeling is simulated, `game_version` is checked, the inputs `kneel.position`,
+> `route.line`, `route.destination` and the events `route.changed`, `passenger.stop_request`.
 
 A bus package is a directory (later also a zip archive) that the game loads **at runtime**,
 without recompiling anything (ADR 0003). It holds:
@@ -10,7 +15,7 @@ without recompiling anything (ADR 0003). It holds:
 |------|----------|---------|
 | `package.toml` | yes | Manifest: identity, version, license, dependencies (same for every package type). |
 | `vehicle.toml` | yes | Vehicle definition (name set by `definition` in the manifest). |
-| `model.glb` | no | glTF 2.0 binary; moving parts are separate named nodes (see *Model node names*). Without a model the game builds a placeholder box from `[body]`. |
+| `model.glb` | no | glTF 2.0 binary; moving parts are separate named nodes (see *Model node names*). Loaded at runtime (no import step). Without a model the game shows its built-in Linz city bus model. |
 | `scripts/*.lua` | no | Vehicle scripts, sandboxed (see *Scripts*). |
 | `textures/` | no | Extra textures referenced by the glTF file. |
 | `sounds/` | no | Reserved for a later version. |
@@ -49,7 +54,7 @@ describes it. Details and alternatives: ADR 0013.
 | `format_version` | string | yes | Package format `"MAJOR.MINOR"`, currently `"0.1"`. |
 | `id` | string | yes | Globally unique, `publisher.name`: lowercase a–z, 0–9, `-`, `_`, at least one `.`; max 128. |
 | `name` | string | yes | Display name. |
-| `version` | string | yes | Semantic version of the package (`1.2.0`, `1.2.0-beta.1`). |
+| `version` | string | yes | Semantic version of the package (`1.2.0`, `1.2.0-beta.1`; no `+build`, the mod index refuses it). |
 | `type` | string | yes | Kebab-case package type (common envelope of ADR 0015): `"vehicle"`. |
 | `kind` | string | yes | Kind of vehicle, kebab-case: `"bus"` (later `"trolleybus"`, `"tram"`, `"coach"`, …; format 0.1 accepts `"bus"`). |
 | `license` | string | yes | SPDX expression. The mod index accepts only licenses allowing redistribution and modification (ADR 0010). |
@@ -58,8 +63,14 @@ describes it. Details and alternatives: ADR 0013.
 | `definition` | string | yes | Path of the vehicle definition (`*.toml`). |
 | `model` | string | no | Path of the glTF model (`*.glb`). |
 | `repository`, `homepage` | string | no | https URLs. |
-| `game_version` | string | no | Requirement on the game version, e.g. `">=0.3"` (recorded, not evaluated yet). |
-| `[dependencies]` | table | no | `"<package id>" = "<version requirement>"`, e.g. `"someone.citaro-sounds" = ">=1.2"`. Recorded, not resolved yet. |
+| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.1.0**) does not meet. |
+| `[dependencies]` | table | no | `"<package id>" = "<version requirement>"`, e.g. `"someone.citaro-sounds" = ">=1.2"`. Checked for syntax, not resolved yet. |
+
+**Version requirements** (Cargo syntax, ADR 0015): comma-separated comparators that all must
+hold — `">=1.2, <2"`, `"^1.4"` (also a bare `"1.4"`), `"~1.4.2"`, `"=2.0.0"`, `"*"`, `"1.*"`;
+partial versions as in Cargo (`"<=1.2"` = `<1.3.0`, `">1.2"` = `>=1.3.0`, `"^0.2"` = `>=0.2.0,
+<0.3.0`). A pre-release version (`0.2.0-beta.1`) only matches a requirement that names a
+pre-release of the same `MAJOR.MINOR.PATCH`. Implementation: `src/package/semver.cpp`.
 
 ## `vehicle.toml` (definition)
 
@@ -93,8 +104,11 @@ simulated in format 0.1**.
 (m, mount to wheel centre), `natural_frequency` (Hz), `damping_ratio`. Spring rates follow
 from mass, centre of mass and natural frequency.
 `[suspension.kneeling]` *opt.*: `side` (`"left"`, `"right"`, `"both"`), `lowering` (m),
-`lower_time`, `raise_time` (s). Declares the script output `kneel` (bool); the suspension
-does not lower yet in format 0.1 (reserved for the physics work).
+`lower_time`, `raise_time` (s). Declares the script output `kneel` (bool, true = lower) and the
+input `kneel.position` (0 = ride height … 1 = fully lowered). The air springs of the wheels on
+`side` lose `lowering` of their free length over `lower_time` (the body there drops by that much;
+the anti-roll bar does not resist) and regain it over `raise_time`. Above walking speed
+(5 km/h = 1.39 m/s) the request is ignored and a lowered bus rises.
 
 ### `[[axles]]` (front to rear; format 0.1: exactly two, front steered, at least one driven)
 
@@ -177,6 +191,10 @@ lights of headlights) follow in a later version; format 0.1 keeps the built-in o
 
 `name`, `kind` (`destination`, `side`, `rear`, `route_number`, `interior`, `dashboard`),
 `node` *opt.*, `text` *opt.* (initial text, max 256 bytes). Output `display.<name>` (string).
+A display with a `node` shows its output on that model mesh (fitted into it; facing: front for
+`destination`/`route_number`, back for `rear`/`interior`/`dashboard`, `side` towards the side the
+panel is on). A package that binds **no** display node keeps the game's built-in texts on
+`Display_Front/_Side/_Rear` ("38  Jäger im Tal", rear: the line).
 
 ### `[[switches]]` — switch → function mapping
 
@@ -185,6 +203,13 @@ latching, each press flips it and sends the new position), `key` *opt.* (default
 keyboard key, Godot key name such as `"O"`, `"F5"`), `node` *opt.* (switch in the cockpit).
 The scripts receive the event `switch.<name>` and implement the function. Built-in driving controls (pedals,
 selector, parking brake) stay on the game's fixed keys in format 0.1.
+
+### `[[sounds]]` — warning sounds (format 0.2)
+
+`name`, `kind` (`"buzzer"`: sounds while the output is true, e.g. the door warning; `"chime"`:
+rings once each time the output turns true, e.g. the stop request), `node` *opt.* (model node
+the sound comes from; default the driver's position). Output `sound.<name>` (bool). The game
+synthesizes the tones (sound files follow with the sound work). Up to 16.
 
 ### `[[instruments]]` — cockpit needles
 
@@ -212,10 +237,23 @@ Scripts and instruments see the vehicle through named signals (strings, `a-z0-9_
 | `steering` | −1 (right) … 1 (left) |
 | `parking_brake` | bool |
 | `door.<name>.position` | 0..1 |
+| `kneel.position` | 0 (ride height) … 1 (lowered) |
+| `route.line`, `route.destination` | strings of the current route, `""` = none |
 
 Outputs (written by scripts) exist only as declared by the definition: `lamp.<light>`
-(0..1), `door.<door>` (bool), `display.<display>` (string), `kneel` (bool, with
-`[suspension.kneeling]`). Writing an undeclared output or a wrong type is an error.
+(0..1), `door.<door>` (bool), `display.<display>` (string), `sound.<sound>` (bool), `kneel`
+(bool, with `[suspension.kneeling]`). Writing an undeclared output or a wrong type is an error.
+All scripts of a vehicle share one signal table: `vehicle.get` returns an output another script
+set, at once.
+
+Events (`on_event(name, value)`): `switch.<name>` (see `[[switches]]`), `route.changed` (value:
+the line; `route.*` inputs are already updated), `passenger.stop_request` (value `true`; a
+passenger pressed a stop button — today only from tests, later from the passenger simulation;
+packages keep a `stop_request` switch as a stand-in).
+
+Lamps with `nodes` (kinds other than `headlight`, `tail`, `brake`, which the game drives itself)
+glow on those meshes while `lamp.<name>` is above 0.5. The HUD shows the telltales
+`stop_request`, `door_open`, `door_warning` and `kneel` by name.
 
 ## Model node names
 
@@ -243,6 +281,7 @@ game's defaults and tools expect these names.
 | `Mirror_L`, `Mirror_R` | mesh | Origin at the mount point. |
 | `Body_LOD0`, `Body_LOD1`, `Body_LOD2` | mesh | Body shell (LOD 2 without door openings). |
 | `Cab` | mesh | Driver's cab / interior stub. |
+| `DriverEye` | empty | Optional: the seated driver's eye point; the driver camera sits there and looks along −z. Default without it: (−0.75, 1.95, −4.65). |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`). |
 | `Needle_<gauge>`, `Switch_<name>`, `Lamp_<name>`, `Kneel` | — | **Reserved** for later: cockpit needles (origin at the pivot), switches, dashboard lamps/telltales, kneeling body pivot. |
 
@@ -255,9 +294,60 @@ uses the material `Window`.
 
 A package is self-contained: everything it needs is inside its directory, so it can live in its
 own repository (one repo per modder, ADR 0005) with the package root as the repository root.
-The game loads any directory (`OMNIABUS_BUS=/path/to/package` today; later installed packages
-under `user://vehicles/<id>/`, from the mod index). Package files must not reference anything
-outside the package; assets shared between packages come as dependencies.
+Package files must not reference anything outside the package (also not the glTF file's
+`uri`s); assets shared between packages come as dependencies.
+
+**Where the game finds packages** (`game/vehicles/vehicle_catalog.gd`; the main menu lists them
+under "Bus", the choice is the setting `vehicle` = package id):
+
+- `res://vehicles/<dir>/` — built-in (`default`) and the **official packages bundled with the
+  game**, fetched by `tools/fetch_official_packages.py` (below);
+- `user://vehicles/<id>/` — installed packages; the directory name must be the package id
+  (Linux: `~/.local/share/godot/app_userdata/OmniaBus/vehicles/<id>/`). Later the mod browser
+  installs here.
+- `OMNIABUS_BUS=<package dir>` overrides the choice (development).
+
+Without a choice the game takes `omniabus.bus-linz-ag` if present, else the default bus.
+
+**Headless check** (package CI, mod index, ADR 0015):
+
+```sh
+godot --headless --path <omniabus>/game --import          # once after checkout
+godot --headless --path <omniabus>/game -- --check-package <package dir>
+```
+
+It loads manifest and definition (including `game_version`), loads the model and checks that
+every node the definition binds exists (and the wheels `Wheel_FL/FR/RL/RR` without
+`axles.wheel_nodes`), loads the scripts in the sandbox and runs them through the game events,
+one press and release of every switch and a few seconds of ticks at a standstill and driving.
+A relative directory is taken from the shell's working directory. Output: `check-package: <id>
+<version>: OK` on stdout; problems on stderr as `check-package: ERROR: …` (warnings
+`check-package: WARNING: …`, script prints `check-package: script: …`). Exit code **0** valid,
+**1** invalid, **2** usage error (no or missing directory).
+
+A package repository runs both checks (JSON Schemas + load test) with the reusable workflow
+`.github/workflows/check-package.yml` of this repository — it builds the game from source at
+`game-ref` and downloads the pinned Godot:
+
+```yaml
+jobs:
+  check:
+    uses: OmniaBus/omniabus/.github/workflows/check-package.yml@main
+    # with: { package-path: ".", game-ref: main, package-artifact: "<artifact with one .zip>" }
+```
+
+**Official packages bundled with the game** (maintainer, 2026-12-03): `game/vehicles/official.toml`
+pins each one to a release — `id`, `repository`, `tag` (`v` + package version), `archive`
+(release asset `<id>-<version>.zip`, `package.toml` at the zip root, real model bytes, no LFS
+pointers) and the archive's `sha256`. `tools/fetch_official_packages.py` downloads the archive,
+checks the hash before opening it, checks every entry (safe relative paths, regular files, file
+types `.toml .lua .glb .png .jpg .jpeg .webp .ktx2 .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/
+`COPYING*`, size and compression limits) and unpacks it to the git-ignored
+`game/vehicles/<id>/`, with "keep" `.import` files so Godot neither imports nor converts the
+model (exports ship it as is). CI fetches them and runs `--check-package` on each
+(`tools/run_tests.sh`). **Updating a pin:** the package repository tags `vX.Y.Z` and its
+release CI attaches the archive → a pull request here changes `tag`, `archive`, `sha256` → CI
+fetches and checks it → merge.
 
 ## Scripts (API 0)
 
@@ -370,13 +460,19 @@ mass, centre of mass and body with `bus.tscn`):
 the defaults in `bus_params.h` and `bus.tscn` remain. `OMNIABUS_BUS=<dir>` selects another
 package for testing.
 
-**Model:** format 0.1 does not load `model` yet: every package is shown with the built-in Linz
-city bus model (`game/assets/vehicles/bus-linz-ag/`); `[body]` sets only the collision box. Door
-leaves of that model (`Door<n>_Front/_Rear`) turn with the package's doors (n = door number from
-the front, angles from `open_angles` or the nodes' `open_angle` extras).
+**Model:** a package with `model` is shown with its own glTF file, loaded at runtime
+(`game/bus/package_model.gd`: read as a package file, every external `uri` must be a file
+inside the package); without one (or if it fails to load) with the built-in Linz city bus model
+(`game/assets/vehicles/bus-linz-ag/`). `[body]` sets only the collision box. Door leaves
+(`doors.nodes`, else `Door<n>_Front/_Rear`) turn with the package's doors (n = door number
+from the front, angles from `open_angles` or the nodes' `open_angle` extras); wheels and the
+steering wheel follow `axles.wheel_nodes` and `steering.wheel_node` (defaults: the normative
+names).
 
 Package files are read only if they are regular files whose real path stays inside the package
 (symlinks to other places, devices and FIFOs are refused).
 
-**Exporting the game:** `*.toml` and `*.lua` are not Godot resources; an export preset must
-include them (*Resources → Filters to export non-resource files*: `*.toml, *.lua`).
+**Exporting the game:** `*.toml`, `*.lua` and the licence/readme files are not Godot resources; an
+export preset must include them (*Resources → Filters to export non-resource files*: `*.toml,
+*.lua, *.md, *.txt, LICENSE*, CREDITS*`). Run `tools/fetch_official_packages.py` before
+exporting.

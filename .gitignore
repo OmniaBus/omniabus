@@ -67,3 +67,8 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# Official vehicle packages fetched by tools/fetch_official_packages.py (pinned in
+# game/vehicles/official.toml), never committed.
+/game/vehicles/*/
+!/game/vehicles/default/

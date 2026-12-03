@@ -3,6 +3,9 @@ extends Camera3D
 
 enum Mode { CHASE, DRIVER }
 
+## Driver's eye (vehicle frame) for targets without a `driver_eye` property.
+const DEFAULT_EYE := Vector3(-0.75, 1.95, -4.65)
+
 @export var target_path: NodePath
 @export var chase_distance := 20.0
 @export var chase_height := 6.0
@@ -35,9 +38,11 @@ func _process(delta: float) -> void:
 			look_at(xf.origin + Vector3.UP * 2.0, Vector3.UP)
 		Mode.DRIVER:
 			fov = 75.0
-			# Driver sits front left (right-hand traffic), eye height ~2.3 m.
-			var eye := xf * Vector3(-0.75, 2.3, -4.9)
-			var ahead := xf * Vector3(-0.75, 1.6, -30.0)
+			# Driver sits front left (right-hand traffic); the bus knows its eye point (model
+			# node DriverEye). Looking ~25 m ahead and slightly down, at the road.
+			var local_eye: Vector3 = _target.get("driver_eye") if _target.get("driver_eye") is Vector3 else DEFAULT_EYE
+			var eye := xf * local_eye
+			var ahead := xf * Vector3(local_eye.x, local_eye.y - 0.7, local_eye.z - 25.0)
 			global_position = eye
 			look_at(ahead, xf.basis.y)
 

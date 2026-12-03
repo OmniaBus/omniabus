@@ -1,5 +1,5 @@
 extends Control
-## Main menu: choose a start place (search over all available tiles), settings, quit.
+## Main menu: choose a start place (search over all available tiles) and the bus, settings, quit.
 
 var _places := []
 var _shown := []
@@ -8,9 +8,13 @@ var _search: LineEdit
 var _start: Button
 var _main: VBoxContainer
 var _settings: Control
+var _bus: OptionButton
+var _vehicles: Array[Dictionary] = []
 
 
 func _ready() -> void:
+	if Game.check_mode:
+		return  # headless --check-package run: no menu
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = Color(0.07, 0.09, 0.12)
@@ -50,6 +54,18 @@ func _ready() -> void:
 	_list.item_activated.connect(func(_i): _go())
 	_main.add_child(_list)
 
+	var bus_row := HBoxContainer.new()
+	bus_row.add_theme_constant_override("separation", 12)
+	_main.add_child(bus_row)
+	var bus_label := Label.new()
+	bus_label.text = "Bus"
+	bus_row.add_child(bus_label)
+	_bus = OptionButton.new()
+	_bus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bus.item_selected.connect(func(i): Game.set_setting("vehicle", _vehicles[i].id))
+	bus_row.add_child(_bus)
+	_fill_vehicles()
+
 	_start = Button.new()
 	_start.text = "Losfahren"
 	_start.custom_minimum_size = Vector2(0, 44)
@@ -78,6 +94,19 @@ func _ready() -> void:
 	_places = PlaceCatalog.places()
 	_filter()
 	_search.grab_focus()
+
+
+## Lists the available buses and selects the one that would be used (setting, else automatic).
+func _fill_vehicles() -> void:
+	_vehicles = VehicleCatalog.packages()
+	_bus.clear()
+	var chosen := VehicleCatalog.resolve(Game.settings.vehicle, _vehicles)
+	for i in _vehicles.size():
+		var v: Dictionary = _vehicles[i]
+		_bus.add_item("%s  (%s%s)" % [v.name, v.version, ", installiert" if v.installed else ""])
+		if v.dir == chosen:
+			_bus.select(i)
+	_bus.disabled = _vehicles.size() < 2 or OS.has_environment("OMNIABUS_BUS")
 
 
 func _filter() -> void:

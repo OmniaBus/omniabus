@@ -1,0 +1,320 @@
+extends "res://tests/framework/test_case.gd"
+## External vehicle packages at runtime: discovery (VehicleCatalog), the headless package check
+## (PackageCheck, --check-package), the package's own glTF model (PackageModel) and the runtime
+## APIs of format 0.2 (kneeling, route inputs, script displays, sounds, lamp nodes, DriverEye).
+
+const DEFAULT_DIR := "res://vehicles/default"
+const LINZ_MODEL := "res://assets/vehicles/bus-linz-ag/model.glb"
+const BUS_SCENE := preload("res://bus/bus.tscn")
+const ID := "test.runtime-bus"
+const USER_VEHICLES := "user://vehicles"
+const PKG := USER_VEHICLES + "/" + ID
+
+const SCRIPT := """
+function on_event(name, value)
+	if name == "switch.kneel" and value then
+		vehicle.set("kneel", not vehicle.get("kneel"))
+	elseif name == "switch.doors" and value then
+		vehicle.set("sound.door_buzzer", not vehicle.get("sound.door_buzzer"))
+	elseif name == "passenger.stop_request" then
+		vehicle.set("lamp.stop_request", 1)
+		vehicle.set("sound.stop_chime", true)
+	elseif name == "route.changed" then
+		local line = vehicle.get("route.line") or ""
+		vehicle.set("display.front", line .. "  " .. (vehicle.get("route.destination") or ""))
+		vehicle.set("display.rear", line)
+	end
+end
+
+function on_tick(dt)
+	vehicle.set("lamp.kneel", (vehicle.get("kneel.position") or 0) > 0.99 and 1 or 0)
+end
+"""
+
+const EXTRA_DEFINITION := """
+[[lights]]
+name = "kneel"
+kind = "telltale"
+
+[[lights]]
+name = "hazard"
+kind = "hazard"
+nodes = ["Indicator_FL", "Indicator_FR"]
+
+[[displays]]
+name = "rear"
+kind = "rear"
+node = "Display_Rear"
+text = ""
+
+[[sounds]]
+name = "door_buzzer"
+kind = "buzzer"
+
+[[sounds]]
+name = "stop_chime"
+kind = "chime"
+node = "Cab"
+
+[[switches]]
+name = "kneel"
+kind = "push"
+key = "K"
+"""
+
+
+func after_each() -> void:
+	_remove_tree(USER_VEHICLES)
+
+
+func _remove_tree(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for d in DirAccess.get_directories_at(dir):
+		_remove_tree(dir.path_join(d))
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)
+
+
+func _write(path: String, text: String) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+
+
+## A package with the Linz model, kneeling, sounds and script displays in `dir`. `edit` may
+## change vehicle.toml, `manifest_edit` package.toml.
+func _make_package(dir := PKG, edit := Callable(), manifest_edit := Callable(), script := SCRIPT) -> String:
+	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
+	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.2"')
+	manifest = manifest.replace('id = "omniabus.default-bus"', 'id = "%s"' % ID)
+	manifest = manifest.replace('name = "OmniaBus default bus"', 'name = "Runtime test bus"')
+	manifest = manifest.replace('# model = "model.glb"', 'model = "model.glb"')
+	if manifest_edit.is_valid():
+		manifest = manifest_edit.call(manifest)
+	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
+	vehicle = vehicle.replace("damping_ratio = 0.3",
+			"damping_ratio = 0.3\n[suspension.kneeling]\nside = \"right\"\nlowering = 0.07\nlower_time = 1.0\nraise_time = 1.5")
+	vehicle = vehicle.replace('name = "front"\nkind = "destination"\ntext = ""',
+			'name = "front"\nkind = "destination"\nnode = "Display_Front"\ntext = ""')
+	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox", EXTRA_DEFINITION + "\n# Lua scripts, each in its own sandbox")
+	vehicle = vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/runtime.lua"]')
+	if edit.is_valid():
+		vehicle = edit.call(vehicle)
+	_write(dir.path_join("package.toml"), manifest)
+	_write(dir.path_join("vehicle.toml"), vehicle)
+	_write(dir.path_join("scripts/runtime.lua"), script)
+	var model := FileAccess.get_file_as_bytes(LINZ_MODEL)
+	assert_true(model.size() > 1000, "the Linz model (LFS) is checked out")
+	var f := FileAccess.open(dir.path_join("model.glb"), FileAccess.WRITE)
+	f.store_buffer(model)
+	f.close()
+	return dir
+
+
+func test_game_version_is_semver_and_matches_the_default_package() -> void:
+	var v := BusPackage.get_game_version()
+	assert_eq(v, ProjectSettings.get_setting("application/config/version"))
+	assert_true(BusPackage.version_matches("=" + v, v), "game version %s is a SemVer version" % v)
+	assert_true(BusPackage.version_matches(">=0.1", v), "the built-in package's requirement holds")
+	assert_false(BusPackage.version_matches(">=0.1", "0.2.0-beta.1"), "pre-releases need an explicit requirement")
+
+
+func test_package_for_a_newer_game_is_refused() -> void:
+	_make_package(PKG, Callable(), func(m: String) -> String: return m.replace('game_version = ">=0.1"', 'game_version = ">=9.0"'))
+	var pkg := BusPackage.new()
+	assert_eq(pkg.load(PKG), ERR_UNAVAILABLE)
+	assert_true("\n".join(pkg.get_errors()).contains("needs game version >=9.0, this game is %s" % BusPackage.get_game_version()),
+			"\n".join(pkg.get_errors()))
+
+
+func test_catalog_lists_builtin_and_installed_packages() -> void:
+	set_env("OMNIABUS_BUS", "")
+	_make_package()
+	var list := VehicleCatalog.packages()
+	var ids := list.map(func(p: Dictionary) -> String: return p.id)
+	assert_true(ids.has(VehicleCatalog.DEFAULT_ID), "built-in default bus: %s" % [ids])
+	var i := ids.find(ID)
+	assert_true(i >= 0, "installed package under user://vehicles/<id>")
+	assert_true(list[i].installed and list[i].dir == PKG, "installed, with its directory")
+	assert_eq(VehicleCatalog.resolve(ID, list), PKG, "chosen by id")
+	var automatic := VehicleCatalog.resolve("", list)
+	assert_eq(VehicleCatalog.resolve("someone.gone", list), automatic, "an unknown id falls back to the automatic choice")
+	assert_true(automatic != PKG, "installed packages are never picked automatically")
+	set_env("OMNIABUS_BUS", "/somewhere/else")
+	assert_eq(VehicleCatalog.resolve(ID, list), "/somewhere/else", "OMNIABUS_BUS wins")
+
+
+func test_catalog_skips_a_directory_not_named_like_the_id() -> void:
+	set_env("OMNIABUS_BUS", "")
+	_make_package(USER_VEHICLES + "/wrong-name")
+	var ids := VehicleCatalog.packages().map(func(p: Dictionary) -> String: return p.id)
+	assert_false(ids.has(ID), "user://vehicles/<dir> must be the package id")
+
+
+func test_check_package_accepts_a_valid_package() -> void:
+	var r := PackageCheck.run(ProjectSettings.globalize_path(_make_package()))
+	assert_eq(r.code, PackageCheck.EXIT_OK, "\n".join(r.errors))
+	assert_eq(r.id, ID)
+	assert_eq(r.version, "0.1.0")
+	assert_eq(PackageCheck.run(DEFAULT_DIR).code, PackageCheck.EXIT_OK, "the built-in package")
+
+
+func test_check_package_reports_problems() -> void:
+	_make_package(PKG, func(t: String) -> String: return t.replace('node = "Display_Rear"', 'node = "Display_Back"'))
+	var r := PackageCheck.run(PKG)
+	assert_eq(r.code, PackageCheck.EXIT_INVALID)
+	assert_true("\n".join(r.errors).contains('displays[1].node: no node "Display_Back" in the model'), "\n".join(r.errors))
+
+	_make_package(PKG, Callable(), Callable(), "function on_event(name, value)\n\tif name == 'switch.kneel' then error('boom') end\nend\n")
+	r = PackageCheck.run(PKG)
+	assert_eq(r.code, PackageCheck.EXIT_INVALID, "a script failing on a switch press")
+	assert_true("\n".join(r.errors).contains("boom"), "\n".join(r.errors))
+
+	_make_package(PKG, func(t: String) -> String: return t.replace("[[sounds]]", "[[soundz]]"))
+	r = PackageCheck.run(PKG)
+	assert_eq(r.code, PackageCheck.EXIT_INVALID, "definition errors")
+
+	assert_eq(PackageCheck.run("user://no/such/package").code, PackageCheck.EXIT_USAGE, "missing directory")
+	assert_eq(PackageCheck.run("").code, PackageCheck.EXIT_USAGE, "no directory")
+
+
+func test_check_package_command_line() -> void:
+	assert_eq(PackageCheck.requested_dir(PackedStringArray(["--headless"])), "", "not a check run")
+	assert_eq(PackageCheck.requested_dir(PackedStringArray(["--check-package", "/p"])), "/p")
+	assert_eq(PackageCheck.requested_dir(PackedStringArray(["--check-package"])), null, "flag without directory")
+	assert_eq(PackageCheck.requested_dir(PackedStringArray(["--check-package", "--verbose"])), null)
+	set_env("PWD", "/work")
+	assert_eq(PackageCheck.absolute_dir("pkg/x"), "/work/pkg/x", "relative to the shell's directory")
+	assert_eq(PackageCheck.absolute_dir("/abs"), "/abs")
+
+
+func test_model_uris_must_stay_inside_the_package() -> void:
+	_make_package()
+	var glb := _glb('{"asset":{"version":"2.0"},"images":[{"uri":"../../secret.png"}]}')
+	assert_true(PackageModel.check_glb(glb, PKG, "").contains("must be a file inside the package"), "../")
+	glb = _glb('{"asset":{"version":"2.0"},"buffers":[{"uri":"%2e%2e/x.bin","byteLength":4}]}')
+	assert_true(PackageModel.check_glb(glb, PKG, "").contains("inside the package"), "%-escaped ..")
+	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"/etc/passwd"}]}')
+	assert_true(PackageModel.check_glb(glb, PKG, "").contains("inside the package"), "absolute")
+	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"textures/missing.png"}]}')
+	assert_true(PackageModel.check_glb(glb, PKG, "").contains("missing.png"), "missing file")
+	_write(PKG.path_join("textures/ok.png"), "x")
+	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"textures/ok.png"},{"uri":"data:image/png;base64,AA=="}]}')
+	assert_eq(PackageModel.check_glb(glb, PKG, ""), "", "files inside the package and data: URIs are fine")
+	assert_true(PackageModel.check_glb("not a model".to_utf8_buffer(), PKG, "").contains("not a binary glTF"), "not glb")
+
+
+## A minimal .glb with the given JSON chunk.
+func _glb(json: String) -> PackedByteArray:
+	var j := json.to_utf8_buffer()
+	while j.size() % 4 != 0:
+		j.append(0x20)
+	var out := PackedByteArray()
+	out.resize(20)
+	out.encode_u32(0, PackageModel.GLB_MAGIC)
+	out.encode_u32(4, 2)
+	out.encode_u32(8, 20 + j.size())
+	out.encode_u32(12, j.size())
+	out.encode_u32(16, PackageModel.CHUNK_JSON)
+	out.append_array(j)
+	return out
+
+
+func _bus_in_tree(dir: String) -> BusVehicle:
+	set_env("OMNIABUS_BUS", dir)
+	var root := Node3D.new()
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	var bus := BUS_SCENE.instantiate() as BusVehicle
+	bus.external_control = true
+	root.add_child(bus)
+	add_to_tree(root)
+	return bus
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await tree.physics_frame
+
+
+func test_bus_uses_the_package_model_and_its_driver_eye() -> void:
+	var bus := _bus_in_tree(_make_package())
+	assert_true(bus.package != null and bus.package.get_manifest().id == ID, "package loaded")
+	assert_true(bus._package_model != null and bus.model == bus._package_model, "the package's own glTF model")
+	assert_true(bus.model.find_child("Wheel_FL") != null, "with its wheels")
+	assert_vec_near(bus.driver_eye, Vector3(-0.75, 1.95, -4.65), 1e-3, "eye from the model's DriverEye node")
+	assert_true(bus._doors[0].leaves.size() == 2, "door leaves of the package model are animated")
+
+
+func test_builtin_model_has_a_driver_eye() -> void:
+	var bus := _bus_in_tree(DEFAULT_DIR)
+	assert_true(bus._package_model == null, "the default package has no model")
+	assert_vec_near(bus.driver_eye, Vector3(-0.75, 1.95, -4.65), 1e-3, "DriverEye of the built-in Linz model")
+
+
+func test_route_inputs_drive_script_displays() -> void:
+	var bus := _bus_in_tree(_make_package())
+	bus.set_destination("38", "Jäger im Tal")
+	await _frames(2)
+	var front := bus.model.find_child("Display_Front_Text", true, false) as Label3D
+	var rear := bus.model.find_child("Display_Rear_Text", true, false) as Label3D
+	assert_true(front != null and front.text == "38  Jäger im Tal", "front display from display.front")
+	assert_true(rear != null and rear.text == "38", "rear display from display.rear")
+	assert_true(bus.model.find_child("Display_Side_Text", true, false) == null,
+			"no built-in text on displays the package does not bind")
+	assert_vec_near(-front.global_basis.z, Vector3.BACK, 1e-3, "front label faces forward (Label3D shows +z)")
+	assert_vec_near(-rear.global_basis.z, Vector3.FORWARD, 1e-3, "rear label faces backward")
+	bus.set_destination("", "")
+	await _frames(2)
+	assert_true(bus.model.find_child("Display_Front_Text", true, false) == null or
+			bus.model.find_child("Display_Front_Text", true, false).is_queued_for_deletion(), "empty text turns it dark")
+
+
+func test_stop_request_lamp_nodes_and_sounds() -> void:
+	var bus := _bus_in_tree(_make_package())
+	assert_true(bus.sounds != null, "warning sounds from [[sounds]]")
+	bus.request_stop()
+	await _frames(2)
+	assert_eq(bus.lamp("stop_request"), 1.0, "passenger.stop_request reaches the scripts")
+	assert_true(bus.sounds._sounds.stop_chime.on, "chime output on")
+	bus.press_switch("doors")
+	await _frames(2)
+	assert_true(bus.sounds._sounds.door_buzzer.on, "buzzer on")
+	bus.press_switch("doors")
+	await _frames(2)
+	assert_false(bus.sounds._sounds.door_buzzer.on, "buzzer off")
+	var buzzer := preload("res://bus/warning_sounds.gd").buzzer_stream()
+	assert_eq(buzzer.loop_mode, AudioStreamWAV.LOOP_FORWARD, "the buzzer loops")
+	assert_true(buzzer.data.size() > 1000 and preload("res://bus/warning_sounds.gd").chime_stream().data.size() > 10000,
+			"tones are synthesized")
+	var player: AudioStreamPlayer3D = bus.sounds._sounds.stop_chime.player
+	var cab := bus.model.find_child("Cab") as Node3D
+	assert_vec_near(player.global_position, cab.global_position, 1e-3, "chime sits at its node")
+
+
+func test_kneeling_lowers_the_door_side() -> void:
+	var bus := _bus_in_tree(_make_package())
+	assert_true(bus.can_kneel(), "[suspension.kneeling]")
+	await _frames(240)  # settle on the ground
+	var right_before := (bus.global_transform * Vector3(1.2, 0.5, -1.0)).y
+	var left_before := (bus.global_transform * Vector3(-1.2, 0.5, -1.0)).y
+	bus.press_switch("kneel")
+	await _frames(60)
+	assert_between(bus.get_kneel_position(), 0.3, 0.7, "lowers over lower_time (1 s)")
+	await _frames(240)
+	assert_near(bus.get_kneel_position(), 1.0, 1e-6, "fully lowered")
+	assert_eq(bus.lamp("kneel"), 1.0, "script sees kneel.position")
+	var right_drop := right_before - (bus.global_transform * Vector3(1.2, 0.5, -1.0)).y
+	var left_drop := left_before - (bus.global_transform * Vector3(-1.2, 0.5, -1.0)).y
+	assert_between(right_drop, 0.05, 0.09, "door side lowered by ~lowering (0.07 m)")
+	assert_between(left_drop, -0.02, 0.02, "the other side stays")
+	bus.press_switch("kneel")
+	await _frames(400)
+	assert_near(bus.get_kneel_position(), 0.0, 1e-6, "rises again")
+	var back := right_before - (bus.global_transform * Vector3(1.2, 0.5, -1.0)).y
+	assert_between(back, -0.01, 0.01, "back at ride height")

@@ -1,0 +1,17 @@
+# Official vehicle packages bundled with the game (maintainer decision 2026-12-03). Each one
+# lives in its own repository and is pinned here to one release; tools/fetch_official_packages.py
+# downloads the release archive, checks its sha256 and unpacks it to game/vehicles/<id>/
+# (git-ignored). The game finds it there like a built-in package.
+#
+# Updating a pin: the package repository tags vX.Y.Z (= its package.toml version) and its release
+# CI attaches "<id>-<version>.zip" (package.toml at the zip root). Change tag, archive and sha256
+# below in a pull request: CI fetches the archive and runs --check-package on it; merge when green.
+#
+# [[package]]
+# id = "omniabus.bus-linz-ag"                              # = package.toml id
+# repository = "https://github.com/OmniaBus/bus-linz-ag"  # GitHub repository (https)
+# tag = "v0.1.0"                                           # release tag, "v" + package version
+# archive = "omniabus.bus-linz-ag-0.1.0.zip"               # release asset "<id>-<version>.zip"
+# sha256 = "<64 hex digits of the archive>"
+
+format = 1

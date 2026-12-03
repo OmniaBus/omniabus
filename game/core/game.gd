@@ -80,6 +80,7 @@ var settings := {
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
 	"master_volume": 0.8,
+	"vehicle": "",  # package id of the bus (VehicleCatalog), "" = automatic
 }
 
 ## Tests: pretend this renderer is running.
@@ -95,12 +96,21 @@ var _shadow_level := 0  # last applied shadow atlas level (the server calls are 
 ## Place chosen in the menu: {tile_dir, name, position: Vector3, heading: float} or {}.
 var start_place := {}
 
+## True when started with --check-package (core/package_check.gd): check, print, quit.
+var check_mode := false
+
 
 func _init() -> void:
 	_defaults = settings.duplicate()
+	var args := OS.get_cmdline_user_args()
+	args.append_array(OS.get_cmdline_args())
+	check_mode = args.has(PackageCheck.FLAG)
 
 
 func _ready() -> void:
+	if check_mode:
+		_run_package_check.call_deferred()
+		return
 	_save_timer = Timer.new()
 	_save_timer.one_shot = true
 	_save_timer.wait_time = 0.6
@@ -109,6 +119,14 @@ func _ready() -> void:
 	load_settings()
 	apply_display()
 	get_tree().node_added.connect(_on_node_added)
+
+
+func _run_package_check() -> void:
+	var args := OS.get_cmdline_user_args()
+	args.append_array(OS.get_cmdline_args())
+	var dir: Variant = PackageCheck.requested_dir(args)
+	var code := PackageCheck.report(PackageCheck.run(PackageCheck.absolute_dir(dir) if dir is String else ""))
+	get_tree().quit(code)
 
 
 func load_settings() -> void:

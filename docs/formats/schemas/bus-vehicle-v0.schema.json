@@ -3,7 +3,7 @@
   "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-vehicle-v0.schema.json",
   "title": "OmniaBus vehicle definition (vehicle.toml), package format 0.1",
   "description": "Vehicle definition of a bus package (docs/formats/bus-package-v0.md). SI units everywhere; engine and turbine speeds in rpm. Positions in the vehicle frame, the same as the bus model (\"Model node names\" in docs/formats/bus-package-v0.md): +X right, +Y up, -Z forward, origin on the ground below the middle of the body at nominal ride height. Authoritative validator: src/package/bus_package.cpp (parse_vehicle).",
-  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: engine.full_load rpm must strictly increase; engine.governor_rpm must be above engine.idle_rpm; axles must be listed from front to rear (axles[1].z - axles[0].z > 0.5 m); axles[0].tyre must name a table in [tyres] and axles[1].tyre must be the same (one tyre model in format 0.1); names must be unique among doors, lights, displays, switches and instruments (per list); instruments.input_range needs two different values; every scripts.files entry must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262). 'errorMessage' is a non-standard annotation with the game's error text; transmission.shifting.upshift_rpm[i] must be above downshift_rpm[i]; doors.open_angles needs one entry per doors.nodes entry.",
+  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: engine.full_load rpm must strictly increase; engine.governor_rpm must be above engine.idle_rpm; axles must be listed from front to rear (axles[1].z - axles[0].z > 0.5 m); axles[0].tyre must name a table in [tyres] and axles[1].tyre must be the same (one tyre model in format 0.1); names must be unique among doors, lights, displays, switches, sounds and instruments (per list); instruments.input_range needs two different values; every scripts.files entry must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262). 'errorMessage' is a non-standard annotation with the game's error text; transmission.shifting.upshift_rpm[i] must be above downshift_rpm[i]; doors.open_angles needs one entry per doors.nodes entry.; [[sounds]] needs format_version 0.2 in package.toml.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -686,6 +686,16 @@
       },
       "errorMessage": "must be an array of at most 128 tables (at least one)"
     },
+    "sounds": {
+      "type": "array",
+      "description": "Warning sounds ([[sounds]]), up to 16. Format 0.2 and later.",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/sound"
+      },
+      "errorMessage": "must be an array of at most 16 tables (at least one)"
+    },
     "instruments": {
       "type": "array",
       "description": "Needle instruments ([[instruments]]), up to 64.",
@@ -1115,6 +1125,35 @@
         "node": {
           "type": "string",
           "description": "Name of the switch node in model.glb.",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      }
+    },
+    "sound": {
+      "type": "object",
+      "description": "One warning sound (format 0.2); scripts switch it via output \"sound.<name>\" (bool).",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Sound name. Unique among sounds."
+        },
+        "kind": {
+          "type": "string",
+          "description": "buzzer: sounds while the output is true; chime: rings once when it turns true.",
+          "enum": [
+            "buzzer",
+            "chime"
+          ]
+        },
+        "node": {
+          "type": "string",
+          "description": "Model node the sound comes from (default: the driver's position).",
           "maxLength": 256,
           "minLength": 1
         }

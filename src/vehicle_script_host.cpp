@@ -100,6 +100,9 @@ bool VehicleScriptHost::load_package(const Ref<BusPackage> &p_package) {
 	for (const omnia::package::Display &x : d.displays) {
 		io_.declare_output("display." + x.name, x.text);
 	}
+	for (const omnia::package::Sound &x : d.sounds) {
+		io_.declare_output("sound." + x.name, false);
+	}
 	// The per-tick instruction budget is shared by all scripts of a vehicle. The wall-clock nets
 	// stay per script: divided, OS preemption alone could disable a healthy script.
 	omnia::script::Limits shared = limits_;

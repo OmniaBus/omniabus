@@ -6,6 +6,7 @@
 
 #include "bus_package_resource.h"
 #include "sim/bus_sim.h"
+#include "sim/kneeling.h"
 
 namespace godot {
 
@@ -38,6 +39,11 @@ public:
 	bool get_parking_brake() const { return input_.parking_brake; }
 	void set_selector(int p_value); // -1 R, 0 N, 1 D
 	int get_selector() const { return static_cast<int>(input_.selector); }
+	// Kneeling request (package [suspension.kneeling]); ignored above walking speed.
+	void set_kneel(bool p_value) { kneel_request_ = p_value; }
+	bool get_kneel() const { return kneel_request_; }
+	double get_kneel_position() const { return kneeling_.position(); } // 0 up .. 1 lowered
+	bool can_kneel() const { return kneeling_.params().enabled; }
 
 	// Telemetry.
 	double get_speed() const; // m/s, from the driven wheels (speedometer)
@@ -66,6 +72,8 @@ private:
 
 	omnia::sim::BusSim sim_;
 	omnia::sim::DriverInput input_;
+	omnia::sim::Kneeling kneeling_;
+	bool kneel_request_ = false;
 	double steering_ = 0.0;
 	WheelRuntime wheels_[4];
 	bool initialised_ = false;

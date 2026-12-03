@@ -1,5 +1,6 @@
 #include "bus_package.h"
 
+#include "semver.h"
 #include "util/printable.h"
 
 #include <algorithm>
@@ -453,10 +454,17 @@ bool valid_package_id(const std::string &id) {
 }
 
 bool valid_semver(const std::string &v) {
-	int a, b, c;
-	char tail = 0;
-	return std::sscanf(v.c_str(), "%d.%d.%d%c", &a, &b, &c, &tail) >= 3 && a >= 0 && b >= 0 && c >= 0 &&
-			(tail == 0 || tail == '-' || tail == '+');
+	Version parsed;
+	return parse_version(v, parsed, false); // the mod index refuses +build metadata (ADR 0015)
+}
+
+// A version requirement (Cargo syntax, ADR 0015); reports malformed ones.
+void check_requirement(Section &s, const std::string &key, const std::string &requirement) {
+	VersionRequirement req;
+	std::string why;
+	if (!requirement.empty() && !parse_requirement(requirement, req, why)) {
+		s.error(s.table() ? s.table()->get(key) : nullptr, key, "is not a version requirement (" + why + ")");
+	}
 }
 
 void check_path(Section &s, const std::string &key, const std::string &path, const char *extension) {
@@ -474,15 +482,19 @@ void check_path(Section &s, const std::string &key, const std::string &path, con
 	}
 }
 
-// Reserved sections are validated now so packages written today stay valid, but format 0.1
-// does not simulate them yet.
-void read_kneeling(Section s) {
-	s.choice("side", "right", true, { "left", "right", "both" });
-	s.number("lowering", 0.0, true, 0.0, 0.3, true);
-	s.number("lower_time", 0.0, true, 0.0, 30.0, true);
-	s.number("raise_time", 0.0, true, 0.0, 30.0, true);
+void read_kneeling(Section s, omnia::sim::KneelingParams &k) {
+	const std::string side = s.choice("side", "right", true, { "left", "right", "both" });
+	k.enabled = true;
+	k.left = side != "right";
+	k.right = side != "left";
+	k.lowering = s.number("lowering", 0.0, true, 0.0, 0.3, true);
+	k.lower_time = s.number("lower_time", 1.0, true, 0.0, 30.0, true);
+	k.raise_time = s.number("raise_time", 1.0, true, 0.0, 30.0, true);
 	s.finish();
 }
+
+// Reserved sections are validated now so packages written today stay valid, but the game
+// does not simulate them yet.
 
 void read_retarder(Section s) {
 	s.number("max_torque", 0.0, true, 0.0, INF, true);
@@ -577,8 +589,9 @@ bool parse_manifest(std::string_view text, const std::string &source, Manifest &
 			root.error(doc.get(key), key, "must be an https:// URL");
 		}
 	}
-	// Requirement on the game version, e.g. ">=0.3" (evaluated once the game has versions).
+	// Requirement on the game version, e.g. ">=0.3"; BusPackage checks it against the game.
 	m.game_version = root.string("game_version", "", false, 64);
+	check_requirement(root, "game_version", m.game_version);
 	m.model = root.string("model", "", false);
 	check_path(root, "model", m.model, ".glb");
 	Section deps = root.sub("dependencies", false);
@@ -589,6 +602,7 @@ bool parse_manifest(std::string_view text, const std::string &source, Manifest &
 			if (!valid_package_id(id)) {
 				deps.error(&v, id, "is not a valid package id");
 			} else if (!req.empty()) {
+				check_requirement(deps, id, req);
 				m.dependencies.emplace_back(id, req);
 			}
 		}
@@ -598,7 +612,8 @@ bool parse_manifest(std::string_view text, const std::string &source, Manifest &
 	return errors.size() == before;
 }
 
-bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &d, std::vector<std::string> &errors) {
+bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &d, std::vector<std::string> &errors,
+		int format_minor) {
 	const std::size_t before = errors.size();
 	toml::table doc;
 	if (!parse_toml(text, source, doc, errors)) {
@@ -643,7 +658,7 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		sp.damping_ratio = s.number("damping_ratio", sp.damping_ratio, true, 0.0, 5.0);
 		Section kneeling = s.sub("kneeling", false);
 		if (kneeling.present()) {
-			read_kneeling(kneeling);
+			read_kneeling(kneeling, d.kneeling);
 			d.has_kneeling = true;
 		}
 		s.finish();
@@ -906,6 +921,18 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		s.finish();
 		unique(s, "switch", x.name);
 		d.switches.push_back(std::move(x));
+	}
+	if (format_minor < 2 && doc.get("sounds")) {
+		root.error(doc.get("sounds"), "sounds", "needs format_version \"0.2\" in package.toml");
+	}
+	for (Section &s : root.list("sounds", false, 16)) {
+		Sound x;
+		x.name = s.name("name", true);
+		x.kind = s.choice("kind", "buzzer", true, { "buzzer", "chime" });
+		x.node = s.string("node", "", false);
+		s.finish();
+		unique(s, "sound", x.name);
+		d.sounds.push_back(std::move(x));
 	}
 	for (Section &s : root.list("instruments", false, 64)) {
 		Instrument x;

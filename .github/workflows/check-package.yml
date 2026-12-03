@@ -1,0 +1,153 @@
+# Reusable workflow for vehicle package repositories (one repo per package, ADR 0005/0015):
+# validates the package with the JSON Schemas (tools/validate_bus_package.py) and runs the
+# game's headless load test (--check-package) against a game built from source at `game-ref`.
+#
+# In the package repository:
+#   jobs:
+#     check:
+#       uses: OmniaBus/omniabus/.github/workflows/check-package.yml@main
+#       # with:
+#       #   package-path: .             # package root inside the repository
+#       #   game-ref: main              # omniabus branch/tag/commit to test against
+#       #   package-artifact: release   # instead: check the single *.zip of this actions artifact
+#
+# The package is checked out with LFS (model.glb); the game without (its textures are not needed).
+name: check-package
+
+on:
+  workflow_call:
+    inputs:
+      package-path:
+        description: Package root inside the calling repository.
+        type: string
+        default: "."
+      game-ref:
+        description: Branch, tag or commit of OmniaBus/omniabus to test against.
+        type: string
+        default: main
+      package-artifact:
+        description: Name of an actions artifact of the same run holding exactly one *.zip (package.toml at its root); checked instead of the checkout.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7.2
+  # From the release's SHA512-SUMS.txt; keep in step with tests.yml.
+  GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+  SCONS_VERSION: 4.11.1
+  JSONSCHEMA_VERSION: 4.26.0
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the package
+        if: inputs.package-artifact == ''
+        uses: actions/checkout@v7
+        with:
+          path: package-repo
+          lfs: true
+      - name: Download the package archive
+        if: inputs.package-artifact != ''
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.package-artifact }}
+          path: package-archive
+      - name: Locate the package
+        id: pkg
+        env:
+          ARTIFACT: ${{ inputs.package-artifact }}
+          PACKAGE_PATH: ${{ inputs.package-path }}
+        run: |
+          if [ -n "$ARTIFACT" ]; then
+            set -- package-archive/*.zip
+            if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+              echo "::error::artifact $ARTIFACT must hold exactly one .zip"; exit 1
+            fi
+            mkdir unpacked
+            unzip -q "$1" -d unpacked
+            dir="$PWD/unpacked"
+          else
+            dir="$(realpath -m "package-repo/$PACKAGE_PATH")"
+            case "$dir" in "$PWD/package-repo"|"$PWD/package-repo/"*) ;; *) echo "::error::package-path leaves the repository"; exit 1 ;; esac
+          fi
+          if [ ! -f "$dir/package.toml" ]; then
+            echo "::error::no package.toml in the package root"; exit 1
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the game
+        uses: actions/checkout@v7
+        with:
+          repository: OmniaBus/omniabus
+          ref: ${{ inputs.game-ref }}
+          path: omniabus
+          submodules: recursive
+          lfs: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install Python tools
+        run: pip install "scons==${SCONS_VERSION}" "jsonschema==${JSONSCHEMA_VERSION}"
+
+      - name: Validate against the JSON Schemas
+        env:
+          PACKAGE_DIR: ${{ steps.pkg.outputs.dir }}
+        run: python omniabus/tools/validate_bus_package.py "$PACKAGE_DIR"
+
+      - name: Get godot-cpp commit
+        id: godot-cpp
+        working-directory: omniabus
+        run: echo "sha=$(git rev-parse HEAD:extern/godot-cpp)" >> "$GITHUB_OUTPUT"
+      - name: Cache godot-cpp build
+        uses: actions/cache@v6
+        with:
+          path: |
+            omniabus/extern/godot-cpp/bin
+            omniabus/extern/godot-cpp/gen
+            omniabus/extern/godot-cpp/src/*.os
+            omniabus/extern/godot-cpp/src/**/*.os
+          key: check-package-godot-cpp-${{ runner.os }}-${{ steps.godot-cpp.outputs.sha }}-scons${{ env.SCONS_VERSION }}
+      - name: Build the game's GDExtension
+        working-directory: omniabus
+        run: scons -j"$(nproc)"
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64-${{ env.GODOT_SHA512 }}
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "${GODOT_SHA512}  /tmp/godot.zip" | sha512sum -c -
+          unzip -q /tmp/godot.zip -d ~/godot
+
+      - name: Load test (--check-package)
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg
+          PACKAGE_DIR: ${{ steps.pkg.outputs.dir }}
+        run: |
+          set -o pipefail
+          godot="$HOME/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          # The game's own LFS textures are not checked out: their imports fail, which does not
+          # matter here. Import twice (upstream crash #111645 on a cold import).
+          timeout 600 "$godot" --headless --path omniabus/game --import >/dev/null 2>&1 \
+            || timeout 600 "$godot" --headless --path omniabus/game --import >/dev/null 2>&1 || true
+          status=0
+          timeout 600 "$godot" --headless --path omniabus/game -- --check-package "$PACKAGE_DIR" \
+            | tee "$RUNNER_TEMP/check.log" || status=$?
+          # A game that failed to start (e.g. the extension did not load) must not pass silently.
+          if [ "$status" -eq 0 ] && ! grep -q '^check-package: .*: OK$' "$RUNNER_TEMP/check.log"; then
+            echo "::error::--check-package did not report OK"; exit 1
+          fi
+          exit "$status"

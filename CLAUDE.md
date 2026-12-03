@@ -35,6 +35,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   objects with destructors alive across Lua API calls (longjmp). No iostreams in the extension (static
   libstdc++ vs. the GPU driver's shared one crashed `istringstream` on the real renderer). Every sandbox hole gets a test in
   `tests/sim/test_lua_sandbox.cpp`. `tools/validate_bus_package.py` = JSON Schema check for tools/CI.
+  Game version (SemVer, ADR 0015) = `application/config/version` in `project.godot` (0.1.0);
+  manifests' `game_version` is checked against it (`src/package/semver.*`). Packages are found in
+  `res://vehicles/<dir>/` and `user://vehicles/<id>/` (`vehicles/vehicle_catalog.gd`, menu "Bus",
+  setting `vehicle`); official ones are pinned in `game/vehicles/official.toml` and fetched by
+  `tools/fetch_official_packages.py` (git-ignored). A package's `model` loads at runtime
+  (`bus/package_model.gd`). Headless load test: `godot --headless --path game -- --check-package
+  <dir>` (`core/package_check.gd`); package repos use `.github/workflows/check-package.yml`.
+  Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
+  `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=
   2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
   sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement
