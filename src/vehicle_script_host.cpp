@@ -95,13 +95,12 @@ bool VehicleScriptHost::load_package(const Ref<BusPackage> &p_package) {
 	for (const omnia::package::Display &x : d.displays) {
 		io_.declare_output("display." + x.name, x.text);
 	}
-	// The CPU limits are a budget per vehicle: all scripts of a package share them.
+	// The per-tick instruction budget is shared by all scripts of a vehicle. The wall-clock nets
+	// stay per script: divided, OS preemption alone could disable a healthy script.
 	omnia::script::Limits shared = limits_;
 	if (d.scripts.size() > 1) {
-		const double n = static_cast<double>(d.scripts.size());
-		shared.instructions_per_tick = std::max<int64_t>(1000, static_cast<int64_t>(limits_.instructions_per_tick / n));
-		shared.time_per_tick_ms = limits_.time_per_tick_ms / n;
-		shared.time_per_second_ms = limits_.time_per_second_ms / n;
+		const int64_t n = static_cast<int64_t>(d.scripts.size());
+		shared.instructions_per_tick = std::max<int64_t>(1000, limits_.instructions_per_tick / n);
 	}
 	bool ok = true;
 	for (const std::string &file : d.scripts) {

@@ -3,6 +3,8 @@ extends CanvasLayer
 
 @export var bus_path: NodePath
 
+const SWITCH_LABELS := { "doors": "Türen", "stop_request": "Halt" }
+
 var _bus: BusVehicle
 var _speed: Label
 var _status: Label
@@ -32,7 +34,9 @@ func _ready() -> void:
 	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
 
 	var help := Label.new()
-	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  O Türen  B Halt  Esc Menü"
+	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	# The bus may load its package after the HUD is ready.
+	(func() -> void: help.text = help.text.replace("L Licht", "L Licht" + _switch_help())).call_deferred()
 	help.add_theme_font_size_override("font_size", 16)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 6)
@@ -75,6 +79,18 @@ func _process(_delta: float) -> void:
 	_brake_bar.value = _bus.brake
 	if _debug.visible:
 		_debug.text = _debug_text()
+
+
+## Keys of the bus package's switches, e.g. "  O Doors  B Stop request".
+func _switch_help() -> String:
+	var package = _bus.get("package")
+	if package == null:
+		return ""
+	var text := ""
+	for s in package.get_switches():
+		if not s.key.is_empty():
+			text += "  %s %s" % [s.key, SWITCH_LABELS.get(s.name, s.name.capitalize())]
+	return text
 
 
 ## Dashboard lamps switched by the bus package's scripts.

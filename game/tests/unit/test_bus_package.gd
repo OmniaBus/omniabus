@@ -233,3 +233,19 @@ func test_toggle_switch_keys_and_left_doors() -> void:
 	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=false", "and gets no event")
 	var rear: Dictionary = bus._doors[2]
 	assert_true(rear.node.position.x < 0.0, "left door on the left (-x)")
+
+
+func test_scripts_share_the_tick_budget_but_load_with_their_own() -> void:
+	_scratch_package(func(t: String) -> String:
+		return t.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/doors.lua", "scripts/second.lua"]') \
+				+ "\n[[switches]]\nname = \"mod\"\nkind = \"push\"\nkey = \"Shift+O\"\n",
+		"local n = 0 function on_init() for i = 1, 30000 do n = n + i end end")
+	_write("scripts/second.lua", "function on_tick() for i = 1, 15000 do end end")
+	set_env("OMNIABUS_BUS", SCRATCH)
+	var bus := _bus_in_tree()
+	assert_eq(bus.scripts.get_script_count(), 2)
+	assert_true(bus.scripts.is_script_enabled(0), "a big on_init loads: " + bus.scripts.get_script_error(0))
+	await _frames(2)
+	assert_false(bus.scripts.is_script_enabled(1), "two scripts share 20 000 instructions per tick (15 000 alone would fit)")
+	assert_true(bus.scripts.get_script_error(1).contains("CPU budget"), bus.scripts.get_script_error(1))
+	assert_false(bus._switch_keys.values().has("mod"), "keys with modifiers are not mapped")

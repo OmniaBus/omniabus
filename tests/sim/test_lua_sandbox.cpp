@@ -364,6 +364,27 @@ void test_no_addresses() {
 	check(!log.empty() && log[0].find("0x") == std::string::npos, "print hides addresses: " + (log.empty() ? "" : log[0]));
 }
 
+void test_format_and_log_hardening() {
+	std::printf("string.format TOCTOU, log escaping, load budget\n");
+	Fixture f;
+	f.load(R"(
+		local victim = setmetatable({}, { __tostring = function() return "victim" end })
+		local remover = setmetatable({}, { __tostring = function() setmetatable(victim, nil) return "a" end })
+		vehicle.set("text", string.format("%s %s", remover, victim))
+		print("line1\nERROR: forged\27[31m")
+	)");
+	check(f.text().find("0x") == std::string::npos, "__tostring removed mid-format reveals no address: " + f.text());
+	const auto log = f.io.drain_log();
+	check(!log.empty() && log[0].find('\n') == std::string::npos && log[0].find("\\x0a") != std::string::npos &&
+					log[0].find("\\x1b") != std::string::npos,
+			"control characters are escaped in the log");
+	Fixture init;
+	check(init.load("local n = 0 function on_init() for i = 1, 30000 do n = n + i end end") && init.script->enabled(),
+			"loading has a larger one-off budget than a tick: " + init.script->error());
+	init.script->tick(0.01);
+	check(init.script->enabled(), "and keeps running");
+}
+
 void test_error_isolation() {
 	std::printf("error isolation\n");
 	ScriptIO io;
@@ -468,6 +489,7 @@ void run_lua_sandbox_tests() {
 	test_memory_limit();
 	test_c_function_guards();
 	test_no_addresses();
+	test_format_and_log_hardening();
 	test_error_isolation();
 	test_log_flood();
 	test_example_script_cost();

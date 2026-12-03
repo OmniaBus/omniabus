@@ -23,7 +23,8 @@
       "maxLength": 16,
       "pattern": "^0\\.[01]$",
       "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.1)",
-      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.1."
+      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.1.",
+      "minLength": 1
     },
     "id": {
       "$ref": "#/$defs/package_id",
@@ -40,7 +41,8 @@
       "maxLength": 64,
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][\\s\\S]*)?$",
       "errorMessage": "must be a semantic version like \"1.2.0\"",
-      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release / +build suffix)."
+      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release / +build suffix).",
+      "minLength": 1
     },
     "type": {
       "type": "string",
@@ -111,13 +113,15 @@
       "type": "string",
       "maxLength": 256,
       "pattern": "^https://",
-      "description": "Optional https URL of the package's source repository."
+      "description": "Optional https URL of the package's source repository.",
+      "minLength": 1
     },
     "homepage": {
       "type": "string",
       "maxLength": 256,
       "pattern": "^https://",
-      "description": "Optional https URL of the package's homepage."
+      "description": "Optional https URL of the package's homepage.",
+      "minLength": 1
     },
     "game_version": {
       "type": "string",
@@ -139,7 +143,8 @@
       "maxLength": 256,
       "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+)*$",
       "errorMessage": "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")",
-      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'."
+      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'.",
+      "minLength": 1
     },
     "package_id": {
       "type": "string",

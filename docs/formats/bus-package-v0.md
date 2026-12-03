@@ -277,7 +277,7 @@ All callbacks are optional. Functions:
 | `timer.start(name, seconds[, repeating])` | (Re)starts a timer, 0 < seconds ≤ 1 day, max 32 per script. |
 | `timer.stop(name)`, `timer.active(name)` | |
 | `omnia.time()`, `omnia.api` | Script time (s, sum of `dt`), API version. |
-| `print(...)` | To the game log, max 20 lines per second (burst 20; dropped lines are counted and reported), lines cut at 200 bytes. |
+| `print(...)` | To the game log, max 20 lines per second (burst 20; dropped lines are counted and reported), lines cut at 200 bytes, control characters escaped (`\x0a`). |
 
 **Available Lua:** `assert error getmetatable ipairs next pairs pcall print rawequal rawget
 rawlen rawset select setmetatable tonumber tostring type xpcall _G _VERSION`, `math.*`,
@@ -297,11 +297,13 @@ len lower pack packsize rep reverse sub unpack upper`.
 | `string.format("%p")`, addresses in `tostring` | Memory addresses would weaken ASLR; `tostring({})` gives `table: #1`. |
 | `table.*` on tables with `__index`, `__newindex` or `__len` | A stateful metamethod could make the C loop run forever. |
 
-**Limits** (game defaults, not set by the package). Memory is per script; the CPU limits are a
-budget per **vehicle**, split evenly between its scripts:
+**Limits** (game defaults, not set by the package). The instruction budget per tick is shared by
+all scripts of a **vehicle** (split evenly); memory and the wall-clock nets are per script (a
+divided wall-clock net would let OS preemption disable healthy scripts):
 
 - **Memory** 512 KiB (custom allocator; allocations beyond it fail).
-- **Instructions** 20 000 per callback batch (the tick with its timers, each event, the load),
+- **Instructions** 20 000 per callback batch (the tick with its timers, each event); loading
+  (chunk + `on_init`) gets at least 200 000 once,
   counted by a hook every 100 instructions; library functions charge the work they do in C
   (copying, sorting — by the length of the longest string —, searching) to the same budget and
   refuse before doing it when the budget is gone.

@@ -28,6 +28,9 @@ namespace omnia::script {
 
 constexpr int API_VERSION = 0;
 
+// Escapes control characters (except tab) as \\xNN for the game log.
+std::string printable(std::string s);
+
 // A signal value exchanged with scripts: nil, number, boolean or string.
 using Value = std::variant<std::monostate, double, bool, std::string>;
 
@@ -35,6 +38,8 @@ struct Limits {
 	std::size_t memory_bytes = 512 * 1024; // per script, all Lua allocations
 	// Per script and entry point: load, each tick (timers + on_tick together), each event.
 	std::int64_t instructions_per_tick = 20000;
+	// Loading (chunk + on_init) runs once and may build tables: at least this many instructions.
+	std::int64_t instructions_per_load = 200000;
 	// Wall-clock safety net per script and tick for work the instruction count does not see
 	// (one VM instruction can compare or copy a long string). Generous: OS preemption counts too.
 	double time_per_tick_ms = 50.0;
@@ -138,7 +143,7 @@ private:
 	static int protected_load(lua_State *L);
 	static int protected_call(lua_State *L);
 	bool run(Call &call, int (*fn)(lua_State *));
-	void begin_budget();
+	void begin_budget(bool loading = false);
 	void fail(std::string message);
 
 	std::string name_;

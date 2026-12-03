@@ -121,7 +121,8 @@
         "wheel_node": {
           "type": "string",
           "description": "Name of the steering wheel node in model.glb.",
-          "maxLength": 256
+          "maxLength": 256,
+          "minLength": 1
         },
         "wheel_ratio": {
           "type": "number",
@@ -738,13 +739,15 @@
       "maxLength": 256,
       "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+)*$",
       "errorMessage": "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")",
-      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'."
+      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'.",
+      "minLength": 1
     },
     "name": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,64}$",
       "errorMessage": "must be 1-64 characters a-z, 0-9 or _",
-      "description": "Identifier used in signal names: 1-64 characters a-z, 0-9 or _."
+      "description": "Identifier used in signal names: 1-64 characters a-z, 0-9 or _.",
+      "minLength": 1
     },
     "node_string": {
       "type": "string",
@@ -1071,7 +1074,8 @@
         "node": {
           "type": "string",
           "description": "Name of the display surface node in model.glb.",
-          "maxLength": 256
+          "maxLength": 256,
+          "minLength": 1
         },
         "text": {
           "type": "string",
@@ -1104,12 +1108,14 @@
         "key": {
           "type": "string",
           "description": "Default keyboard key.",
-          "maxLength": 16
+          "maxLength": 16,
+          "minLength": 1
         },
         "node": {
           "type": "string",
           "description": "Name of the switch node in model.glb.",
-          "maxLength": 256
+          "maxLength": 256,
+          "minLength": 1
         }
       }
     },

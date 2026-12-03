@@ -228,21 +228,42 @@ def vehicle_rules(d: dict) -> list[tuple[list, str]]:
 	return out
 
 
+# Size limits of the game (src/bus_package_resource.cpp, src/script/lua_sandbox.h); None = no limit.
+MAX_BYTES = {".toml": 1024 * 1024, ".lua": 256 * 1024, ".glb": None}
+
+
+def package_file_problem(root: Path, rel: str) -> str | None:
+	"""Like the game: a referenced file must be a regular file whose real path (symlinks
+	resolved) stays inside the package, within the size limit. Returns a message or None."""
+	try:
+		real = (root / rel).resolve(strict=True)
+	except (OSError, RuntimeError):
+		return f'"{rel}" does not exist in the package'
+	if not real.is_relative_to(root.resolve()) or not real.is_file():
+		return f'"{rel}" is not a regular file inside the package'
+	limit = MAX_BYTES.get(Path(rel).suffix)
+	if limit is not None and real.stat().st_size > limit:
+		return f'"{rel}" is larger than {limit} bytes'
+	return None
+
+
 def _file_exists(root: Path, data: dict, path: list, ext: str, out: list):
-	"""Reports a missing referenced file; skips values the schema already rejects."""
+	"""Reports a missing or unusable referenced file; skips values the schema already rejects."""
 	value = data
 	for p in path:
 		value = value[p]
 	if isinstance(value, str) and is_safe_relative_path(value) and value.endswith(ext) and len(value) > len(ext):
-		if not (root / value).is_file():
-			out.append((path, f'"{value}" does not exist in the package'))
+		problem = package_file_problem(root, value)
+		if problem:
+			out.append((path, problem))
 
 
 # ---------------------------------------------------------------------------- package check
 
 def _load_toml(path: Path, errors: list[str]):
-	if not path.is_file():
-		errors.append(f"{path}: file not found")
+	problem = package_file_problem(path.parent, path.name) if path.name == "package.toml" else None
+	if problem or not path.is_file():
+		errors.append(f"{path}: {problem or 'file not found'}")
 		return None
 	try:
 		with path.open("rb") as f:
@@ -289,7 +310,8 @@ def check_package(root: Path) -> list[str]:
 	_report(manifest_file, schema_errs, rule_errs, errors)
 
 	definition = m.get("definition")
-	if not (isinstance(definition, str) and is_safe_relative_path(definition) and (root / definition).is_file()):
+	if not (isinstance(definition, str) and is_safe_relative_path(definition)
+			and package_file_problem(root, definition) is None):
 		return errors
 	vehicle_file = root / definition
 	d = _load_toml(vehicle_file, errors)
@@ -352,6 +374,8 @@ SELF_TEST_CASES = [
 	("missing definition file", "package.toml", 'definition = "vehicle.toml"', 'definition = "other.toml"', "does not exist"),
 	("bad dependency id", "package.toml", "[dependencies]", '[dependencies]\n"Bad Id" = "1.0"', "not a valid package id"),
 	("kind required", "package.toml", 'kind = "bus"', "# no kind", "kind"),
+	("empty display node", "vehicle.toml", 'text = ""', 'text = ""\nnode = ""', "node"),
+	("empty switch key", "vehicle.toml", 'key = "O"', 'key = ""', "key"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
 ]
@@ -400,7 +424,21 @@ def self_test() -> bool:
 			else:
 				result(name, any(expected in e for e in errors),
 						[f"expected an error containing {expected!r}, got:"] + (errors or ["(no errors)"]))
-	total = len(SELF_TEST_CASES) + 2
+		# Files the game refuses: a symlink out of the package, a script over the size limit.
+		pkg = Path(tmp) / "pkg"
+		shutil.rmtree(pkg, ignore_errors=True)
+		shutil.copytree(DEFAULT_PACKAGE, pkg)
+		outside = Path(tmp) / "outside.lua"
+		outside.write_text("x = 1", encoding="utf-8")
+		(pkg / "scripts" / "doors.lua").unlink()
+		(pkg / "scripts" / "doors.lua").symlink_to(outside)
+		errors = check_package(pkg)
+		result("symlink out of the package", any("not a regular file inside the package" in e for e in errors), errors)
+		(pkg / "scripts" / "doors.lua").unlink()
+		(pkg / "scripts" / "doors.lua").write_text("-" * (256 * 1024 + 1), encoding="utf-8")
+		errors = check_package(pkg)
+		result("script over the size limit", any("larger than" in e for e in errors), errors)
+	total = len(SELF_TEST_CASES) + 4
 	print(f"self-test: {total - failed}/{total} passed")
 	return ok
 

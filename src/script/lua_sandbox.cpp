@@ -29,6 +29,28 @@ LuaScript *script_of(lua_State *L) {
 	return *static_cast<LuaScript **>(lua_getextraspace(L));
 }
 
+} // namespace
+
+// Script text goes to the game log: escape control characters (newlines could forge log lines,
+// ESC starts terminal sequences).
+std::string printable(std::string s) {
+	std::string out;
+	out.reserve(s.size());
+	for (unsigned char c : s) {
+		if ((c < 0x20 && c != '\t') || c == 0x7f) {
+			static const char *const HEX = "0123456789abcdef";
+			out += "\\x";
+			out += HEX[c >> 4];
+			out += HEX[c & 15];
+		} else {
+			out += static_cast<char>(c);
+		}
+	}
+	return out;
+}
+
+namespace {
+
 bool is_allowed(const char *name, const char *const *list) {
 	for (; *list; ++list) {
 		if (std::strcmp(name, *list) == 0) {
@@ -131,7 +153,7 @@ int l_print(lua_State *L) {
 	{
 		const Limits &lim = s->limits();
 		if (s->take_log_token()) {
-			s->io()->log("[" + s->name() + "] " + std::string(msg, std::min(len, lim.max_log_line_bytes)));
+			s->io()->log("[" + s->name() + "] " + printable(std::string(msg, std::min(len, lim.max_log_line_bytes))));
 		}
 	}
 	return 0;
@@ -228,9 +250,10 @@ int l_string_format(lua_State *L) {
 	}
 	const int n = lua_gettop(L);
 	for (int i = 2; i <= n; ++i) {
+		// Convert everything but numbers and strings here, once: a __tostring checked now could
+		// be removed by an earlier argument's __tostring before the original format runs.
 		const int t = lua_type(L, i);
-		if (t != LUA_TNUMBER && t != LUA_TSTRING && t != LUA_TBOOLEAN && t != LUA_TNIL &&
-				!has_metafield(L, i, "__tostring")) {
+		if (t != LUA_TNUMBER && t != LUA_TSTRING) {
 			push_safe_string(L, i);
 			lua_replace(L, i);
 		}
@@ -592,8 +615,9 @@ void LuaScript::charge(std::int64_t instructions) {
 	}
 }
 
-void LuaScript::begin_budget() {
-	instructions_left_ = limits_.instructions_per_tick;
+void LuaScript::begin_budget(bool loading) {
+	instructions_left_ = loading ? std::max(limits_.instructions_per_tick, limits_.instructions_per_load)
+								 : limits_.instructions_per_tick;
 	tick_start_ = std::chrono::steady_clock::now();
 	hook_count_ = HOOK_EVERY;
 	lua_sethook(L_, &LuaScript::count_hook, LUA_MASKCOUNT, HOOK_EVERY);
@@ -601,7 +625,7 @@ void LuaScript::begin_budget() {
 
 void LuaScript::fail(std::string message) {
 	enabled_ = false;
-	error_ = std::move(message);
+	error_ = printable(std::move(message));
 	if (error_.size() > 300) {
 		error_.resize(300);
 		error_ += "...";
@@ -800,17 +824,17 @@ bool LuaScript::load(std::string_view source) {
 	*static_cast<LuaScript **>(lua_getextraspace(L_)) = this;
 	enabled_ = true;
 	budget_exceeded_ = false;
-	begin_budget();
+	begin_budget(true);
 	Call call;
 	if (!run(call, &LuaScript::protected_setup)) {
 		return false;
 	}
-	begin_budget();
+	begin_budget(true);
 	call.source = source;
 	if (!run(call, &LuaScript::protected_load)) {
 		return false;
 	}
-	begin_budget();
+	begin_budget(true);
 	call.callback = Callback::Init;
 	return run(call, &LuaScript::protected_call);
 }

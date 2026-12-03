@@ -98,14 +98,17 @@ func _load_package() -> void:
 	material.friction = body.friction
 	physics_material_override = material
 	for s in pkg.get_switches():
+		var code := OS.find_keycode_from_string(s.key) if not s.key.is_empty() else KEY_NONE
 		if s.key.is_empty():
 			pass
-		elif OS.find_keycode_from_string(s.key) == KEY_NONE:
+		elif code == KEY_NONE:
 			push_warning("Bus package: switch %s: unknown key \"%s\"" % [s.name, s.key])
-		elif RESERVED_KEYS.has(OS.find_keycode_from_string(s.key)) or _switch_keys.has(OS.find_keycode_from_string(s.key)):
+		elif code & KEY_MODIFIER_MASK:
+			push_warning("Bus package: switch %s: key \"%s\": modifiers are not supported" % [s.name, s.key])
+		elif RESERVED_KEYS.has(code) or _switch_keys.has(code):
 			push_warning("Bus package: switch %s: key \"%s\" is already used" % [s.name, s.key])
 		else:
-			_switch_keys[OS.find_keycode_from_string(s.key)] = s.name
+			_switch_keys[code] = s.name
 		if s.kind == "toggle":
 			_toggles[s.name] = false
 	scripts = VehicleScriptHost.new()
