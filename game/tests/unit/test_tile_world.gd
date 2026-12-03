@@ -124,6 +124,38 @@ func test_street_lights_and_trees() -> void:
 		assert_true(near.multimesh.get_instance_transform(0).origin != Vector3.ZERO, "instance positions")
 
 
+func test_tree_models() -> void:
+	var world := _world()
+	# Surfaces: wood, cards, core. Near conifers have no core (it showed as a dark cone),
+	# the most distant LOD has no cards (only the volume).
+	var expected := {[false, 0]: 3, [false, 1]: 3, [false, 2]: 2, [true, 0]: 2, [true, 1]: 3, [true, 2]: 2}
+	for key in expected:
+		var mesh: ArrayMesh = world._tree_model(key[0], key[1])
+		assert_eq(mesh.get_surface_count(), expected[key], "surfaces of %s" % [key])
+	var near_conifer: ArrayMesh = world._tree_model(true, 0)
+	var arrays := near_conifer.surface_get_arrays(1)
+	if arrays.is_empty() or arrays[Mesh.ARRAY_NORMAL] == null:
+		return  # the dummy renderer keeps no vertex data
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var down := 0
+	for n in normals:
+		down += int(n.y < -0.01)
+	assert_eq(down, 0, "conifer card normals follow the cone (never point down)")
+	var dark := 1.0
+	var light := 0.0
+	for uv in uv2:
+		dark = minf(dark, uv.y)
+		light = maxf(light, uv.y)
+	assert_true(dark >= 0.3 and light <= 1.0 and light - dark > 0.3, "occlusion from trunk to tips: %s..%s" % [dark, light])
+	var far_conifer: ArrayMesh = world._tree_model(true, 2)
+	var core_normals: PackedVector3Array = far_conifer.surface_get_arrays(1)[Mesh.ARRAY_NORMAL]
+	var core_down := 0
+	for n in core_normals:
+		core_down += int(n.y < 0.0)
+	assert_eq(core_down, 0, "conifer core normals tilt up (they made its lower part black)")
+
+
 func test_stop_names_shown() -> void:
 	var world := _world()
 	var names := world.find_children("*", "Label3D", false, false).map(func(l): return l.text)

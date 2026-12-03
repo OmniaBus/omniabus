@@ -255,9 +255,10 @@ func _tree_model(conifer: bool, lod: int) -> ArrayMesh:
 		_limb(wood, Vector3.ZERO, Vector3(0.0, 0.92, 0.0), 0.017, 0.004, sides)
 		if lod < 2:
 			_conifer_cards(cards, rng, near)
-			_core(core, Vector3(0.0, 0.12, 0.0), 0.8, Vector2(0.1, 0.0), sides)
+			if not near:  # near sprays are dense enough; a core only showed as a dark cone
+				_core(core, Vector3(0.0, 0.12, 0.0), 0.8, Vector2(0.15, 0.0), sides, Vector2(2.0, -8.0))
 		else:
-			_core(core, Vector3(0.0, 0.1, 0.0), 0.9, Vector2(0.22, 0.0), sides)
+			_core(core, Vector3(0.0, 0.1, 0.0), 0.9, Vector2(0.22, 0.0), sides, Vector2(2.0, -6.0))
 	else:
 		_limb(wood, Vector3.ZERO, Vector3(0.0, 0.42, 0.0), 0.022, 0.015, sides)
 		var centre := Vector3(0.0, 0.64, 0.0)
@@ -284,10 +285,14 @@ func _tree_model(conifer: bool, lod: int) -> ArrayMesh:
 
 
 ## A closed, dark inner crown volume from `base` up `height`: a cone or spindle with radius
-## `radii.x` at the bottom ring and `radii.y` at the top ring (plus a pointed top).
-func _core(st: SurfaceTool, base: Vector3, height: float, radii: Vector2, sides: int) -> void:
+## `radii.x` at the bottom ring and `radii.y` at the top ring (plus a pointed top). The atlas
+## repeats every two faces and ring (times `uv_scale`; conifers: one spray per face, several
+## sprays up the cone, pointing down).
+func _core(st: SurfaceTool, base: Vector3, height: float, radii: Vector2, sides: int,
+		uv_scale := Vector2.ONE) -> void:
 	var rings := [[0.0, radii.x * 0.6], [0.25, radii.x], [0.7, lerpf(radii.x, radii.y, 0.6)], [1.0, 0.0]]
-	if radii.y < radii.x * 0.5:  # conifer: straight cone
+	var cone := radii.y < radii.x * 0.5
+	if cone:  # conifer: straight cone
 		rings = [[0.0, radii.x], [1.0, 0.0]]
 	var centre := base + Vector3(0.0, height * 0.45, 0.0)
 	for r in rings.size() - 1:
@@ -299,8 +304,15 @@ func _core(st: SurfaceTool, base: Vector3, height: float, radii: Vector2, sides:
 				p.append(base + Vector3(cos(ang) * ring[1], height * ring[0], sin(ang) * ring[1]))
 			var uv := [Vector2(i, r), Vector2(i, r + 1), Vector2(i + 1, r + 1), Vector2(i + 1, r)]
 			for t in [0, 2, 1, 0, 3, 2]:
-				st.set_normal((p[t] - centre).normalized())
-				st.set_uv(uv[t] * 0.5)
+				var v: Vector3 = p[t]
+				# Cones shade like their surface, tilted up a little (normals from the centre
+				# pointed down on the tall thin cone: it was black below); spindles like a sphere.
+				var n := (v - centre).normalized()
+				if cone:
+					var radial := Vector3(v.x - base.x, 0.0, v.z - base.z)
+					n = (radial.normalized() + Vector3(0.0, radii.x / height + 0.3, 0.0)).normalized()
+				st.set_normal(n)
+				st.set_uv(uv[t] * 0.5 * uv_scale)
 				st.set_uv2(Vector2(0.0, 0.5))
 				st.add_vertex(p[t])
 
@@ -326,16 +338,22 @@ func _limb(st: SurfaceTool, a: Vector3, b: Vector3, r0: float, r1: float, sides:
 
 
 ## One foliage card: `base` is the bottom centre (where the twigs start in the atlas), the card
-## extends along `along` with the given width, `normal_centre` bends its normals outwards.
+## extends along `along` with the given width, `normal_centre` bends its normals outwards (with
+## `cone`, each vertex bends away from the trunk axis instead, like the surface of a cone).
+## `occlusion` is the ambient light at the base (x) and at the tip (y) of the card; `v_range` the
+## atlas V at the base and at the tip (a part of the image for bent sprays made of segments).
 func _card(st: SurfaceTool, base: Vector3, along: Vector3, across: Vector3, u0: float, u1: float,
-		normal_centre: Vector3, card_rand: float, occlusion: float) -> void:
+		normal_centre: Vector3, card_rand: float, occlusion: Vector2, cone := false,
+		v_range := Vector2(1.0, 0.0)) -> void:
 	var p := [base - across * 0.5, base + along - across * 0.5, base + along + across * 0.5, base + across * 0.5]
-	var uv := [Vector2(u0, 1.0), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0)]
+	var uv := [Vector2(u0, v_range.x), Vector2(u0, v_range.y), Vector2(u1, v_range.y), Vector2(u1, v_range.x)]
 	for t in [0, 1, 2, 0, 2, 3]:
-		st.set_normal((p[t] - normal_centre).normalized())
+		var v: Vector3 = p[t]
+		var c := Vector3(0.0, v.y - Vector2(v.x, v.z).length() * 0.6, 0.0) if cone else normal_centre
+		st.set_normal((v - c).normalized())
 		st.set_uv(uv[t])
-		st.set_uv2(Vector2(card_rand, occlusion))
-		st.add_vertex(p[t])
+		st.set_uv2(Vector2(card_rand, occlusion.y if t == 1 or t == 2 else occlusion.x))
+		st.add_vertex(v)
 
 
 ## Broadleaf crown: cards spread over an ellipsoid (Fibonacci sphere, jittered), each with its
@@ -356,31 +374,51 @@ func _broadleaf_cards(st: SurfaceTool, rng: RandomNumberGenerator, centre: Vecto
 		across = across.rotated(dir, spin) * size
 		var along := (dir * 0.75 + across.normalized().cross(dir) * 0.25).normalized() * size
 		var occlusion := clampf(0.35 + depth * 0.5 + dir.y * 0.25, 0.0, 1.0)
-		_card(st, base, along, across, 0.0, 0.5, centre - Vector3(0.0, 0.1, 0.0), rng.randf(), occlusion)
+		# Twigs start inside the crown's shade, the leaves at the tip are in the light.
+		_card(st, base, along, across, 0.0, 0.5, centre - Vector3(0.0, 0.1, 0.0), rng.randf(),
+			Vector2(occlusion * 0.75, minf(occlusion + 0.15, 1.0)))
 
 
-## Conifer crown: whorls of drooping sprays around the trunk, shorter towards the top, plus a
-## crossed pair of upright cards as the leader.
+## Conifer crown: tiers of drooping sprays around the trunk, shorter towards the top, each
+## tier turned randomly, plus a crossed pair of upright cards as the leader. Near trees bend
+## every spray (a flatter inner and a hanging outer segment) and add an upright card along it,
+## so the tiers keep their volume seen from below and from the side.
+## Normals follow the crown's cone; the sprays are dark at the trunk and light at the tips.
 func _conifer_cards(st: SurfaceTool, rng: RandomNumberGenerator, near: bool) -> void:
-	var whorls := 10 if near else 6
-	for w in whorls:
-		var t := float(w) / whorls
-		var y := lerpf(0.12, 0.86, t)
-		var length := lerpf(0.26, 0.06, t)
-		var count := 7 if near else 5
+	var tiers := 13 if near else 6
+	for w in tiers:
+		var t := (w + rng.randf_range(-0.2, 0.2)) / tiers
+		var y := lerpf(0.12, 0.84, t)
+		var length := lerpf(0.25, 0.06, t)
+		var count := 6 if near else 5
 		var offset := rng.randf_range(0.0, TAU)
 		for k in count:
-			var a := offset + TAU * k / count + rng.randf_range(-0.25, 0.25)
+			var a := offset + TAU * k / count + rng.randf_range(-0.3, 0.3)
 			var out := Vector3(cos(a), 0.0, sin(a))
-			var along := (out - Vector3(0.0, rng.randf_range(0.45, 0.8), 0.0)).normalized() * length
-			var across := (Vector3(-out.z, 0.0, out.x) + Vector3.UP * rng.randf_range(-0.5, 0.5)).normalized() * length * 0.8
-			var occlusion := clampf(0.4 + t * 0.5, 0.0, 1.0)
-			_card(st, Vector3(0.0, y, 0.0) - along * 0.1, along, across, 0.0, 1.0,
-				Vector3(0.0, y - 0.15, 0.0), 0.0, occlusion)
+			var l := length * rng.randf_range(0.8, 1.15)
+			# Lower sprays droop more (heavier, older branches).
+			var along := (out - Vector3(0.0, rng.randf_range(0.35, 0.6) + (1.0 - t) * 0.25, 0.0)).normalized() * l
+			var side := Vector3(-out.z, 0.0, out.x)
+			var across := (side + Vector3.UP * rng.randf_range(-0.35, 0.35)).normalized() * l * 0.8
+			var start := Vector3(0.0, y, 0.0) - along * 0.1
+			var occlusion := Vector2(0.4 + t * 0.25, clampf(0.8 + t * 0.2, 0.0, 1.0))
+			if not near:
+				_card(st, start, along, across, 0.0, 1.0, Vector3.ZERO, 0.0, occlusion, true)
+				continue
+			var droop := along.y / l
+			var inner := (out + Vector3(0.0, droop * 0.6, 0.0)).normalized() * l * 0.5
+			var outer := (out + Vector3(0.0, droop * 1.6, 0.0)).normalized() * l * 0.55
+			var mid := (occlusion.x + occlusion.y) * 0.5
+			for seg in [[start, inner, Vector2(occlusion.x, mid), Vector2(1.0, 0.5)],
+					[start + inner, outer, Vector2(mid, occlusion.y), Vector2(0.5, 0.0)]]:
+				var seg_along: Vector3 = seg[1]
+				var up := seg_along.cross(side).normalized() * l * 0.45
+				_card(st, seg[0], seg_along, across, 0.0, 1.0, Vector3.ZERO, 0.0, seg[2], true, seg[3])
+				_card(st, seg[0], seg_along, up, 0.0, 1.0, Vector3.ZERO, 0.0, seg[2] * 0.9, true, seg[3])
 	for a in [0.0, PI * 0.5]:
 		var across := Vector3(cos(a), 0.0, sin(a)) * 0.12
 		_card(st, Vector3(0.0, 0.78, 0.0), Vector3(0.0, 0.22, 0.0), across, 0.0, 1.0,
-			Vector3(0.0, 0.7, 0.0), 0.0, 1.0)
+			Vector3(0.0, 0.7, 0.0), 0.0, Vector2(0.8, 1.0))
 
 
 ## `roughness`: mean of the texture's roughness map (the shader varies it with the colour).
