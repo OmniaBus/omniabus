@@ -1,13 +1,12 @@
 extends Node3D
-## Bus lighting: low-beam headlights (real spot lights), tail and brake lights (emissive).
+## Bus lighting: low-beam headlights (real spot lights), tail and brake lights (emissive lamp
+## meshes of the bus model: Light_Head_*, Light_Tail_*, see game/assets/vehicles/bus-linz-ag/README.md).
 ## Automatic: on when the sun is low (game clock), L cycles auto / on / off.
 
 enum Mode { AUTO, ON, OFF }
 
-const HALF_LENGTH := 6.07  # m, body half length (BODY_SIZE.z / 2)
-const HEADLIGHT_X := 0.95
-const HEADLIGHT_Y := 0.75
-const LAMP_Y := 0.95
+const HEAD_LAMPS: Array[String] = ["Light_Head_L", "Light_Head_R"]
+const TAIL_LAMPS: Array[String] = ["Light_Tail_L", "Light_Tail_R"]
 
 var mode := Mode.AUTO
 var lights_on := false
@@ -16,19 +15,27 @@ var _bus: BusVehicle
 var _beams: Array[SpotLight3D] = []
 var _head_mat := StandardMaterial3D.new()
 var _tail_mat := StandardMaterial3D.new()
+var _window_mat: StandardMaterial3D  # the model's "Window" material, glows with the interior light
 
 
 func _ready() -> void:
 	_bus = get_parent() as BusVehicle
-	_head_mat.albedo_color = Color(0.9, 0.9, 0.85)
+	# Clear lens over a chrome reflector; glows when switched on.
+	_head_mat.albedo_color = Color(0.82, 0.84, 0.86)
+	_head_mat.metallic = 0.3
+	_head_mat.roughness = 0.2
 	_head_mat.emission_enabled = true
 	_head_mat.emission = Color(1.0, 0.97, 0.9)
 	_tail_mat.albedo_color = Color(0.45, 0.05, 0.05)
 	_tail_mat.emission_enabled = true
 	_tail_mat.emission = Color(1.0, 0.05, 0.03)
-	for side in [-1.0, 1.0]:
+	for lamp_name in HEAD_LAMPS:
+		var lamp := _lamp(lamp_name, _head_mat)
+		if lamp == null:
+			continue
 		var beam := SpotLight3D.new()
-		beam.position = Vector3(side * HEADLIGHT_X, HEADLIGHT_Y, -HALF_LENGTH - 0.1)
+		# Lamp meshes sit at the model origin; their AABB centre is the lamp.
+		beam.position = lamp.get_aabb().get_center() + Vector3(0.0, 0.0, -0.1)
 		beam.rotation_degrees = Vector3(-4.0, 0.0, 0.0)  # dipped beam
 		beam.spot_range = 70.0
 		beam.spot_angle = 32.0
@@ -37,8 +44,9 @@ func _ready() -> void:
 		beam.light_color = Color(1.0, 0.96, 0.88)
 		add_child(beam)
 		_beams.append(beam)
-		_lamp(Vector3(side * HEADLIGHT_X, HEADLIGHT_Y, -HALF_LENGTH - 0.05), Vector3(0.45, 0.18, 0.04), _head_mat)
-		_lamp(Vector3(side * 1.05, LAMP_Y, HALF_LENGTH + 0.05), Vector3(0.18, 0.35, 0.04), _tail_mat)
+	for lamp_name in TAIL_LAMPS:
+		_lamp(lamp_name, _tail_mat)
+	_hook_windows()
 	_apply(false)
 
 
@@ -62,7 +70,7 @@ func _process(_delta: float) -> void:
 	_apply(want)
 	# Brake lights: tail lamps brighten while braking, even with the lights off.
 	var braking := _bus.brake > 0.05
-	_tail_mat.emission_energy_multiplier = (4.0 if braking else 0.0) + (1.2 if lights_on else 0.0)
+	_tail_mat.emission_energy_multiplier = (2.5 if braking else 0.0) + (1.0 if lights_on else 0.0)
 
 
 func _apply(on: bool) -> void:
@@ -70,14 +78,33 @@ func _apply(on: bool) -> void:
 	for beam in _beams:
 		beam.visible = on
 	_head_mat.emission_energy_multiplier = 3.0 if on else 0.0
+	if _window_mat:
+		_window_mat.emission_energy_multiplier = 0.12 if on else 0.0
 
 
-func _lamp(pos: Vector3, size: Vector3, mat: Material) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	var inst := MeshInstance3D.new()
-	inst.mesh = mesh
-	inst.material_override = mat
-	inst.position = pos
-	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(inst)
+func _lamp(lamp_name: String, mat: Material) -> MeshInstance3D:
+	var lamp := _bus.model.find_child(lamp_name) as MeshInstance3D
+	if lamp == null:
+		push_error("bus model has no lamp %s" % lamp_name)
+		return null
+	lamp.material_override = mat
+	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return lamp
+
+
+## Interior light: a copy of the model's "Window" material on every body LOD, emissive while
+## the lights are on (side and rear windows glow warm at night).
+func _hook_windows() -> void:
+	for body_name in ["Body_LOD0", "Body_LOD1", "Body_LOD2"]:
+		var body := _bus.model.find_child(body_name) as MeshInstance3D
+		if body == null:
+			continue
+		for i in body.mesh.get_surface_count():
+			var mat := body.mesh.surface_get_material(i)
+			if mat == null or mat.resource_name != "Window":
+				continue
+			if _window_mat == null:
+				_window_mat = mat.duplicate() as StandardMaterial3D
+				_window_mat.emission_enabled = true
+				_window_mat.emission = Color(1.0, 0.9, 0.72)
+			body.set_surface_override_material(i, _window_mat)
