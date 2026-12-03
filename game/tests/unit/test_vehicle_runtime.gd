@@ -448,6 +448,34 @@ func test_accessor_sizes_are_bounded() -> void:
 	nodes.fill({})
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "nodes": nodes })), PKG, "")
 	assert_true(r.get("error", "").contains("nodes: more than"), str(r.get("error")))
+	# Node hierarchy: a tree.
+	var tree_cases := {
+		[{ "children": [1, 1] }, {}]: "more than one parent",
+		[{ "children": [1] }, { "children": [2] }, { "children": [1] }]: "more than one parent",
+		[{ "children": [1] }, { "children": [0] }]: "cycle",
+		[{ "children": [0] }]: "invalid child",
+		[{ "children": [5] }]: "invalid child",
+	}
+	for case in tree_cases:
+		r = PackageModel.inline_glb(_glb(JSON.stringify({ "nodes": case })), PKG, "")
+		assert_true(r.get("error", "").contains(tree_cases[case]), "%s -> %s" % [case, r.get("error")])
+	# The doubling graph from the review: 24 levels of two references to the same child.
+	var doubling := []
+	for i in 24:
+		doubling.append({ "children": [i + 1, i + 1] })
+	doubling.append({})
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "nodes": doubling, "scenes": [{ "nodes": [0] }] })), PKG, "")
+	assert_true(r.get("error", "").contains("more than one parent"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "nodes": [{ "children": [1] }, {}], "scenes": [{ "nodes": [1] }] })), PKG, "")
+	assert_true(r.get("error", "").contains("root node"), "a child as scene root: %s" % r.get("error"))
+	# Animation channels together.
+	var many_channels := []
+	for i in PackageModel.MAX_CHANNELS / 2 + 1:
+		many_channels.append({ "sampler": 0 })
+	var anim := { "samplers": [{ "input": 0, "output": 0 }], "channels": many_channels }
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "SCALAR", "count": 1, "bufferView": 0 }],
+			"animations": [anim, anim] })), PKG, "")
+	assert_true(r.get("error", "").contains("more than %d animation channels" % PackageModel.MAX_CHANNELS), str(r.get("error")))
 	var joints := []
 	joints.resize(PackageModel.MAX_JOINTS / 2 + 1)
 	joints.fill(0)

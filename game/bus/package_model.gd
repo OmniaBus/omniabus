@@ -236,11 +236,40 @@ static func _accessor_references(json: Dictionary) -> Dictionary:
 	return { "list": out }
 
 
-## Entry counts: every top-level array, skin joints together.
+## Entry counts (every top-level array, skin joints together) and a tree-shaped node hierarchy.
 static func _check_structure(json: Dictionary) -> String:
 	for key in json:
 		if json[key] is Array and json[key].size() > MAX_ENTRIES:
 			return "%s: more than %d entries" % [key, MAX_ENTRIES]
+	# The node hierarchy must be a forest: Godot instances a child once per parent reference, so
+	# shared children grow exponentially (a 520-byte file reached 6.6 GB).
+	var nodes := _array(json, "nodes")
+	var parent := PackedInt32Array()
+	parent.resize(nodes.size())
+	parent.fill(-1)
+	for i in nodes.size():
+		for v in _array(nodes[i], "children"):
+			var c := _int(v, -1)
+			if c < 0 or c >= nodes.size() or c == i:
+				return "nodes[%d]: invalid child %s" % [i, v]
+			if parent[c] != -1:
+				return "nodes[%d] has more than one parent" % c
+			parent[c] = i
+	for i in nodes.size():
+		var steps := 0
+		var p := parent[i]
+		while p != -1:
+			steps += 1
+			if steps > nodes.size():
+				return "nodes: the hierarchy has a cycle"
+			p = parent[p]
+	for scene in _array(json, "scenes"):
+		var seen := {}
+		for v in _array(scene, "nodes"):
+			var n := _int(v, -1)
+			if n < 0 or n >= nodes.size() or parent[n] != -1 or seen.has(n):
+				return "scenes: invalid or repeated root node %s" % v
+			seen[n] = true
 	var joints := 0
 	for skin in _array(json, "skins"):
 		joints += _array(skin, "joints").size()
