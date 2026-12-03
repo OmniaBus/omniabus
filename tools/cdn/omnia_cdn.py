@@ -312,7 +312,7 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
                 if not isinstance(release, int) or not 1 <= release <= MAX_RELEASE or (
                         trusted_release is not None and release > trusted_release + MAX_RELEASE_JUMP):
                     raise ValueError(f"release {release} out of range (clients refuse it)")
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+        except (ValueError, KeyError, TypeError, RecursionError) as e:
             problems.append(f"{name}: {e}")
             continue
         if best is None or (head["release"], head["generated"]) > (best["release"], best["generated"]):
@@ -362,14 +362,19 @@ def check_objects(release_index: Path, objects: list[str], content: Path
 
     Walks the release index and every JSON document it reaches through the local content tree
     (region manifests, pack manifests): each "sha256" value must name a key in `objects` —
-    `<sha256>.<ext>`, or a listed local file with that hash (e.g. sources/…/attribution.json)."""
+    `<sha256>.<ext>`, or a listed local file under sources/ with that hash (attribution.json)."""
     by_sha: dict[str, str] = {}
     for key in objects:
         name = key.rsplit("/", 1)[-1]
         if HEX64.match(name[:64]) and name[64:65] == ".":
             by_sha.setdefault(name[:64], key)
-        elif (content / key).is_file():
-            by_sha.setdefault(hashlib.sha256((content / key).read_bytes()).hexdigest(), key)
+        elif key.startswith("sources/") and (content / key).is_file():
+            # Release-keyed files (attribution, release note, OSM input): hash by streaming.
+            digest = hashlib.sha256()
+            with open(content / key, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    digest.update(chunk)
+            by_sha.setdefault(digest.hexdigest(), key)
     missing, unchecked, seen = [], [], set()
     todo = [json.loads(release_index.read_bytes())]
     while todo:
@@ -542,7 +547,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         return _run(a)
-    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
+    except (ValueError, KeyError, TypeError, OSError, RecursionError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
@@ -624,7 +629,7 @@ def _run(a) -> int:
             if f.exists() and sig.exists():
                 try:
                     candidates.append((str(f), f.read_bytes(), json.loads(sig.read_bytes()), trusted))
-                except json.JSONDecodeError as e:
+                except (ValueError, RecursionError) as e:  # JSONDecodeError is a ValueError
                     print(f"::warning::{f}: unreadable signature: {e}", file=sys.stderr)
         head, name, problems = head_floor(candidates, root_pub, now, a.major, a.role, revoked)
         for problem in problems:
@@ -652,7 +657,7 @@ def _run(a) -> int:
         if a.published and a.published.exists():
             try:
                 old_serial, old_revoked = load_revocations(a.published, root_pub)
-            except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+            except (ValueError, KeyError, TypeError, RecursionError) as e:
                 # Forged or corrupt: replace it with the verified committed list, but report.
                 print(f"::error::published revocation list is invalid ({e}): replacing it", file=sys.stderr)
                 print(f"revocation list ok: serial {serial}, {len(revoked)} revoked")

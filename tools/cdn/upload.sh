@@ -38,6 +38,14 @@ RCLONE_OPTS="--s3-no-check-bucket --retries 5 --low-level-retries 10 --stats-one
 case "$MODE" in
 content)
 	[ -d "$SRC" ] || { echo "not a directory: $SRC" >&2; exit 2; }
+	# Only the immutable content prefixes (ADR 0016 §2): never latest/ or keys/ by accident.
+	stray=$(find "$SRC" -mindepth 1 -maxdepth 1 ! -name tiles ! -name manifests ! -name packs \
+		! -name assets ! -name releases ! -name heads ! -name sources)
+	if [ -n "$stray" ]; then
+		echo "refusing to upload: not a content prefix (tiles manifests packs assets releases heads sources):" >&2
+		echo "$stray" >&2
+		exit 1
+	fi
 	# Content addressing: a file named <64 hex>.<ext> must hash to its name. (.objects lists
 	# are named after the release index they belong to, sources/ after the release.)
 	# One sha256sum per batch of files (a full release has ~10^5 files).

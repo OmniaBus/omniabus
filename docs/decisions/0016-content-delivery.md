@@ -277,8 +277,9 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
 
 In phase 1 a leaked R2 token is handled by rotating it (new token, new secrets, delete the
 old one) and re-publishing the last release under a new number above the one players saw
-(dispatch with `recover` if the bucket's pointer was replaced; a planted number more than 100
-above the real one was refused by clients anyway).
+(if the bucket's pointer was replaced, dispatch with `recover` and `seen_release` = the
+highest release players saw; a planted number more than 100 above the real one was refused by
+clients anyway).
 
 ### 5. Mirrors (phase 2)
 

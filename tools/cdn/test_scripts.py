@@ -90,6 +90,22 @@ class ScriptTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "an existing object must never be overwritten")
         self.assertEqual((self.bucket / "sources/world/1/3/note.json").read_text(), "a")
 
+    def test_content_upload_only_takes_content_prefixes(self):
+        src, _ = self.content_tree()
+        (src / "latest").mkdir()
+        (src / "latest" / "world-1.json").write_text("{}")
+        r = self.sh(HERE / "upload.sh", "--apply", "content", src, self.remote)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not a content prefix", r.stderr)
+        self.assertFalse((self.bucket / "latest").exists())
+
+    def test_templates_place_the_release_index_before_uploading(self):
+        for name in ("publish-world.yml", "publish-world-signed.yml"):
+            text = (HERE / name).read_text()
+            place = text.find("name: Place the release index and its objects list")
+            upload = text.find("name: Upload content (immutable, idempotent)")
+            self.assertTrue(0 <= place < upload, name)
+
     def test_check_and_pointer_guard(self):
         src, key = self.content_tree()
         self.sh(HERE / "upload.sh", "--apply", "content", src, self.remote)
@@ -170,6 +186,13 @@ class ScriptTests(unittest.TestCase):
         self.sh(HERE / "upload.sh", "--apply", "pointer", unsigned, f"{self.remote}/latest/world-1.json")
         _, _, st = live("s1")
         self.assertEqual((st / "unsigned_release").read_text().strip(), "7")
+        unsigned.write_text('{"release": 99999999999}')  # unverified and implausible: ignored
+        self.sh(HERE / "upload.sh", "--apply", "pointer", unsigned, f"{self.remote}/latest/world-1.json")
+        _, err, st = live("s1b")
+        self.assertEqual((st / "unsigned_release").read_text().strip(), "0")
+        self.assertIn("out of range", err)
+        unsigned.write_text('{"release": 7}')
+        self.sh(HERE / "upload.sh", "--apply", "pointer", unsigned, f"{self.remote}/latest/world-1.json")
 
         h1, h2 = head_dir("h1", 1), head_dir("h2", 2)
         shutil.copytree(h2, artifact)

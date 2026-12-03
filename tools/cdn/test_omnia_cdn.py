@@ -171,6 +171,12 @@ class HeadFloorTests(unittest.TestCase):
         head, name, _ = self.floor([("artifact", *own, True), ("live", *next_one, False)])
         self.assertEqual((head["release"], name), (11, "live"))
 
+    def test_deeply_nested_bucket_json_ignored(self):
+        own = self.signed(10, NOW - dt.timedelta(days=1))
+        deep = b"[" * 100000 + b"]" * 100000
+        head, name, problems = self.floor([("artifact", *own, True), ("live", deep, {}, False)])
+        self.assertEqual((head["release"], name, len(problems)), (10, "artifact", 1))
+
     def test_other_major_or_channel_ignored(self):
         other = self.signed(50, NOW - dt.timedelta(days=1), major=2)
         head, _, problems = self.floor([("live", *other, False)])
@@ -246,6 +252,10 @@ class HeadFloorTests(unittest.TestCase):
                                    d / "forged.json", "--root-key", root)
             self.assertEqual(rc, 3, "an invalid published list is replaced, but reported")
             self.assertIn("replacing", err)
+            (d / "deep.json").write_text("[" * 100000 + "]" * 100000)
+            rc, _, err = run_cli("revocations-check", "--list", d / "two.json", "--published",
+                                 d / "deep.json", "--root-key", root)
+            self.assertEqual(rc, 3, "deeply nested JSON from the bucket must not crash the check")
             other = oc.public_b64(Ed25519PrivateKey.generate())
             rc, _, err = run_cli("revocations-check", "--list", d / "two.json", "--root-key", other)
             self.assertEqual(rc, 1)
@@ -371,6 +381,11 @@ class CheckObjectsTests(unittest.TestCase):
                                          "attribution": {"sha256": c}}))
             listed = [f"manifests/1/8/1/1/{a}.json", f"tiles/1/14/1/1/{b}.terrain.zst",
                       "sources/world/1/3/attribution.json", f"packs/{'d' * 64}.pack.json"]
+            # Only sources/ may be matched by content: a stray non-addressed key elsewhere is not.
+            stray = d / "latest" / "x.json"
+            stray.parent.mkdir()
+            stray.write_bytes(attribution.read_bytes())
+            self.assertEqual(oc.check_objects(index, listed[:2] + ["latest/x.json"] + listed[3:], d)[0], [c])
             # The pack manifest was uploaded by another job: listed, but not here to follow.
             self.assertEqual(oc.check_objects(index, listed, d), ([], [f"packs/{'d' * 64}.pack.json"]))
             self.assertEqual(oc.check_objects(index, [k for k in listed if "tiles" not in k], d)[0], [b])

@@ -180,7 +180,9 @@ publish (environment publish, main only): refuse release <= live (latest/world-1
   → switch_head.sh head … json (head, then pointer latest/world-1.json)
 ```
 
-The very first release is dispatched with `first_release: true`.
+The very first release is dispatched with `first_release: true`. If the live pointer cannot be
+trusted (leaked token), dispatch with `recover: true` and `seen_release` = the highest release
+players saw; the new number may be at most 100 above it.
 
 Phase 2 (`publish-world-signed.yml`):
 

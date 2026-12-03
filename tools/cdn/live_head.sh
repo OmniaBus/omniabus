@@ -34,8 +34,20 @@ fi
 echo 0 > "$DIR/unsigned_release"
 echo 0 > "$DIR/live_release_raw"
 if printf '%s\n' "$names" | grep -qx "world-$MAJOR.json"; then
-	rclone cat --s3-no-check-bucket "$REMOTE/latest/world-$MAJOR.json" \
-		| python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))' > "$DIR/unsigned_release"
+	rclone cat --s3-no-check-bucket "$REMOTE/latest/world-$MAJOR.json" > "$DIR/unsigned_pointer.json"
+	# Unverified content: garbage or an implausible number counts as "none" (with a warning)
+	# instead of blocking every publish; transport errors above still abort.
+	python3 - "$DIR/unsigned_pointer.json" > "$DIR/unsigned_release" <<'PY'
+import json, sys
+try:
+    release = int(json.load(open(sys.argv[1], "rb"))["release"])
+except Exception:
+    release = 0
+if not 1 <= release <= 2_000_000_000:
+    print("::warning::latest/world-<major>.json is unreadable or out of range: ignored", file=sys.stderr)
+    release = 0
+print(release)
+PY
 fi
 if printf '%s\n' "$names" | grep -qx "world-$MAJOR.sig"; then
 	echo 1 > "$DIR/pointer"

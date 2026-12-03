@@ -139,6 +139,12 @@ jobs:
           fi
           # Bounded: 1..2e9, at most +100 (clients refuse larger jumps); unit-tested in omnia_cdn.py.
           python3 tools/cdn/omnia_cdn.py release-check --release "$RELEASE" "$@"
+      - name: Place the release index and its objects list
+        run: |
+          sha=$(sha256sum out/release.json | cut -d' ' -f1)
+          mkdir -p "out/cdn/releases/$MAJOR"
+          cp out/release.json "out/cdn/releases/$MAJOR/$sha.json"
+          cp out/release.objects "out/cdn/releases/$MAJOR/$sha.objects"
       - name: Check that the objects list covers every reference (GC keeps only what it lists)
         run: python3 tools/cdn/omnia_cdn.py check-objects --release-index out/release.json --objects out/release.objects --content out/cdn
       - name: Upload content (immutable, idempotent)
