@@ -150,6 +150,21 @@ func test_destination_displays() -> void:
 	assert_eq(bus.model.find_children("*_Text", "Label3D", true, false).size(), 0, "empty destination clears")
 
 
+func test_destination_text_fits_the_panels() -> void:
+	var bus := add_to_tree(BUS_SCENE.instantiate())
+	bus.set_destination("38", "Linz Hauptbahnhof über Hinsenkampplatz und Rudolfstraße")
+	for display in ["Display_Front", "Display_Side"]:
+		var label := bus.model.find_child(display + "_Text", true, false) as Label3D
+		var panel := label.get_parent() as MeshInstance3D
+		var box := panel.get_aabb()
+		var facing := label.basis.z
+		var panel_width := absf(box.size.dot(facing.cross(Vector3.UP)))
+		var text := label.font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size)
+		assert_true(text.x * label.pixel_size <= 0.94 * panel_width + 1e-4, display + ": long text fits the width")
+		assert_true(label.font_size * label.pixel_size <= 0.75 * box.size.y + 1e-4, display + ": text fits the height")
+		assert_true(text.x * label.pixel_size > 0.5 * panel_width, display + ": long text fills the panel")
+
+
 func test_destination_before_ready_is_shown() -> void:
 	var bus := BUS_SCENE.instantiate()
 	bus.set_destination("33", "Pleschinger See")
@@ -235,7 +250,7 @@ func test_invalid_extras_are_ignored() -> void:
 	var not_a_dict := MeshInstance3D.new()
 	not_a_dict.set_meta("extras", {"omniabus": [1, 2]})
 	node.add_child(not_a_dict)
-	BUS_SCENE.instantiate().get_script()._apply_render_settings(node, Vector2(-1.0, -1.0), true)
+	preload("res://bus/bus.gd")._apply_render_settings(node, Vector2(-1.0, -1.0), true)
 	assert_near(node.visibility_range_end, 0.0, 1e-6, "wrong types: no range")
 	assert_eq(node.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "non-bool cast_shadow ignored")
 	assert_near(bad_range.visibility_range_begin, 0.0, 1e-6, "begin > end rejected")

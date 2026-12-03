@@ -105,6 +105,8 @@ func set_destination(line: String, towards: String) -> void:
 		label.font = ThemeDB.fallback_font  # the font measured below
 		label.outline_size = 0
 		label.shaded = false
+		# Opaque prepass: depth-sorted with the scene instead of the transparent pass.
+		label.alpha_cut = Label3D.ALPHA_CUT_OPAQUE_PREPASS
 		label.double_sided = false
 		label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		label.visibility_range_end = 150.0
