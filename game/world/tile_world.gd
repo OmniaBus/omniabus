@@ -101,6 +101,8 @@ func _load_terrain(path: String) -> Error:
 	if t.get("encoding") != TERRAIN_ENCODING:
 		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), TERRAIN_ENCODING])
 		return ERR_FILE_UNRECOGNIZED
+	if not TerrainBuilder.check_grid(t):  # before decoding or building collision
+		return ERR_FILE_CORRUPT
 	var width := int(t.width)
 	var depth := int(t.depth)
 	_heights = TerrainBuilder.decode_heights(FileAccess.get_file_as_bytes(path), width, depth,

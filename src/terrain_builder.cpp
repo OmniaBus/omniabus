@@ -43,6 +43,24 @@ void TerrainBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build", "heights", "terrain", "classes", "ground", "palette", "lamp_heads"),
 			&TerrainBuilder::build);
 	ClassDB::bind_method(D_METHOD("get_last_stats"), &TerrainBuilder::get_last_stats);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("check_grid", "terrain"), &TerrainBuilder::check_grid);
+}
+
+bool TerrainBuilder::check_grid(const Dictionary &terrain) {
+	if (!valid_grid(terrain, "terrain")) {
+		return false;
+	}
+	ot::Heightfield hf;
+	hf.width = int(int64_t(terrain["width"]));
+	hf.depth = int(int64_t(terrain["depth"]));
+	hf.spacing = terrain["spacing"];
+	const size_t budget = ot::estimate_vertices(hf, ot::MeshParams());
+	if (budget > MAX_VERTICES) {
+		UtilityFunctions::push_error(vformat("terrain: %d x %d samples at %f m would need ~%d vertices (limit %d)",
+				hf.width, hf.depth, hf.spacing, int64_t(budget), MAX_VERTICES));
+		return false;
+	}
+	return true;
 }
 
 PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
@@ -75,7 +93,7 @@ PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, i
 Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary &terrain, const PackedByteArray &classes,
 		const Dictionary &ground, const PackedColorArray &palette, const PackedFloat32Array &lamp_heads) {
 	last_stats = Dictionary();
-	if (!valid_grid(terrain, "terrain")) {
+	if (!check_grid(terrain)) {
 		return {};
 	}
 	ot::Heightfield hf;
@@ -84,12 +102,6 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 	hf.spacing = terrain["spacing"];
 	hf.min_x = terrain["min_x"];
 	hf.min_z = terrain["min_z"];
-	const size_t budget = ot::estimate_vertices(hf, ot::MeshParams());
-	if (budget > MAX_VERTICES) {
-		UtilityFunctions::push_error(vformat("terrain: %d x %d samples at %f m would need ~%d vertices (limit %d)",
-				hf.width, hf.depth, hf.spacing, int64_t(budget), MAX_VERTICES));
-		return {};
-	}
 	if (heights.size() != int64_t(hf.width) * hf.depth) {
 		UtilityFunctions::push_error(vformat("terrain: %d heights for a %d x %d grid", heights.size(), hf.width, hf.depth));
 		return {};

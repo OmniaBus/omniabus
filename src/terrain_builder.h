@@ -19,10 +19,14 @@ protected:
 
 public:
 	// Largest accepted heightfield (samples per side); bounds the zstd output buffer.
-	static constexpr int64_t MAX_SIDE = 8193;
+	static constexpr int64_t MAX_SIDE = 4097; // ADR 0012: 1025² per z14 tile
 	// Vertex budget of one tile's terrain (all LODs; Linz line 38: 0.54 M); refuses absurd grids
-	// such as 8193² samples at 4 m before allocating gigabytes.
+	// such as 4097² samples at 4 m (~17 M) before allocating gigabytes.
 	static constexpr int64_t MAX_VERTICES = 8 * 1000 * 1000;
+
+	// Whether the terrain grid (tile.json `terrain`) is valid and within MAX_SIDE / MAX_VERTICES.
+	// Call before decoding: refuses absurd grids before anything large is allocated.
+	static bool check_grid(const Dictionary &terrain);
 
 	// `terrain.bin` (encoding int16-le-pred2d-zstd) -> heights in metres (offset + q * step),
 	// row-major. Empty with an error on a malformed file.

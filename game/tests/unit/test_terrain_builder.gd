@@ -51,7 +51,7 @@ func test_bad_input_is_rejected() -> void:
 	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 32, 0.0, 0.01).size(), 0, "wrong depth")
 	expect_error("invalid size")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 1, 33, 0.0, 0.01).size(), 0, "too narrow")
-	assert_eq(TerrainBuilder.decode_heights(bytes, 9000, 9000, 0.0, 0.01).size(), 0, "too large")
+	assert_eq(TerrainBuilder.decode_heights(bytes, 4098, 33, 0.0, 0.01).size(), 0, "too large")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 0.0, 0.0).size(), 0, "zero step")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 0.0, 5.0).size(), 0, "step above 1 m")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 1e9, 0.01).size(), 0, "absurd offset")
@@ -100,10 +100,10 @@ func test_bad_build_input_is_rejected() -> void:
 		"ground cover with a NaN origin")
 	expect_error("vertices (limit")
 	var huge: Dictionary = tile.terrain.duplicate()
-	huge.width = 8193
-	huge.depth = 8193
+	huge.width = 4097
+	huge.depth = 4097
 	assert_eq(builder.build(_heights(), huge, classes, g, colours, PackedFloat32Array()).size(), 0,
-		"8193² samples at 4 m exceed the vertex budget before anything is allocated")
+		"4097² samples at 4 m exceed the vertex budget before anything is allocated")
 	# Without ground cover: default colour, still meshed.
 	assert_eq(builder.build(_heights(), tile.terrain, PackedByteArray(), {}, PackedColorArray(),
 		PackedFloat32Array()).size(), 3, "no ground cover")

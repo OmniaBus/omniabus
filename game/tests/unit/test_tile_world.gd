@@ -343,6 +343,15 @@ func test_ground_cover_size_mismatch_fails() -> void:
 	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.width = 34)), ERR_FILE_CORRUPT)
 
 
+func test_oversized_terrain_is_refused_before_decoding() -> void:
+	expect_error("vertices (limit")
+	var dir := _broken_copy(func(t): t.terrain.width = 4097; t.terrain.depth = 4097)
+	var world: Node3D = TILE_WORLD.new()
+	assert_eq(world.load_tile(dir), ERR_FILE_CORRUPT)
+	assert_false(world.has_node("TerrainCollision"), "no collision built for a refused grid")
+	world.free()
+
+
 func test_terrain_chunks_are_built_from_the_heightfield() -> void:
 	var world := _world()
 	var meshes := world.get_node("Meshes")
