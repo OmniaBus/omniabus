@@ -4,8 +4,10 @@
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 
+#include "bus_package_resource.h"
 #include "bus_vehicle.h"
 #include "omnia_core.h"
+#include "vehicle_script_host.h"
 
 using namespace godot;
 
@@ -15,6 +17,8 @@ void initialize_omniabus_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(OmniaCore);
 	GDREGISTER_CLASS(BusVehicle);
+	GDREGISTER_CLASS(BusPackage);
+	GDREGISTER_CLASS(VehicleScriptHost);
 }
 
 void uninitialize_omniabus_module(ModuleInitializationLevel p_level) {

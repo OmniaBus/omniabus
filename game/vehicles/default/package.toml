@@ -1,0 +1,19 @@
+# Package manifest (bus package format, docs/formats/bus-package-v0.md, ADR 0013).
+# The manifest is the same for every package type; the mod index reads only this file.
+format_version = "0.1"       # package format MAJOR.MINOR, not the package's own version
+id = "omniabus.default-bus"  # globally unique: lowercase, "<publisher>.<name>"
+name = "OmniaBus default bus"
+version = "0.1.0"            # semantic version of this package
+type = "vehicle"             # package type (kebab-case, common envelope)
+kind = "bus"                 # kind of vehicle (later "trolleybus", "tram", "coach", ...)
+license = "CC0-1.0"          # SPDX expression; code and assets of this package (LICENSE)
+authors = ["OmniaBus contributors"]
+description = "Placeholder 12 m two-axle city bus (box body) with the built-in driving parameters."
+definition = "vehicle.toml"  # vehicle definition, relative to the package root
+repository = "https://github.com/OmniaBus/omniabus"  # optional: source repository
+# homepage = "https://…"     # optional
+game_version = ">=0.1"       # optional: requirement on the game version
+# model = "model.glb"        # optional: without a model the game builds a placeholder box body
+
+# Other packages this one needs: id = "version requirement" (semantic versioning).
+[dependencies]

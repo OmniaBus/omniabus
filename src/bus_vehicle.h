@@ -4,6 +4,7 @@
 #include <godot_cpp/classes/physics_ray_query_parameters3d.hpp>
 #include <godot_cpp/classes/rigid_body3d.hpp>
 
+#include "bus_package_resource.h"
 #include "sim/bus_sim.h"
 
 namespace godot {
@@ -21,6 +22,10 @@ public:
 	BusVehicle();
 
 	void _integrate_forces(PhysicsDirectBodyState3D *p_state) override;
+
+	// Configures simulation, mass and centre of mass from a loaded bus package. Without one the
+	// built-in defaults of src/sim/bus_params.h and bus.tscn stay in effect.
+	bool apply_package(const Ref<BusPackage> &p_package);
 
 	// Driver controls.
 	void set_throttle(double p_value) { input_.throttle = p_value; }
@@ -41,6 +46,8 @@ public:
 	bool is_lockup_engaged() const;
 	int get_wheel_count() const { return 4; }
 	Dictionary get_wheel_info(int p_index) const;
+	// Selected simulation parameters, for tests that compare package and built-in values.
+	Dictionary get_sim_params() const;
 
 private:
 	struct WheelRuntime {

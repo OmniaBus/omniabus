@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-package-manifest-v0.schema.json",
+  "title": "OmniaBus package manifest (package.toml), package format 0.1",
+  "description": "Manifest of an OmniaBus package (docs/formats/bus-package-v0.md, ADR 0013). The TOML file is validated as the equivalent JSON data. Authoritative validator: src/package/bus_package.cpp (parse_manifest).",
+  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: format_version is checked first and a different MAJOR or a newer MINOR stops all further checks; the files named by definition and model must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262, not before a trailing newline). Differences to the game: the game parses MAJOR.MINOR and semantic versions with sscanf, which also accepts leading zeros, whitespace or signs ('00.1', ' 1.2.3'); this schema does not. 'errorMessage' is a non-standard annotation with the game's error text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "id",
+    "name",
+    "version",
+    "type",
+    "kind",
+    "license",
+    "authors",
+    "definition"
+  ],
+  "properties": {
+    "format_version": {
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^0\\.[01]$",
+      "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.1)",
+      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.1.",
+      "minLength": 1
+    },
+    "id": {
+      "$ref": "#/$defs/package_id",
+      "description": "Globally unique package id \"<publisher>.<name>\": lowercase letters, digits, '-', '_', dot-separated, 3-128 characters."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Display name."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][\\s\\S]*)?$",
+      "errorMessage": "must be a semantic version like \"1.2.0\"",
+      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release / +build suffix).",
+      "minLength": 1
+    },
+    "type": {
+      "type": "string",
+      "description": "Package type, kebab-case (common envelope, ADR 0015). Vehicle packages: \"vehicle\".",
+      "enum": [
+        "vehicle"
+      ]
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "SPDX license expression covering the package's code and assets."
+    },
+    "authors": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/node_string"
+      },
+      "description": "Authors, 1 to 64 non-empty strings."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "Short description."
+    },
+    "definition": {
+      "description": "Vehicle definition file (vehicle.toml format), relative to the package root.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/package_path"
+        },
+        {
+          "pattern": "^[\\s\\S]+\\.toml$",
+          "errorMessage": "must end in .toml"
+        }
+      ]
+    },
+    "model": {
+      "description": "Optional glTF binary model, relative to the package root. Without it the game builds a placeholder box body.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/package_path"
+        },
+        {
+          "pattern": "^[\\s\\S]+\\.glb$",
+          "errorMessage": "must end in .glb"
+        }
+      ]
+    },
+    "dependencies": {
+      "type": "object",
+      "description": "Other packages this one needs: package id = version requirement (semantic versioning).",
+      "propertyNames": {
+        "$ref": "#/$defs/package_id",
+        "errorMessage": "is not a valid package id"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 64,
+        "description": "Version requirement, e.g. \">=1.2\".",
+        "minLength": 1
+      }
+    },
+    "repository": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^https://",
+      "description": "Optional https URL of the package's source repository.",
+      "minLength": 1
+    },
+    "homepage": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^https://",
+      "description": "Optional https URL of the package's homepage.",
+      "minLength": 1
+    },
+    "game_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional requirement on the game version, e.g. \">=0.3\" (common envelope, ADR 0015)."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "bus"
+      ],
+      "description": "Kind of vehicle, kebab-case. Format 0.1: \"bus\" (later \"trolleybus\", \"tram\", \"coach\", ...)."
+    }
+  },
+  "$defs": {
+    "package_path": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+)*$",
+      "errorMessage": "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")",
+      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'.",
+      "minLength": 1
+    },
+    "package_id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_-]+(?:\\.[a-z0-9_-]+)+$",
+      "errorMessage": "must look like \"publisher.name\" (lowercase, digits, '-', '_')"
+    },
+    "node_string": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "errorMessage": "must be a non-empty string (max 256 bytes)"
+    }
+  }
+}

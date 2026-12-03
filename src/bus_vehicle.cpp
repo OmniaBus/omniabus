@@ -38,10 +38,46 @@ void BusVehicle::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_lockup_engaged"), &BusVehicle::is_lockup_engaged);
 	ClassDB::bind_method(D_METHOD("get_wheel_count"), &BusVehicle::get_wheel_count);
 	ClassDB::bind_method(D_METHOD("get_wheel_info", "index"), &BusVehicle::get_wheel_info);
+	ClassDB::bind_method(D_METHOD("get_sim_params"), &BusVehicle::get_sim_params);
+	ClassDB::bind_method(D_METHOD("apply_package", "package"), &BusVehicle::apply_package);
 }
 
 BusVehicle::BusVehicle() {
 	ray_.instantiate();
+}
+
+bool BusVehicle::apply_package(const Ref<BusPackage> &p_package) {
+	ERR_FAIL_COND_V_MSG(p_package.is_null() || !p_package->is_loaded(), false, "apply_package: package not loaded");
+	const omnia::package::VehicleDefinition &d = p_package->definition();
+	sim_ = omnia::sim::BusSim(d.sim);
+	set_mass(d.body.mass);
+	const omnia::package::Vec3 &com = d.body.center_of_mass;
+	set_center_of_mass_mode(CENTER_OF_MASS_MODE_CUSTOM);
+	set_center_of_mass(Vector3(com.x, com.y, com.z));
+	if (d.body.has_inertia) {
+		set_inertia(Vector3(d.body.inertia.x, d.body.inertia.y, d.body.inertia.z));
+	}
+	initialised_ = false; // spring rates follow mass and centre of mass
+	return true;
+}
+
+Dictionary BusVehicle::get_sim_params() const {
+	const omnia::sim::BusParams &p = sim_.params();
+	Dictionary d;
+	d["wheelbase"] = p.wheelbase;
+	d["front_track"] = p.front_track;
+	d["max_steer_angle"] = p.max_steer_angle;
+	d["drag_area"] = p.drag_area;
+	d["idle_rpm"] = p.engine.idle_rpm;
+	d["governor_rpm"] = p.engine.governor_rpm;
+	d["gear_count"] = static_cast<int64_t>(p.gearbox.ratios.size());
+	d["final_drive"] = p.gearbox.final_drive;
+	d["max_speed"] = p.gearbox.max_speed;
+	d["tyre_mu"] = p.tyre.mu;
+	d["mount_height"] = p.suspension.mount_height;
+	d["natural_frequency"] = p.suspension.natural_frequency;
+	d["rear_parking_brake_torque"] = p.wheels[2].max_parking_brake_torque;
+	return d;
 }
 
 void BusVehicle::set_selector(int p_value) {

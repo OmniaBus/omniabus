@@ -51,13 +51,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install SCons
-        run: pip install "scons==${SCONS_VERSION}"
-      # Optional extras of the mod-index tool tests (schema agreement); a Lua compiler for
-      # the parse-only script check. Without them those tests are skipped.
-      - name: Install mod-index test extras
+      - name: Install Python tools
+        run: pip install "scons==${SCONS_VERSION}" "jsonschema==${JSONSCHEMA_VERSION}"
+      # A Lua compiler for the mod-index tools' parse-only script check (skipped without it).
+      - name: Install Lua compiler (mod-index tool tests)
         run: |
-          pip install "jsonschema==${JSONSCHEMA_VERSION}"
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends lua5.4
 

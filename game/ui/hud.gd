@@ -3,6 +3,8 @@ extends CanvasLayer
 
 @export var bus_path: NodePath
 
+const SWITCH_LABELS := { "doors": "Türen", "stop_request": "Halt" }
+
 var _bus: BusVehicle
 var _speed: Label
 var _status: Label
@@ -33,6 +35,8 @@ func _ready() -> void:
 
 	var help := Label.new()
 	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	# The bus may load its package after the HUD is ready.
+	(func() -> void: help.text = help.text.replace("L Licht", "L Licht" + _switch_help())).call_deferred()
 	help.add_theme_font_size_override("font_size", 16)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 6)
@@ -64,6 +68,9 @@ func _process(_delta: float) -> void:
 		"   WÜ" if _bus.is_lockup_engaged() else "",
 		"   (P)" if _bus.parking_brake else "",
 	]
+	var telltales := _telltales()
+	if not telltales.is_empty():
+		_status.text += "\n" + telltales
 	var clock := get_tree().get_first_node_in_group("game_clock")
 	if clock:
 		_status.text += "\n" + clock.local_time_text()
@@ -72,6 +79,30 @@ func _process(_delta: float) -> void:
 	_brake_bar.value = _bus.brake
 	if _debug.visible:
 		_debug.text = _debug_text()
+
+
+## Keys of the bus package's switches, e.g. "  O Doors  B Stop request".
+func _switch_help() -> String:
+	if not _bus.has_method("switch_key_help"):
+		return ""
+	var text := ""
+	for entry in _bus.switch_key_help():  # only keys the bus accepted
+		text += "  %s %s" % [entry[0], SWITCH_LABELS.get(entry[1], entry[1].capitalize())]
+	return text
+
+
+## Dashboard lamps switched by the bus package's scripts.
+func _telltales() -> String:
+	if not _bus.has_method("lamp"):
+		return ""
+	var lit := PackedStringArray()
+	if _bus.lamp("stop_request") > 0.5:
+		lit.append("HALT")
+	if _bus.lamp("door_open") > 0.5:
+		lit.append("TÜR")
+	if _bus.lamp("door_warning") > 0.5:
+		lit.append("⚠")
+	return "   ".join(lit)
 
 
 func _gear_text() -> String:

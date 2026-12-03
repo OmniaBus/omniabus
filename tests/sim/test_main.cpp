@@ -224,6 +224,8 @@ int main() {
 		{ "tyre", run_tyre_tests },
 		{ "powertrain", run_powertrain_tests },
 		{ "bus sim", run_bus_sim_tests },
+		{ "lua sandbox", run_lua_sandbox_tests },
+		{ "bus package", run_bus_package_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {
