@@ -1,6 +1,6 @@
 # Bus package format v0 (`format_version` "0.1")
 
-> **Status: proposed** (ADR 0013, awaiting the maintainer's decision). v0 is experimental:
+> **Status: accepted** (ADR 0013, 2026-12-03). v0 is experimental:
 > breaking changes are allowed until the MVP; every change bumps `format_version`.
 
 A bus package is a directory (later also a zip archive) that the game loads **at runtime**,
@@ -291,7 +291,7 @@ len lower pack packsize rep reverse sub unpack upper`.
 | `io`, `os`, `package`/`require`, `debug`, `dofile`, `loadfile`, `load`, `collectgarbage`, `warn` | File/system/network access, loading code, inspecting or changing internals. |
 | `coroutine` | Not needed by the API yet; keeps the CPU accounting simple. |
 | Bytecode, `string.dump` | Lua bytecode is not verified and can crash the VM. Only text chunks load. |
-| `string.gsub`, `match`, `gmatch`; patterns in `find` | Pattern matching runs inside C without budget checks and can backtrack for minutes. `string.find(s, x, init, true)` (plain) works. |
+| `string.gsub`, `match`, `gmatch`; patterns in `find` | Pattern matching runs inside C without budget checks and can backtrack for minutes. `string.find(s, x, init, true)` (plain) works. A bounded (step-counted) pattern API for destination displays is planned. |
 | `__gc` metamethods | Finalizers would run script code at arbitrary points (and when the state is closed). |
 | `math.randomseed()` without argument | It seeds from time and a heap address and returns the seed; pass a seed. |
 | `string.format("%p")`, addresses in `tostring` | Memory addresses would weaken ASLR; `tostring({})` gives `table: #1`. |

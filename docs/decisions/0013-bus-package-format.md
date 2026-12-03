@@ -1,6 +1,6 @@
 # ADR 0013: Bus package format and vehicle script sandbox
 
-- **Status:** Proposed — needs the maintainer's decision (see *Open for decision*)
+- **Status:** Accepted (maintainer, 2026-12-03; all recommendations, see *Decisions recorded*)
 - **Date:** 2026-12-03
 
 ## Context
@@ -17,7 +17,7 @@ pass silently, untrusted packages must not reach outside their directory), versi
 (ADR 0007), checkable by the `mod-index` CI (ADR 0005), and the existing driving behaviour
 reproduced exactly.
 
-## Decision (proposed)
+## Decision
 
 1. **Package = directory** with `package.toml` (manifest, identical for every package type —
    the mod index reads only this), `vehicle.toml` (definition), optional `model.glb`,
@@ -60,33 +60,34 @@ reproduced exactly.
    (runs the scripts), the built-in bus as `game/vehicles/default/` with a door/stop-request
    script. The hard-coded defaults stay as the fallback.
 
-## Open for decision (maintainer)
+## Decisions recorded (maintainer, 2026-12-03)
 
-1. TOML as the definition language (alternatives above).
-2. Positions in the Godot vehicle frame (−Z forward, +X right) like the first bus model,
-   rather than the glTF convention (+Z forward, +X left), which Blender exports produce.
-3. Separate manifest and definition files; package id scheme `publisher.name`.
-   *Decided by the maintainer (2026-12-03):* `type = "vehicle"` with a required `kind`
-   (kebab-case: `"bus"` now, later `"trolleybus"`, `"tram"`, `"coach"`, …).
-4. Strictness: unknown keys are errors (vs. warnings); the game refuses newer minor versions.
-5. SI in files without exceptions besides rpm (no degrees, no km/h, Ah as coulombs).
-6. Lua 5.4.9 rather than Lua 5.5 (released 2025-12, fewer modders know it), LuaJIT (no 5.4
-   features, JIT harder to sandbox) or Luau (C++ dependency, different dialect).
-7. Sandbox restrictions that modders will notice: no pattern matching (`gsub/match/gmatch`;
-   a step-counting matcher could be added later), no coroutines, no `__gc`, `table.*` refuses
-   tables with `__index/__newindex/__len`.
-8. Default limits: 512 KiB memory per script; 20 000 instructions per tick and per event
-   shared by the scripts of a vehicle (max 32 events per tick), 200 000 for loading; 50 ms wall
-   clock per batch per script; 100 ms per second sustained per script and per vehicle; max 16
-   scripts. Scripts run at the physics rate
-   (120 Hz) — with many AI buses a lower script rate may be needed.
-9. Script API style: string-named signals (`vehicle.set("lamp.stop_request", 1)`) rather than
-   generated objects (`lamps.stop_request:set(1)`); outputs must be declared by the definition.
-10. Node names: the normative list in the format doc adopts the names of the first bus model
-    (`Wheel_FL`, `Door1_Front`, `Light_Head_L`, `Display_Front`, `SteeringWheel`, …;
-    `Needle_*`, `Switch_*`, `Lamp_*`, `Kneel` reserved).
-11. License of the default package: CC0 as an example package (ADR 0010 also allows reading it
-    as a game asset, which would be CC BY-SA 4.0).
+All points that were open were accepted as recommended:
+
+1. **TOML** as the definition language (kept after discussing YAML).
+2. Positions in the **Godot vehicle frame** (−Z forward, +X right), like the first bus model.
+3. **Separate manifest and definition** files; package id scheme `publisher.name`; manifest
+   `type = "vehicle"` with a required kebab-case `kind` (`"bus"` now, later `"trolleybus"`,
+   `"tram"`, `"coach"`, …).
+4. **Strict validation:** unknown keys are errors; the game refuses newer minor format
+   versions. Possible future option (not implemented): `x-` prefixed extension keys that
+   validators ignore.
+5. **SI units only** in files; the only exception are engine/turbine speeds in rpm.
+6. **Lua 5.4.9** (not Lua 5.5, LuaJIT or Luau).
+7. **Sandbox restrictions** of v0.1 as proposed: no Lua pattern matching
+   (`gsub/match/gmatch`, patterns in `find`), no coroutines, no `__gc`, `table.*` refuses
+   tables with `__index/__newindex/__len`. Follow-up: a bounded pattern-matching API (step
+   counted) for destination displays.
+8. **Default limits** as proposed: 512 KiB memory per script; 20 000 instructions per tick and
+   per event shared by the scripts of a vehicle (max 32 events per tick), 200 000 for loading;
+   50 ms wall clock per batch per script; 100 ms per second sustained per script and per
+   vehicle; max 16 scripts; scripts run at the physics rate (120 Hz).
+9. **Named-signal script API** (`vehicle.set("lamp.stop_request", 1)`); outputs must be
+   declared by the definition.
+10. **Node names** of the first bus model (`Wheel_FL`, `Door1_Front`, `Light_Head_L`,
+    `Display_Front`, `SteeringWheel`, …; `Needle_*`, `Switch_*`, `Lamp_*`, `Kneel` reserved) are
+    the normative list in the format doc.
+11. **License of the default package: CC0-1.0** (example package; `game/vehicles/default/LICENSE`).
 
 ## Consequences
 

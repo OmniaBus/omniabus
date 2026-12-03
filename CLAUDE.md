@@ -26,7 +26,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `ShadowProxy` does (1 draw call per split). Wheel positions must match `src/sim/bus_params.h`
   (unit test `test_bus_model.gd`). `tools/bus_views.sh <dir> ["name:dist:height:azimuth[:fov];…"]`
   renders the parked bus (`--scene=res://linz.tscn --route-m=700 --lights=on`, plus `chase`/`driver`).
-- Bus packages (format `docs/formats/bus-package-v0.md`, ADR 0013 *proposed*): `package.toml` +
+- Bus packages (format `docs/formats/bus-package-v0.md`, ADR 0013): `package.toml` +
   `vehicle.toml` (TOML, SI, vehicle frame +X right/−Z forward like the bus model) + `scripts/*.lua`. Built-in bus =
   `game/vehicles/default/` (must keep reproducing `bus_params.h`; `OMNIABUS_BUS=<dir>` picks another).
   Loader: `src/package/` (pure C++, toml++ in `extern/tomlplusplus/`), Godot side `BusPackage`,
