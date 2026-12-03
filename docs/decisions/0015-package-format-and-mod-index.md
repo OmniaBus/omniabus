@@ -3,10 +3,9 @@
 - **Status:** Accepted (2026-12-03) — all recommendations, see *Decisions*
 - **Date:** 2026-12-03
 - **Refines:** ADR 0005 (decentralised mods, central `mod-index`). **Builds on:** ADR 0003
-  (Lua sandbox), ADR 0010 (licences), ADR 0011 (asset storage), ADR 0012 (signed manifests,
-  CDN layout), ADR 0013 (package format, accepted), ADR 0016 (content delivery, accepted),
-  ADR 0014 (asset packs). ADR 0012 and 0014 are drafts written in parallel; where this ADR
-  depends on them it says so.
+  (Lua sandbox), ADR 0010 (licences), ADR 0011 (asset storage), ADR 0012 (tile grid and
+  content, signature scheme for later phases), ADR 0013 (package format), ADR 0014 (asset
+  packs), ADR 0016 (content delivery) — all accepted 2026-12-03.
 
 ## Context
 
@@ -66,10 +65,9 @@ Requirements: comma-separated comparators that all must hold — `">=1.2, <2"`, 
 Cargo (`"<=1.2"` = `<1.3.0`, `">1.2"` = `>=1.3.0`). Pre-releases match only a requirement
 naming a pre-release of the same `MAJOR.MINOR.PATCH` (npm/Cargo rule).
 
-This is ADR 0013's manifest; this ADR only adds `kind` and the three optional keys and moves the
-manifest core into a common schema, `docs/formats/mod-index-v0/package-manifest.schema.json`.
-The bus schema (`bus-package-manifest-v0.schema.json`) must accept those keys too
-(**assumption:** sibling task P adds them, or ADR 0013 is amended on acceptance). ADR 0014's
+This is ADR 0013's manifest; this ADR adds the three optional keys and moves the manifest core
+into a common schema, `docs/formats/mod-index-v0/package-manifest.schema.json`. ADR 0013's
+type schema (`bus-package-manifest-v0.schema.json`) accepts the same core keys. ADR 0014's
 asset-pack manifest uses the same core and adds its per-asset attribution and file list as
 type-specific keys.
 
