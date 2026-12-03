@@ -1,0 +1,103 @@
+#pragma once
+// Bus package loader (format 0.1, docs/formats/bus-package-v0.md, ADR 0013): parses and
+// validates the manifest (package.toml) and the vehicle definition (vehicle.toml) and turns the
+// definition into simulation parameters. Pure C++ without Godot includes (tests/sim/).
+
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "sim/bus_params.h"
+
+namespace omnia::package {
+
+constexpr int FORMAT_MAJOR = 0;
+constexpr int FORMAT_MINOR = 1;
+
+struct Vec3 {
+	double x = 0.0, y = 0.0, z = 0.0;
+};
+
+// All positions in package files use the vehicle frame of BusVehicle and of the bus model
+// (docs/formats/bus-package-v0.md, "Model node names"): +X right, +Y up, -Z forward, metres; origin on the ground below
+// the middle of the body at nominal ride height. No conversion is needed.
+
+struct Manifest {
+	int format_major = 0, format_minor = 0;
+	std::string id, name, version, type, kind, license, description;
+	std::vector<std::string> authors;
+	std::vector<std::pair<std::string, std::string>> dependencies; // id, version requirement
+	std::string definition; // relative path
+	std::string model; // relative path, empty = placeholder body
+	std::string repository, homepage; // https URLs (optional)
+	std::string game_version; // requirement on the game version, e.g. ">=0.3" (optional)
+};
+
+struct Body {
+	double mass = 0.0;
+	Vec3 center_of_mass; // vehicle frame
+	bool has_inertia = false;
+	Vec3 inertia; // kg*m^2 about the centre of mass (principal axes)
+	double length = 0.0, width = 0.0, height = 0.0, ground_clearance = 0.0;
+	double friction = 0.0;
+	double drag_coefficient = 0.0, frontal_area = 0.0;
+};
+
+struct Axle {
+	std::string name;
+	double z = 0.0, track = 0.0; // z: -forward
+	bool twin_tyres = false;
+	std::vector<std::string> wheel_nodes; // left, right
+};
+
+struct Door {
+	std::string name, side, mechanism;
+	double z = 0.0, width = 0.0, height = 0.0, open_time = 0.0, close_time = 0.0;
+	std::vector<std::string> nodes;
+	std::vector<double> open_angles; // rad per node (swing doors), empty = from the model
+};
+
+struct Light {
+	std::string name, kind;
+	std::vector<std::string> nodes;
+};
+
+struct Display {
+	std::string name, kind, node, text;
+};
+
+struct Switch {
+	std::string name, kind, key, node;
+};
+
+struct Instrument {
+	std::string name, node, source, axis;
+	double input_min = 0.0, input_max = 1.0, angle_min = 0.0, angle_max = 0.0;
+};
+
+struct VehicleDefinition {
+	Body body;
+	omnia::sim::BusParams sim; // vehicle frame, ready for BusSim
+	std::string steering_wheel_node;
+	double steering_wheel_ratio = 0.0; // steering wheel angle / road wheel angle
+	bool has_kneeling = false; // [suspension.kneeling] present: output "kneel"
+	std::vector<Axle> axles;
+	std::vector<Door> doors;
+	std::vector<Light> lights;
+	std::vector<Display> displays;
+	std::vector<Switch> switches;
+	std::vector<Instrument> instruments;
+	int script_api = 0;
+	std::vector<std::string> scripts; // relative paths
+};
+
+// Both return false and append human-readable messages ("vehicle.toml:12: axles[1].track: …")
+// to `errors` if the file is invalid. Unknown keys are errors (typos must not pass silently).
+bool parse_manifest(std::string_view text, const std::string &source, Manifest &out, std::vector<std::string> &errors);
+bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &out, std::vector<std::string> &errors);
+
+// A package-relative path: forward slashes, no "..", not absolute, no backslashes or colons.
+bool is_safe_relative_path(std::string_view path);
+
+} // namespace omnia::package

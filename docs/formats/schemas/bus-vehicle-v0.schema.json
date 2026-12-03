@@ -1,0 +1,1185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-vehicle-v0.schema.json",
+  "title": "OmniaBus vehicle definition (vehicle.toml), package format 0.1",
+  "description": "Vehicle definition of a bus package (docs/formats/bus-package-v0.md). SI units everywhere; engine and turbine speeds in rpm. Positions in the vehicle frame, the same as the bus model (\"Model node names\" in docs/formats/bus-package-v0.md): +X right, +Y up, -Z forward, origin on the ground below the middle of the body at nominal ride height. Authoritative validator: src/package/bus_package.cpp (parse_vehicle).",
+  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: engine.full_load rpm must strictly increase; engine.governor_rpm must be above engine.idle_rpm; axles must be listed from front to rear (axles[1].z - axles[0].z > 0.5 m); axles[0].tyre must name a table in [tyres] and axles[1].tyre must be the same (one tyre model in format 0.1); names must be unique among doors, lights, displays, switches and instruments (per list); instruments.input_range needs two different values; every scripts.files entry must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262). 'errorMessage' is a non-standard annotation with the game's error text; transmission.shifting.upshift_rpm[i] must be above downshift_rpm[i]; doors.open_angles needs one entry per doors.nodes entry.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "body",
+    "steering",
+    "suspension",
+    "axles",
+    "tyres",
+    "engine",
+    "transmission"
+  ],
+  "properties": {
+    "body": {
+      "type": "object",
+      "description": "Rigid body, collision box and aerodynamics.",
+      "additionalProperties": false,
+      "required": [
+        "mass",
+        "center_of_mass",
+        "length",
+        "width",
+        "height",
+        "ground_clearance",
+        "friction",
+        "drag_coefficient",
+        "frontal_area"
+      ],
+      "properties": {
+        "mass": {
+          "type": "number",
+          "description": "Mass as driven (empty bus + driver). Unit: kg.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "center_of_mass": {
+          "type": "array",
+          "description": "Centre of mass [x, y, z] in the vehicle frame. Unit: m.",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -50.0,
+            "maximum": 50.0
+          }
+        },
+        "inertia": {
+          "type": "array",
+          "description": "Optional moments of inertia [Ixx, Iyy, Izz] about the centre of mass; default: from the box. Unit: kg*m^2.",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000.0
+          }
+        },
+        "length": {
+          "type": "number",
+          "description": "Collision box and placeholder body length. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 50.0
+        },
+        "width": {
+          "type": "number",
+          "description": "Collision box and placeholder body width. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0
+        },
+        "height": {
+          "type": "number",
+          "description": "Collision box and placeholder body height. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 6.0
+        },
+        "ground_clearance": {
+          "type": "number",
+          "description": "Underside of the box above the ground. Unit: m.",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        "friction": {
+          "type": "number",
+          "description": "Friction of the body against walls and kerbs (not the tyres). Unit: 1.",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        "drag_coefficient": {
+          "type": "number",
+          "description": "Aerodynamic drag coefficient c_w. Unit: 1.",
+          "minimum": 0.0,
+          "maximum": 3.0
+        },
+        "frontal_area": {
+          "type": "number",
+          "description": "Frontal area for drag. Unit: m^2.",
+          "minimum": 0.0,
+          "maximum": 30.0
+        }
+      }
+    },
+    "steering": {
+      "type": "object",
+      "description": "Steering.",
+      "additionalProperties": false,
+      "required": [
+        "max_angle"
+      ],
+      "properties": {
+        "max_angle": {
+          "type": "number",
+          "description": "Inner front wheel angle at full lock. Unit: rad.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.4
+        },
+        "wheel_node": {
+          "type": "string",
+          "description": "Name of the steering wheel node in model.glb.",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "wheel_ratio": {
+          "type": "number",
+          "description": "Steering wheel angle per road wheel angle. Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 50.0
+        }
+      }
+    },
+    "suspension": {
+      "type": "object",
+      "description": "Air suspension (ray suspension per wheel).",
+      "additionalProperties": false,
+      "required": [
+        "mount_height",
+        "nominal_length",
+        "natural_frequency",
+        "damping_ratio"
+      ],
+      "properties": {
+        "mount_height": {
+          "type": "number",
+          "description": "Spring mount above the ground at nominal ride height. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 3.0
+        },
+        "nominal_length": {
+          "type": "number",
+          "description": "Mount to wheel centre at nominal ride height. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 2.0
+        },
+        "natural_frequency": {
+          "type": "number",
+          "description": "Natural frequency of the sprung mass. Unit: Hz.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 10.0
+        },
+        "damping_ratio": {
+          "type": "number",
+          "description": "Damping ratio. Unit: 1.",
+          "minimum": 0.0,
+          "maximum": 5.0
+        },
+        "kneeling": {
+          "type": "object",
+          "description": "Kneeling (lowering one side at stops). Reserved: validated but not simulated in format 0.1.",
+          "additionalProperties": false,
+          "required": [
+            "side",
+            "lowering",
+            "lower_time",
+            "raise_time"
+          ],
+          "properties": {
+            "side": {
+              "type": "string",
+              "description": "Side that is lowered.",
+              "enum": [
+                "left",
+                "right",
+                "both"
+              ]
+            },
+            "lowering": {
+              "type": "number",
+              "description": "Lowering travel. Unit: m.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 0.3
+            },
+            "lower_time": {
+              "type": "number",
+              "description": "Time to lower. Unit: s.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 30.0
+            },
+            "raise_time": {
+              "type": "number",
+              "description": "Time to raise. Unit: s.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 30.0
+            }
+          }
+        }
+      }
+    },
+    "axles": {
+      "type": "array",
+      "description": "Axles from front to rear ([[axles]]). Format 0.1 supports exactly two (solo bus), the front one steered, the rear one not, at least one driven.",
+      "minItems": 2,
+      "maxItems": 2,
+      "errorMessage": {
+        "type": "must be an array of tables ([[axles]])",
+        "minItems": "format 0.1 supports exactly two axles",
+        "maxItems": "format 0.1 supports exactly two axles",
+        "contains": "at least one axle must be driven"
+      },
+      "items": {
+        "$ref": "#/$defs/axle"
+      },
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/axle",
+          "properties": {
+            "steered": {
+              "const": true,
+              "errorMessage": "format 0.1 steers the front axle only"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/axle",
+          "properties": {
+            "steered": {
+              "const": false,
+              "errorMessage": "format 0.1 steers the front axle only"
+            }
+          }
+        }
+      ],
+      "contains": {
+        "type": "object",
+        "required": [
+          "driven"
+        ],
+        "properties": {
+          "driven": {
+            "const": true
+          }
+        }
+      }
+    },
+    "tyres": {
+      "type": "object",
+      "description": "Tyre models by name ([tyres.<name>]).",
+      "additionalProperties": {
+        "$ref": "#/$defs/tyre"
+      }
+    },
+    "engine": {
+      "type": "object",
+      "description": "Combustion engine.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "full_load",
+        "idle_rpm",
+        "governor_rpm",
+        "inertia",
+        "drag_torque_base",
+        "drag_torque_per_rpm",
+        "idle_gain"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Engine type.",
+          "enum": [
+            "diesel"
+          ]
+        },
+        "full_load": {
+          "type": "array",
+          "description": "Full-load torque curve: 2 to 64 [rpm, N*m] pairs with strictly increasing rpm. Units: rpm, N*m.",
+          "minItems": 2,
+          "maxItems": 64,
+          "items": {
+            "type": "array",
+            "description": "[rpm, torque] pair.",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "description": "Engine speed. Unit: rpm.",
+                "minimum": 0.0,
+                "maximum": 20000.0
+              },
+              {
+                "type": "number",
+                "description": "Full-load torque. Unit: N*m.",
+                "minimum": 0.0,
+                "maximum": 100000.0
+              }
+            ],
+            "items": false,
+            "errorMessage": "must be [rpm, N*m] with 0 <= rpm <= 20000 and 0 <= N*m <= 100000"
+          },
+          "errorMessage": "must be an array of 2 to 64 [rpm, torque] pairs"
+        },
+        "idle_rpm": {
+          "type": "number",
+          "description": "Idle speed. Unit: rpm.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0
+        },
+        "governor_rpm": {
+          "type": "number",
+          "description": "Fuel is cut above this speed; must be above idle_rpm. Unit: rpm.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 20000.0
+        },
+        "inertia": {
+          "type": "number",
+          "description": "Crankshaft + flywheel + converter pump. Unit: kg*m^2.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0
+        },
+        "drag_torque_base": {
+          "type": "number",
+          "description": "Motoring friction torque at 0 rpm. Unit: N*m.",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "drag_torque_per_rpm": {
+          "type": "number",
+          "description": "Motoring friction increase per rpm. Unit: N*m/rpm.",
+          "minimum": 0.0,
+          "maximum": 10.0
+        },
+        "idle_gain": {
+          "type": "number",
+          "description": "Idle governor gain: torque per rpm below idle. Unit: N*m/rpm.",
+          "minimum": 0.0,
+          "maximum": 1000.0
+        },
+        "fuel": {
+          "type": "object",
+          "description": "Fuel system. Reserved: validated but not simulated in format 0.1.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "tank_volume": {
+              "type": "number",
+              "description": "Tank volume. Unit: m^3.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 10.0
+            },
+            "bsfc": {
+              "type": "number",
+              "description": "Brake-specific fuel consumption. Unit: kg/J.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 1e-06
+            }
+          }
+        }
+      }
+    },
+    "transmission": {
+      "type": "object",
+      "description": "Gearbox and drive line.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ratios",
+        "reverse_ratio",
+        "final_drive",
+        "efficiency",
+        "output_inertia",
+        "speed_limiter",
+        "converter",
+        "shifting"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Transmission type.",
+          "enum": [
+            "torque_converter_automatic"
+          ]
+        },
+        "ratios": {
+          "type": "array",
+          "description": "Forward gear ratios, 1 to 16 gears. Unit: 1.",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 20.0
+          }
+        },
+        "reverse_ratio": {
+          "type": "number",
+          "description": "Reverse gear ratio (magnitude). Unit: 1.",
+          "minimum": 0.1,
+          "maximum": 20.0
+        },
+        "final_drive": {
+          "type": "number",
+          "description": "Final drive (axle) ratio. Unit: 1.",
+          "minimum": 0.1,
+          "maximum": 50.0
+        },
+        "efficiency": {
+          "type": "number",
+          "description": "Drive line efficiency. Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0
+        },
+        "output_inertia": {
+          "type": "number",
+          "description": "Drive line inertia at the wheels (shafts, differential). Unit: kg*m^2.",
+          "minimum": 0.0,
+          "maximum": 1000.0
+        },
+        "speed_limiter": {
+          "type": "number",
+          "description": "Road speed limiter. Unit: m/s.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0
+        },
+        "converter": {
+          "type": "object",
+          "description": "Torque converter with lock-up clutch.",
+          "additionalProperties": false,
+          "required": [
+            "capacity",
+            "stall_torque_ratio",
+            "coupling_speed_ratio",
+            "lockup_min_gear",
+            "lockup_engage_turbine_rpm",
+            "lockup_release_rpm"
+          ],
+          "properties": {
+            "capacity": {
+              "type": "number",
+              "description": "Pump torque = capacity * (w_pump^2 - w_turbine^2), w in rad/s. Unit: N*m*s^2/rad^2.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 10.0
+            },
+            "stall_torque_ratio": {
+              "type": "number",
+              "description": "Torque multiplication at stall. Unit: 1.",
+              "minimum": 1.0,
+              "maximum": 5.0
+            },
+            "coupling_speed_ratio": {
+              "type": "number",
+              "description": "Turbine/pump speed ratio where torque multiplication ends. Unit: 1.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0
+            },
+            "lockup_min_gear": {
+              "type": "integer",
+              "description": "Lowest gear (1-based) with the lock-up clutch engaged. TOML integer.",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "lockup_engage_turbine_rpm": {
+              "type": "number",
+              "description": "Turbine speed above which the lock-up clutch engages. Unit: rpm.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 10000.0
+            },
+            "lockup_release_rpm": {
+              "type": "number",
+              "description": "Speed below which the lock-up clutch releases. Unit: rpm.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 10000.0
+            }
+          }
+        },
+        "shifting": {
+          "type": "object",
+          "description": "Automatic shift strategy.",
+          "additionalProperties": false,
+          "required": [
+            "min_upshift_interval",
+            "min_downshift_interval",
+            "first_gear_speed",
+            "upshift_rpm",
+            "downshift_rpm"
+          ],
+          "properties": {
+            "min_upshift_interval": {
+              "type": "number",
+              "description": "Minimum time between upshifts. Unit: s.",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            "min_downshift_interval": {
+              "type": "number",
+              "description": "Minimum time between downshifts. Unit: s.",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            "first_gear_speed": {
+              "type": "number",
+              "description": "Below this road speed the gearbox drops to 1st. Unit: m/s.",
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
+            "upshift_rpm": {
+              "type": "array",
+              "description": "Turbine speed for upshifts at [no throttle, full throttle]. Unit: rpm.",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 10000.0
+              }
+            },
+            "downshift_rpm": {
+              "type": "array",
+              "description": "Turbine speed for downshifts at [no throttle, full throttle]. Unit: rpm.",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 10000.0
+              }
+            }
+          }
+        },
+        "retarder": {
+          "type": "object",
+          "description": "Hydrodynamic retarder. Reserved: validated but not simulated in format 0.1.",
+          "additionalProperties": false,
+          "required": [
+            "max_torque",
+            "stages"
+          ],
+          "properties": {
+            "max_torque": {
+              "type": "number",
+              "description": "Maximum braking torque. Unit: N*m.",
+              "exclusiveMinimum": 0.0
+            },
+            "stages": {
+              "type": "integer",
+              "description": "Number of retarder stages. TOML integer.",
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
+        }
+      }
+    },
+    "brakes": {
+      "type": "object",
+      "description": "Brake systems (service and parking brake torques are per axle).",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "air": {
+          "type": "object",
+          "description": "Compressed-air brake system. Reserved: validated but not simulated in format 0.1.",
+          "additionalProperties": false,
+          "required": [
+            "system_pressure",
+            "build_up_time",
+            "release_time"
+          ],
+          "properties": {
+            "system_pressure": {
+              "type": "number",
+              "description": "System (cut-out) pressure. Unit: Pa.",
+              "minimum": 100000.0,
+              "maximum": 2000000.0
+            },
+            "cut_in_pressure": {
+              "type": "number",
+              "description": "Compressor cut-in pressure. Unit: Pa.",
+              "minimum": 100000.0,
+              "maximum": 2000000.0
+            },
+            "reservoir_volume": {
+              "type": "number",
+              "description": "Total reservoir volume. Unit: m^3.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0
+            },
+            "compressor_flow": {
+              "type": "number",
+              "description": "Compressor delivery. Unit: m^3/s.",
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0
+            },
+            "build_up_time": {
+              "type": "number",
+              "description": "Brake pressure build-up delay. Unit: s.",
+              "minimum": 0.0,
+              "maximum": 5.0
+            },
+            "release_time": {
+              "type": "number",
+              "description": "Brake release time. Unit: s.",
+              "minimum": 0.0,
+              "maximum": 5.0
+            }
+          }
+        }
+      }
+    },
+    "electrics": {
+      "type": "object",
+      "description": "Low-voltage electrical system. Reserved: validated but not simulated in format 0.1.",
+      "additionalProperties": false,
+      "required": [
+        "voltage"
+      ],
+      "properties": {
+        "voltage": {
+          "type": "number",
+          "description": "Nominal voltage. Unit: V.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1000.0
+        },
+        "battery_capacity": {
+          "type": "number",
+          "description": "Battery charge capacity. Unit: C.",
+          "exclusiveMinimum": 0.0
+        },
+        "alternator_current": {
+          "type": "number",
+          "description": "Alternator rated current. Unit: A.",
+          "exclusiveMinimum": 0.0
+        }
+      }
+    },
+    "doors": {
+      "type": "array",
+      "description": "Doors ([[doors]]), up to 8.",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/door"
+      },
+      "errorMessage": "must be an array of at most 8 tables (at least one)"
+    },
+    "lights": {
+      "type": "array",
+      "description": "Lamps scripts may switch ([[lights]]), up to 64.",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/light"
+      },
+      "errorMessage": "must be an array of at most 64 tables (at least one)"
+    },
+    "displays": {
+      "type": "array",
+      "description": "Text displays ([[displays]]), up to 16.",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/display"
+      },
+      "errorMessage": "must be an array of at most 16 tables (at least one)"
+    },
+    "switches": {
+      "type": "array",
+      "description": "Switches ([[switches]]), up to 128.",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/switch"
+      },
+      "errorMessage": "must be an array of at most 128 tables (at least one)"
+    },
+    "instruments": {
+      "type": "array",
+      "description": "Needle instruments ([[instruments]]), up to 64.",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/instrument"
+      },
+      "errorMessage": "must be an array of at most 64 tables (at least one)"
+    },
+    "scripts": {
+      "type": "object",
+      "description": "Lua scripts, each in its own sandbox (ADR 0003).",
+      "additionalProperties": false,
+      "required": [
+        "api",
+        "files"
+      ],
+      "properties": {
+        "api": {
+          "type": "integer",
+          "description": "Script API version. Format 0.1 knows API 0. TOML integer.",
+          "minimum": 0,
+          "maximum": 0
+        },
+        "files": {
+          "type": "array",
+          "description": "Lua files relative to the package root (up to 16).",
+          "maxItems": 16,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/node_string"
+              },
+              {
+                "$ref": "#/$defs/package_path"
+              },
+              {
+                "pattern": "^[\\s\\S]+\\.lua$",
+                "errorMessage": "must end in .lua"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "package_path": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+)*$",
+      "errorMessage": "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")",
+      "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'.",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$",
+      "errorMessage": "must be 1-64 characters a-z, 0-9 or _",
+      "description": "Identifier used in signal names: 1-64 characters a-z, 0-9 or _.",
+      "minLength": 1
+    },
+    "node_string": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "errorMessage": "must be a non-empty string (max 256 bytes)"
+    },
+    "axle": {
+      "type": "object",
+      "description": "One axle. Positions in the vehicle frame (+X right, +Y up, -Z forward, origin on the ground below the middle of the body).",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "z",
+        "track",
+        "wheel_radius",
+        "wheel_inertia",
+        "steered",
+        "driven",
+        "brake_torque",
+        "parking_brake_torque",
+        "anti_roll",
+        "tyre"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Axle name."
+        },
+        "z": {
+          "type": "number",
+          "description": "Longitudinal position of the axle (- = forward). Unit: m.",
+          "minimum": -50.0,
+          "maximum": 50.0
+        },
+        "track": {
+          "type": "number",
+          "description": "Track width, wheel centre to wheel centre. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0
+        },
+        "wheel_radius": {
+          "type": "number",
+          "description": "Rolling radius. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 2.0
+        },
+        "wheel_inertia": {
+          "type": "number",
+          "description": "Rotational inertia per wheel (twin tyres are simulated as one wheel per side). Unit: kg*m^2.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1000.0
+        },
+        "steered": {
+          "type": "boolean",
+          "description": "Wheels of this axle steer. Format 0.1 steers the front axle only."
+        },
+        "driven": {
+          "type": "boolean",
+          "description": "Wheels of this axle are driven."
+        },
+        "brake_torque": {
+          "type": "number",
+          "description": "Service brake torque per wheel at full braking. Unit: N*m.",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "parking_brake_torque": {
+          "type": "number",
+          "description": "Parking brake torque per wheel. Unit: N*m.",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "anti_roll": {
+          "type": "number",
+          "description": "Anti-roll bar stiffness. Unit: N/m.",
+          "minimum": 0.0,
+          "maximum": 10000000.0
+        },
+        "tyre": {
+          "$ref": "#/$defs/name",
+          "description": "Tyre model: a key of [tyres]. Format 0.1 uses one tyre model for all axles."
+        },
+        "twin_tyres": {
+          "type": "boolean",
+          "description": "Twin tyres on this axle (visual; simulated as one wheel per side). Default false."
+        },
+        "wheel_nodes": {
+          "type": "array",
+          "description": "Wheel nodes in model.glb: [left, right].",
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/node_string"
+          },
+          "minItems": 2
+        }
+      }
+    },
+    "tyre": {
+      "type": "object",
+      "description": "Simplified Pacejka \"Magic Formula\" F = D sin(C atan(Bx - E(Bx - atan(Bx)))), D = mu * Fz.",
+      "additionalProperties": false,
+      "required": [
+        "mu",
+        "bx",
+        "cx",
+        "ex",
+        "by",
+        "cy",
+        "ey",
+        "rolling_resistance"
+      ],
+      "properties": {
+        "mu": {
+          "type": "number",
+          "description": "Peak friction coefficient. Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 3.0
+        },
+        "bx": {
+          "type": "number",
+          "description": "Longitudinal stiffness factor B (x = slip ratio). Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0
+        },
+        "cx": {
+          "type": "number",
+          "description": "Longitudinal shape factor C. Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 3.0
+        },
+        "ex": {
+          "type": "number",
+          "description": "Longitudinal curvature factor E. Unit: 1.",
+          "minimum": -10.0,
+          "maximum": 1.0
+        },
+        "by": {
+          "type": "number",
+          "description": "Lateral stiffness factor B (x = slip angle). Unit: 1/rad.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0
+        },
+        "cy": {
+          "type": "number",
+          "description": "Lateral shape factor C. Unit: 1.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 3.0
+        },
+        "ey": {
+          "type": "number",
+          "description": "Lateral curvature factor E. Unit: 1.",
+          "minimum": -10.0,
+          "maximum": 1.0
+        },
+        "rolling_resistance": {
+          "type": "number",
+          "description": "Rolling resistance coefficient. Unit: 1.",
+          "minimum": 0.0,
+          "maximum": 0.1
+        },
+        "low_speed_threshold": {
+          "type": "number",
+          "description": "Slip denominator floor (numerics). Optional. Unit: m/s.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 10.0
+        }
+      }
+    },
+    "door": {
+      "type": "object",
+      "description": "One door.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "side",
+        "z",
+        "width",
+        "height",
+        "open_time",
+        "close_time"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Door name; signals \"door.<name>\". Unique among doors."
+        },
+        "side": {
+          "type": "string",
+          "description": "Side of the bus.",
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "mechanism": {
+          "type": "string",
+          "description": "Door mechanism. Default \"plug\".",
+          "enum": [
+            "plug",
+            "sliding",
+            "inward_swing",
+            "outward_swing",
+            "folding"
+          ]
+        },
+        "z": {
+          "type": "number",
+          "description": "Longitudinal position of the door centre (- = forward). Unit: m.",
+          "minimum": -50.0,
+          "maximum": 50.0
+        },
+        "width": {
+          "type": "number",
+          "description": "Clear width. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0
+        },
+        "height": {
+          "type": "number",
+          "description": "Clear height. Unit: m.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0
+        },
+        "open_time": {
+          "type": "number",
+          "description": "Time to open fully. Unit: s.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 30.0
+        },
+        "close_time": {
+          "type": "number",
+          "description": "Time to close fully. Unit: s.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 30.0
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Door leaf nodes in model.glb (up to 4).",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/node_string"
+          }
+        },
+        "open_angles": {
+          "type": "array",
+          "description": "Swing doors: opening angle of each leaf in nodes (same order), about the leaf node's local +Y. Unit: rad. Default: from the model's node extras.",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": -3.2,
+            "maximum": 3.2
+          }
+        }
+      }
+    },
+    "light": {
+      "type": "object",
+      "description": "One lamp; scripts switch it via output \"lamp.<name>\" (0..1).",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Lamp name. Unique among lights."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Lamp kind.",
+          "enum": [
+            "headlight",
+            "high_beam",
+            "tail",
+            "brake",
+            "indicator_left",
+            "indicator_right",
+            "hazard",
+            "reverse",
+            "fog",
+            "interior",
+            "telltale",
+            "marker"
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Lamp nodes in model.glb (up to 16).",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/node_string"
+          }
+        }
+      }
+    },
+    "display": {
+      "type": "object",
+      "description": "One display; scripts set its text via output \"display.<name>\".",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Display name. Unique among displays."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Display kind.",
+          "enum": [
+            "destination",
+            "side",
+            "rear",
+            "route_number",
+            "interior",
+            "dashboard"
+          ]
+        },
+        "node": {
+          "type": "string",
+          "description": "Name of the display surface node in model.glb.",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "description": "Initial text.",
+          "maxLength": 256
+        }
+      }
+    },
+    "switch": {
+      "type": "object",
+      "description": "One switch; pressing it sends the event \"switch.<name>\" to the scripts.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Switch name. Unique among switches."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Push button or toggle switch.",
+          "enum": [
+            "push",
+            "toggle"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "description": "Default keyboard key.",
+          "maxLength": 16,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9+ ]+$"
+        },
+        "node": {
+          "type": "string",
+          "description": "Name of the switch node in model.glb.",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      }
+    },
+    "instrument": {
+      "type": "object",
+      "description": "One needle instrument: maps a signal linearly to a node rotation.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "node",
+        "source",
+        "input_range",
+        "angle_range"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Instrument name. Unique among instruments."
+        },
+        "node": {
+          "type": "string",
+          "description": "Name of the needle node in model.glb.",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "description": "Signal that drives the needle.",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "axis": {
+          "type": "string",
+          "description": "Rotation axis of the node. Default \"z\".",
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "input_range": {
+          "type": "array",
+          "description": "[min, max] of the source signal; two different values. Unit: unit of the source signal.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": -1000000.0,
+            "maximum": 1000000.0
+          }
+        },
+        "angle_range": {
+          "type": "array",
+          "description": "Needle angle at [min, max] input. Unit: rad.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": -100.0,
+            "maximum": 100.0
+          }
+        }
+      }
+    }
+  }
+}

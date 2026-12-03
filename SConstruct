@@ -4,12 +4,25 @@
 import os
 import sys
 
+# Vendored Lua 5.4 (extern/lua, ADR 0003): the core plus only the libraries the vehicle script
+# sandbox exposes. lua.c/luac.c, linit.c and the io, os, package, debug and coroutine libraries
+# are deliberately not built.
+LUA_SOURCES = ["extern/lua/src/" + f + ".c" for f in [
+    "lapi", "lcode", "lctype", "ldebug", "ldo", "ldump", "lfunc", "lgc", "llex", "lmem", "lobject",
+    "lopcodes", "lparser", "lstate", "lstring", "ltable", "ltm", "lundump", "lvm", "lzio",
+    "lauxlib", "lbaselib", "lmathlib", "lstrlib", "ltablib", "lutf8lib",
+]]
+EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/"]
+OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp"]
+
 # "scons tests" builds and runs the pure C++ simulation tests without Godot.
 if "tests" in COMMAND_LINE_TARGETS:
-    test_env = Environment(CXXFLAGS=["-std=c++17", "-O2", "-Wall", "-Wextra"], CPPPATH=["src/"])
+    test_env = Environment(CXXFLAGS=["-std=c++17", "-O2", "-Wall", "-Wextra"], CFLAGS=["-std=gnu99", "-O2"],
+                           CPPPATH=EXTRA_CPPPATH)
+    cpp = [f for pattern in OWN_SOURCES + ["tests/sim/*.cpp"] for f in Glob(pattern, strings=True)]
     objs = [
         test_env.Object("build/tests/" + os.path.splitext(str(f))[0] + ".o", f)
-        for f in Glob("src/sim/*.cpp", strings=True) + Glob("tests/sim/*.cpp", strings=True)
+        for f in cpp + LUA_SOURCES
     ]
     runner = test_env.Program("build/tests/sim_tests", objs)
     test_env.Alias("tests", runner, runner[0].abspath)
@@ -26,8 +39,8 @@ if not (os.path.isdir("extern/godot-cpp") and os.listdir("extern/godot-cpp")):
 
 env = SConscript("extern/godot-cpp/SConstruct", {"api_version": GODOT_API_VERSION})
 
-env.Append(CPPPATH=["src/"])
-sources = Glob("src/*.cpp") + Glob("src/sim/*.cpp")
+env.Append(CPPPATH=EXTRA_CPPPATH)
+sources = Glob("src/*.cpp") + [Glob(p) for p in OWN_SOURCES] + LUA_SOURCES
 
 # ".dev" and ".universal" do not affect compatibility, so keep file names stable.
 suffix = env["suffix"].replace(".dev", "").replace(".universal", "")

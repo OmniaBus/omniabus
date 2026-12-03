@@ -3,8 +3,9 @@
 #
 # Default (also what CI runs, no GPU and no local map data needed):
 #   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn)
-#   2. Godot import (retried once: upstream crash #111645 on a cold import)
-#   3. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
+#   2. bus package schema check (tools/validate_bus_package.py --self-test, needs jsonschema)
+#   3. Godot import (retried once: upstream crash #111645 on a cold import)
+#   4. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
 #      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
 #      test on the fixture tile
 # --local-gpu additionally runs what needs a real GPU on display :0 (serialised with
@@ -12,11 +13,14 @@
 #   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
 #   test and the line 38 autopilot drive.
 #
-# GODOT overrides the Godot binary. Godot's user data (settings.cfg, …) always goes to a fresh
-# scratch XDG_DATA_HOME, so the real user settings stay untouched.
+# GODOT overrides the Godot binary, PYTHON the Python 3.11+ interpreter with jsonschema
+# (default: the workspace venv, else python3; `pip install jsonschema` once — without it the
+# schema suite is skipped locally, CI always runs it). Godot's user data (settings.cfg, …) always goes to a fresh scratch
+# XDG_DATA_HOME, so the real user settings stay untouched.
 set -eu
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
+PYTHON="${PYTHON:-$([ -x "$HOME/OmniaBus/.tools/venv/bin/python" ] && echo "$HOME/OmniaBus/.tools/venv/bin/python" || echo python3)}"
 SCONS="${SCONS:-$(command -v scons || echo "$HOME/OmniaBus/.tools/venv/bin/scons")}"
 LOCAL_GPU=0
 CPP=1
@@ -55,6 +59,11 @@ godot_headless() {
 
 if [ "$CPP" = 1 ]; then
 	run cpp-sim "$SCONS" -Q tests
+fi
+if [ -n "${CI:-}" ] || "$PYTHON" -c "import jsonschema" 2>/dev/null; then
+	run bus-package-schema "$PYTHON" tools/validate_bus_package.py --self-test game/vehicles/default
+else
+	echo "=== bus-package-schema: SKIPPED ($PYTHON has no jsonschema: $PYTHON -m pip install jsonschema)"
 fi
 # CDN tools (ADR 0016); signature tests are skipped without the `cryptography` package,
 # which CI installs (tools/cdn/requirements.txt) — there a skip fails the run.

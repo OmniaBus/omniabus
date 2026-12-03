@@ -17,5 +17,6 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0010](0010-licensing.md) | Licensing: GPL-3.0-or-later with a mod exception | Accepted |
 | [0011](0011-asset-storage.md) | Asset storage: textures in the game repo via LFS, imagery via CDN, world-assets repo | Accepted |
 | [0012](0012-global-tile-grid-and-tile-content.md) | Global tile grid (Web-Mercator z14, local ENU) and tile content (decide in the importer, mesh in the client) | Accepted |
+| [0013](0013-bus-package-format.md) | Bus package format (TOML) and vehicle script sandbox | Accepted |
 | [0014](0014-placed-objects-asset-packs-and-regional-styles.md) | Placed objects (generic typed instances), asset packs and regional styles | Accepted |
 | [0016](0016-content-delivery.md) | Content delivery: Cloudflare R2, URL layout, publishing, mirrors | Accepted |
