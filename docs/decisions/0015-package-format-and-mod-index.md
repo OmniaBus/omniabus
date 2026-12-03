@@ -144,7 +144,9 @@ licence. NC and ND licences are never accepted; such packages remain installable
 1. **`workflow_dispatch`** (maintainers): inputs *repository URL* + *tag*;
 2. **issue form** "List a package release": the issue body is parsed as data; accepted only
    from the repository owner or a public member of the owning organisation (others ask a
-   maintainer to dispatch) — strangers cannot list other people's work or flood reviewers;
+   maintainer to dispatch) — strangers cannot list other people's work (an account that files
+   requests for many repositories of its own is blocked by the maintainers; a per-requester
+   limit can follow if that happens);
 3. **hourly poll** (`poll-releases.yml`, via `workflow_call`): new releases of repositories
    that already have a listed package — at most 2 per repository and 10 per run, only
    releases younger than 14 days, none that already has an `index/<owner>/<repo>/<tag>`
@@ -317,7 +319,8 @@ index helper with repository + tag → review → merge → publish. The `omniab
 | Release asset replaced or tag moved after review | Hash pinned in the entry; validate re-downloads and compares commit; publish accepts only the pinned hash; CDN copy is by hash |
 | Archive differs from the reviewed repository | Review summary of the actual archive (files, hashes, full Lua sources) in the check |
 | One package (deleted repo, outage) blocks publishing | CDN is the source of truth; unfetchable new archives are left out with a warning |
-| Strangers list others' work or flood reviewers | Issue requests only from the repository owner / public org members |
+| Strangers list others' work | Issue requests only from the repository owner / public org members |
+| Request spam from one account (many own repositories) | Maintainers block the account; per-requester limit later if needed |
 | Reviewer approves their own package; reviewer withdraws | Policy forbids self-approval (requester named in the PR); withdrawals in a maintainer-only path |
 | Name takeover (deleted account re-registered) | Namespaces pin numeric account ids |
 | Archive tampering on CDN or mirror | sha256 + size from the index, verified before the archive is opened |

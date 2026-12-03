@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tools/mod-index-template/tools -p 'test_*.p
 """
 
 import datetime as dt
+import http.client
 import json
 import tomllib
 import shutil
@@ -218,11 +219,13 @@ class ArchiveTest(TempDir):
             self.assertTrue(info.problems.errors, bad)
 
     def test_symlink_refused(self):
-        zi = zipfile.ZipInfo("scripts/link.lua")
-        zi.create_system = 3
-        zi.external_attr = (stat.S_IFLNK | 0o777) << 16
-        info = self.inspect(infos=[(zi, "/etc/passwd")])
-        self.assertErrorContains(info.problems, "only regular files")
+        # unzip honours the Unix mode bits whatever host system the entry claims.
+        for system in (3, 0, 16, 30):
+            zi = zipfile.ZipInfo("scripts/link.lua")
+            zi.create_system = system
+            zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+            info = self.inspect(infos=[(zi, "/etc/passwd")])
+            self.assertErrorContains(info.problems, "only regular files")
 
     def test_case_collision(self):
         info = self.inspect(package_files() | {"textures/A.png": b"\x89PNG"})
@@ -259,6 +262,9 @@ class ArchiveTest(TempDir):
                                  "licence text is required")
         ok = self.inspect(package_files(LICENSE=None) | {"LICENSES/MIT.txt": "MIT"})
         self.assertEqual(ok.problems.errors, [])
+        for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md"):
+            ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
+            self.assertEqual(ok.problems.errors, [], name)
 
     def test_manifest_errors(self):
         bad = MANIFEST.replace('license = "MIT AND CC-BY-SA-4.0"', 'license = "CC-BY-NC-4.0"')
@@ -388,6 +394,13 @@ class EntryTest(TempDir):
         self.assertFalse(v.is_valid(dict(m, type="asset-pack")))
         self.assertTrue(v.is_valid(dict(no_kind, type="asset-pack")))
 
+    def test_index_schema_accepts_later_minor_versions(self):
+        v = schema_validator("index.schema.json")
+        idx = {"index_version": "0.1", "release": 1, "generated": ADDED, "packages": {}}
+        v.validate(idx)
+        v.validate(dict(idx, index_version="0.2", expires=ADDED))  # phase 2 stays readable
+        self.assertFalse(v.is_valid(dict(idx, index_version="1.0")))
+
     def test_schemas_are_valid_json(self):
         for f in SCHEMAS.glob("*.json"):
             json.loads(f.read_text())
@@ -461,10 +474,32 @@ class EntryTest(TempDir):
         self.write(dict(e, withdrawn={"reason": "x", "date": ADDED}))
         self.assertTrue(any("unknown keys" in x for x in oi.check_entries(self.root, POLICY).errors))
 
+    def test_hidden_entry_files_are_refused_and_never_indexed(self):
+        e, _ = self.entry()
+        self.write(e)
+        hidden = oi.entry_path(self.root, e["id"], e["version"]).with_name(".1.0.0.json")
+        hidden.write_text(json.dumps(dict(e, name="Evil")))
+        self.assertTrue(any("hidden files" in x for x in oi.check_entries(self.root, POLICY).errors))
+        self.assertNotIn(hidden, oi._json_files(self.root, "packages"))
+        (self.root / "packages" / ".gitkeep").touch()
+        hidden.unlink()
+        self.assertEqual(oi.check_entries(self.root, POLICY).errors, [])
+
     def test_dependencies_resolvable(self):
         e, _ = self.entry(version="1.1.0", deps='"omniabus.sounds" = "^1.0"\n')
         self.write(e)
-        self.assertTrue(any("omniabus.sounds" in x for x in oi.check_entries(self.root, POLICY).errors))
+        new = {(e["id"], e["version"])}
+        self.assertTrue(any("omniabus.sounds" in x for x in oi.check_entries(self.root, POLICY, new_entries=new).errors))
+        # Full check without base (publish, build-index): only a warning, so a withdrawal of a
+        # dependency can never block publishing.
+        p = oi.check_entries(self.root, POLICY)
+        self.assertEqual(p.errors, [])
+        self.assertTrue(any("omniabus.sounds" in x for x in p.warnings))
+        out = self.tmp / "i.json"
+        self.assertEqual(self.quiet_main(["--policy", str(TEMPLATE / "policy"), "build-index", "--root",
+                                          str(self.root), "--out", str(out)]), 0)
+        self.assertEqual(self.quiet_main(["--policy", str(TEMPLATE / "policy"), "check-entries", "--root",
+                                          str(self.root)]), 0)
 
     def test_verify_entry_cli(self):
         e, archive = self.entry()
@@ -862,6 +897,26 @@ class WorkflowHelperTest(TempDir):
         self.assertTrue(any("hash mismatch" in problem for _, problem in errors))
         self.assertEqual(list((self.tmp / "cdn2").iterdir()), [])
 
+    def test_mirror_survives_broken_download_without_leftovers(self):
+        archive, src = self.make_release()
+        self.assertEqual(self.quiet(["entry", str(archive), "--source", str(src), "--root",
+                                     str(self.root), "--added", ADDED]), 0)
+
+        class Broken:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n):
+                raise http.client.IncompleteRead(b"partial")
+        with unittest.mock.patch.object(oi.urllib.request, "urlopen", lambda *a, **k: Broken()):
+            failed = oi.mirror(self.root, POLICY, self.tmp / "cdn3")
+        self.assertEqual([d for d, _ in failed], [oi.sha256_file(archive)])
+        # Nothing (not even a .part file) may be left for the upload step.
+        self.assertEqual(list((self.tmp / "cdn3").iterdir()), [])
+
     def test_poll(self):
         archive, src = self.make_release()
         self.assertEqual(self.quiet(["entry", str(archive), "--source", str(src), "--root",
@@ -903,6 +958,23 @@ class WorkflowHelperTest(TempDir):
             found = oi.poll(self.root, None, set(), 10, now=now)
         self.assertEqual(found[0], {"repository": "https://github.com/OmniaBus/zgood", "tag": "v2.0.0"})
         self.assertEqual(len(found), 10)
+
+    def test_poll_rotates_start_repository_hourly(self):
+        repos = [f"https://github.com/OmniaBus/r{i}" for i in range(3)]
+        entries = {(f"omniabus.p{i}", "1.0.0"): {"source": {"repository": r, "tag": "v1.0.0"}}
+                   for i, r in enumerate(repos)}
+        first = []
+
+        def api(url, token):
+            first.append(url.split("/")[5])
+            raise urllib.error.HTTPError(url, 403, "rate limit", {}, None)
+        import contextlib, io
+        with unittest.mock.patch.object(oi, "load_entries", lambda root: entries), \
+                unittest.mock.patch.object(oi, "_api_json", api), contextlib.redirect_stderr(io.StringIO()):
+            for hour in range(3):
+                oi.poll(self.root, None, set(), 10, now=dt.datetime(2026, 12, 3, hour, tzinfo=dt.timezone.utc))
+        # Each hour starts at a different repository, so a rate limit never skips the same tail.
+        self.assertEqual(sorted(first[0::3]), ["r0", "r1", "r2"])
 
     def test_requester_allowed(self):
         users = {"https://api.github.com/users/OmniaBus": {"type": "Organization"},

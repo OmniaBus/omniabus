@@ -84,7 +84,8 @@ jobs:
           echo "artifact=index-request-$(sha256sum "$REQ" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       # Issue requests only from the repository owner (or a public member of the owning
-      # organisation): strangers cannot list other people's work or flood the reviewers.
+      # organisation): strangers cannot list other people's work. (Someone can still file
+      # requests for many repositories of their own; maintainers block such accounts.)
       - name: Check the requester
         if: github.event_name == 'issues'
         env:

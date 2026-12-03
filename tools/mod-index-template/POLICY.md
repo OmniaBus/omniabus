@@ -4,7 +4,8 @@ Draft for the `OmniaBus/mod-index` repository (ADR 0015). Changes need maintaine
 
 ## What can be listed
 
-- **Packages** in an OmniaBus package format (today: `bus`, ADR 0013), as one
+- **Packages** in an OmniaBus package format (today: vehicles of kind `bus`, ADR 0013;
+  asset packs once ADR 0014 has its validator), as one
   `<id>-<version>.zip` asset of a GitHub release in the author's own repository (ADR 0005).
 - **Open licences only** (ADR 0010), stated as an SPDX expression in `package.toml`, with the
   licence text in the archive:

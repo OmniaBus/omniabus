@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -64,7 +65,7 @@ REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,127}$")
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-HTTPS_URL_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f]{1,500}$")
+HTTPS_URL_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f]{1,492}$")  # 500 chars in total
 TIMESTAMP_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
 DEFAULT_LIMITS = {
@@ -598,8 +599,10 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 continue
             seen[key] = name
             dir_keys.update(parents)
+            # Unix mode bits are honoured by unzip whatever create_system claims, so the file
+            # type is checked for every host system.
             mode = zi.external_attr >> 16
-            if zi.create_system == 3 and stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+            if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
                 p.error(loc, "only regular files (no symlinks, devices, …)")
                 continue
             if zi.flag_bits & 0x1:
@@ -659,7 +662,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         scripts = [n for n in info.files if n.lower().endswith(".lua")]
         p.extend(check_manifest(manifest, policy, bool(scripts), f"{where}:package.toml"))
 
-        if not any(PurePosixPath(n).stem.lower() in LICENSE_BASENAMES and "/" not in n
+        if not any("/" not in n and n.lower().startswith(tuple(LICENSE_BASENAMES))
                    for n in names) and not any(n.startswith("LICENSES/") for n in names):
             p.error(where, "a licence text is required at the root (LICENSE, LICENSE.md, "
                            "COPYING or a LICENSES/ directory)")
@@ -898,7 +901,9 @@ def notice_ok(v: object) -> bool:
 
 def _json_files(root: Path, top: str) -> list[Path]:
     d = root / top
-    return sorted(f for f in d.rglob("*.json") if f.is_file()) if d.is_dir() else []
+    # Same file set as check_entries: dot-files are never entries (check_entries rejects them).
+    return sorted(f for f in d.rglob("*.json") if f.is_file() and not f.name.startswith(".")) \
+        if d.is_dir() else []
 
 
 def load_entries(root: Path) -> dict[tuple[str, str], dict]:
@@ -994,8 +999,9 @@ def repo_owner(repo: str) -> str | None:
 def check_entries(root: Path, policy: Policy, base: Path | None = None,
                   new_entries: set[tuple[str, str]] | None = None) -> Problems:
     """Validates every entry. Unresolvable dependencies are errors only for entries that are
-    being added or changed (given by `base` or `new_entries`); for published entries they are
-    warnings, so yanking or withdrawing a dependency (e.g. malware) is never blocked."""
+    being added or changed (given by `base` or `new_entries`); otherwise (published entries,
+    full checks without either) they are warnings, so yanking or withdrawing a dependency
+    (e.g. malware) never blocks a merge or publishing."""
     p = Problems()
     if new_entries is None and base is not None:
         new_entries = set()
@@ -1023,7 +1029,10 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
     entries: dict[tuple[str, str], dict] = {}
     pkg_root = root / "packages"
     for f in sorted(pkg_root.rglob("*")) if pkg_root.is_dir() else []:
-        if f.is_dir() or f.name.startswith("."):
+        if f.is_dir() or f == pkg_root / ".gitkeep":
+            continue
+        if f.name.startswith("."):
+            p.error(f.relative_to(root).as_posix(), "hidden files are not allowed here")
             continue
         rel = f.relative_to(root).as_posix()
         parts = rel.split("/")
@@ -1058,7 +1067,10 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
     withdrawn: set[tuple[str, str]] = set()
     wd_root = root / "withdrawals"
     for f in sorted(wd_root.rglob("*")) if wd_root.is_dir() else []:
-        if f.is_dir() or f.name.startswith("."):
+        if f.is_dir() or f == wd_root / ".gitkeep":
+            continue
+        if f.name.startswith("."):
+            p.error(f.relative_to(root).as_posix(), "hidden files are not allowed here")
             continue
         rel = f.relative_to(root).as_posix()
         parts = rel.split("/")
@@ -1088,13 +1100,15 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
             continue
         for dep, req in e["dependencies"].items():
             if not any(requirement_matches(req, v) for v in available.get(dep, [])):
-                report = p.error if new_entries is None or (pid, ver) in new_entries else p.warn
+                # Errors only for entries being added/changed (PR validation, place-entry). In
+                # a full check (publish, build-index) a published entry whose dependency was
+                # yanked or withdrawn is a warning: it must never block a withdrawal.
+                report = p.error if new_entries is not None and (pid, ver) in new_entries else p.warn
                 report(entry_path(Path(""), pid, ver).as_posix(),
                        f"dependency {dep} {req!r} has no listed, non-yanked version")
 
     if base is not None:
-        base_pkg = base / "packages"
-        for f in sorted(base_pkg.rglob("*.json")) if base_pkg.is_dir() else []:
+        for f in _json_files(base, "packages"):
             rel = f.relative_to(base).as_posix()
             new = root / rel
             if not new.exists():
@@ -1218,18 +1232,21 @@ def download(url: str, dest: Path, max_bytes: int) -> None:
         raise ValueError("only https downloads")
     tmp = dest.with_suffix(dest.suffix + ".part")
     got = 0
-    with urllib.request.urlopen(_http_get(url, None, "application/octet-stream"), timeout=120) as r, \
-            open(tmp, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            got += len(chunk)
-            if got > max_bytes:
-                f.close()
-                tmp.unlink(missing_ok=True)
-                raise ValueError(f"download exceeds {max_bytes} bytes")
-            f.write(chunk)
+    try:
+        with urllib.request.urlopen(_http_get(url, None, "application/octet-stream"), timeout=120) as r, \
+                open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > max_bytes:
+                    raise ValueError(f"download exceeds {max_bytes} bytes")
+                f.write(chunk)
+    except BaseException:
+        # Never leave a partial file behind: publish uploads the whole output directory.
+        tmp.unlink(missing_ok=True)
+        raise
     os.replace(tmp, dest)
 
 
@@ -1285,8 +1302,7 @@ def changed_entries(root: Path, base: Path) -> list[Path]:
     """Entry files of `root` that are new or differ from `base` in an immutable key (those
     must be verified against their release; yank/withdraw-only edits need no download)."""
     out = []
-    pkg = root / "packages"
-    for f in sorted(pkg.rglob("*.json")) if pkg.is_dir() else []:
+    for f in _json_files(root, "packages"):
         old = base / f.relative_to(root)
         if not old.exists():
             out.append(f)
@@ -1384,7 +1400,7 @@ def mirror(root: Path, policy: Policy, out_dir: Path, have: frozenset[str] = fro
             continue
         try:
             download(e["source"]["asset_url"], dest, size)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             failed.append((digest, f"{pid} {ver}: download failed: {exc}"))
             dest.unlink(missing_ok=True)
             continue
@@ -1437,12 +1453,16 @@ def poll(root: Path, token: str | None, skip_branches: set[str], limit: int,
     known: dict[str, set[str]] = {}
     for e in load_entries(root).values():
         known.setdefault(e["source"]["repository"], set()).add(e["source"]["tag"])
+    # Start at a different repository every hour: if the API rate limit runs out part-way,
+    # a different tail is skipped each time instead of always the same one.
+    repos = sorted(known.items())
+    start = int(now.timestamp() // 3600) % len(repos) if repos else 0
     candidates = []
-    for repo, tags in sorted(known.items()):
+    for repo, tags in repos[start:] + repos[:start]:
         owner, name = REPO_RE.fullmatch(repo).groups()
         try:
             releases = _api_json(f"https://api.github.com/repos/{owner}/{name}/releases?per_page=10", token)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             print(f"warning: {repo}: {exc}", file=sys.stderr)
             continue
         taken = 0

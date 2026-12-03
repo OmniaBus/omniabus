@@ -4,10 +4,10 @@
   "title": "OmniaBus compact mod index, version 0.1",
   "description": "What the in-game mod browser downloads: https://cdn-mods.omniabus.org/v0/index.json (canonical JSON: sorted keys, no whitespace, UTF-8). Built from all entries on every merge (ADR 0015). Phase 1 is unsigned (sha256 + HTTPS); phase 2 adds a detached index.json.sig and an `expires` key as index_version 0.2 — 0.x clients ignore unknown top-level keys.",
   "type": "object",
-  "additionalProperties": false,
+  "$comment": "No additionalProperties:false at the top level on purpose: later 0.x versions add keys (phase 2: `expires`) that 0.x clients ignore. The tool writes exactly the keys below.",
   "required": ["index_version", "release", "generated", "packages"],
   "properties": {
-    "index_version": { "const": "0.1" },
+    "index_version": { "type": "string", "pattern": "^0\\.[0-9]+$", "description": "0.1 now. A client accepts any 0.x (ignoring keys it does not know); a new MAJOR is a breaking change." },
     "release": { "type": "integer", "minimum": 1, "description": "Generation time in Unix seconds; strictly increasing. The game keeps its cached index if a downloaded one has a lower release." },
     "generated": { "$ref": "entry.schema.json#/$defs/timestamp" },
     "packages": {

@@ -58,6 +58,7 @@ jobs:
       - name: Install mod-index test extras
         run: |
           pip install "jsonschema==${JSONSCHEMA_VERSION}"
+          sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends lua5.4
 
       # godot-cpp is pinned by the submodule commit: cache its generated bindings, objects
