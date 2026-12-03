@@ -16,6 +16,12 @@ MAJOR="${MAJOR:-1}"
 here=$(dirname "$0")
 mkdir -p "$DIR/live"
 "$here/last_head.sh" "$DIR/artifact"
+# Unverified release of the workflow's own last head (a floor for `recover`).
+echo 0 > "$DIR/own_release_raw"
+if [ -f "$DIR/artifact/head.json" ]; then
+	python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["release"]))' \
+		"$DIR/artifact/head.json" > "$DIR/own_release_raw" 2>/dev/null || echo 0 > "$DIR/own_release_raw"
+fi
 # Listing errors abort (captured outside any condition, so set -e sees them); only a pointer
 # that is really absent counts as "nothing published". (S3 lists an absent prefix as empty,
 # other backends report an error: list the top first.)
@@ -46,7 +52,7 @@ if printf '%s\n' "$names" | grep -qx "world-$MAJOR.sig"; then
 			rclone copyto --s3-no-check-bucket "$REMOTE/heads/$MAJOR/$sha.json" "$DIR/live/head.json"
 			# Unverified release number, only for an explicit recovery (`recover` input).
 			python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["release"]))' \
-				"$DIR/live/head.json" > "$DIR/live_release_raw" 2>/dev/null || true
+				"$DIR/live/head.json" > "$DIR/live_release_raw" 2>/dev/null || echo 0 > "$DIR/live_release_raw"
 		else
 			echo "::warning::live pointer names a missing head $sha"
 		fi

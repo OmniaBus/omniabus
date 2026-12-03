@@ -21,6 +21,7 @@ In CI (signing key from env OMNIA_SIGNING_KEY, base64 32-byte seed):
   verify FILE --root-key B64 [--role R] [--revocations FILE] [--now TS]
   head-floor [--trusted HEAD] [--live HEAD] --root-key B64 [--major 1] [--revocations FILE]
                                            newest validly signed head (JSON)
+  release-check --release N [--live N --unsigned N --pointer --first-release --recover --seen N --own N]
   check-objects --release-index F --objects F --content DIR   .objects covers every reference
   revocations-check --list F [--published F] --root-key B64   signed, not older than published
   cert-status --cert CERT.json [--warn-days 21]    exit 1 if expiring soon or expired
@@ -49,6 +50,8 @@ TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # Prefixes the garbage collector may delete from. latest/ and keys/ are never touched.
 GC_PREFIXES = ("tiles/", "manifests/", "releases/", "heads/", "packs/", "assets/", "sources/")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+MAX_RELEASE = 2_000_000_000
+MAX_RELEASE_JUMP = 100  # clients refuse a release this much above the highest they have seen
 
 
 # --- helpers --------------------------------------------------------------------------------
@@ -241,8 +244,8 @@ def make_head(release_index_sha: str, release_index_size: int, release: int, maj
               mirrors: list, now: _dt.datetime, days: int) -> dict:
     if not HEX64.match(release_index_sha):
         raise ValueError("release index sha256 must be 64 lowercase hex digits")
-    if release < 1 or major < 0:
-        raise ValueError("release must be >= 1, major >= 0")
+    if not 1 <= release <= MAX_RELEASE or major < 0:
+        raise ValueError(f"release must be 1..{MAX_RELEASE}, major >= 0")
     if not 1 <= days <= 30:
         raise ValueError("head validity must be 1..30 days")
     for m in mirrors:
@@ -285,6 +288,13 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
     (planted pointer, stale artifact) can never roll the release back.
     Returns (head, name, problems)."""
     best, best_name, problems = None, None, []
+    trusted_release = None
+    for _, data, _, trusted in candidates:
+        if trusted:
+            try:
+                trusted_release = int(json.loads(data)["release"])
+            except (ValueError, KeyError, TypeError):
+                pass
     for name, data, envelope, trusted in candidates:
         try:
             head = json.loads(data)
@@ -298,6 +308,10 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
             verify(data, envelope, root_pub, generated, role, revoked)
             if not trusted:
                 check_certificate(envelope["certificate"], root_pub, now, revoked)
+                release = head.get("release")
+                if not isinstance(release, int) or not 1 <= release <= MAX_RELEASE or (
+                        trusted_release is not None and release > trusted_release + MAX_RELEASE_JUMP):
+                    raise ValueError(f"release {release} out of range (clients refuse it)")
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
             problems.append(f"{name}: {e}")
             continue
@@ -306,18 +320,57 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
     return best, best_name, problems
 
 
-def check_objects(release_index: Path, objects: list[str], content: Path) -> list[str]:
-    """sha256 references the objects list does not cover (GC keeps only what it lists).
+def release_check(release: int, live: int, unsigned: int, pointer: bool, first_release: bool,
+                  recover: bool, seen: int, own: int) -> int:
+    """Decides whether `release` may be published (ADR 0016 §4); returns the base it must exceed.
+
+    live: newest valid live release (0 = none); unsigned: last phase-1 release (0 = none);
+    pointer: a pointer exists in the bucket; seen: with `recover`, the highest release players
+    saw (entered by the maintainer); own: release of the workflow's own last head, unverified."""
+    if not 1 <= release <= MAX_RELEASE:
+        raise ValueError(f"release must be 1..{MAX_RELEASE}")
+    if recover:
+        if live:
+            raise ValueError(f"recover set, but valid release {live} is live")
+        if seen < max(unsigned, own, 1):
+            raise ValueError(f"recover needs the highest release players saw (seen_release); it "
+                             f"cannot be below {max(unsigned, own, 1)}")
+        base = seen
+    elif live == 0:
+        if pointer:
+            raise ValueError("a pointer exists but no valid live head: dispatch with recover "
+                             "and seen_release (README §5e)")
+        if not first_release:
+            raise ValueError("nothing is live: dispatch with first_release")
+        base = unsigned
+    else:
+        if first_release:
+            raise ValueError(f"first_release set, but release {live} is live")
+        base = max(live, unsigned)
+    if release <= base:
+        raise ValueError(f"release {release} <= {base}")
+    if base and release > base + MAX_RELEASE_JUMP:
+        raise ValueError(f"release {release} jumps more than {MAX_RELEASE_JUMP} above {base} "
+                         "(clients refuse it)")
+    return base
+
+
+def check_objects(release_index: Path, objects: list[str], content: Path
+                  ) -> tuple[list[str], list[str]]:
+    """(missing, unchecked): sha256 references the objects list does not cover (GC keeps only
+    what it lists), and listed JSON manifests that are not in the local tree to follow.
 
     Walks the release index and every JSON document it reaches through the local content tree
-    (region manifests, pack manifests): each "sha256" value must name a key in `objects`
-    (basename `<sha256>.<ext>`)."""
+    (region manifests, pack manifests): each "sha256" value must name a key in `objects` —
+    `<sha256>.<ext>`, or a listed local file with that hash (e.g. sources/…/attribution.json)."""
     by_sha: dict[str, str] = {}
     for key in objects:
         name = key.rsplit("/", 1)[-1]
         if HEX64.match(name[:64]) and name[64:65] == ".":
             by_sha.setdefault(name[:64], key)
-    missing, seen = [], set()
+        elif (content / key).is_file():
+            by_sha.setdefault(hashlib.sha256((content / key).read_bytes()).hexdigest(), key)
+    missing, unchecked, seen = [], [], set()
     todo = [json.loads(release_index.read_bytes())]
     while todo:
         stack = [todo.pop()]
@@ -332,13 +385,16 @@ def check_objects(release_index: Path, objects: list[str], content: Path) -> lis
                         key = by_sha.get(v)
                         if key is None:
                             missing.append(v)
-                        elif key.endswith(".json") and (content / key).is_file():
-                            todo.append(json.loads((content / key).read_bytes()))
+                        elif key.endswith(".json") and not key.startswith("sources/"):
+                            if (content / key).is_file():
+                                todo.append(json.loads((content / key).read_bytes()))
+                            else:
+                                unchecked.append(key)
                     else:
                         stack.append(v)
             elif isinstance(node, list):
                 stack.extend(node)
-    return sorted(missing)
+    return sorted(missing), sorted(unchecked)
 
 
 # --- garbage collection ---------------------------------------------------------------------
@@ -453,6 +509,15 @@ def main(argv=None) -> int:
     p.add_argument("--role", default="world", choices=ROLES)
     p.add_argument("--revocations", type=Path)
     p.add_argument("--now")
+    p = sub.add_parser("release-check")
+    p.add_argument("--release", type=int, required=True)
+    p.add_argument("--live", type=int, default=0)
+    p.add_argument("--unsigned", type=int, default=0)
+    p.add_argument("--pointer", action="store_true")
+    p.add_argument("--first-release", action="store_true")
+    p.add_argument("--recover", action="store_true")
+    p.add_argument("--seen", type=int, default=0)
+    p.add_argument("--own", type=int, default=0)
     p = sub.add_parser("check-objects")
     p.add_argument("--release-index", type=Path, required=True)
     p.add_argument("--objects", type=Path, required=True, help="the release's .objects list")
@@ -566,8 +631,16 @@ def _run(a) -> int:
             print(f"::warning::ignored {problem}", file=sys.stderr)
         print(json.dumps({"file": name, "release": head["release"] if head else 0,
                           "generated": head["generated"] if head else None}))
+    elif a.cmd == "release-check":
+        base = release_check(a.release, a.live, a.unsigned, a.pointer, a.first_release, a.recover,
+                             a.seen, a.own)
+        print(f"release {a.release} ok (above {base})")
     elif a.cmd == "check-objects":
-        missing = check_objects(a.release_index, a.objects.read_text("utf-8").split(), a.content)
+        missing, unchecked = check_objects(a.release_index, a.objects.read_text("utf-8").split(),
+                                           a.content)
+        for key in unchecked:
+            print(f"::warning::{key} is not in the local tree: its references were not checked",
+                  file=sys.stderr)
         if missing:
             raise ValueError(f"{len(missing)} referenced object(s) not in the objects list "
                              f"(GC would delete them): {', '.join(missing[:5])}")
@@ -577,7 +650,13 @@ def _run(a) -> int:
         root_pub = Ed25519PublicKey.from_public_bytes(unb64(a.root_key))
         serial, revoked = load_revocations(a.list, root_pub)
         if a.published and a.published.exists():
-            old_serial, old_revoked = load_revocations(a.published, root_pub)
+            try:
+                old_serial, old_revoked = load_revocations(a.published, root_pub)
+            except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+                # Forged or corrupt: replace it with the verified committed list, but report.
+                print(f"::error::published revocation list is invalid ({e}): replacing it", file=sys.stderr)
+                print(f"revocation list ok: serial {serial}, {len(revoked)} revoked")
+                return 3
             if serial < old_serial or not old_revoked <= revoked:
                 raise ValueError(f"committed list (serial {serial}) is older than the published one "
                                  f"(serial {old_serial}) or drops revoked keys: refusing")

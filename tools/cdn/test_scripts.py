@@ -172,8 +172,10 @@ class ScriptTests(unittest.TestCase):
         h1, h2 = head_dir("h1", 1), head_dir("h2", 2)
         shutil.copytree(h2, artifact)
         self.sh(HERE / "switch_head.sh", h2, self.remote, "sig")
-        floor, _, _ = live("s2")
+        floor, _, st = live("s2")
         self.assertEqual(floor["release"], 2)
+        self.assertEqual((st / "own_release_raw").read_text().strip(), "2")
+        self.assertEqual((st / "live_release_raw").read_text().strip(), "2")
 
         self.sh(HERE / "switch_head.sh", h1, self.remote, "sig")  # replayed older head
         floor, _, _ = live("s3")

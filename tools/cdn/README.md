@@ -166,8 +166,8 @@ A lost or compromised **root** key needs a game release with a new root — henc
 
 If the revoked key signed the live head, no valid head is left: the daily job publishes the
 revocation list and then fails on purpose. Publish the next release with the new key by
-dispatching `publish-world` with `recover: true` (and a release number above the last one
-players saw).
+dispatching `publish-world` with `recover: true`, `seen_release` = the highest release
+players saw, and a release number up to 100 above it.
 
 ## 6. Publishing (what the templates do)
 

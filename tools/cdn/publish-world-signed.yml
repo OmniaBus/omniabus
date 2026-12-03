@@ -46,9 +46,13 @@ on:
         type: boolean
         default: false
       recover:
-        description: No valid signed head is live (current key revoked) - publish anyway (README 5e)
+        description: No valid signed head is live (current key revoked) - compare with seen_release (README 5e)
         type: boolean
         default: false
+      seen_release:
+        description: With recover - the highest release players saw
+        type: number
+        default: 0
   schedule:
     - cron: "17 3 * * *"
 
@@ -105,6 +109,7 @@ jobs:
       RELEASE: ${{ inputs.release }}
       FIRST_RELEASE: ${{ inputs.first_release }}
       RECOVER: ${{ inputs.recover }}
+      SEEN_RELEASE: ${{ inputs.seen_release }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -123,40 +128,17 @@ jobs:
           pip install --require-hashes --no-deps -r tools/cdn/requirements.txt
       - name: Refuse a release that is not newer than the live one
         run: |
-          # Bounded: clients refuse a release more than 100 above the highest they have seen.
-          if [ "$RELEASE" -lt 1 ] || [ "$RELEASE" -gt 2000000000 ]; then echo "::error::release out of range" >&2; exit 1; fi
           tools/cdn/live_head.sh state "$BUCKET"
           live=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' state/floor.json)
-          unsigned=$(cat state/unsigned_release)
+          set -- --live "$live" --unsigned "$(cat state/unsigned_release)" --own "$(cat state/own_release_raw)"
+          [ "$(cat state/pointer)" != 1 ] || set -- "$@" --pointer
+          [ "$FIRST_RELEASE" != true ] || set -- "$@" --first-release
           if [ "$RECOVER" = true ]; then
-            # Explicit recovery after revoking the current key (README §5e): no valid head is
-            # left to compare with. The release must be above what players saw.
-            [ "$live" = 0 ] || { echo "::error::recover set, but valid release $live is live" >&2; exit 1; }
-            raw=$(cat state/live_release_raw); raw=${raw:-0}
-            echo "::warning::recovery: the bucket's (now invalid) head claims release $raw"
-            base=$unsigned
-          elif [ "$live" = 0 ]; then
-            if [ "$(cat state/pointer)" = 1 ]; then
-              echo "::error::a pointer exists but no valid signed head: after a key revocation dispatch with recover (README §5e)" >&2
-              exit 1
-            fi
-            [ "$FIRST_RELEASE" = true ] || { echo "::error::nothing live: dispatch with first_release" >&2; exit 1; }
-            base=$unsigned
-          else
-            [ "$FIRST_RELEASE" != true ] || { echo "::error::first_release set, but release $live is live" >&2; exit 1; }
-            base=$live
+            echo "::warning::recovery: the bucket's head claims release $(cat state/live_release_raw); players saw $SEEN_RELEASE"
+            set -- "$@" --recover --seen "$SEEN_RELEASE"
           fi
-          # Clients that saw the last unsigned (phase 1) release refuse anything lower.
-          [ "$unsigned" -le "$base" ] || base=$unsigned
-          [ "$RELEASE" -gt "$base" ] || { echo "::error::release $RELEASE <= live $base" >&2; exit 1; }
-          [ "$base" = 0 ] || [ "$RELEASE" -le $((base + 100)) ] \
-            || { echo "::error::release $RELEASE jumps more than 100 above $base (clients refuse it)" >&2; exit 1; }
-      - name: Place the release index and its objects list
-        run: |
-          sha=$(sha256sum out/release.json | cut -d' ' -f1)
-          mkdir -p "out/cdn/releases/$MAJOR"
-          cp out/release.json "out/cdn/releases/$MAJOR/$sha.json"
-          cp out/release.objects "out/cdn/releases/$MAJOR/$sha.objects"
+          # Bounded: 1..2e9, at most +100 (clients refuse larger jumps); unit-tested in omnia_cdn.py.
+          python3 tools/cdn/omnia_cdn.py release-check --release "$RELEASE" "$@"
       - name: Check that the objects list covers every reference (GC keeps only what it lists)
         run: python3 tools/cdn/omnia_cdn.py check-objects --release-index out/release.json --objects out/release.objects --content out/cdn
       - name: Upload content (immutable, idempotent)
@@ -223,7 +205,10 @@ jobs:
             rclone copyto --s3-no-check-bucket "$BUCKET/keys/revocations.json" state/published-revocations.json
             set -- "$@" --published state/published-revocations.json
           fi
-          python3 tools/cdn/omnia_cdn.py revocations-check "$@"
+          rc=0
+          python3 tools/cdn/omnia_cdn.py revocations-check "$@" || rc=$?
+          # 3 = the published list is forged or corrupt: replace it, and fail the run at the end.
+          if [ "$rc" = 3 ]; then echo "TAMPERED=1" >> "$GITHUB_ENV"; elif [ "$rc" != 0 ]; then exit "$rc"; fi
           tools/cdn/upload.sh --apply pointer keys/revocations.json "$BUCKET/keys/revocations.json"
       - name: Find the live head (newest validly signed of own artifact and bucket pointer)
         run: |
@@ -242,6 +227,11 @@ jobs:
           if [ "$file" != state/live/head.json ] && ! cmp -s "$file" state/live/head.json; then
             echo "::error::latest/world-$MAJOR.sig does not name the newest signed head: restored now; rotate the R2 token and check (tools/cdn/README.md §5e)"
             echo "TAMPERED=1" >> "$GITHUB_ENV"
+          fi
+          # A bucket head newer than our own: normal after a lost artifact upload (+1), else odd.
+          if [ "$file" = state/live/head.json ] && [ -f state/artifact/head.json ] \
+              && ! cmp -s state/artifact/head.json state/live/head.json; then
+            echo "::warning::the bucket's head (release $(cat state/live_release_raw)) is newer than the workflow's own last head (release $(cat state/own_release_raw)): check that it was published by this workflow"
           fi
       - name: Sign a new head for the same release
         if: env.SOURCE_HEAD != ''

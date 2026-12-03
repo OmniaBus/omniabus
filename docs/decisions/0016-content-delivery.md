@@ -233,9 +233,11 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
 - **Revoking the key that signed the live head** leaves no valid head to renew. The daily job
   publishes the revocation list first (verified against the root key and never older than
   the published one), independently of the head; it then fails visibly, and the maintainer
-  publishes the next release with the new key by dispatching with `recover` — the one case in
-  which the release number is not compared with a valid live head (it must still exceed the
-  last unsigned release).
+  publishes the next release with the new key by dispatching with `recover` and
+  `seen_release` (the highest release players saw) — the one case in which the release number
+  is compared with a number the maintainer enters instead of a valid live head; it must not
+  be below the last unsigned release or the workflow's own last head. The rules are one
+  unit-tested function (`omnia_cdn.py release-check`).
 - **Bounded release numbers.** Clients refuse a head whose `release` is more than 100 above the
   highest they have seen; the workflows refuse such a jump and numbers outside 1…2·10⁹. A
   planted or mistyped huge number therefore never becomes a client's no-rollback mark.

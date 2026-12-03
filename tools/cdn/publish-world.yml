@@ -25,9 +25,13 @@ on:
         type: boolean
         default: false
       recover:
-        description: The live pointer cannot be trusted (leaked token) - skip the comparison (README)
+        description: The live pointer cannot be trusted (leaked token) - compare with seen_release instead
         type: boolean
         default: false
+      seen_release:
+        description: With recover - the highest release players saw
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -78,6 +82,7 @@ jobs:
       RELEASE: ${{ inputs.release }}
       FIRST_RELEASE: ${{ inputs.first_release }}
       RECOVER: ${{ inputs.recover }}
+      SEEN_RELEASE: ${{ inputs.seen_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -90,35 +95,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rclone
       - name: Refuse a release that is not newer than the live one
         run: |
-          # Bounded: clients refuse a release more than 100 above the highest they have seen.
-          if [ "$RELEASE" -lt 1 ] || [ "$RELEASE" -gt 2000000000 ]; then echo "::error::release out of range" >&2; exit 1; fi
-          if [ "$RECOVER" = true ]; then
-            echo "::warning::recovery: not comparing with the live pointer (choose a release above what players saw)"
-            exit 0
-          fi
           # Listing errors abort; only a pointer that is really absent counts as "nothing live".
           # (Listings are captured outside conditions so that an error stops the step.)
           live=0
+          set --
           top=$(rclone lsf --s3-no-check-bucket --dirs-only "$BUCKET")
           names=""
           if printf '%s\n' "$top" | grep -qx 'latest/'; then
             names=$(rclone lsf --s3-no-check-bucket --files-only "$BUCKET/latest/")
           fi
           if printf '%s\n' "$names" | grep -qx "world-$MAJOR.json"; then
-            live=$(rclone cat --s3-no-check-bucket "$BUCKET/latest/world-$MAJOR.json" \
-              | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))')
+            set -- --pointer
+            # Not read under recover: the pointer is exactly what cannot be trusted then.
+            if [ "$RECOVER" != true ]; then
+              live=$(rclone cat --s3-no-check-bucket "$BUCKET/latest/world-$MAJOR.json" \
+                | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))')
+            fi
           fi
-          if [ "$live" = 0 ] && [ "$FIRST_RELEASE" != true ]; then
-            echo "::error::no live release found (first release? dispatch with first_release)" >&2
-            exit 1
-          fi
-          if [ "$live" != 0 ] && [ "$FIRST_RELEASE" = true ]; then
-            echo "::error::first_release set, but release $live is live" >&2
-            exit 1
-          fi
-          [ "$RELEASE" -gt "$live" ] || { echo "::error::release $RELEASE <= live $live" >&2; exit 1; }
-          [ "$live" = 0 ] || [ "$RELEASE" -le $((live + 100)) ] \
-            || { echo "::error::release $RELEASE jumps more than 100 above $live (clients refuse it)" >&2; exit 1; }
+          [ "$FIRST_RELEASE" != true ] || set -- "$@" --first-release
+          [ "$RECOVER" != true ] || set -- "$@" --recover --seen "$SEEN_RELEASE"
+          # Bounded: 1..2e9, at most +100 (clients refuse larger jumps); unit-tested in omnia_cdn.py.
+          python3 tools/cdn/omnia_cdn.py release-check --release "$RELEASE" --live "$live" "$@"
       - name: Place the release index and its objects list
         run: |
           sha=$(sha256sum out/release.json | cut -d' ' -f1)

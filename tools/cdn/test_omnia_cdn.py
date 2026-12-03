@@ -161,6 +161,16 @@ class HeadFloorTests(unittest.TestCase):
         head, _, _ = self.floor([("artifact", *planted, True)])
         self.assertEqual(head["release"], 999)
 
+    def test_bucket_head_out_of_range_ignored(self):
+        own = self.signed(10, NOW - dt.timedelta(days=1))
+        planted = self.signed(1_999_999_999, NOW - dt.timedelta(hours=1))
+        next_one = self.signed(11, NOW - dt.timedelta(hours=1))  # lost artifact upload: +1 is fine
+        head, name, problems = self.floor([("artifact", *own, True), ("live", *planted, False)])
+        self.assertEqual((head["release"], name), (10, "artifact"))
+        self.assertIn("out of range", problems[0])
+        head, name, _ = self.floor([("artifact", *own, True), ("live", *next_one, False)])
+        self.assertEqual((head["release"], name), (11, "live"))
+
     def test_other_major_or_channel_ignored(self):
         other = self.signed(50, NOW - dt.timedelta(days=1), major=2)
         head, _, problems = self.floor([("live", *other, False)])
@@ -231,6 +241,11 @@ class HeadFloorTests(unittest.TestCase):
             rc, _, err = run_cli("revocations-check", "--list", d / "one.json", "--published",
                                  d / "two.json", "--root-key", root)
             self.assertEqual(rc, 1, "a stale commit must not un-revoke keys")
+            (d / "forged.json").write_text('{"list": {"serial": 99, "revoked": []}, "root_signature": "AA=="}')
+            rc, out, err = run_cli("revocations-check", "--list", d / "two.json", "--published",
+                                   d / "forged.json", "--root-key", root)
+            self.assertEqual(rc, 3, "an invalid published list is replaced, but reported")
+            self.assertIn("replacing", err)
             other = oc.public_b64(Ed25519PrivateKey.generate())
             rc, _, err = run_cli("revocations-check", "--list", d / "two.json", "--root-key", other)
             self.assertEqual(rc, 1)
@@ -333,28 +348,81 @@ class HeadTests(unittest.TestCase):
             oc.make_head(SHA, 1, 1, 1, [{"url": "http://insecure.example/"}], NOW, 7)
         with self.assertRaisesRegex(ValueError, "validity"):
             oc.make_head(SHA, 1, 1, 1, [], NOW, 90)
+        with self.assertRaisesRegex(ValueError, "release must be"):
+            oc.make_head(SHA, 1, 2_000_000_001, 1, [], NOW, 7)
 
 
 class CheckObjectsTests(unittest.TestCase):
     def test_references_must_be_listed(self):
-        a, b, c = "a" * 64, "b" * 64, "c" * 64
+        a, b = "a" * 64, "b" * 64
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             manifest = d / "manifests" / "1" / "8" / "1" / "1" / f"{a}.json"
             manifest.parent.mkdir(parents=True)
             manifest.write_text(json.dumps({"14/1/1": {"parts": {"terrain": {"sha256": b}}}}))
+            # The attribution lives under sources/ (keyed by release, not by hash).
+            attribution = d / "sources" / "world" / "1" / "3" / "attribution.json"
+            attribution.parent.mkdir(parents=True)
+            attribution.write_text('{"osm": "© OpenStreetMap contributors"}')
+            c = hashlib.sha256(attribution.read_bytes()).hexdigest()
             index = d / "release.json"
             index.write_text(json.dumps({"format": "release-v0", "regions": {"8/1/1": {"sha256": a}},
+                                         "packs": {"p": {"1.0.0": {"sha256": "d" * 64}}},
                                          "attribution": {"sha256": c}}))
             listed = [f"manifests/1/8/1/1/{a}.json", f"tiles/1/14/1/1/{b}.terrain.zst",
-                      f"sources/{c}.json"]
-            self.assertEqual(oc.check_objects(index, listed, d), [])
-            self.assertEqual(oc.check_objects(index, listed[:1] + listed[2:], d), [b])
+                      "sources/world/1/3/attribution.json", f"packs/{'d' * 64}.pack.json"]
+            # The pack manifest was uploaded by another job: listed, but not here to follow.
+            self.assertEqual(oc.check_objects(index, listed, d), ([], [f"packs/{'d' * 64}.pack.json"]))
+            self.assertEqual(oc.check_objects(index, [k for k in listed if "tiles" not in k], d)[0], [b])
             (d / "obj").write_text("\n".join(listed[1:]))
             rc, _, err = run_cli("check-objects", "--release-index", index, "--objects", d / "obj",
                                  "--content", d)
             self.assertEqual(rc, 1)
             self.assertIn("GC would delete", err)
+
+
+class ReleaseCheckTests(unittest.TestCase):
+    def check(self, release, **kw):
+        args = dict(live=0, unsigned=0, pointer=False, first_release=False, recover=False, seen=0, own=0)
+        args.update(kw)
+        return oc.release_check(release, **args)
+
+    def test_normal_publish(self):
+        self.assertEqual(self.check(11, live=10, pointer=True), 10)
+        for release in (10, 111, 0, 2_000_000_001):
+            with self.assertRaises(ValueError):
+                self.check(release, live=10, pointer=True)
+        with self.assertRaisesRegex(ValueError, "first_release set"):
+            self.check(11, live=10, pointer=True, first_release=True)
+
+    def test_first_release(self):
+        self.assertEqual(self.check(1, first_release=True), 0)
+        with self.assertRaisesRegex(ValueError, "first_release"):
+            self.check(1)
+        with self.assertRaisesRegex(ValueError, "recover"):
+            self.check(1, pointer=True, first_release=True)
+        # First signed release after phase 1: above the last unsigned one.
+        with self.assertRaises(ValueError):
+            self.check(5, unsigned=7, first_release=True)
+        self.assertEqual(self.check(8, unsigned=7, first_release=True), 7)
+
+    def test_recover_counts_from_what_players_saw(self):
+        # Phase 1 ended at 50, signed releases reached 250, then the key was revoked.
+        self.assertEqual(self.check(251, unsigned=50, pointer=True, recover=True, seen=250, own=250), 250)
+        with self.assertRaisesRegex(ValueError, "seen_release"):
+            self.check(251, unsigned=50, pointer=True, recover=True, own=250)
+        with self.assertRaisesRegex(ValueError, "cannot be below"):
+            self.check(120, unsigned=50, pointer=True, recover=True, seen=100, own=250)
+        with self.assertRaisesRegex(ValueError, "valid release"):
+            self.check(251, live=250, pointer=True, recover=True, seen=250)
+        with self.assertRaisesRegex(ValueError, "jumps"):
+            self.check(400, pointer=True, recover=True, seen=250, own=250)
+
+    def test_cli(self):
+        rc, out, _ = run_cli("release-check", "--release", 11, "--live", 10, "--pointer")
+        self.assertEqual(rc, 0)
+        rc, _, err = run_cli("release-check", "--release", 9, "--live", 10, "--pointer")
+        self.assertEqual(rc, 1)
 
 
 class GcTests(unittest.TestCase):
