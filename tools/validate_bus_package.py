@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Validates bus packages (format 0.1) against the JSON Schemas in docs/formats/schemas/.
+
+Usage: tools/validate_bus_package.py [--self-test] <package_dir> [...]
+
+Checks package.toml and the vehicle definition against the schemas, then the rules JSON
+Schema cannot express (see the schemas' "$comment"), and that the referenced files
+(definition, model, scripts.files) exist. Prints "file: path: message" per error; exit code 1
+on any error, 0 otherwise ("OK <dir>"). --self-test first runs built-in negative cases on
+copies of game/vehicles/default (mirroring tests/sim/test_bus_package.cpp), then validates the
+given directories. The authoritative validator is the game's C++ code
+(src/package/bus_package.cpp); keep both in step.
+
+Needs Python 3.11+ (tomllib) and the jsonschema package (exit code 2 without it).
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import math
+import re
+import shutil
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+try:
+	import jsonschema
+	from jsonschema.exceptions import ValidationError
+except ImportError:
+	print("validate_bus_package.py needs the Python package 'jsonschema' (pip install jsonschema)", file=sys.stderr)
+	sys.exit(2)
+
+REPO = Path(__file__).resolve().parent.parent
+SCHEMA_DIR = REPO / "docs" / "formats" / "schemas"
+DEFAULT_PACKAGE = REPO / "game" / "vehicles" / "default"
+SUPPORTED_FORMATS = ("0.0", "0.1")
+LISTS = {"doors": "door", "lights": "lamp", "displays": "display", "switches": "switch", "instruments": "instrument"}
+
+
+# ---------------------------------------------------------------------------- schema validation
+
+@functools.lru_cache(maxsize=None)
+def _regex(pattern: str) -> re.Pattern:
+	# ECMA-262 "$" is the end of the input; Python's "$" also matches before a trailing newline.
+	return re.compile(re.sub(r"(?<!\\)\$", r"\\Z", pattern))
+
+
+def _pattern(validator, pattern, instance, schema):
+	if validator.is_type(instance, "string") and not _regex(pattern).search(instance):
+		yield ValidationError(f"{instance!r} does not match {pattern!r}")
+
+
+def _max_length(validator, limit, instance, schema):
+	# The game counts bytes (UTF-8), JSON Schema counts code points.
+	if validator.is_type(instance, "string") and len(instance.encode("utf-8")) > limit:
+		yield ValidationError(f"longer than {limit} bytes")
+
+
+def _is_integer(checker, instance):
+	# A TOML integer only: 2.0 is not an integer (the game uses value_exact<int64_t>).
+	return isinstance(instance, int) and not isinstance(instance, bool)
+
+
+Validator = jsonschema.validators.extend(
+	jsonschema.Draft202012Validator,
+	{"pattern": _pattern, "maxLength": _max_length},
+	type_checker=jsonschema.Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_integer),
+)
+
+
+@functools.lru_cache(maxsize=None)
+def _schema(name: str) -> dict:
+	return json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
+
+
+@functools.lru_cache(maxsize=None)
+def _validator(name: str):
+	schema = _schema(name)
+	Validator.check_schema(schema)
+	return Validator(schema)
+
+
+def format_path(parts) -> str:
+	out = ""
+	for p in parts:
+		out += f"[{p}]" if isinstance(p, int) else (f".{p}" if out else str(p))
+	return out
+
+
+TYPE_TEXT = {"number": "a number", "integer": "an integer", "string": "a string", "boolean": "true or false",
+		"object": "a table", "array": "an array"}
+
+
+def _describe(e: ValidationError) -> list[tuple[list, str]]:
+	path = list(e.absolute_path)
+	v = e.validator
+	schema = e.schema if isinstance(e.schema, dict) else {}
+	if v == "required":
+		return [(path + [k], "missing") for k in e.validator_value if isinstance(e.instance, dict) and k not in e.instance]
+	if v == "additionalProperties" and e.validator_value is False:
+		known = schema.get("properties", {})
+		return [(path + [k], "unknown key") for k in e.instance if k not in known]
+	if "propertyNames" in e.absolute_schema_path:
+		return [(path + [e.instance], "is not a valid package id")]
+	custom = schema.get("errorMessage")
+	if isinstance(custom, dict):
+		custom = custom.get(v)
+	if isinstance(custom, str):
+		return [(path, custom)]
+	if v == "type":
+		types = e.validator_value if isinstance(e.validator_value, list) else [e.validator_value]
+		return [(path, "must be " + " or ".join(TYPE_TEXT.get(t, t) for t in types))]
+	if v in ("minimum", "exclusiveMinimum", "maximum"):
+		excl = "exclusiveMinimum" in schema
+		text = f"must be {'>' if excl else '>='} {schema.get('exclusiveMinimum', schema.get('minimum'))}"
+		if "maximum" in schema:
+			text += f" and <= {schema['maximum']}"
+		return [(path, f"{text} (got {e.instance})")]
+	if v == "enum":
+		return [(path, "must be one of " + ", ".join(f'"{x}"' for x in e.validator_value))]
+	if v == "const":
+		return [(path, f"must be {json.dumps(e.validator_value)}")]
+	if v == "minLength":
+		return [(path, "must not be empty")]
+	if v in ("minItems", "maxItems"):
+		lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+		return [(path, f"must have {lo}" + (f" to {hi}" if hi != lo else "") + " entries")]
+	return [(path, e.message)]
+
+
+def schema_errors(schema_name: str, data) -> list[tuple[list, str]]:
+	out, typed = [], set()
+	for e in _validator(schema_name).iter_errors(data):
+		described = _describe(e)
+		if e.validator == "type":
+			typed.update(format_path(p) for p, _ in described)
+		out.extend((p, msg, e.validator) for p, msg in described)
+	# A value of the wrong type gets only the type error (not also const/enum/range errors).
+	return [(p, msg) for p, msg, v in out if v == "type" or format_path(p) not in typed]
+
+
+# ---------------------------------------------------------------------------- semantic rules
+
+def is_safe_relative_path(path: str) -> bool:
+	"""Mirror of omnia::package::is_safe_relative_path (bytes, not code points)."""
+	if not path or len(path.encode("utf-8")) > 256 or path[0] == "/" or path[-1] == "/":
+		return False
+	if any(c in path for c in ("\\", ":", "\0")) or "//" in path:
+		return False
+	return all(part not in (".", "..") for part in path.split("/"))
+
+
+def _is_number(x) -> bool:
+	return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _non_finite(node, path, out):
+	if isinstance(node, float) and not math.isfinite(node):
+		out.append((path, f"must be a finite number (got {node})"))
+	elif isinstance(node, dict):
+		for k, v in node.items():
+			_non_finite(v, path + [k], out)
+	elif isinstance(node, list):
+		for i, v in enumerate(node):
+			_non_finite(v, path + [i], out)
+
+
+def vehicle_rules(d: dict) -> list[tuple[list, str]]:
+	out: list[tuple[list, str]] = []
+	_non_finite(d, [], out)
+	engine = d.get("engine")
+	if isinstance(engine, dict):
+		curve = engine.get("full_load")
+		if isinstance(curve, list):
+			last = None
+			for i, pair in enumerate(curve):
+				if not (isinstance(pair, list) and len(pair) == 2 and _is_number(pair[0])):
+					continue
+				if last is not None and not pair[0] > last:
+					out.append((["engine", "full_load", i], "rpm must increase"))
+				else:
+					last = pair[0]
+		idle, gov = engine.get("idle_rpm"), engine.get("governor_rpm")
+		if _is_number(idle) and _is_number(gov) and not gov > idle:
+			out.append((["engine", "governor_rpm"], "must be above idle_rpm"))
+	shifting = (d.get("transmission") or {}).get("shifting") if isinstance(d.get("transmission"), dict) else None
+	if isinstance(shifting, dict):
+		up, down = shifting.get("upshift_rpm"), shifting.get("downshift_rpm")
+		if (isinstance(up, list) and isinstance(down, list) and len(up) == 2 and len(down) == 2
+				and all(_is_number(x) for x in up + down) and not (up[0] > down[0] and up[1] > down[1])):
+			out.append((["transmission", "shifting", "upshift_rpm"], "must be above downshift_rpm (at both throttle ends)"))
+	axles = d.get("axles")
+	if isinstance(axles, list) and len(axles) == 2 and all(isinstance(a, dict) for a in axles):
+		z0, z1 = axles[0].get("z"), axles[1].get("z")
+		if _is_number(z0) and _is_number(z1) and not z1 - z0 > 0.5:
+			out.append((["axles"], "must be listed from front to rear (wheelbase > 0.5 m)"))
+		ref, other = axles[0].get("tyre"), axles[1].get("tyre")
+		tyres = d.get("tyres")
+		if isinstance(ref, str) and ref and isinstance(tyres, dict) and ref not in tyres:
+			out.append((["tyres"], f"no [tyres.{ref}] for the axles"))
+		if isinstance(ref, str) and isinstance(other, str) and other != ref:
+			out.append((["axles", 1, "tyre"], "format 0.1 uses one tyre model for all axles"))
+	for key in LISTS:
+		items = d.get(key)
+		if not isinstance(items, list):
+			continue
+		seen = set()
+		for i, item in enumerate(items):
+			if not isinstance(item, dict):
+				continue
+			name = item.get("name")
+			if isinstance(name, str) and name:
+				if name in seen:
+					out.append(([key, i, "name"], f'"{name}" is used twice'))
+				seen.add(name)
+			if key == "doors":
+				angles, nodes = item.get("open_angles"), item.get("nodes")
+				if isinstance(angles, list) and len(angles) != (len(nodes) if isinstance(nodes, list) else 0):
+					out.append(([key, i, "open_angles"], "needs one angle per entry of nodes"))
+			if key == "instruments":
+				r = item.get("input_range")
+				if isinstance(r, list) and len(r) == 2 and r[0] == r[1]:
+					out.append(([key, i, "input_range"], "needs two different values"))
+	return out
+
+
+def _file_exists(root: Path, data: dict, path: list, ext: str, out: list):
+	"""Reports a missing referenced file; skips values the schema already rejects."""
+	value = data
+	for p in path:
+		value = value[p]
+	if isinstance(value, str) and is_safe_relative_path(value) and value.endswith(ext) and len(value) > len(ext):
+		if not (root / value).is_file():
+			out.append((path, f'"{value}" does not exist in the package'))
+
+
+# ---------------------------------------------------------------------------- package check
+
+def _load_toml(path: Path, errors: list[str]):
+	if not path.is_file():
+		errors.append(f"{path}: file not found")
+		return None
+	try:
+		with path.open("rb") as f:
+			return tomllib.load(f)
+	except tomllib.TOMLDecodeError as e:
+		errors.append(f"{path}: {e}")
+		return None
+
+
+def _report(file: Path, schema_errs, rule_errs, errors: list[str]):
+	seen_paths = {format_path(p) for p, _ in schema_errs}
+	lines = []
+	for p, msg in schema_errs:
+		lines.append(f"{file}: {format_path(p)}: {msg}")
+	for p, msg in rule_errs:
+		if format_path(p) not in seen_paths:  # one problem, one message
+			lines.append(f"{file}: {format_path(p)}: {msg}")
+	errors.extend(dict.fromkeys(lines))
+
+
+def check_package(root: Path) -> list[str]:
+	errors: list[str] = []
+	manifest_file = root / "package.toml"
+	m = _load_toml(manifest_file, errors)
+	if m is None:
+		return errors
+	# format_version comes first: a different format cannot be checked against these rules.
+	fv = m.get("format_version")
+	if fv is None:
+		return errors + [f"{manifest_file}: format_version: missing"]
+	if not isinstance(fv, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", fv):
+		return errors + [f'{manifest_file}: format_version: must be "MAJOR.MINOR"']
+	if fv not in SUPPORTED_FORMATS:
+		return errors + [f"{manifest_file}: format_version: package format {fv} is not supported "
+				f"(supported: {SUPPORTED_FORMATS[0]} to {SUPPORTED_FORMATS[-1]})"]
+
+	schema_errs = schema_errors("bus-package-manifest-v0.schema.json", m)
+	rule_errs: list[tuple[list, str]] = []
+	_non_finite(m, [], rule_errs)
+	if "definition" in m:
+		_file_exists(root, m, ["definition"], ".toml", rule_errs)
+	if "model" in m:
+		_file_exists(root, m, ["model"], ".glb", rule_errs)
+	_report(manifest_file, schema_errs, rule_errs, errors)
+
+	definition = m.get("definition")
+	if not (isinstance(definition, str) and is_safe_relative_path(definition) and (root / definition).is_file()):
+		return errors
+	vehicle_file = root / definition
+	d = _load_toml(vehicle_file, errors)
+	if d is None:
+		return errors
+	schema_errs = schema_errors("bus-vehicle-v0.schema.json", d)
+	rule_errs = vehicle_rules(d)
+	scripts = d.get("scripts")
+	if isinstance(scripts, dict) and isinstance(scripts.get("files"), list):
+		for i in range(len(scripts["files"])):
+			_file_exists(root, d, ["scripts", "files", i], ".lua", rule_errs)
+	_report(vehicle_file, schema_errs, rule_errs, errors)
+	return errors
+
+
+# ---------------------------------------------------------------------------- self-test
+
+_THIRD_AXLE = ('[[axles]]\nname = "mid"\nz = 0.0\ntrack = 1.8\nwheel_radius = 0.478\nwheel_inertia = 25.0\n'
+		'steered = false\ndriven = true\nbrake_torque = 1.0\nparking_brake_torque = 0.0\n'
+		'anti_roll = 1.0\ntyre = "default"\n[[axles]]\nname = "rear"')
+
+# (name, file, from, to, expected error fragment or None = must pass)
+SELF_TEST_CASES = [
+	# vehicle.toml (test_validation in tests/sim/test_bus_package.cpp)
+	("typo key", "vehicle.toml", "mass = 13000.0", "mas = 13000.0", "body.mas: unknown key"),
+	("missing key", "vehicle.toml", "mass = 13000.0", "# no mass", "body.mass: missing"),
+	("out of range", "vehicle.toml", "track = 1.80", "track = -1.80", "axles[1].track: must be > 0"),
+	("wrong type", "vehicle.toml", "mass = 13000.0", 'mass = "heavy"', "body.mass: must be a number"),
+	("bool strictness", "vehicle.toml", "steered = true", "steered = 1", "axles[0].steered: must be true or false"),
+	("integer strictness", "vehicle.toml", "lockup_min_gear = 2", "lockup_min_gear = 2.5", "lockup_min_gear: must be an integer"),
+	("integer strictness 2.0", "vehicle.toml", "lockup_min_gear = 2", "lockup_min_gear = 2.0", "lockup_min_gear: must be an integer"),
+	("non-finite number", "vehicle.toml", "mass = 13000.0", "mass = nan", "body.mass: must be a finite number"),
+	("rpm order", "vehicle.toml", "[1200.0, 1200.0], [1600.0", "[1200.0, 1200.0], [1100.0", "full_load[3]: rpm must increase"),
+	("shift points", "vehicle.toml", "upshift_rpm = [1300.0, 1900.0]", "upshift_rpm = [600.0, 900.0]", "must be above downshift_rpm"),
+	("empty instrument node", "vehicle.toml", "[scripts]", '[[instruments]]\nname = "speedometer"\nnode = ""\nsource = "speed"\ninput_range = [0.0, 30.0]\nangle_range = [0.0, 4.0]\n[scripts]', "node"),
+	("empty dependency requirement", "package.toml", "[dependencies]", '[dependencies]\n"someone.sounds" = ""', "someone.sounds"),
+	("governor above idle", "vehicle.toml", "governor_rpm = 2300.0", "governor_rpm = 500.0", "must be above idle_rpm"),
+	("tyre mismatch", "vehicle.toml", 'tyre = "default"\ntwin_tyres', 'tyre = "winter"\ntwin_tyres', "one tyre model"),
+	("tyre missing", "vehicle.toml", "[tyres.default]", "[tyres.summer]", "no [tyres.default]"),
+	("door angles", "vehicle.toml", "close_time = 3.0\n\n[[doors]]\nname = \"middle\"", 'close_time = 3.0\nnodes = ["Door1_Front", "Door1_Rear"]\nopen_angles = [1.5]\n\n[[doors]]\nname = "middle"', "one angle per entry of nodes"),
+	("duplicate names", "vehicle.toml", 'name = "middle"', 'name = "front"', '"front" is used twice'),
+	("bad name", "vehicle.toml", 'name = "middle"', 'name = "Middle Door"', "a-z, 0-9 or _"),
+	("../ script path", "vehicle.toml", 'files = ["scripts/doors.lua"]', 'files = ["../../evil.lua"]', "relative path inside"),
+	("missing script", "vehicle.toml", 'files = ["scripts/doors.lua"]', 'files = ["scripts/gone.lua"]', "does not exist"),
+	("three axles", "vehicle.toml", '[[axles]]\nname = "rear"', _THIRD_AXLE, "exactly two axles"),
+	("axle order", "vehicle.toml", "z = -3.2625", "z = 9.0", "front to rear"),
+	("TOML syntax", "vehicle.toml", "[body]", "[body\n", "line 12"),
+	("reserved section valid", "vehicle.toml", "[scripts]",
+			"[electrics]\nvoltage = 24.0\nbattery_capacity = 806400.0\n[scripts]", None),
+	("reserved section strictness", "vehicle.toml", "[scripts]", "[electrics]\nvoltag = 24.0\n[scripts]",
+			"electrics.voltag: unknown key"),
+	# package.toml (test_manifest_validation)
+	("format_version major", "package.toml", 'format_version = "0.1"', 'format_version = "1.0"', "not supported"),
+	("format_version minor", "package.toml", 'format_version = "0.1"', 'format_version = "0.9"', "not supported"),
+	("format_version syntax", "package.toml", 'format_version = "0.1"', 'format_version = "zero"', "MAJOR.MINOR"),
+	("bad id", "package.toml", 'id = "omniabus.default-bus"', 'id = "Default Bus"', "publisher.name"),
+	("bad semver", "package.toml", 'version = "0.1.0"', 'version = "latest"', "semantic version"),
+	("absolute definition path", "package.toml", 'definition = "vehicle.toml"', 'definition = "/etc/passwd.toml"',
+			"relative path"),
+	("missing definition file", "package.toml", 'definition = "vehicle.toml"', 'definition = "other.toml"', "does not exist"),
+	("bad dependency id", "package.toml", "[dependencies]", '[dependencies]\n"Bad Id" = "1.0"', "not a valid package id"),
+	("kind required", "package.toml", 'kind = "bus"', "# no kind", "kind"),
+	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
+	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
+]
+
+SAFE_PATHS = ["vehicle.toml", "scripts/doors.lua", "a/b/c.lua", "..x/y.lua"]
+UNSAFE_PATHS = ["", "/etc/passwd", "../x.lua", "a/../b.lua", "a/./b", "C:\\x", "c:x", "a\\b", "a//b", "a/"]
+
+
+def self_test() -> bool:
+	ok = True
+	failed = 0
+
+	def result(name: str, passed: bool, details: list[str] = ()):
+		nonlocal ok, failed
+		print(f"  {'ok  ' if passed else 'FAIL'} {name}")
+		if not passed:
+			ok = False
+			failed += 1
+			for line in details:
+				print(f"         {line}")
+
+	print("self-test (game/vehicles/default)")
+	base = check_package(DEFAULT_PACKAGE)
+	result("unmodified default package passes", not base, base)
+
+	path_schema = {"$ref": "#/$defs/package_path", "$defs": _schema("bus-package-manifest-v0.schema.json")["$defs"]}
+	path_validator = Validator(path_schema)
+	bad = [p for p in SAFE_PATHS if not is_safe_relative_path(p) or not path_validator.is_valid(p)]
+	bad += [p for p in UNSAFE_PATHS if is_safe_relative_path(p) or path_validator.is_valid(p)]
+	result("package-relative paths (function and schema pattern)", not bad, [f"wrong verdict for {p!r}" for p in bad])
+
+	with tempfile.TemporaryDirectory(prefix="bus-package-selftest-") as tmp:
+		for name, file, old, new, expected in SELF_TEST_CASES:
+			pkg = Path(tmp) / "pkg"
+			shutil.rmtree(pkg, ignore_errors=True)
+			shutil.copytree(DEFAULT_PACKAGE, pkg)
+			target = pkg / file
+			text = target.read_text(encoding="utf-8")
+			if old not in text:
+				result(name, False, [f"TEST BUG: {old!r} not found in {file}"])
+				continue
+			target.write_text(text.replace(old, new, 1), encoding="utf-8")
+			errors = check_package(pkg)
+			if expected is None:
+				result(name, not errors, errors)
+			else:
+				result(name, any(expected in e for e in errors),
+						[f"expected an error containing {expected!r}, got:"] + (errors or ["(no errors)"]))
+	total = len(SELF_TEST_CASES) + 2
+	print(f"self-test: {total - failed}/{total} passed")
+	return ok
+
+
+def main(argv: list[str]) -> int:
+	parser = argparse.ArgumentParser(description="Validate OmniaBus bus packages (format 0.1).")
+	parser.add_argument("--self-test", action="store_true", help="run the built-in negative cases first")
+	parser.add_argument("packages", nargs="*", type=Path, help="package directories")
+	args = parser.parse_args(argv)
+	if not args.packages and not args.self_test:
+		parser.error("give at least one package directory (or --self-test)")
+	ok = True
+	if args.self_test:
+		ok = self_test()
+	for pkg in args.packages:
+		errors = check_package(pkg)
+		for line in errors:
+			print(line)
+		if errors:
+			ok = False
+		else:
+			print(f"OK {pkg}")
+	return 0 if ok else 1
+
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv[1:]))

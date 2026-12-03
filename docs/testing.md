@@ -17,7 +17,8 @@ The GDExtension must be built first (`scons`).
 
 | Suite | What | CI | Needs |
 |-------|------|----|-------|
-| `cpp-sim` | `tests/sim/*.cpp` via `scons tests`: tyre, powertrain, bus sim units + straight-line integration | yes | C++17 compiler |
+| `cpp-sim` | `tests/sim/*.cpp` via `scons tests`: tyre, powertrain, bus sim units + straight-line integration, Lua sandbox (limits, escapes), bus package loader (default package = built-in parameters) | yes | C++17 compiler |
+| `bus-package-schema` | bus package JSON Schemas (`docs/formats/schemas/`) + `tools/validate_bus_package.py --self-test`: negative cases mirroring `tests/sim/test_bus_package.cpp`, then validates `game/vehicles/default` | yes | Python 3.11+ with `jsonschema` (`PYTHON` overrides; default the workspace venv, else `python3`; skipped locally without `jsonschema`) |
 | `unit` | GDScript unit tests `game/tests/unit/test_*.gd` | yes | headless Godot |
 | `smoke`, `sun`, `season`, `datetime-live` | older single-script tests in `game/tests/` | yes | headless Godot |
 | `drive` | scripted drive with the full Jolt vehicle on the test track | yes | headless Godot |
