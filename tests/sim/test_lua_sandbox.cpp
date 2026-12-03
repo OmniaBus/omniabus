@@ -399,6 +399,26 @@ void test_format_and_log_hardening() {
 	t1 = std::chrono::steady_clock::now();
 	cat.script->tick(0.01);
 	check(!cat.script->enabled() && ms_since(t1) < 20.0, "allocated bytes are charged (long-string concatenation): " + cat.script->error());
+	Fixture parse;
+	parse.load(R"(
+		local s = string.rep("a", 500)
+		function on_tick() local n = 0 for i = 1, #s do n = n + s:byte(i) + #s:sub(i, i) end end
+	)");
+	parse.script->tick(0.01);
+	check(parse.script->enabled(), "parse loops with byte/sub are charged by result, not input: " + parse.script->error());
+	Fixture range;
+	range.load("local E = {} function on_tick() for i = 1, 100 do local _ = select('#', table.unpack(E, 1, 10000)) end end");
+	t1 = std::chrono::steady_clock::now();
+	range.script->tick(0.01);
+	check(!range.script->enabled() && ms_since(t1) < 20.0, "table.unpack ranges are charged: " + range.script->error());
+	Fixture num;
+	num.load("local s = string.rep('1', 100000) function on_tick() for i = 1, 100 do tonumber(s) end end");
+	t1 = std::chrono::steady_clock::now();
+	num.script->tick(0.01);
+	check(!num.script->enabled() && ms_since(t1) < 20.0, "tonumber is charged by length: " + num.script->error());
+	ScriptIO nio;
+	LuaScript named("scripts/\xe2\x80\xae" "evil.lua", &nio);
+	check(named.name().find("\\xe2\\x80\\xae") != std::string::npos, "script names are escaped: " + named.name());
 	Fixture q;
 	q.load("vehicle.set('text', string.format('%q %q %s', nil, true, false))");
 	check(q.text() == "nil true false", "%q keeps nil and booleans as literals: " + q.text());

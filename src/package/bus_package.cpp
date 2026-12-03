@@ -278,30 +278,44 @@ private:
 
 // toml++ limits the nesting of arrays and inline tables but not of dotted keys or table headers
 // (`a.a.a….b = 1`, `[a.a.a…]`): it builds and destroys those tables recursively, so a few
-// hundred KB of dots overflow the stack. Count the dots of every key before parsing.
+// hundred KB of dots overflow the stack. Before parsing, count the dots of every key and the
+// bracket nesting ([ and {) outside strings; their product bounds the table depth.
 constexpr int MAX_KEY_DEPTH = 32;
+constexpr int MAX_BRACKET_DEPTH = 16;
 
 bool key_depth_ok(std::string_view text, const std::string &source, std::vector<std::string> &errors) {
-	int line = 1, dots = 0;
+	int line = 1, dots = 0, brackets = 0;
 	char quote = 0; // inside a single-line string
 	bool header = false;
 	std::size_t i = 0;
-	auto fail = [&]() {
-		errors.push_back(source + ":" + std::to_string(line) + ": keys nested deeper than " +
-				std::to_string(MAX_KEY_DEPTH) + " levels");
+	auto fail = [&](const char *what) {
+		errors.push_back(source + ":" + std::to_string(line) + ": " + what);
 		return false;
 	};
 	while (i < text.size()) {
 		const char c = text[i];
 		if (quote == 0 && (text.substr(i, 3) == "\"\"\"" || text.substr(i, 3) == "'''")) {
-			// Multi-line string: skip to its end, counting lines.
-			const std::string_view delim = text.substr(i, 3);
-			const std::size_t end = text.find(delim, i + 3);
-			const std::size_t stop = end == std::string_view::npos ? text.size() : end + 3;
-			for (std::size_t k = i; k < stop; ++k) {
+			// Multi-line string: basic ones (""") have escapes; the closing delimiter may be
+			// followed by up to two more quotes that belong to the string.
+			const char q = c;
+			std::size_t k = i + 3;
+			while (k < text.size()) {
+				if (q == '"' && text[k] == '\\') {
+					line += k + 1 < text.size() && text[k + 1] == '\n';
+					k += 2;
+					continue;
+				}
+				if (text.substr(k, 3) == std::string_view(&text[i], 3)) {
+					k += 3;
+					for (int extra = 0; extra < 2 && k < text.size() && text[k] == q; ++extra) {
+						++k;
+					}
+					break;
+				}
 				line += text[k] == '\n';
+				++k;
 			}
-			i = stop;
+			i = std::min(k, text.size());
 			continue;
 		}
 		if (quote != 0) {
@@ -320,24 +334,31 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 			continue;
 		} else if (c == '.') {
 			if (++dots > MAX_KEY_DEPTH && header) {
-				return fail();
+				return fail("keys nested deeper than 32 levels");
 			}
 		} else if (c == '=') {
 			if (dots > MAX_KEY_DEPTH) {
-				return fail();
+				return fail("keys nested deeper than 32 levels");
 			}
 			dots = 0;
-		} else if (c == ',' || c == '{' || c == ']') {
+		} else if (c == '[' || c == '{') {
+			if (++brackets > MAX_BRACKET_DEPTH) {
+				return fail("arrays or inline tables nested deeper than 16 levels");
+			}
+			header = header || (c == '[' && brackets == 1);
 			dots = 0;
-			header = false;
-		} else if (c == '[') {
-			header = true;
+		} else if (c == ']' || c == '}') {
+			brackets = std::max(0, brackets - 1);
+			dots = 0;
+			if (brackets == 0) {
+				header = false;
+			}
+		} else if (c == ',') {
 			dots = 0;
 		}
 		if (c == '\n') {
 			++line;
 			dots = 0;
-			header = false;
 			quote = 0;
 		}
 		++i;

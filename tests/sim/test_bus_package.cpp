@@ -268,6 +268,28 @@ void test_validation() {
 		}
 		check(has_error(errors_with("[body]", header + "]\n[body]"), "nested deeper than 32"), "deep table headers too");
 		check(errors_with("[body]", "[body]").empty(), "normal files pass the depth check");
+		// A wrong idea of where a multi-line string ends must not hide a deep key from the check.
+		std::string deep = "x";
+		for (int i = 0; i < 100000; ++i) {
+			deep += ".a";
+		}
+		const char *const prefixes[] = { "note = \"\"\"a\\\"\"\"\"\n", "note = \"\"\"a\"\"\"\"\n",
+			"note = \"\"\"a\"\"\"\"\"\n", "note = '''a''''\n", "note = '''a'''''\n" };
+		bool all = true;
+		for (const char *prefix : prefixes) {
+			const bool caught = has_error(errors_with("[body]", "[body]\n" + std::string(prefix) + deep + " = 1"), "nested deeper");
+			if (!caught) {
+				std::printf("         not caught after: %s", prefix);
+			}
+			all = caught && all;
+		}
+		check(all, "multi-line strings with escapes and extra closing quotes cannot hide deep keys");
+		std::string inline_deep = "x = ";
+		for (int i = 0; i < 20; ++i) {
+			inline_deep += "{ a = ";
+		}
+		check(has_error(errors_with("[body]", "[body]\n" + inline_deep + "1"), "nested deeper than 16"),
+				"deep inline tables are refused");
 	}
 	check(has_error(errors_with("key = \"O\"", "key = \"\\n::error::x\""), "must be a key name"), "switch keys are key names");
 	check(!is_safe_relative_path("scripts/a\nb.lua"), "paths with control characters are unsafe");

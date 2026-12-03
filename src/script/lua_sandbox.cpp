@@ -223,7 +223,10 @@ std::int64_t string_bytes(lua_State *L, int from, int to) {
 
 int l_charged_by_length(lua_State *L) {
 	LuaScript *s = script_of(L);
-	s->charge(string_bytes(L, 1, lua_gettop(L)) / 16 + lua_gettop(L));
+	// Tag 1: the function reads its whole input (upper, reverse, …); tag 0: only what it returns
+	// (sub, byte, …: a parse loop calling s:byte(i) must not cost O(#s) per call).
+	const bool reads_input = lua_tointeger(L, lua_upvalueindex(2)) == 1;
+	s->charge((reads_input ? string_bytes(L, 1, lua_gettop(L)) / 16 : 0) + lua_gettop(L));
 	if (s->out_of_budget()) {
 		return luaL_error(L, "CPU budget exceeded");
 	}
@@ -306,6 +309,14 @@ int l_table_guarded(lua_State *L) {
 				return luaL_error(L, "table.move: range too large for the sandbox");
 			}
 			s->charge(e >= f ? static_cast<std::int64_t>(e - f + 1) : 0);
+			break;
+		}
+		case T_UNPACK: {
+			// The range comes from the arguments, not from the table's length.
+			const lua_Integer from = luaL_optinteger(L, 2, 1);
+			const lua_Integer to = luaL_opt(L, luaL_checkinteger, 3, len);
+			const double n = to >= from ? static_cast<double>(to) - static_cast<double>(from) + 1.0 : 0.0;
+			s->charge(static_cast<std::int64_t>(std::min(n, 1e15)));
 			break;
 		}
 		case T_SORT: {
@@ -557,7 +568,7 @@ std::vector<std::string> ScriptIO::drain_log() {
 // --- LuaScript ---
 
 LuaScript::LuaScript(std::string name, ScriptIO *io, const Limits &limits) :
-		name_(std::move(name)), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second) {}
+		name_(printable(std::move(name))), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second) {}
 
 LuaScript::~LuaScript() {
 	if (L_ != nullptr) {
@@ -713,6 +724,7 @@ int LuaScript::protected_setup(lua_State *L) {
 	lua_pushcfunction(L, l_tostring);
 	lua_setfield(L, -2, "tostring");
 	wrap(L, "setmetatable", l_setmetatable);
+	wrap(L, "tonumber", l_charged_by_length, 1);
 
 	// The string metatable's __index is this same table, so method calls see the changes.
 	lua_getfield(L, -1, "string");
@@ -720,8 +732,11 @@ int LuaScript::protected_setup(lua_State *L) {
 	wrap(L, "find", l_string_find);
 	wrap(L, "rep", l_string_rep);
 	wrap(L, "format", l_string_format);
-	for (const char *fn : { "byte", "char", "lower", "pack", "reverse", "sub", "unpack", "upper" }) {
-		wrap(L, fn, l_charged_by_length);
+	for (const char *fn : { "lower", "pack", "reverse", "upper" }) {
+		wrap(L, fn, l_charged_by_length, 1);
+	}
+	for (const char *fn : { "byte", "char", "sub", "unpack" }) {
+		wrap(L, fn, l_charged_by_length, 0);
 	}
 	lua_pop(L, 1);
 
@@ -736,8 +751,11 @@ int LuaScript::protected_setup(lua_State *L) {
 	lua_pop(L, 1);
 
 	lua_getfield(L, -1, "utf8");
-	for (const char *fn : { "char", "codepoint", "len", "offset" }) {
-		wrap(L, fn, l_charged_by_length);
+	for (const char *fn : { "len", "offset" }) {
+		wrap(L, fn, l_charged_by_length, 1);
+	}
+	for (const char *fn : { "char", "codepoint" }) {
+		wrap(L, fn, l_charged_by_length, 0);
 	}
 	lua_pop(L, 1);
 
