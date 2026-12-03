@@ -1,6 +1,7 @@
 # PHASE-1 TEMPLATE (ADR 0016 §0: no signing yet) — not wired into any workflow of this
 # repository. Copy it to .github/workflows/publish-world.yml of the repository that owns world
-# releases (importer now, `world` later) and replace the build step. Needs the environment
+# releases (importer now, `world` later) and replace the build step. Copy tools/cdn/ along (same path): the steps call
+# tools/cdn/* from the release repository's own checkout. Needs the environment
 # `publish` (deployment branches: main only) with secrets CDN_ACCESS_KEY_ID,
 # CDN_SECRET_ACCESS_KEY and variables CDN_PROVIDER, CDN_ENDPOINT, CDN_BUCKET
 # (setup: tools/cdn/README.md). Phase 2 replaces it with publish-world-signed.yml.
@@ -41,6 +42,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - name: Build the release (placeholder)
         run: |
           # Replace with the importer run. It must produce:
@@ -72,6 +75,8 @@ jobs:
       FIRST_RELEASE: ${{ inputs.first_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
         with:
           name: world-release
@@ -81,9 +86,14 @@ jobs:
       - name: Refuse a release that is not newer than the live one
         run: |
           # Listing errors abort; only a pointer that is really absent counts as "nothing live".
+          # (Listings are captured outside conditions so that an error stops the step.)
           live=0
-          if rclone lsf --s3-no-check-bucket --dirs-only "$BUCKET" | grep -qx 'latest/' \
-              && rclone lsf --s3-no-check-bucket --files-only "$BUCKET/latest/" | grep -qx "world-$MAJOR.json"; then
+          top=$(rclone lsf --s3-no-check-bucket --dirs-only "$BUCKET")
+          names=""
+          if printf '%s\n' "$top" | grep -qx 'latest/'; then
+            names=$(rclone lsf --s3-no-check-bucket --files-only "$BUCKET/latest/")
+          fi
+          if printf '%s\n' "$names" | grep -qx "world-$MAJOR.json"; then
             live=$(rclone cat --s3-no-check-bucket "$BUCKET/latest/world-$MAJOR.json" \
               | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))')
           fi

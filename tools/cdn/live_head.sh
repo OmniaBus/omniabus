@@ -3,8 +3,9 @@
 #   DIR/artifact/head.json   the last head this workflow signed (last_head.sh)
 #   DIR/live/head.json       the head the bucket's pointer names
 # and writes DIR/floor.json ({"file", "release", "generated"}; release 0 = none valid) and
-# DIR/pointer ("1" if latest/world-<major>.sig exists, else "0"). A replayed older head can
-# never win; a forged one is ignored. Needs keys/root.pub (+ keys/revocations.json if any).
+# DIR/pointer ("1" if latest/world-<major>.sig exists, else "0") and DIR/unsigned_release (the
+# release of a phase-1 latest/world-<major>.json, else 0). A replayed older head can never win;
+# a forged one, or one whose certificate is no longer valid, is ignored for the bucket copy. Needs keys/root.pub (+ keys/revocations.json if any).
 #
 #   live_head.sh DIR REMOTE      e.g. live_head.sh state cdn:omniabus-cdn
 set -eu
@@ -15,25 +16,40 @@ MAJOR="${MAJOR:-1}"
 here=$(dirname "$0")
 mkdir -p "$DIR/live"
 "$here/last_head.sh" "$DIR/artifact"
-# Listing errors abort; only a pointer that is really absent counts as "nothing published".
-# (S3 lists an absent prefix as empty, other backends report an error: list the top first.)
+# Listing errors abort (captured outside any condition, so set -e sees them); only a pointer
+# that is really absent counts as "nothing published". (S3 lists an absent prefix as empty,
+# other backends report an error: list the top first.)
+top=$(rclone lsf --s3-no-check-bucket --dirs-only "$REMOTE")
 names=""
-if rclone lsf --s3-no-check-bucket --dirs-only "$REMOTE" | grep -qx 'latest/'; then
+if printf '%s\n' "$top" | grep -qx 'latest/'; then
 	names=$(rclone lsf --s3-no-check-bucket --files-only "$REMOTE/latest/")
+fi
+# The last unsigned (phase 1) release, if any: the first signed release must be higher.
+echo 0 > "$DIR/unsigned_release"
+if printf '%s\n' "$names" | grep -qx "world-$MAJOR.json"; then
+	rclone cat --s3-no-check-bucket "$REMOTE/latest/world-$MAJOR.json" \
+		| python3 -c 'import json,sys; print(int(json.load(sys.stdin)["release"]))' > "$DIR/unsigned_release"
 fi
 if printf '%s\n' "$names" | grep -qx "world-$MAJOR.sig"; then
 	echo 1 > "$DIR/pointer"
 	rclone copyto --s3-no-check-bucket "$REMOTE/latest/world-$MAJOR.sig" "$DIR/live/head.json.sig"
-	sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$DIR/live/head.json.sig" || true)
+	# Pointer content is untrusted: unreadable or naming a missing head = ignored (and restored
+	# by the re-sign job); transport errors abort.
+	sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$DIR/live/head.json.sig" 2>/dev/null || true)
 	case "$sha" in
 	*[!0-9a-f]*|"") echo "::warning::live pointer is unreadable" ;;
-	*) rclone copyto --s3-no-check-bucket "$REMOTE/heads/$MAJOR/$sha.json" "$DIR/live/head.json" \
-		|| echo "::warning::live pointer names a missing head $sha" ;;
+	*)
+		if rclone lsf --s3-no-check-bucket --files-only "$REMOTE/heads/$MAJOR/" | grep -qx "$sha.json"; then
+			rclone copyto --s3-no-check-bucket "$REMOTE/heads/$MAJOR/$sha.json" "$DIR/live/head.json"
+		else
+			echo "::warning::live pointer names a missing head $sha"
+		fi
+		;;
 	esac
 else
 	echo 0 > "$DIR/pointer"
 fi
-set -- --root-key "$(cat keys/root.pub)"
+set -- --root-key "$(cat keys/root.pub)" --major "$MAJOR"
 [ -f keys/revocations.json ] && set -- "$@" --revocations keys/revocations.json
-python3 "$here/omnia_cdn.py" head-floor "$DIR/artifact/head.json" "$DIR/live/head.json" "$@" > "$DIR/floor.json"
+python3 "$here/omnia_cdn.py" head-floor --trusted "$DIR/artifact/head.json" --live "$DIR/live/head.json" "$@" > "$DIR/floor.json"
 cat "$DIR/floor.json"

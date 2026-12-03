@@ -3,6 +3,11 @@
 Templates and the maintainer runbook for content delivery through Cloudflare R2 on
 `cdn.omniabus.org`. Design and reasons: `docs/decisions/0016-content-delivery.md`.
 
+**Using the templates in another repository** (importer, later `world`): copy
+`tools/cdn/` as a whole into that repository at the same path (the workflows call
+`tools/cdn/*` from their own checkout) and the workflow into `.github/workflows/`; update the
+copy together with this directory.
+
 **Phases (ADR 0016 §0):** phase 1 (now) = §1, §2.1, §3 (one token), §4 and
 `publish-world.yml` — no signing, no cache or WAF rules. Everything marked *phase 2*
 (signing keys, the signed workflow, mods bucket, mirrors, cache/rate limit) starts before
@@ -149,8 +154,10 @@ python3 tools/cdn/omnia_cdn.py revoke --root /media/usb1/omniabus-root.pem \
   --list keys/revocations.json --key-id world-2026-12 --reason "leaked"   # prints serial <old+1>
 ```
 
-Upload it (`upload.sh --apply pointer keys/revocations.json cdn:omniabus-cdn/keys/revocations.json`),
-commit it to the game repository (built into the next release), and do b)–c) for a new key.
+Commit it to the release repository as `keys/revocations.json` — the daily `resign` job
+publishes it to `cdn.omniabus.org/keys/revocations.json` with its next run (no R2
+credentials on your machine) — and to the game repository (built into
+the next release), then do b)–c) for a new key.
 A leaked signing key usually means a leaked CI environment: **rotate the R2 token** of that
 repository too (Cloudflare → R2 → API tokens: create a new one, update the secrets, delete the
 old one) and check that `latest/world-1.sig` names the head of the last publish run. The same
@@ -194,17 +201,21 @@ already uploaded.
 
 ```sh
 # same concurrency group as publish-world (never overlap a publish); upload times, not file times
-rclone lsjson -R --files-only --use-server-modtime --s3-no-check-bucket cdn:omniabus-cdn > ls.json
+rclone lsjson -R --fast-list --files-only --use-server-modtime --s3-no-check-bucket cdn:omniabus-cdn > ls.json
 rclone copy --s3-no-check-bucket cdn:omniabus-cdn/heads heads
 rclone copy --s3-no-check-bucket --include '*.objects' cdn:omniabus-cdn/releases releases
-python3 tools/cdn/omnia_cdn.py gc-plan --listing ls.json --heads heads --objects releases > delete.txt
+# pin the head the live pointer names (phase 1: the pointer IS the head; phase 2: .sig names it)
+pin="heads/1/$(rclone cat --s3-no-check-bucket cdn:omniabus-cdn/latest/world-1.json | sha256sum | cut -d' ' -f1).json"
+#   phase 2: pin="heads/1/$(rclone cat … latest/world-1.sig | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"])').json"
+python3 tools/cdn/omnia_cdn.py gc-plan --listing ls.json --heads heads --objects releases --pin "$pin" > delete.txt
 # review delete.txt in the job summary, then:
 rclone delete --s3-no-check-bucket --files-from delete.txt cdn:omniabus-cdn
 ```
 
-The planner keeps the newest head of each format major and every head of the last 90 days with everything their
-`.objects` lists name, never touches `latest/` or `keys/`, skips objects younger than 7 days,
-and refuses to plan without heads, with a missing `.objects` list, or for more than half of the
+The planner keeps the pinned head, every head of the newest release of each format major and
+every release superseded less than 90 days ago, with everything their `.objects` lists name;
+it never touches `latest/` or `keys/`, skips objects younger than 7 days, and refuses to plan
+without heads, with a missing `.objects` list or pinned head, or for more than half of the
 objects.
 
 ## 8. Mirrors (phase 2)

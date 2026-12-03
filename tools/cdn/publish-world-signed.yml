@@ -1,7 +1,8 @@
 # PHASE-2 TEMPLATE (ADR 0016 §0: signed heads) — not wired into any workflow of this
 # repository. Replaces publish-world.yml when signing starts. Copy it to
 # .github/workflows/publish-world.yml of the repository that owns world releases (importer now,
-# `world` later) and replace the build step. Needs the environment `publish` (deployment
+# `world` later) and replace the build step. Copy tools/cdn/ along (same path): the steps call
+# tools/cdn/* from the release repository's own checkout. Needs the environment `publish` (deployment
 # branches: main only; no required reviewer — the daily `resign` job uses it unattended) with
 # secrets CDN_ACCESS_KEY_ID, CDN_SECRET_ACCESS_KEY, OMNIA_WORLD_SIGNING_KEY and variables
 # CDN_PROVIDER, CDN_ENDPOINT, CDN_BUCKET; and keys/world-cert.json, keys/root.pub (+
@@ -65,6 +66,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - name: Build the release (placeholder)
         run: |
           # Replace with the importer run. It must produce:
@@ -100,6 +103,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
         with:
           name: world-release
@@ -125,6 +130,9 @@ jobs:
             exit 1
           fi
           [ "$RELEASE" -gt "$live" ] || { echo "::error::release $RELEASE <= live $live" >&2; exit 1; }
+          # Clients that saw the last unsigned (phase 1) release refuse anything lower.
+          unsigned=$(cat state/unsigned_release)
+          [ "$RELEASE" -gt "$unsigned" ] || { echo "::error::release $RELEASE <= last unsigned $unsigned" >&2; exit 1; }
       - name: Place the release index and its objects list
         run: |
           sha=$(sha256sum out/release.json | cut -d' ' -f1)
@@ -169,6 +177,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: "3.13"
@@ -212,6 +222,11 @@ jobs:
           name: world-head
           path: head/
           retention-days: 90
+      # The maintainer commits keys/revocations.json (signed offline); publishing it here keeps
+      # R2 write credentials off the maintainer's machine.
+      - name: Publish the revocation list
+        if: hashFiles('keys/revocations.json') != ''
+        run: tools/cdn/upload.sh --apply pointer keys/revocations.json "$BUCKET/keys/revocations.json"
       # Last, so a warning never stops the re-sign itself; a red run notifies the maintainer.
       - name: Fail on a tampered pointer or a signing certificate that expires soon
         run: |

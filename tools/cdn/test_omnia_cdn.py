@@ -128,23 +128,44 @@ class HeadFloorTests(unittest.TestCase):
         self.cert = oc.make_certificate(self.root, oc.public_b64(self.key), "world-a", "world",
                                         NOW - dt.timedelta(days=60), 90)
 
-    def signed(self, release, generated, key=None, cert=None):
-        head = oc.make_head(SHA, 10, release, 1, [], generated, 7)
+    def signed(self, release, generated, key=None, cert=None, major=1):
+        head = oc.make_head(SHA, 10, release, major, [], generated, 7)
         data = oc.canonical(head)
         return data, oc.sign(data, key or self.key, cert or self.cert)
+
+    def floor(self, candidates, **kwargs):
+        return oc.head_floor(candidates, self.root.public_key(), NOW, 1, **kwargs)
 
     def test_newest_valid_head_wins(self):
         old = self.signed(3, NOW - dt.timedelta(days=20))
         new = self.signed(4, NOW - dt.timedelta(days=1))
-        head, name, problems = oc.head_floor([("live", *old), ("artifact", *new)],
-                                             self.root.public_key(), NOW)
+        head, name, problems = self.floor([("live", *old, False), ("artifact", *new, True)])
         self.assertEqual((head["release"], name, problems), (4, "artifact", []))
 
     def test_expired_head_still_counts(self):
         # The re-sign job must be able to renew a head whose 7-day expiry has passed.
         expired = self.signed(5, NOW - dt.timedelta(days=20))
-        head, _, _ = oc.head_floor([("a", *expired)], self.root.public_key(), NOW)
-        self.assertEqual(head["release"], 5)
+        self.assertEqual(self.floor([("a", *expired, False)])[0]["release"], 5)
+
+    def test_retired_key_counts_only_for_the_trusted_artifact(self):
+        # A rotated-out key's certificate has expired. Its old heads stay renewable from the
+        # workflow's own artifact, but a bucket head signed with it (possibly back-dated with
+        # a leaked retired key) must not be laundered into a fresh signature.
+        retired = oc.make_certificate(self.root, oc.public_b64(self.key), "world-old", "world",
+                                      NOW - dt.timedelta(days=200), 90)
+        planted = self.signed(999, NOW - dt.timedelta(days=150), cert=retired)
+        current = self.signed(4, NOW - dt.timedelta(days=1))
+        head, name, problems = self.floor([("artifact", *current, True), ("live", *planted, False)])
+        self.assertEqual((head["release"], name), (4, "artifact"))
+        self.assertIn("expired", problems[0])
+        head, _, _ = self.floor([("artifact", *planted, True)])
+        self.assertEqual(head["release"], 999)
+
+    def test_other_major_or_channel_ignored(self):
+        other = self.signed(50, NOW - dt.timedelta(days=1), major=2)
+        head, _, problems = self.floor([("live", *other, False)])
+        self.assertIsNone(head)
+        self.assertIn("major", problems[0])
 
     def test_forged_revoked_and_future_heads_ignored(self):
         good = self.signed(2, NOW - dt.timedelta(days=1))
@@ -155,12 +176,11 @@ class HeadFloorTests(unittest.TestCase):
         future = self.signed(998, NOW + dt.timedelta(days=3))
         tampered_data, tampered_env = self.signed(997, NOW)
         tampered_data = tampered_data.replace(b'"release":997', b'"release":996')
-        head, name, problems = oc.head_floor(
-            [("good", *good), ("forged", *forged), ("future", *future),
-             ("tampered", tampered_data, tampered_env)], self.root.public_key(), NOW)
+        head, name, problems = self.floor(
+            [("good", *good, True), ("forged", *forged, False), ("future", *future, False),
+             ("tampered", tampered_data, tampered_env, False)])
         self.assertEqual((head["release"], name, len(problems)), (2, "good", 3))
-        head, _, problems = oc.head_floor([("good", *good)], self.root.public_key(), NOW,
-                                          revoked={"world-a"})
+        head, _, problems = self.floor([("good", *good, True)], revoked={"world-a"})
         self.assertIsNone(head)
         self.assertIn("revoked", problems[0])
 
@@ -170,10 +190,10 @@ class HeadFloorTests(unittest.TestCase):
         short = oc.make_certificate(self.root, oc.public_b64(self.key), "world-b", "world",
                                     NOW - dt.timedelta(days=10), 5)
         data, env = self.signed(9, NOW - dt.timedelta(days=1), cert=short)
-        head, _, problems = oc.head_floor([("late-cert", data, env)], self.root.public_key(), NOW)
+        head, _, problems = self.floor([("late-cert", data, env, True)])
         self.assertIsNone(head)
         self.assertIn("expired", problems[0])
-        self.assertIsNotNone(oc.head_floor([("ok", *late)], self.root.public_key(), NOW)[0])
+        self.assertIsNotNone(self.floor([("ok", *late, True)])[0])
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as d:
@@ -183,11 +203,11 @@ class HeadFloorTests(unittest.TestCase):
                 (d / name).write_bytes(data)
                 (d / (name + ".sig")).write_bytes(oc.canonical(env))
             root = oc.public_b64(self.root)
-            rc, out, err = run_cli("head-floor", d / "a.json", d / "b.json", d / "missing.json",
+            rc, out, err = run_cli("head-floor", "--trusted", d / "a.json", "--live", d / "b.json",
                                    "--root-key", root, "--now", oc.ts(NOW))
             self.assertEqual(rc, 0, err)
             self.assertEqual(json.loads(out)["file"], str(d / "b.json"))
-            rc, out, _ = run_cli("head-floor", d / "missing.json", "--root-key", root)
+            rc, out, _ = run_cli("head-floor", "--trusted", d / "missing.json", "--root-key", root)
             self.assertEqual(json.loads(out), {"file": None, "release": 0, "generated": None})
 
 
@@ -215,8 +235,12 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(rc, 1)
             finally:
                 del os.environ["OMNIA_ROOT_PASSPHRASE"]
-            (d / "index.json").write_bytes(b'{"format":"release-v0"}')
+            (d / "index.json").write_bytes(b'{"format":"release-v0","major":1,"release":3}')
             (d / "mirrors.json").write_text('{"mirrors": [{"url": "https://m.example/omniabus/"}]}')
+            rc, _, err = run_cli("head", "--release-index", d / "index.json", "--release", 30,
+                                 "--mirrors", d / "mirrors.json", "--out", d / "typo.json")
+            self.assertEqual(rc, 1, "release number must match the release index")
+            self.assertIn("dispatch typo", err)
             rc, _, err = run_cli("head", "--release-index", d / "index.json", "--release", 3,
                                  "--mirrors", d / "mirrors.json", "--out", d / "head.json")
             self.assertEqual(rc, 0, err)
@@ -286,10 +310,12 @@ class GcTests(unittest.TestCase):
     def setUp(self):
         self.old = oc.ts(NOW - dt.timedelta(days=200))
         self.recent = oc.ts(NOW - dt.timedelta(days=10))
+        # Release 2 superseded release 1 100 days ago (beyond the 90-day retention).
         self.heads = {
             "heads/1/h_old.json": {"major": 1, "release": 1, "generated": self.old,
                                    "release_index": {"sha256": "r1"}},
-            "heads/1/h_new.json": {"major": 1, "release": 2, "generated": self.recent,
+            "heads/1/h_new.json": {"major": 1, "release": 2,
+                                   "generated": oc.ts(NOW - dt.timedelta(days=100)),
                                    "release_index": {"sha256": "r2"}},
         }
         self.objects = {"r1": ["tiles/1/14/1/1/t1.terrain.zst", "tiles/1/14/1/1/shared.meta.json"],
@@ -307,6 +333,25 @@ class GcTests(unittest.TestCase):
         plan = oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7, max_fraction=1)
         self.assertEqual(plan, ["heads/1/h_old.json", "releases/1/r1.json",
                                 "releases/1/r1.objects", "tiles/1/14/1/1/t1.terrain.zst"])
+
+    def test_retention_counts_from_supersession(self):
+        # Phase 1 has no daily re-sign: a release first published 200 days ago and superseded
+        # yesterday must stay for the retention period, not vanish at once.
+        heads = dict(self.heads)
+        heads["heads/1/h_new.json"] = dict(heads["heads/1/h_new.json"], generated=self.recent)
+        paths = ["heads/1/h_old.json", "tiles/1/14/1/1/t1.terrain.zst", "tiles/1/14/1/1/t2.terrain.zst"]
+        self.assertEqual(oc.gc_plan(self.listing(paths), heads, self.objects, NOW, 90, 7), [])
+
+    def test_pinned_live_head_kept(self):
+        # A failed switch leaves a newer head in heads/ that no pointer names; the head the live
+        # pointer names must survive even after the newer one superseded it long ago.
+        paths = ["heads/1/h_old.json", "releases/1/r1.json", "tiles/1/14/1/1/t1.terrain.zst",
+                 "tiles/1/14/1/1/t2.terrain.zst"]
+        plan = oc.gc_plan(self.listing(paths), self.heads, self.objects, NOW, 90, 7,
+                          pinned={"heads/1/h_old.json"})
+        self.assertEqual(plan, [])
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            oc.gc_plan([], self.heads, self.objects, NOW, 90, 7, pinned={"heads/1/gone.json"})
 
     def test_newest_head_kept_even_if_old(self):
         heads = {"heads/1/h_old.json": self.heads["heads/1/h_old.json"]}
@@ -356,6 +401,10 @@ class GcTests(unittest.TestCase):
             rc, out, err = run_cli("gc-plan", "--listing", d / "ls.json", "--heads", d / "heads",
                                    "--objects", d / "releases", "--now", oc.ts(NOW))
             self.assertEqual((rc, out.split()), (0, ["tiles/1/14/1/1/t1.terrain.zst"]), err)
+            rc, out, err = run_cli("gc-plan", "--listing", d / "ls.json", "--heads", d / "heads",
+                                   "--objects", d / "releases", "--now", oc.ts(NOW),
+                                   "--pin", "heads/1/h_old.json")
+            self.assertEqual((rc, out.split()), (0, []), err)
 
 
 if __name__ == "__main__":

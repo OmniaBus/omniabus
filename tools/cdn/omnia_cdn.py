@@ -19,9 +19,10 @@ In CI (signing key from env OMNIA_SIGNING_KEY, base64 32-byte seed):
   head --from-head OLD.json --mirrors MIRRORS.json --out HEAD.json        (daily re-sign)
   sign FILE --cert CERT.json               writes FILE.sig (envelope, see `sign`)
   verify FILE --root-key B64 [--role R] [--revocations FILE] [--now TS]
-  head-floor HEAD... --root-key B64 [--revocations FILE]   newest validly signed head (JSON)
+  head-floor [--trusted HEAD] [--live HEAD] --root-key B64 [--major 1] [--revocations FILE]
+                                           newest validly signed head (JSON)
   cert-status --cert CERT.json [--warn-days 21]    exit 1 if expiring soon or expired
-  gc-plan --listing LS.json --heads DIR --objects DIR [--retention-days 90] [--grace-days 7]
+  gc-plan --listing LS.json --heads DIR --objects DIR --pin HEADKEY [--retention-days 90]
 
 Root passphrase: prompted, or env OMNIA_ROOT_PASSPHRASE (tests only).
 """
@@ -51,7 +52,10 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # --- helpers --------------------------------------------------------------------------------
 
 def canonical(obj) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    """The canonical form signed for certificates and revocation lists (other signed files are
+    signed as raw bytes): sorted keys, no whitespace, ASCII only (non-ASCII as \\uXXXX escapes,
+    so any JSON library can reproduce it). Identical to ADR 0015's form for ASCII data."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
 
 def b64(b: bytes) -> str:
@@ -263,26 +267,35 @@ def check_head(head: dict, cert: dict, now: _dt.datetime, seen: tuple[int, str] 
         raise ValueError("head is older than one already seen (rollback)")
 
 
-def head_floor(candidates: list[tuple[str, bytes, dict]], root_pub, now: _dt.datetime,
-               role: str = "world", revoked: set[str] = frozenset()) -> tuple[dict | None, str | None, list[str]]:
-    """The newest validly signed head among candidates (name, head bytes, envelope).
+def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _dt.datetime,
+               major: int, role: str = "world", revoked: set[str] = frozenset()
+               ) -> tuple[dict | None, str | None, list[str]]:
+    """The newest validly signed head of channel "world" and this format major among
+    candidates (name, head bytes, envelope, trusted).
 
     Used by the publish/re-sign jobs to find what is live: the last head the workflow signed
-    (artifact) and the head the bucket's pointer names. Each must be signed through the root
-    key by a non-revoked certificate that was valid when the head was generated (an expired
-    head may still be renewed); anything else is ignored and reported. Taking the newest means
-    a replayed older head (planted pointer, stale artifact) can never roll the release back.
+    (its own artifact, trusted=True) and the head the bucket's pointer names (trusted=False).
+    Every candidate must be signed through the root key by a non-revoked certificate that was
+    valid when the head was generated. Only the trusted candidate may carry a certificate that
+    has expired since (so an expired head can still be renewed); a bucket candidate needs a
+    certificate that is valid now — otherwise a leaked *retired* key could back-date a head
+    and get it re-signed with the current key. Taking the newest means a replayed older head
+    (planted pointer, stale artifact) can never roll the release back.
     Returns (head, name, problems)."""
     best, best_name, problems = None, None, []
-    for name, data, envelope in candidates:
+    for name, data, envelope, trusted in candidates:
         try:
             head = json.loads(data)
             if not isinstance(head, dict) or head.get("format") != "head-v0":
                 raise ValueError("not a head-v0 document")
+            if head.get("channel") != "world" or head.get("major") != major:
+                raise ValueError(f"not a world head of format major {major}")
             generated = parse_ts(head["generated"])
             if generated > now + _dt.timedelta(days=1):
                 raise ValueError("head generated in the future")
             verify(data, envelope, root_pub, generated, role, revoked)
+            if not trusted:
+                check_certificate(envelope["certificate"], root_pub, now, revoked)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
             problems.append(f"{name}: {e}")
             continue
@@ -295,30 +308,35 @@ def head_floor(candidates: list[tuple[str, bytes, dict]], root_pub, now: _dt.dat
 
 def gc_plan(listing: list[dict], heads: dict[str, dict], objects: dict[str, list[str]],
             now: _dt.datetime, retention_days: int, grace_days: int,
-            max_fraction: float = 0.5) -> list[str]:
+            max_fraction: float = 0.5, pinned: set[str] = frozenset()) -> list[str]:
     """Keys under GC_PREFIXES that no retained release references.
 
     listing: `rclone lsjson -R` entries (Path, ModTime, IsDir). heads: key -> head document.
     objects: release index sha256 -> keys that release needs (`releases/<major>/<sha>.objects`).
-    A head is retained if it is the newest of its format major, or was generated inside the
-    retention window; a retained head keeps itself, its release index and everything in its
-    objects list. Objects younger than the grace period are kept (an upload in progress has no
+    A head is retained if it is pinned (the head a live pointer names), belongs to the newest
+    release of its format major, or its release was superseded — the first head of a higher
+    release generated — inside the retention window; a retained head keeps itself, its release
+    index and everything in its objects list. Objects younger than the grace period are kept (an upload in progress has no
     head yet) — the listing must carry upload times (`rclone lsjson --use-server-modtime`),
     and GC must not overlap a publish (same concurrency group): content that is reused by a
     new release keeps its old upload time.
     """
     if not heads:
         raise ValueError("no heads found: refusing to plan (would delete everything)")
+    missing = set(pinned) - set(heads)
+    if missing:
+        raise ValueError(f"pinned head(s) not found: {sorted(missing)}: refusing to plan")
     cutoff = now - _dt.timedelta(days=retention_days)
-    newest: dict[int, str] = {}
-    for key, head in heads.items():
-        best = newest.get(head["major"])
-        if best is None or (head["release"], head["generated"]) > \
-                (heads[best]["release"], heads[best]["generated"]):
-            newest[head["major"]] = key
+
+    def superseded_at(head: dict) -> _dt.datetime | None:
+        later = [parse_ts(h["generated"]) for h in heads.values()
+                 if h["major"] == head["major"] and h["release"] > head["release"]]
+        return min(later) if later else None
+
     keep: set[str] = set()
     for key, head in heads.items():
-        if key not in newest.values() and parse_ts(head["generated"]) < cutoff:
+        until = superseded_at(head)
+        if key not in pinned and until is not None and until < cutoff:
             continue
         sha = head["release_index"]["sha256"]
         if sha not in objects:
@@ -391,7 +409,9 @@ def main(argv=None) -> int:
     p.add_argument("--revocations", type=Path)
     p.add_argument("--now")
     p = sub.add_parser("head-floor")
-    p.add_argument("files", type=Path, nargs="+", help="head files (FILE.sig next to each; missing ones are skipped)")
+    p.add_argument("--trusted", type=Path, help="the workflow's own last head (FILE.sig next to it)")
+    p.add_argument("--live", type=Path, help="the head the bucket's pointer names (FILE.sig next to it)")
+    p.add_argument("--major", type=int, default=1)
     p.add_argument("--root-key", required=True)
     p.add_argument("--role", default="world", choices=ROLES)
     p.add_argument("--revocations", type=Path)
@@ -406,6 +426,8 @@ def main(argv=None) -> int:
     p.add_argument("--retention-days", type=int, default=90)
     p.add_argument("--grace-days", type=int, default=7)
     p.add_argument("--max-fraction", type=float, default=0.5)
+    p.add_argument("--pin", action="append", default=[],
+                   help="head key a live pointer names (heads/<major>/<sha>.json); always kept")
     p.add_argument("--now")
     a = ap.parse_args(argv)
     try:
@@ -454,6 +476,11 @@ def _run(a) -> int:
             if a.release is None:
                 raise ValueError("--release is required with --release-index")
             data = a.release_index.read_bytes()
+            index = json.loads(data)
+            if not isinstance(index, dict) or index.get("format") != "release-v0" \
+                    or index.get("release") != a.release or index.get("major") != a.major:
+                raise ValueError(f"release index is not release-v0 with release {a.release} and "
+                                 f"major {a.major} (dispatch typo?)")
             head = make_head(hashlib.sha256(data).hexdigest(), len(data), a.release, a.major,
                              mirrors, now, a.days)
         a.out.write_bytes(canonical(head))
@@ -480,14 +507,16 @@ def _run(a) -> int:
         root_pub = Ed25519PublicKey.from_public_bytes(unb64(a.root_key))
         _, revoked = load_revocations(a.revocations, root_pub)
         candidates = []
-        for f in a.files:
+        for f, trusted in ((a.trusted, True), (a.live, False)):
+            if f is None:
+                continue
             sig = f.with_name(f.name + ".sig")
             if f.exists() and sig.exists():
                 try:
-                    candidates.append((str(f), f.read_bytes(), json.loads(sig.read_bytes())))
+                    candidates.append((str(f), f.read_bytes(), json.loads(sig.read_bytes()), trusted))
                 except json.JSONDecodeError as e:
                     print(f"::warning::{f}: unreadable signature: {e}", file=sys.stderr)
-        head, name, problems = head_floor(candidates, root_pub, now, a.role, revoked)
+        head, name, problems = head_floor(candidates, root_pub, now, a.major, a.role, revoked)
         for problem in problems:
             print(f"::warning::ignored {problem}", file=sys.stderr)
         print(json.dumps({"file": name, "release": head["release"] if head else 0,
@@ -506,7 +535,7 @@ def _run(a) -> int:
         objects = {p.stem: p.read_text("utf-8").split()
                    for p in sorted(a.objects.rglob("*.objects"))}
         for key in gc_plan(listing, heads, objects, now, a.retention_days, a.grace_days,
-                           a.max_fraction):
+                           a.max_fraction, set(a.pin)):
             print(key)
     return 0
 

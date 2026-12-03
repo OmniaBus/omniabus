@@ -38,12 +38,17 @@ content)
 	[ -d "$SRC" ] || { echo "not a directory: $SRC" >&2; exit 2; }
 	# Content addressing: a file named <64 hex>.<ext> must hash to its name. (.objects lists
 	# are named after the release index they belong to, sources/ after the release.)
-	bad=$(find "$SRC" -type f ! -name '*.objects' -print | while IFS= read -r f; do
-		hash=$(basename "$f" | sed -n 's/^\([0-9a-f]\{64\}\)\..*/\1/p')
-		[ -n "$hash" ] || continue
-		actual=$(sha256sum "$f" | cut -d' ' -f1)
-		[ "$hash" = "$actual" ] || echo "hash mismatch: $f (content $actual)"
-	done)
+	# One sha256sum per batch of files (a full release has ~10^5 files).
+	sums=$(mktemp)
+	trap 'rm -f "$sums"' EXIT
+	find "$SRC" -type f -name '*.*' ! -name '*.objects' -exec sha256sum {} + > "$sums"
+	bad=$(awk '{
+		path = $0; sub(/^[0-9a-f]+  /, "", path)
+		name = path; sub(/.*\//, "", name)
+		addr = substr(name, 1, 64)
+		if (substr(name, 65, 1) == "." && addr ~ /^[0-9a-f]+$/ && length(addr) == 64 && addr != $1)
+			print "hash mismatch: " path " (content " $1 ")"
+	}' "$sums")
 	if [ -n "$bad" ]; then
 		echo "$bad" >&2
 		echo "refusing to upload: content does not match its address" >&2
@@ -51,16 +56,19 @@ content)
 	fi
 	# --immutable: identical objects are skipped, a different object under the same key is an
 	# error and is never overwritten. --checksum compares MD5 (rclone stores it for multipart).
+	# --fast-list: one recursive listing instead of one per directory (Class A operations).
 	# shellcheck disable=SC2086
-	rclone copy $DRY $RCLONE_OPTS --immutable --checksum --transfers 16 --checkers 32 \
+	rclone copy $DRY $RCLONE_OPTS --fast-list --immutable --checksum --transfers 16 --checkers 32 \
 		--header-upload "$IMMUTABLE" "$SRC" "$DEST"
 	;;
 check)
 	[ -f "$SRC" ] || { echo "no such objects list: $SRC" >&2; exit 2; }
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
+	# Listed into a file first: in a pipeline a listing error would be masked by sort.
 	# shellcheck disable=SC2086
-	rclone lsf -R --files-only $RCLONE_OPTS "$DEST" | sort -u > "$tmp/have"
+	rclone lsf -R --fast-list --files-only $RCLONE_OPTS "$DEST" > "$tmp/listing"
+	sort -u "$tmp/listing" > "$tmp/have"
 	grep -v '^$' "$SRC" | sort -u > "$tmp/need"
 	comm -23 "$tmp/need" "$tmp/have" > "$tmp/missing"
 	if [ -s "$tmp/missing" ]; then

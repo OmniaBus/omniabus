@@ -147,14 +147,16 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   served from R2 uncached.
 - **Lifecycle rules:** none for content. Keep R2's default "abort incomplete multipart uploads
   after 7 days". Age-based deletion would break pinned releases and offline packs; deletion is
-  done by **garbage collection** instead: a scheduled job (weekly, in the same concurrency
-  group as publishing) lists the bucket with upload times (`--use-server-modtime`), keeps
-  every object referenced by the newest head of each format major and by every head generated within the
-  **retention period (90 days, ADR 0012)** — through each release's `.objects` list — and
-  deletes the rest under the content prefixes if older than a 7-day grace period (an upload in
-  progress has no head yet). `latest/` and `keys/` are never touched. The planner refuses to
-  run without heads, with a missing `.objects` list, or when it would delete more than half of
-  the objects (`tools/cdn/omnia_cdn.py gc-plan`). Deletes are free on R2. The mod bucket is
+  done by **garbage collection** instead: a scheduled job (weekly, in the release
+  repository's publishing concurrency group) lists the bucket with upload times
+  (`--use-server-modtime`), keeps the head every live pointer names, every head of the newest
+  release of each format major, and every release **superseded** less than the **retention
+  period (90 days, ADR 0012)** ago (counted from the first head of a higher release, not from
+  its own publication) — each with everything its `.objects` list names — and deletes the
+  rest under the content prefixes if older than a 7-day grace period (an upload in progress
+  has no head yet). `latest/` and `keys/` are never touched. The planner refuses to run
+  without heads, with a missing `.objects` list or pinned head, or when it would delete more
+  than half of the objects (`tools/cdn/omnia_cdn.py gc-plan`). Deletes are free on R2. The mod bucket is
   cleaned by ADR 0015's own rules (withdrawals).
 - **Abuse** (rate limit optional at first): a rate-limiting rule on the CDN hostnames (free plan: one rule, 10 s period;
   proposed 1000 requests / 10 s per IP → block 10 s; the client backs off on `429`). Bot Fight
@@ -173,7 +175,8 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   | Austria compact + 90-day releases + packs + sources + mods | 70–100 GB | ~1–1.50 USD |
 
   A full Austria publish is ~32 000 z14 tiles × ~5 parts ≈ 0.2 M Class A operations, inside
-  the free tier. Downloads served from the cache cost nothing; misses cost 0.36 USD per
+  the free tier. Listings are Class A too (1 000 keys per request): uploads and checks use
+  recursive `--fast-list` listings, ~200 requests for a 200 000-object bucket. Downloads served from the cache cost nothing; misses cost 0.36 USD per
   million.
 
 ### 4. Publishing pipeline and keys (keys: phase 2)
@@ -201,13 +204,15 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
 - **Upload order** (`tools/cdn/upload.sh`): (1) verify every content-addressed file's name
   against its sha256; (2) upload immutable objects with `rclone copy --immutable --checksum`
   — idempotent: identical objects are skipped, an existing object with different content is an
-  error, never overwritten; (3) the release's `.objects` list, release index and head (all
-  immutable); (4) check that every key in the `.objects` list exists; (5) **last**, the
-  pointer `latest/world-<major>.json` (phase 2: `.sig`) — one object write switches
-  atomically. Before uploading, the job refuses a `release` that is not higher than the live
-  one (phase 1: the release in the live pointer; phase 2: see the next point). A failure at any
-  step leaves the old release live; re-running the job resumes (already uploaded objects are
-  skipped).
+  error, never overwritten — including the release's `.objects` list and release index;
+  (3) check that every key in the `.objects` list exists; (4) write the head
+  (`heads/<major>/<sha256>.json`, immutable), whose `release` must equal the release index's;
+  (5) **last**, the pointer `latest/world-<major>.json` (phase 2: `.sig`) — one object write
+  switches atomically. Before uploading, the job refuses a `release` that is not higher than
+  the live one (phase 1: the release in the live pointer; phase 2: see the next point). A
+  failure at any step leaves the old release live; re-running the *same build* resumes
+  (already uploaded objects are skipped). A rebuilt release needs a new release number:
+  `sources/world/<major>/<release>/` is keyed by the number and immutable.
 - **Phase 2 — what is live is decided by signatures, not by the bucket.** After each successful switch
   the job keeps the signed head as a GitHub artifact (`world-head`, 90 days). Before publishing
   or re-signing, it takes the **newest head that verifies** against the root public key
@@ -229,7 +234,10 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   messages are domain-separated by role (`omniabus-sig-v0\0<role>\0<bytes>`), so the mod-index
   key cannot sign world releases. Signature envelope: `{sig_version, key_id, sha256,
   signature, certificate}` (ADR 0015's `index.sig` uses the same format with the field named
-  `index_sha256`; aligning the name is a follow-up for ADR 0015).
+  `index_sha256`; aligning the name is a follow-up for ADR 0015). Signed files (heads, the
+  mod index) are signed as raw bytes; certificates and revocation lists, which are signed as
+  JSON values, use one canonical form: sorted keys, no whitespace, ASCII only with `\uXXXX`
+  escapes — reproducible by any JSON library.
   - The root key is created on an **offline machine** as a passphrase-encrypted PKCS#8 file,
     kept on two separate media; it never touches CI, a repository or an online machine.
   - A signing key is generated on the online machine (`keygen`); its seed goes straight into
@@ -244,7 +252,9 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
     (the first one needs `--new`), so revoking from an outdated copy cannot drop entries. A
     compromised key is never used to revoke itself. A leak of a signing key or of an R2 token
     is handled together: revoke the key, rotate the token, check the live pointer. Losing the
-    root key requires a game release with a new root.
+    root key requires a game release with a new root. The maintainer commits the signed list
+    to the release repository; the daily job publishes it, so R2 write credentials never sit
+    on the maintainer's machine.
   - Reference implementation: `tools/cdn/omnia_cdn.py` (`root-init`, `keygen`, `certify`,
     `revoke`, `head`, `head-floor`, `sign`, `verify`, `cert-status`, `gc-plan`), unit-tested;
     `tools/cdn/publish-world-signed.yml` is the phase-2 workflow template.
@@ -334,7 +344,10 @@ wired into any workflow), `tools/cdn/publish-world-signed.yml` (phase 2), `tools
   R2-specific except the endpoint. Moving to another S3-compatible store or adding a second
   origin is an rclone remote and a DNS change; content-addressed objects copy 1:1.
 - The release job is the single writer of what players see; producers of packs and tiles can
-  upload in advance without effect.
+  upload in advance without effect — but content that no release references within the 7-day
+  GC grace period is collected again. Concurrency groups are per repository: GC runs in the
+  release repository's group; producers in other repositories upload only content a release
+  will reference within the grace period.
 - Phase 1 keeps the maintainer's setup to buckets, a domain, one token and one GitHub
   environment, at the price of trusting the R2 token and the CDN for integrity (§0).
 - Phase 2: the maintainer holds the root key and must certify a signing key every ~90 days (a few
