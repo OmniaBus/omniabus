@@ -102,6 +102,8 @@ class ScriptTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "a listing error must not pass")
         r = self.sh(HERE / "upload.sh", "--apply", "pointer", lst, f"{self.remote}/tiles/x")
         self.assertEqual(r.returncode, 2)
+        r = self.sh(HERE / "upload.sh", "--apply", "pointer", lst, f"{self.remote}/v0/index.json")
+        self.assertEqual(r.returncode, 0, "the mod index is a mutable pointer (ADR 0015)")
 
     def test_object_mode_checks_the_address(self):
         f = self.tmp / "head.json"

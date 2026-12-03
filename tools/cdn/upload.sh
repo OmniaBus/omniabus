@@ -94,8 +94,8 @@ check)
 pointer)
 	[ -f "$SRC" ] || { echo "no such file: $SRC" >&2; exit 2; }
 	case "$DEST" in
-	*/latest/*|*/index.sig|*/keys/revocations.json) ;;
-	*) echo "not a mutable pointer key: $DEST (latest/*, index.sig, keys/revocations.json)" >&2; exit 2 ;;
+	*/latest/*|*/v0/index.json|*/v0/index.json.sig|*/keys/revocations.json) ;;
+	*) echo "not a mutable pointer key: $DEST (latest/*, v0/index.json[.sig], keys/revocations.json)" >&2; exit 2 ;;
 	esac
 	# shellcheck disable=SC2086
 	rclone copyto $DRY $RCLONE_OPTS --header-upload "$MUTABLE" "$SRC" "$DEST"

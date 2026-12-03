@@ -37,12 +37,12 @@ the project's own CDN serves only its own world data. They start when those thre
 | Integrity | HTTPS to `cdn.omniabus.org` + sha256 of every object, checked by the client (content addressing, §2) | + Ed25519 signatures (§4): offline root key, role-bound signing keys, revocation |
 | Pointer | `latest/world-<major>.json` = the head itself | `latest/world-<major>.sig` = signed envelope over the head; daily re-sign with 7-day expiry |
 | Sources | `cdn.omniabus.org` only | + mirrors listed in the signed head (§5) |
-| Mods | not served (no public mod index yet) | `cdn-mods.omniabus.org`, signed index (ADR 0015) |
+| Mods | own bucket and host `cdn-mods.omniabus.org`; unsigned `v0/index.json` (ADR 0015 phase 1, not yet the public mod browser) | + `v0/index.json.sig` (ADR 0015) |
 | Cloudflare | custom domain, r2.dev off, Bot Fight Mode off; **no** cache rule, rate limit or transform rules (optional) | cache rule + rate limit once traffic grows (§3) |
 | Maintainer | buckets, domain, one R2 token, one GitHub environment | + key ceremony (§4), 90-day signing-key rotation |
 
 Phase 1 accepts one risk: whoever obtains the R2 upload token can replace the pointer and
-serve other world data (not code — mods and Lua are not served in phase 1). The token lives
+serve other world data (not code — the public mod browser, and with it Lua, waits for phase 2). The token lives
 only in a GitHub environment limited to `main`. Phase 2 must be in place before the first
 mirror is listed or the mod index goes live; switching is a client change (accept only the
 `.sig` pointer) and is free of migration cost before the first public game release, since no
@@ -59,7 +59,7 @@ are the same in both phases.
 | Head (points to the current release index; phase 2: mirrors, expiry) | release job (phase 2: re-signed daily) | §2 | no — by sha256 |
 | `latest/world-<major>.json` (phase 1) / `.sig` (phase 2) — pointer to the head | release job | §2 | **yes** (the only switch) |
 | Asset-pack manifests and asset files (glTF, KTX2, …) | world-assets release job | ADR 0014 §4/§6 | no — by sha256 |
-| Mod/vehicle package archives, compact mod index, `index.sig` | mod-index `publish` job | ADR 0015 §6, ADR 0013 | archives/index no; `index.sig` yes |
+| Mod/vehicle package archives, compact mod index `v0/index.json` (phase 1 unsigned; signature `v0/index.json.sig` in phase 2) | mod-index `publish` job | ADR 0015 §6, ADR 0013 | archives no; index yes |
 | Attribution and ODbL release notes, OSM input of a release | release job | §7 | no |
 | Revocation list for signing keys (phase 2) | maintainer (offline root) | §4 | yes |
 
@@ -81,10 +81,10 @@ https://cdn.omniabus.org/                        bucket omniabus-cdn (official w
   sources/world/<major>/<release>/                 release note, attribution, OSM input (§7)
   keys/revocations.json                            phase 2: root-signed revocation list [mutable]
 
-https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index, ADR 0015; phase 2)
-  mods/v0/packages/<sha256>.zip                    package archives
-  mods/v0/index/<sha256>.json                      compact index
-  mods/v0/index.sig                                signed pointer to the index          [mutable]
+https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index, ADR 0015; own host, no mods/ prefix)
+  v0/packages/<sha256>.zip                         package archives
+  v0/index.json                                    compact index (phase 1: unsigned)    [mutable]
+  v0/index.json.sig                                phase 2: signature of the index      [mutable]
 ```
 
 - **Immutable objects** are named by the sha256 of their bytes and never change. Headers:
@@ -92,7 +92,8 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   Cloudflare from re-compressing (which would break `Range` resumes and ETags); `.zst` and
   `.zip` are already compressed. No `Content-Encoding` header — the client decompresses
   itself, the hash covers the stored bytes.
-- **Mutable objects** (`latest/*`, `mods/v0/index.sig`, `keys/revocations.json`) are tiny:
+- **Mutable objects** (`latest/*`, `v0/index.json` and `v0/index.json.sig` in the mods bucket,
+  `keys/revocations.json`) are tiny:
   `Cache-Control: public, max-age=60, no-transform`. R2 sends an `ETag`; the client
   revalidates with `If-None-Match` and gets `304` when nothing changed. A stale pointer is at
   most a minute old at the edge (phase 2: also bounded by the signed expiry).
@@ -103,8 +104,8 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   names every region manifest and pack manifest by sha256; those name every file by sha256.
   So one signature covers everything (this satisfies ADR 0012's "every manifest is signed"
   transitively), there is never a window in which a client could pair a new manifest with an
-  old signature, and switching a release is a **single object write**. This is the same
-  pattern as ADR 0015's `index/<sha256>.json` + `index.sig`.
+  old signature, and switching a release is a **single object write**. (ADR 0015 signs its
+  index the same way: `v0/index.json` + `v0/index.json.sig`.)
 - **Head** (`head-v0`, canonical JSON):
   `{format, channel: "world", major, release, release_index: {sha256, size}, generated,
   expires, mirrors: [{url, operator, contact}]}`. `release` is the data release number (ADR
@@ -249,7 +250,7 @@ https://cdn-mods.omniabus.org/                   bucket omniabus-mods (mod index
   (`world`, `mod-index`, `staging`) with a validity of at most 366 days (proposed: **90 days**);
   messages are domain-separated by role (`omniabus-sig-v0\0<role>\0<bytes>`), so the mod-index
   key cannot sign world releases. Signature envelope: `{sig_version, key_id, sha256,
-  signature, certificate}` (ADR 0015's `index.sig` uses the same format with the field named
+  signature, certificate}` (ADR 0015's `v0/index.json.sig` uses the same format with the field named
   `index_sha256`; aligning the name is a follow-up for ADR 0015). Signed files (heads, the
   mod index) are signed as raw bytes; certificates and revocation lists, which are signed as
   JSON values, use one canonical form: sorted keys, no whitespace, ASCII only with `\uXXXX`
