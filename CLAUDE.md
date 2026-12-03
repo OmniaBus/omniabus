@@ -45,8 +45,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   variants measured ~2 ms cheaper than uniform `if`s at spot 95 % on the UHD 630) bends card normals to the
   crown, fades edge-on cards, keeps alpha through mip levels (boost from the sharpest axis, else
   slanted cards smear into streaks) and tints by season (per-tree variation from the MultiMesh
-  instance colour). Cores drop their leaves in noise blotches; the LOD 2 core shows bare twigs in
-  winter. Cost is card overdraw (~4–6 ms in tree-heavy views on the UHD 630); LOD distances barely
+  instance colour). Cores sample a blurred atlas level, alpha-tested and solid only where they
+  face the camera (clumps of foliage, no faceted block); they drop their leaves in noise blotches
+  (noise only while leaves fall — in autumn it cost ~1.5 ms); the LOD 2 core shows bare twigs in
+  winter. Near conifers: bent two-segment sprays + an upright card each, no core (it read as a
+  dark cone); cone cores need surface normals (normals from the centre made them black below).
+  Cost is card overdraw (~4–6 ms in tree-heavy views on the UHD 630); LOD distances barely
   matter. `textureLod` on the cards cost ~2 ms more than `texture` — measure shader changes with
   `perf_probe.sh`. Ground cover dulls in winter in `lit_surface.gdshader`.
   `tools/tree_views.sh <dir> ["name:route_m:height:side:yaw:pitch[:fov];…"]` renders free camera
