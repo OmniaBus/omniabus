@@ -1,5 +1,5 @@
 extends PanelContainer
-## Settings: display, graphics quality and details, time of day, audio. Changes apply
+## Settings: display, graphics quality and details, time of day, weather, audio. Changes apply
 ## immediately and are saved by the Game service.
 
 signal closed
@@ -74,6 +74,13 @@ func _ready() -> void:
 		popup.hide()
 		_refresh())
 	_rows["fixed_time_button"] = when
+
+	box.add_child(_section("Wetter"))
+	var weather_items := [["random", "Zufällig (passend zur Jahreszeit)"]]
+	for i in Weather.NAMES.size():
+		weather_items.append([Weather.NAMES[i], Weather.LABELS[i]])
+	_option(box, "weather_mode", "Wetter", weather_items)
+	_check(box, "lightning", "Blitze bei Gewitter")
 
 	box.add_child(_section("Audio"))
 	_slider(box, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))

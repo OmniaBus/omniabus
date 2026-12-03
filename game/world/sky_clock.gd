@@ -1,7 +1,9 @@
 extends Node
 ## Game clock and sky: moves the sun to its real position for the game date/time at the
 ## world's location and adapts sunlight, sky and fog (day, twilight, night).
-## Clouds (shaders/sky.gdshader) drift with the game time; cover and wind change per day.
+## Local weather (world/weather.gd) drives cloud cover, light, fog, rain/snow particles,
+## lightning and the shader globals `weather_wetness`, `weather_snow` and `wind`.
+## Clouds (shaders/sky.gdshader) drift with the wind.
 ## Keys: F6 / F7 = one hour back / forward, F8 = time speed (1x, 60x, 600x).
 
 @export var sun_path: NodePath
@@ -24,16 +26,26 @@ var sun_azimuth := 0.0
 ## 0 in daylight, 1 at night: drives street lights, lit windows and baked lamp light.
 var night_level := 0.0
 var season := {}
+## Live weather; read wind, wetness etc. from here (see world/weather.gd).
+var weather: Weather
 var _season_day := -1.0
 
 var _sun: DirectionalLight3D
 var _env: Environment
 var _sky: ShaderMaterial
-var _wind := Vector2(6.0, 2.0)  # m/s at cloud height, east/south
+var _cloud_drift := Vector2.ZERO  # m the clouds have moved (wrapped at CLOUD_SCALE)
+var _precipitation: Node3D
+var _base_fog_density := 0.0006
+var _cover_applied := -1.0
+var _gloom_applied := -1.0  # gloom at the last sky colour update
+var _wet_applied := -1.0
+var _snow_applied := -1.0
+var _flash_applied := 0.0
 var _sky_elevation := 999.0  # sun elevation at the last sky colour update
 var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light (ZERO = none yet;
 										# angle_to() against a zero vector is 0, so it needs the explicit check)
 var _applied_time_setting := ""  # time_mode + fixed_time the clock was last set from
+var _applied_weather_setting := ""
 
 
 func _ready() -> void:
@@ -43,6 +55,7 @@ func _ready() -> void:
 	_sky = _env.sky.sky_material as ShaderMaterial
 	_sky.set_shader_parameter("cloud_scale", CLOUD_SCALE)
 	_sky.set_shader_parameter("detail_scale", DETAIL_SCALE)
+	_base_fog_density = _env.fog_density
 	_apply_time_setting()
 	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
 		var local := Time.get_unix_time_from_datetime_string(OS.get_environment("OMNIABUS_TIME"))
@@ -52,8 +65,33 @@ func _ready() -> void:
 		if world.tile.has("origin"):
 			lat = world.tile.origin.lat
 			lon = world.tile.origin.lon
+	_precipitation = preload("res://world/precipitation.gd").new()
+	_precipitation.name = "Precipitation"
+	add_child(_precipitation)
+	_apply_weather_setting()
 	_update_sky()
 	Game.settings_changed.connect(_on_settings_changed)
+
+
+## Weather source from the settings (random or a fixed type); OMNIABUS_WEATHER overrides it
+## (e.g. rain, for screenshots and perf probes). The ground state (wet, snow) is settled.
+func _apply_weather_setting() -> void:
+	_applied_weather_setting = _weather_setting_key()
+	var mode: String = Game.settings.weather_mode
+	if OS.has_environment("OMNIABUS_WEATHER"):
+		mode = OS.get_environment("OMNIABUS_WEATHER")
+	var src := Weather.source_for(mode)
+	src.lat = lat
+	src.lon = lon
+	if weather == null:
+		weather = Weather.new(src)
+	weather.source = src
+	weather.lightning_enabled = bool(Game.settings.lightning)
+	weather.settle(unix_utc)
+
+
+func _weather_setting_key() -> String:
+	return "%s|%s" % [Game.settings.weather_mode, Game.settings.lightning]
 
 
 ## Takes the start time from the settings: the fixed date/time, or the current real time.
@@ -68,13 +106,20 @@ func _time_setting_key() -> String:
 	return "real" if Game.settings.time_mode != "fixed" else "fixed|%s" % Game.settings.fixed_time
 
 
-## The player changed the date/time in the settings (also possible while paused): jump there
-## and refresh everything now. Other settings leave the running clock alone.
+## The player changed the date/time or the weather in the settings (also possible while
+## paused): jump there and refresh everything now. Other settings leave the running clock
+## alone (the fog is re-applied: its base density follows the view distance).
 func _on_settings_changed() -> void:
-	if OS.has_environment("OMNIABUS_TIME") or _time_setting_key() == _applied_time_setting:
-		return
-	_apply_time_setting()
-	refresh()
+	var time_changed := not OS.has_environment("OMNIABUS_TIME") and _time_setting_key() != _applied_time_setting
+	var weather_changed := _weather_setting_key() != _applied_weather_setting
+	if time_changed:
+		_apply_time_setting()
+	if weather_changed:
+		_apply_weather_setting()
+	if time_changed or weather_changed:
+		refresh()
+	else:
+		_apply_weather()
 
 
 ## Re-applies sun, sky, season and weather right away after a time jump. The normal update
@@ -84,6 +129,7 @@ func refresh() -> void:
 	_sun_dir_applied = Vector3.ZERO
 	_sky_elevation = 999.0
 	_season_day = -1.0
+	weather.settle(unix_utc)
 	_update_sky()
 
 
@@ -102,7 +148,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	unix_utc += delta * SPEEDS[speed_index]
+	var dt_game: float = delta * SPEEDS[speed_index]
+	unix_utc += dt_game
+	weather.update(unix_utc, dt_game, delta)
+	_cloud_drift = (_cloud_drift + _cloud_wind() * dt_game).posmod(CLOUD_SCALE)
 	_update_sky()
 
 
@@ -122,26 +171,80 @@ func _update_season() -> void:
 	season = Season.at_day(day)
 	for key in season:
 		RenderingServer.global_shader_parameter_set("season_" + key, season[key])
-	_update_weather(day)
 
 
-## Cloud cover and wind for the day: random but fixed per date (OMNIABUS_CLOUDS overrides
-## the cover, 0..1). Changing the cover rebuilds sky radiance, so this runs once a day.
-func _update_weather(day: float) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(int(day) + 1000 * Time.get_datetime_dict_from_unix_time(int(unix_utc)).year)
-	var cover := rng.randf_range(0.15, 0.6)
-	if OS.has_environment("OMNIABUS_CLOUDS"):
-		cover = clampf(OS.get_environment("OMNIABUS_CLOUDS").to_float(), 0.0, 1.0)
-	_wind = Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(3.0, 12.0)
-	_sky.set_shader_parameter("cloud_coverage", cover)
+## Clouds move faster than the ground wind (m/s, world x/z), storm clouds race.
+func _cloud_wind() -> Vector2:
+	return weather.wind_direction * (4.0 + 2.5 * weather.wind_speed)
 
 
 func _update_clouds() -> void:
-	var drift := _wind * fmod(unix_utc, 86400.0 * 365.0)
-	var base := (drift / CLOUD_SCALE).posmod(1.0)
-	var detail := (drift * 1.4 / DETAIL_SCALE).posmod(1.0)
+	var base := (_cloud_drift / CLOUD_SCALE).posmod(1.0)
+	var detail := (_cloud_drift * 1.4 / DETAIL_SCALE).posmod(1.0)
 	RenderingServer.global_shader_parameter_set("sky_cloud_offset", Vector4(-base.x, -base.y, -detail.x, -detail.y))
+
+
+## Applies the weather that is cheap to change every frame (shader globals, fog, particles,
+## lightning) and the cloud cover, which rebuilds sky radiance: only on noticeable change.
+## Returns true when the sky colours need an update (the gloom changed noticeably).
+func _apply_weather() -> bool:
+	var c := weather.conditions
+	var gloom: float = c.gloom
+	var cover: float = c.cover
+	if OS.has_environment("OMNIABUS_CLOUDS"):
+		cover = clampf(OS.get_environment("OMNIABUS_CLOUDS").to_float(), 0.0, 1.0)
+	if _changed(cover, _cover_applied, 0.03):
+		_cover_applied = cover
+		_sky.set_shader_parameter("cloud_coverage", cover)
+	var snow := weather.snow_cover
+	if OS.has_environment("OMNIABUS_SNOW_COVER"):
+		snow = clampf(OS.get_environment("OMNIABUS_SNOW_COVER").to_float(), 0.0, 1.0)
+	# The shaders skip their weather code at exactly 0: always push the final 0 (and 1).
+	if _changed(weather.wetness, _wet_applied, 0.005):
+		_wet_applied = weather.wetness
+		RenderingServer.global_shader_parameter_set("weather_wetness", _wet_applied)
+	if _changed(snow, _snow_applied, 0.005):
+		_snow_applied = snow
+		RenderingServer.global_shader_parameter_set("weather_snow", _snow_applied)
+	var w := weather.wind
+	RenderingServer.global_shader_parameter_set("wind", Vector4(weather.wind_direction.x, weather.wind_direction.y,
+			weather.wind_speed, weather.gust_speed))
+
+	# Fog: the base density follows the view distance setting (Game.apply_world); weather adds
+	# to it, up to ~200 m visibility in thick fog.
+	var base_fog: float = _env.get_meta("base_fog_density", _base_fog_density)
+	var fog: float = c.fog
+	var density := base_fog + 0.016 * pow(fog, 1.5)
+	if not is_equal_approx(_env.fog_density, density):
+		_env.fog_density = density
+	var aerial := lerpf(0.6, 0.1, minf(fog * 2.0, 1.0))
+	if not is_equal_approx(_env.fog_aerial_perspective, aerial):
+		_env.fog_aerial_perspective = aerial
+
+	var light := smoothstep(-6.0, 10.0, sun_elevation) * (1.0 - 0.3 * gloom)
+	_precipitation.set_weather(c.rain, c.snow, w, light)
+
+	# Lightning: a soft, brief brightening of sky and ambient light (no strobe, see Weather).
+	# OMNIABUS_FLASH=0..1 holds a flash for screenshots.
+	var flash := weather.flash
+	if OS.has_environment("OMNIABUS_FLASH"):
+		flash = clampf(OS.get_environment("OMNIABUS_FLASH").to_float(), 0.0, 1.0)
+	if flash != _flash_applied:
+		_flash_applied = flash
+		_env.background_energy_multiplier = 1.0 + 1.5 * _flash_applied
+		_env.ambient_light_energy = _ambient_energy() * (1.0 + 2.0 * _flash_applied)
+
+	return _changed(gloom, _gloom_applied, 0.03)
+
+
+## True when `value` moved more than `step` from `applied`, or reached 0 or 1 exactly.
+static func _changed(value: float, applied: float, step: float) -> bool:
+	return absf(value - applied) > step or (value != applied and (value <= 0.0 or value >= 0.999))
+
+
+## Ambient light for the sun elevation and the weather (without lightning).
+func _ambient_energy() -> float:
+	return lerpf(0.25, 1.0, smoothstep(-6.0, 10.0, sun_elevation)) * (1.0 - 0.25 * float(weather.conditions.gloom))
 
 
 func _update_sky() -> void:
@@ -161,28 +264,43 @@ func _update_sky() -> void:
 	# only do it when the sun has moved noticeably. The light itself follows every frame.
 	night_level = 1.0 - smoothstep(-4.0, 3.0, pos.x)
 	RenderingServer.global_shader_parameter_set("night_level", night_level)
-	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x)
-	_sun.light_energy = day_light
-	var shadows: bool = pos.x > 0.5 and _sun.get_meta("shadows_allowed", true)
+	var gloom: float = weather.conditions.gloom
+	var sky_dirty := _apply_weather()
+	# Overcast skies swallow most direct sunlight; the light that is left is diffuse.
+	var day_light := 1.25 * smoothstep(-1.0, 8.0, pos.x) * (1.0 - 0.8 * gloom)
+	if not is_equal_approx(_sun.light_energy, day_light):
+		_sun.light_energy = day_light
+	# Under a closed cloud deck shadows would be invisible anyway: switch them off (saves the
+	# shadow pass) and fade them out on the way there.
+	var shadows: bool = pos.x > 0.5 and _sun.get_meta("shadows_allowed", true) and gloom < 0.7
 	if _sun.shadow_enabled != shadows:
 		_sun.shadow_enabled = shadows
-	if absf(pos.x - _sky_elevation) < 0.5:
+	var shadow_opacity := 1.0 - smoothstep(0.1, 0.7, gloom)
+	if not is_equal_approx(_sun.shadow_opacity, shadow_opacity):
+		_sun.shadow_opacity = shadow_opacity
+	if absf(pos.x - _sky_elevation) < 0.5 and not sky_dirty:
 		return
 	_sky_elevation = pos.x
+	_gloom_applied = gloom
 
 	# 0 at night, 1 in full daylight; twilight while the sun is between -6° and +10°.
 	var day := smoothstep(-6.0, 10.0, pos.x)
 	var low := 1.0 - smoothstep(2.0, 25.0, pos.x)  # warm light near the horizon
-	_sun.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.62, 0.36), low)
-	_sky.set_shader_parameter("sky_top_color", Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day))
+	_sun.light_color = Color(1.0, 0.97, 0.92).lerp(Color(1.0, 0.62, 0.36), low * (1.0 - gloom)).lerp(Color(0.85, 0.88, 0.92), gloom * 0.6)
+	# Grey weather: the blue drains out of the sky, it gets darker.
+	var grey := Color(0.5, 0.53, 0.57) * lerpf(0.06, 1.0, day)
+	var top := Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day).lerp(grey * 0.9, gloom * 0.9)
+	_sky.set_shader_parameter("sky_top_color", top)
 	# Night blue -> twilight violet -> day haze; an orange glow only while the sun is near the horizon.
 	var twilight := 1.0 - absf(clampf(pos.x, -8.0, 8.0)) / 8.0
 	var horizon := Color(0.05, 0.06, 0.12).lerp(Color(0.72, 0.8, 0.9), day)
 	horizon = horizon.lerp(Color(0.55, 0.48, 0.62), twilight * (1.0 - day) * 0.9)
-	horizon = horizon.lerp(Color(0.98, 0.62, 0.38), twilight * smoothstep(-3.0, 1.0, pos.x) * 0.7)
+	horizon = horizon.lerp(Color(0.98, 0.62, 0.38), twilight * smoothstep(-3.0, 1.0, pos.x) * 0.7 * (1.0 - gloom))
+	horizon = horizon.lerp(grey, gloom * 0.85)
 	_sky.set_shader_parameter("sky_horizon_color", horizon)
 	_sky.set_shader_parameter("ground_horizon_color", horizon)
-	_sky.set_shader_parameter("sky_energy", lerpf(0.15, 1.0, day))
-	_sky.set_shader_parameter("cloud_glow", twilight * smoothstep(-6.0, 0.0, pos.x) * 0.9)
-	_env.ambient_light_energy = lerpf(0.25, 1.0, day)
+	_sky.set_shader_parameter("sky_energy", lerpf(0.15, 1.0, day) * (1.0 - 0.35 * gloom))
+	_sky.set_shader_parameter("cloud_glow", twilight * smoothstep(-6.0, 0.0, pos.x) * 0.9 * (1.0 - gloom))
+	_sky.set_shader_parameter("cloud_shade", gloom)
+	_env.ambient_light_energy = _ambient_energy() * (1.0 + 2.0 * _flash_applied)
 	_env.fog_light_color = horizon
