@@ -1,0 +1,792 @@
+#include "bus_package.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <set>
+
+// No iostreams: the extension links libstdc++ statically, and with a GPU driver that loads the
+// shared libstdc++ the iostream locale facets crashed (float parsing via istringstream).
+#define TOML_EXCEPTIONS 0
+#define TOML_ENABLE_FORMATTERS 0
+#define TOML_FLOAT_CHARCONV 1
+#include "toml.hpp"
+
+namespace omnia::package {
+
+namespace {
+
+constexpr double INF = std::numeric_limits<double>::infinity();
+
+// Shortest-ish human form of a number for messages ("0", "2.5", "1e+06").
+std::string num(double v) {
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%g", v);
+	return buf;
+}
+
+// Reads the keys of one TOML table, records errors with file:line and path, and reports keys
+// that were never read as unknown.
+class Section {
+public:
+	Section(const toml::table *table, std::string path, const std::string &source, std::vector<std::string> &errors) :
+			table_(table), path_(std::move(path)), source_(source), errors_(errors) {}
+
+	bool present() const { return table_ != nullptr; }
+	const toml::table *table() const { return table_; }
+
+	void error(const toml::node *node, const std::string &key, const std::string &message) {
+		std::string s = source_;
+		if (node != nullptr && node->source().begin.line > 0) {
+			s += ":" + std::to_string(node->source().begin.line);
+		} else if (table_ != nullptr && table_->source().begin.line > 0) {
+			s += ":" + std::to_string(table_->source().begin.line);
+		}
+		errors_.push_back(s + ": " + qualified(key) + ": " + message);
+	}
+
+	const toml::node *get(const std::string &key, bool required) {
+		used_.insert(key);
+		const toml::node *n = table_ ? table_->get(key) : nullptr;
+		if (n == nullptr && required && table_ != nullptr) { // a missing table is reported once
+			error(nullptr, key, "missing");
+		}
+		return n;
+	}
+
+	double number(const std::string &key, double fallback, bool required, double min, double max,
+			bool min_exclusive = false) {
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return fallback;
+		}
+		return check_number(n, key, min, max, min_exclusive, fallback);
+	}
+
+	int integer(const std::string &key, int fallback, bool required, int min, int max) {
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return fallback;
+		}
+		const auto v = n->value_exact<int64_t>();
+		if (!v) {
+			error(n, key, "must be an integer");
+			return fallback;
+		}
+		if (*v < min || *v > max) {
+			error(n, key, "must be between " + std::to_string(min) + " and " + std::to_string(max));
+			return fallback;
+		}
+		return static_cast<int>(*v);
+	}
+
+	bool boolean(const std::string &key, bool fallback, bool required) {
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return fallback;
+		}
+		const auto v = n->value_exact<bool>();
+		if (!v) {
+			error(n, key, "must be true or false");
+			return fallback;
+		}
+		return *v;
+	}
+
+	std::string string(const std::string &key, const std::string &fallback, bool required, std::size_t max_len = 256) {
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return fallback;
+		}
+		const auto v = n->value_exact<std::string>();
+		if (!v) {
+			error(n, key, "must be a string");
+			return fallback;
+		}
+		if (v->size() > max_len) {
+			error(n, key, "longer than " + std::to_string(max_len) + " bytes");
+			return fallback;
+		}
+		if (required && v->empty()) {
+			error(n, key, "must not be empty");
+			return fallback;
+		}
+		return *v;
+	}
+
+	std::string choice(const std::string &key, const std::string &fallback, bool required,
+			std::initializer_list<const char *> allowed) {
+		const std::string v = string(key, fallback, required);
+		for (const char *a : allowed) {
+			if (v == a) {
+				return v;
+			}
+		}
+		std::string list;
+		for (const char *a : allowed) {
+			list += (list.empty() ? "" : ", ") + std::string("\"") + a + "\"";
+		}
+		error(table_ ? table_->get(key) : nullptr, key, "must be one of " + list);
+		return fallback;
+	}
+
+	// Identifier used to build signal names: lowercase letters, digits, '_'.
+	std::string name(const std::string &key, bool required) {
+		const std::string v = string(key, "", required, 64);
+		bool ok = !v.empty();
+		for (char c : v) {
+			ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
+		}
+		const toml::node *n = table_ ? table_->get(key) : nullptr;
+		if (!ok && n != nullptr && n->is_string()) {
+			error(n, key, "must be 1-64 characters a-z, 0-9 or _");
+		}
+		return ok ? v : std::string();
+	}
+
+	std::vector<double> numbers(const std::string &key, bool required, double min, double max, std::size_t min_count,
+			std::size_t max_count) {
+		std::vector<double> out;
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return out;
+		}
+		const toml::array *a = n->as_array();
+		if (a == nullptr || a->size() < min_count || a->size() > max_count) {
+			error(n, key,
+					"must be an array of " + std::to_string(min_count) +
+							(max_count == min_count ? "" : " to " + std::to_string(max_count)) + " numbers");
+			return out;
+		}
+		for (std::size_t i = 0; i < a->size(); ++i) {
+			out.push_back(check_number(a->get(i), key + "[" + std::to_string(i) + "]", min, max, false, 0.0));
+		}
+		return out;
+	}
+
+	std::vector<std::string> strings(const std::string &key, bool required, std::size_t max_count) {
+		std::vector<std::string> out;
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return out;
+		}
+		const toml::array *a = n->as_array();
+		if (a == nullptr || a->size() > max_count) {
+			error(n, key, "must be an array of at most " + std::to_string(max_count) + " strings");
+			return out;
+		}
+		for (std::size_t i = 0; i < a->size(); ++i) {
+			const auto v = a->get(i)->value_exact<std::string>();
+			if (!v || v->empty() || v->size() > 256) {
+				error(a->get(i), key + "[" + std::to_string(i) + "]", "must be a non-empty string (max 256 bytes)");
+			} else {
+				out.push_back(*v);
+			}
+		}
+		return out;
+	}
+
+	Vec3 vec3(const std::string &key, bool required, double min, double max) {
+		const std::vector<double> v = numbers(key, required, min, max, 3, 3);
+		return v.size() == 3 ? Vec3{ v[0], v[1], v[2] } : Vec3{};
+	}
+
+	Section sub(const std::string &key, bool required) {
+		const toml::node *n = get(key, required);
+		const toml::table *t = n ? n->as_table() : nullptr;
+		if (n != nullptr && t == nullptr) {
+			error(n, key, "must be a table");
+		}
+		return Section(t, qualified(key), source_, errors_);
+	}
+
+	// Array of tables ([[key]]).
+	std::vector<Section> list(const std::string &key, bool required, std::size_t max_count) {
+		std::vector<Section> out;
+		const toml::node *n = get(key, required);
+		if (n == nullptr) {
+			return out;
+		}
+		const toml::array *a = n->as_array();
+		if (a == nullptr || !a->is_array_of_tables() || a->size() > max_count) {
+			error(n, key, "must be an array of at most " + std::to_string(max_count) + " tables ([[" + key + "]])");
+			return out;
+		}
+		for (std::size_t i = 0; i < a->size(); ++i) {
+			out.emplace_back(a->get(i)->as_table(), qualified(key) + "[" + std::to_string(i) + "]", source_, errors_);
+		}
+		return out;
+	}
+
+	// Reports every key that no reader asked for.
+	void finish() {
+		if (table_ == nullptr) {
+			return;
+		}
+		for (const auto &[k, v] : *table_) {
+			const std::string key(k.str());
+			if (used_.count(key) == 0) {
+				error(&v, key, "unknown key");
+			}
+		}
+	}
+
+	std::string qualified(const std::string &key) const { return path_.empty() ? key : path_ + "." + key; }
+
+private:
+	double check_number(const toml::node *n, const std::string &key, double min, double max, bool min_exclusive,
+			double fallback) {
+		const auto v = n->value<double>(); // integers are accepted and converted
+		if (!v || !(n->is_floating_point() || n->is_integer())) {
+			error(n, key, "must be a number");
+			return fallback;
+		}
+		const double d = *v;
+		const bool low = min_exclusive ? !(d > min) : !(d >= min);
+		if (!std::isfinite(d) || low || !(d <= max)) {
+			std::string s = std::string("must be ") + (min_exclusive ? "> " : ">= ") + num(min);
+			if (max < INF) {
+				s += " and <= " + num(max);
+			}
+			error(n, key, s + " (got " + num(d) + ")");
+			return fallback;
+		}
+		return d;
+	}
+
+	const toml::table *table_;
+	std::string path_;
+	const std::string &source_;
+	std::vector<std::string> &errors_;
+	std::set<std::string> used_;
+};
+
+bool parse_toml(std::string_view text, const std::string &source, toml::table &out, std::vector<std::string> &errors) {
+	toml::parse_result result = toml::parse(text, source);
+	if (!result) {
+		const toml::parse_error &err = result.error();
+		errors.push_back(source + ":" + std::to_string(err.source().begin.line) + ": " + std::string(err.description()));
+		return false;
+	}
+	out = std::move(result).table();
+	return true;
+}
+
+bool parse_format_version(Section &root, Manifest &m) {
+	const toml::node *n = root.table() ? root.table()->get("format_version") : nullptr;
+	const std::string v = root.string("format_version", "", true, 16);
+	if (v.empty()) {
+		return false;
+	}
+	int major = -1, minor = -1;
+	char tail = 0;
+	if (std::sscanf(v.c_str(), "%d.%d%c", &major, &minor, &tail) != 2 || major < 0 || minor < 0) {
+		root.error(n, "format_version", "must be \"MAJOR.MINOR\"");
+		return false;
+	}
+	m.format_major = major;
+	m.format_minor = minor;
+	if (major != FORMAT_MAJOR || minor > FORMAT_MINOR) {
+		root.error(n, "format_version",
+				"package format " + v + " is not supported by this game version (supported: " +
+						std::to_string(FORMAT_MAJOR) + ".0 to " + std::to_string(FORMAT_MAJOR) + "." +
+						std::to_string(FORMAT_MINOR) + ")");
+		return false;
+	}
+	return true;
+}
+
+bool valid_package_id(const std::string &id) {
+	// "<publisher>.<name>", lowercase letters, digits, '-', '_' and at least one dot.
+	if (id.size() < 3 || id.size() > 128 || id.front() == '.' || id.back() == '.' || id.find('.') == std::string::npos) {
+		return false;
+	}
+	for (char c : id) {
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) {
+			return false;
+		}
+	}
+	return id.find("..") == std::string::npos;
+}
+
+bool valid_semver(const std::string &v) {
+	int a, b, c;
+	char tail = 0;
+	return std::sscanf(v.c_str(), "%d.%d.%d%c", &a, &b, &c, &tail) >= 3 && a >= 0 && b >= 0 && c >= 0 &&
+			(tail == 0 || tail == '-' || tail == '+');
+}
+
+void check_path(Section &s, const std::string &key, const std::string &path, const char *extension) {
+	if (path.empty()) {
+		return;
+	}
+	const toml::node *n = s.table() ? s.table()->get(key) : nullptr;
+	if (!is_safe_relative_path(path)) {
+		s.error(n, key, "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")");
+	} else if (extension != nullptr) {
+		const std::string ext(extension);
+		if (path.size() <= ext.size() || path.compare(path.size() - ext.size(), ext.size(), ext) != 0) {
+			s.error(n, key, "must end in " + ext);
+		}
+	}
+}
+
+// Reserved sections are validated now so packages written today stay valid, but format 0.1
+// does not simulate them yet.
+void read_kneeling(Section s) {
+	s.choice("side", "right", true, { "left", "right", "both" });
+	s.number("lowering", 0.0, true, 0.0, 0.3, true);
+	s.number("lower_time", 0.0, true, 0.0, 30.0, true);
+	s.number("raise_time", 0.0, true, 0.0, 30.0, true);
+	s.finish();
+}
+
+void read_retarder(Section s) {
+	s.number("max_torque", 0.0, true, 0.0, INF, true);
+	s.integer("stages", 1, true, 1, 10);
+	s.finish();
+}
+
+void read_air_brakes(Section s) {
+	s.number("system_pressure", 0.0, true, 1.0e5, 2.0e6);
+	s.number("cut_in_pressure", 0.0, false, 1.0e5, 2.0e6);
+	s.number("reservoir_volume", 0.0, false, 0.0, 1.0, true);
+	s.number("compressor_flow", 0.0, false, 0.0, 1.0, true);
+	s.number("build_up_time", 0.0, true, 0.0, 5.0);
+	s.number("release_time", 0.0, true, 0.0, 5.0);
+	s.finish();
+}
+
+void read_electrics(Section s) {
+	s.number("voltage", 0.0, true, 0.0, 1000.0, true);
+	s.number("battery_capacity", 0.0, false, 0.0, INF, true);
+	s.number("alternator_current", 0.0, false, 0.0, INF, true);
+	s.finish();
+}
+
+void read_fuel(Section s) {
+	s.number("tank_volume", 0.0, false, 0.0, 10.0, true);
+	s.number("bsfc", 0.0, false, 0.0, 1.0e-6, true);
+	s.finish();
+}
+
+} // namespace
+
+bool is_safe_relative_path(std::string_view path) {
+	if (path.empty() || path.size() > 256 || path.front() == '/' || path.back() == '/') {
+		return false;
+	}
+	if (path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos ||
+			path.find('\0') != std::string_view::npos || path.find("//") != std::string_view::npos) {
+		return false;
+	}
+	std::size_t start = 0;
+	while (start <= path.size()) {
+		const std::size_t end = std::min(path.find('/', start), path.size());
+		const std::string_view part = path.substr(start, end - start);
+		if (part == ".." || part == ".") {
+			return false;
+		}
+		start = end + 1;
+	}
+	return true;
+}
+
+bool parse_manifest(std::string_view text, const std::string &source, Manifest &m, std::vector<std::string> &errors) {
+	const std::size_t before = errors.size();
+	toml::table doc;
+	if (!parse_toml(text, source, doc, errors)) {
+		return false;
+	}
+	Section root(&doc, "", source, errors);
+	if (!parse_format_version(root, m)) {
+		return false; // a different format cannot be checked against these rules
+	}
+	m.id = root.string("id", "", true, 128);
+	if (!m.id.empty() && !valid_package_id(m.id)) {
+		root.error(doc.get("id"), "id", "must look like \"publisher.name\" (lowercase, digits, '-', '_')");
+	}
+	m.name = root.string("name", "", true, 128);
+	m.version = root.string("version", "", true, 64);
+	if (!m.version.empty() && !valid_semver(m.version)) {
+		root.error(doc.get("version"), "version", "must be a semantic version like \"1.2.0\"");
+	}
+	m.type = root.choice("type", "vehicle", true, { "vehicle" });
+	// Kind of vehicle, kebab-case (later "trolleybus", "tram", "coach"); format 0.1 simulates buses.
+	m.kind = root.choice("kind", "bus", true, { "bus" });
+	m.license = root.string("license", "", true, 128);
+	m.authors = root.strings("authors", true, 64);
+	if (m.authors.empty() && doc.get("authors")) {
+		root.error(doc.get("authors"), "authors", "needs at least one entry");
+	}
+	m.description = root.string("description", "", false, 4096);
+	m.definition = root.string("definition", "", true);
+	check_path(root, "definition", m.definition, ".toml");
+	for (const char *key : { "repository", "homepage" }) {
+		std::string &url = key[0] == 'r' ? m.repository : m.homepage;
+		url = root.string(key, "", false, 256);
+		if (!url.empty() && url.rfind("https://", 0) != 0) {
+			root.error(doc.get(key), key, "must be an https:// URL");
+		}
+	}
+	// Requirement on the game version, e.g. ">=0.3" (evaluated once the game has versions).
+	m.game_version = root.string("game_version", "", false, 64);
+	m.model = root.string("model", "", false);
+	check_path(root, "model", m.model, ".glb");
+	Section deps = root.sub("dependencies", false);
+	if (deps.present()) {
+		for (const auto &[k, v] : *deps.table()) {
+			const std::string id(k.str());
+			const std::string req = deps.string(id, "", true, 64);
+			if (!valid_package_id(id)) {
+				deps.error(&v, id, "is not a valid package id");
+			} else if (!req.empty()) {
+				m.dependencies.emplace_back(id, req);
+			}
+		}
+		deps.finish();
+	}
+	root.finish();
+	return errors.size() == before;
+}
+
+bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefinition &d, std::vector<std::string> &errors) {
+	const std::size_t before = errors.size();
+	toml::table doc;
+	if (!parse_toml(text, source, doc, errors)) {
+		return false;
+	}
+	Section root(&doc, "", source, errors);
+	omnia::sim::BusParams &p = d.sim;
+
+	{
+		Section s = root.sub("body", true);
+		Body &b = d.body;
+		b.mass = s.number("mass", 0.0, true, 0.0, 1.0e6, true);
+		b.center_of_mass = s.vec3("center_of_mass", true, -50.0, 50.0);
+		b.has_inertia = s.table() && s.table()->get("inertia");
+		b.inertia = s.vec3("inertia", false, 0.0, 1.0e9);
+		if (b.has_inertia && !(b.inertia.x > 0.0 && b.inertia.y > 0.0 && b.inertia.z > 0.0)) {
+			s.error(s.table()->get("inertia"), "inertia", "all three moments must be > 0");
+		}
+		b.length = s.number("length", 0.0, true, 0.0, 50.0, true);
+		b.width = s.number("width", 0.0, true, 0.0, 5.0, true);
+		b.height = s.number("height", 0.0, true, 0.0, 6.0, true);
+		b.ground_clearance = s.number("ground_clearance", 0.0, true, 0.0, 2.0);
+		b.friction = s.number("friction", 0.0, true, 0.0, 2.0);
+		b.drag_coefficient = s.number("drag_coefficient", 0.0, true, 0.0, 3.0);
+		b.frontal_area = s.number("frontal_area", 0.0, true, 0.0, 30.0);
+		s.finish();
+		p.drag_area = b.drag_coefficient * b.frontal_area;
+	}
+	{
+		Section s = root.sub("steering", true);
+		p.max_steer_angle = s.number("max_angle", p.max_steer_angle, true, 0.0, 1.4, true);
+		d.steering_wheel_node = s.string("wheel_node", "", false);
+		d.steering_wheel_ratio = s.number("wheel_ratio", 0.0, false, 0.0, 50.0, true);
+		s.finish();
+	}
+	{
+		Section s = root.sub("suspension", true);
+		omnia::sim::SuspensionParams &sp = p.suspension;
+		sp.mount_height = s.number("mount_height", sp.mount_height, true, 0.0, 3.0, true);
+		sp.nominal_length = s.number("nominal_length", sp.nominal_length, true, 0.0, 2.0, true);
+		sp.natural_frequency = s.number("natural_frequency", sp.natural_frequency, true, 0.0, 10.0, true);
+		sp.damping_ratio = s.number("damping_ratio", sp.damping_ratio, true, 0.0, 5.0);
+		Section kneeling = s.sub("kneeling", false);
+		if (kneeling.present()) {
+			read_kneeling(kneeling);
+			d.has_kneeling = true;
+		}
+		s.finish();
+	}
+
+	std::string tyre_ref;
+	{
+		std::vector<Section> axles = root.list("axles", true, 8);
+		if (axles.size() != 2 && doc.get("axles")) {
+			root.error(doc.get("axles"), "axles", "format 0.1 supports exactly two axles (got " + std::to_string(axles.size()) + ")");
+		}
+		for (std::size_t i = 0; i < axles.size() && i < 2; ++i) {
+			Section &s = axles[i];
+			Axle a;
+			a.name = s.name("name", true);
+			a.z = s.number("z", 0.0, true, -50.0, 50.0);
+			a.track = s.number("track", 0.0, true, 0.0, 5.0, true);
+			omnia::sim::WheelParams w;
+			w.radius = s.number("wheel_radius", w.radius, true, 0.0, 2.0, true);
+			w.inertia = s.number("wheel_inertia", w.inertia, true, 0.0, 1000.0, true);
+			w.steered = s.boolean("steered", false, true);
+			w.driven = s.boolean("driven", false, true);
+			w.max_brake_torque = s.number("brake_torque", 0.0, true, 0.0, 1.0e6);
+			w.max_parking_brake_torque = s.number("parking_brake_torque", 0.0, true, 0.0, 1.0e6);
+			const double anti_roll = s.number("anti_roll", 0.0, true, 0.0, 1.0e7);
+			const std::string tyre = s.name("tyre", true);
+			a.twin_tyres = s.boolean("twin_tyres", false, false);
+			a.wheel_nodes = s.strings("wheel_nodes", false, 2);
+			if (s.table() && s.table()->get("wheel_nodes") && a.wheel_nodes.size() != 2) {
+				s.error(s.table()->get("wheel_nodes"), "wheel_nodes", "needs two names: [left, right]");
+			}
+			s.finish();
+			if (i == 0) {
+				tyre_ref = tyre;
+				p.suspension.anti_roll_front = anti_roll;
+			} else {
+				if (tyre != tyre_ref) {
+					s.error(s.table()->get("tyre"), "tyre", "format 0.1 uses one tyre model for all axles");
+				}
+				p.suspension.anti_roll_rear = anti_roll;
+			}
+			// Left wheel first (-X).
+			const double z = a.z;
+			omnia::sim::WheelParams left = w, right = w;
+			left.x = -0.5 * a.track;
+			right.x = 0.5 * a.track;
+			left.z = right.z = z;
+			p.wheels[2 * i] = left;
+			p.wheels[2 * i + 1] = right;
+			d.axles.push_back(std::move(a));
+		}
+		if (d.axles.size() == 2) {
+			p.wheelbase = d.axles[1].z - d.axles[0].z;
+			p.front_track = d.axles[0].track;
+			if (!(p.wheelbase > 0.5)) {
+				root.error(doc.get("axles"), "axles", "must be listed from front to rear (wheelbase > 0.5 m)");
+			}
+			if (!p.wheels[0].driven && !p.wheels[2].driven) {
+				root.error(doc.get("axles"), "axles", "at least one axle must be driven");
+			}
+			if (!p.wheels[0].steered || p.wheels[2].steered) {
+				root.error(doc.get("axles"), "axles", "format 0.1 steers the front axle only");
+			}
+		}
+	}
+	{
+		Section tyres = root.sub("tyres", true);
+		if (tyres.present()) {
+			for (const auto &[k, v] : *tyres.table()) {
+				const std::string key(k.str());
+				Section s = tyres.sub(key, true);
+				omnia::sim::TyreParams t;
+				t.mu = s.number("mu", t.mu, true, 0.0, 3.0, true);
+				t.bx = s.number("bx", t.bx, true, 0.0, 100.0, true);
+				t.cx = s.number("cx", t.cx, true, 0.0, 3.0, true);
+				t.ex = s.number("ex", t.ex, true, -10.0, 1.0);
+				t.by = s.number("by", t.by, true, 0.0, 100.0, true);
+				t.cy = s.number("cy", t.cy, true, 0.0, 3.0, true);
+				t.ey = s.number("ey", t.ey, true, -10.0, 1.0);
+				t.rolling_resistance = s.number("rolling_resistance", t.rolling_resistance, true, 0.0, 0.1);
+				t.low_speed_threshold = s.number("low_speed_threshold", t.low_speed_threshold, false, 0.0, 10.0, true);
+				s.finish();
+				if (key == tyre_ref) {
+					p.tyre = t;
+				}
+			}
+			if (!tyre_ref.empty() && !tyres.table()->get(tyre_ref)) {
+				root.error(tyres.table(), "tyres", "no [tyres." + tyre_ref + "] for the axles");
+			}
+			tyres.finish();
+		}
+	}
+	{
+		Section s = root.sub("engine", true);
+		omnia::sim::EngineParams &e = p.engine;
+		s.choice("type", "diesel", true, { "diesel" });
+		const toml::node *curve = s.get("full_load", true);
+		const toml::array *pairs = curve ? curve->as_array() : nullptr;
+		if (curve != nullptr) {
+			if (pairs == nullptr || pairs->size() < 2 || pairs->size() > 64) {
+				s.error(curve, "full_load", "must be an array of 2 to 64 [rpm, torque] pairs");
+			} else {
+				e.full_load.clear();
+				for (std::size_t i = 0; i < pairs->size(); ++i) {
+					const toml::array *pair = pairs->get(i)->as_array();
+					const auto rpm = pair && pair->size() == 2 ? pair->get(0)->value<double>() : std::nullopt;
+					const auto nm = pair && pair->size() == 2 ? pair->get(1)->value<double>() : std::nullopt;
+					const std::string at = "full_load[" + std::to_string(i) + "]";
+					if (!rpm || !nm || !std::isfinite(*rpm) || !std::isfinite(*nm) || *rpm < 0.0 || *nm < 0.0 ||
+							*rpm > 20000.0 || *nm > 1.0e5) {
+						s.error(pairs->get(i), at, "must be [rpm, N*m] with 0 <= rpm <= 20000 and 0 <= N*m <= 100000");
+					} else if (!e.full_load.empty() && !(*rpm > e.full_load.back().first)) {
+						s.error(pairs->get(i), at, "rpm must increase");
+					} else {
+						e.full_load.emplace_back(*rpm, *nm);
+					}
+				}
+			}
+		}
+		e.idle_rpm = s.number("idle_rpm", e.idle_rpm, true, 0.0, 5000.0, true);
+		e.governor_rpm = s.number("governor_rpm", e.governor_rpm, true, 0.0, 20000.0, true);
+		if (e.governor_rpm <= e.idle_rpm) {
+			s.error(s.table() ? s.table()->get("governor_rpm") : nullptr, "governor_rpm", "must be above idle_rpm");
+		}
+		e.inertia = s.number("inertia", e.inertia, true, 0.0, 100.0, true);
+		e.drag_torque_base = s.number("drag_torque_base", e.drag_torque_base, true, 0.0, 1.0e4);
+		e.drag_torque_per_rpm = s.number("drag_torque_per_rpm", e.drag_torque_per_rpm, true, 0.0, 10.0);
+		e.idle_gain = s.number("idle_gain", e.idle_gain, true, 0.0, 1000.0);
+		Section fuel = s.sub("fuel", false);
+		if (fuel.present()) {
+			read_fuel(fuel);
+		}
+		s.finish();
+	}
+	{
+		Section s = root.sub("transmission", true);
+		omnia::sim::GearboxParams &g = p.gearbox;
+		s.choice("type", "torque_converter_automatic", true, { "torque_converter_automatic" });
+		const std::vector<double> ratios = s.numbers("ratios", true, 0.1, 20.0, 1, 16);
+		if (!ratios.empty()) {
+			g.ratios = ratios;
+		}
+		g.reverse_ratio = s.number("reverse_ratio", g.reverse_ratio, true, 0.1, 20.0);
+		g.final_drive = s.number("final_drive", g.final_drive, true, 0.1, 50.0);
+		g.efficiency = s.number("efficiency", g.efficiency, true, 0.0, 1.0, true);
+		g.output_inertia = s.number("output_inertia", g.output_inertia, true, 0.0, 1000.0);
+		g.max_speed = s.number("speed_limiter", g.max_speed, true, 0.0, 100.0, true);
+
+		Section c = s.sub("converter", true);
+		omnia::sim::ConverterParams &cv = p.converter;
+		cv.capacity = c.number("capacity", cv.capacity, true, 0.0, 10.0, true);
+		cv.stall_torque_ratio = c.number("stall_torque_ratio", cv.stall_torque_ratio, true, 1.0, 5.0);
+		cv.coupling_speed_ratio = c.number("coupling_speed_ratio", cv.coupling_speed_ratio, true, 0.0, 1.0, true);
+		cv.lockup_min_gear = c.integer("lockup_min_gear", cv.lockup_min_gear, true, 1, 16);
+		cv.lockup_engage_turbine_rpm = c.number("lockup_engage_turbine_rpm", cv.lockup_engage_turbine_rpm, true, 0.0, 10000.0, true);
+		cv.lockup_release_rpm = c.number("lockup_release_rpm", cv.lockup_release_rpm, true, 0.0, 10000.0, true);
+		c.finish();
+
+		Section sh = s.sub("shifting", true);
+		g.min_upshift_interval = sh.number("min_upshift_interval", g.min_upshift_interval, true, 0.0, 10.0);
+		g.min_downshift_interval = sh.number("min_downshift_interval", g.min_downshift_interval, true, 0.0, 10.0);
+		g.first_gear_speed = sh.number("first_gear_speed", g.first_gear_speed, true, 0.0, 10.0);
+		const std::vector<double> up = sh.numbers("upshift_rpm", true, 0.0, 10000.0, 2, 2);
+		const std::vector<double> down = sh.numbers("downshift_rpm", true, 0.0, 10000.0, 2, 2);
+		if (up.size() == 2) {
+			g.upshift_rpm_low = up[0];
+			g.upshift_rpm_high = up[1];
+		}
+		if (down.size() == 2) {
+			g.downshift_rpm_low = down[0];
+			g.downshift_rpm_high = down[1];
+		}
+		if (up.size() == 2 && down.size() == 2 && !(up[0] > down[0] && up[1] > down[1])) {
+			sh.error(sh.table()->get("upshift_rpm"), "upshift_rpm", "must be above downshift_rpm (at both throttle ends)");
+		}
+		sh.finish();
+
+		Section retarder = s.sub("retarder", false);
+		if (retarder.present()) {
+			read_retarder(retarder);
+		}
+		s.finish();
+	}
+	{
+		Section s = root.sub("brakes", false);
+		if (s.present()) {
+			Section air = s.sub("air", false);
+			if (air.present()) {
+				read_air_brakes(air);
+			}
+			s.finish();
+		}
+	}
+	{
+		Section s = root.sub("electrics", false);
+		if (s.present()) {
+			read_electrics(s);
+		}
+	}
+
+	std::set<std::string> names; // signal names must be unique per kind
+	auto unique = [&](Section &s, const char *kind, const std::string &name) {
+		if (!name.empty() && !names.insert(std::string(kind) + "." + name).second) {
+			s.error(s.table()->get("name"), "name", "\"" + name + "\" is used twice");
+		}
+	};
+	for (Section &s : root.list("doors", false, 8)) {
+		Door door;
+		door.name = s.name("name", true);
+		door.side = s.choice("side", "right", true, { "left", "right" });
+		door.mechanism = s.choice("mechanism", "plug", false, { "plug", "sliding", "inward_swing", "outward_swing", "folding" });
+		door.z = s.number("z", 0.0, true, -50.0, 50.0);
+		door.width = s.number("width", 0.0, true, 0.0, 5.0, true);
+		door.height = s.number("height", 0.0, true, 0.0, 5.0, true);
+		door.open_time = s.number("open_time", 0.0, true, 0.0, 30.0, true);
+		door.close_time = s.number("close_time", 0.0, true, 0.0, 30.0, true);
+		door.nodes = s.strings("nodes", false, 4);
+		door.open_angles = s.numbers("open_angles", false, -3.2, 3.2, 1, 4);
+		if (!door.open_angles.empty() && door.open_angles.size() != door.nodes.size()) {
+			s.error(s.table()->get("open_angles"), "open_angles", "needs one angle per entry of nodes");
+		}
+		s.finish();
+		unique(s, "door", door.name);
+		d.doors.push_back(std::move(door));
+	}
+	for (Section &s : root.list("lights", false, 64)) {
+		Light l;
+		l.name = s.name("name", true);
+		l.kind = s.choice("kind", "telltale", true,
+				{ "headlight", "high_beam", "tail", "brake", "indicator_left", "indicator_right", "hazard", "reverse",
+						"fog", "interior", "telltale", "marker" });
+		l.nodes = s.strings("nodes", false, 16);
+		s.finish();
+		unique(s, "lamp", l.name);
+		d.lights.push_back(std::move(l));
+	}
+	for (Section &s : root.list("displays", false, 16)) {
+		Display x;
+		x.name = s.name("name", true);
+		x.kind = s.choice("kind", "destination", true, { "destination", "side", "rear", "route_number", "interior", "dashboard" });
+		x.node = s.string("node", "", false);
+		x.text = s.string("text", "", false, 256);
+		s.finish();
+		unique(s, "display", x.name);
+		d.displays.push_back(std::move(x));
+	}
+	for (Section &s : root.list("switches", false, 128)) {
+		Switch x;
+		x.name = s.name("name", true);
+		x.kind = s.choice("kind", "push", true, { "push", "toggle" });
+		x.key = s.string("key", "", false, 16);
+		x.node = s.string("node", "", false);
+		s.finish();
+		unique(s, "switch", x.name);
+		d.switches.push_back(std::move(x));
+	}
+	for (Section &s : root.list("instruments", false, 64)) {
+		Instrument x;
+		x.name = s.name("name", true);
+		x.node = s.string("node", "", true);
+		x.source = s.string("source", "", true, 64);
+		x.axis = s.choice("axis", "z", false, { "x", "y", "z" });
+		const std::vector<double> in = s.numbers("input_range", true, -1.0e6, 1.0e6, 2, 2);
+		const std::vector<double> out = s.numbers("angle_range", true, -100.0, 100.0, 2, 2);
+		if (in.size() == 2 && out.size() == 2) {
+			x.input_min = in[0];
+			x.input_max = in[1];
+			x.angle_min = out[0];
+			x.angle_max = out[1];
+			if (in[0] == in[1]) {
+				s.error(s.table()->get("input_range"), "input_range", "needs two different values");
+			}
+		}
+		s.finish();
+		unique(s, "instrument", x.name);
+		d.instruments.push_back(std::move(x));
+	}
+	{
+		Section s = root.sub("scripts", false);
+		if (s.present()) {
+			d.script_api = s.integer("api", 0, true, 0, 0);
+			d.scripts = s.strings("files", true, 32);
+			for (std::size_t i = 0; i < d.scripts.size(); ++i) {
+				check_path(s, "files", d.scripts[i], ".lua");
+			}
+			s.finish();
+		}
+	}
+	root.finish();
+	return errors.size() == before;
+}
+
+} // namespace omnia::package

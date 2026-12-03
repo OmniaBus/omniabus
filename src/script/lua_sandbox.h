@@ -1,0 +1,163 @@
+#pragma once
+// Sandboxed Lua runtime for vehicle scripts (ADR 0003, bus package format ADR 0013).
+// Pure C++ without Godot includes so it stays unit-testable (tests/sim/test_lua_sandbox.cpp).
+//
+// Every script gets its own lua_State with
+//   - a restricted environment: a vetted subset of base, string, table, math and utf8
+//     (no io, os, package/require, debug, coroutine, load/dofile, bytecode),
+//   - a memory limit enforced by a custom allocator,
+//   - a CPU budget per tick: an instruction-count hook plus a wall-clock safety net,
+//   - error isolation: an error escaping a callback disables only that script.
+// The script API (api version 0) is documented in docs/formats/bus-package-v0.md.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+struct lua_State;
+struct lua_Debug;
+
+namespace omnia::script {
+
+constexpr int API_VERSION = 0;
+
+// A signal value exchanged with scripts: nil, number, boolean or string.
+using Value = std::variant<std::monostate, double, bool, std::string>;
+
+struct Limits {
+	std::size_t memory_bytes = 512 * 1024; // per script, all Lua allocations
+	// Per script and entry point: load, each tick (timers + on_tick together), each event.
+	std::int64_t instructions_per_tick = 100000;
+	// Wall-clock safety net per script and tick for work the instruction count does not see
+	// (one VM instruction can compare or copy a long string). Generous: OS preemption counts too.
+	double time_per_tick_ms = 50.0;
+	// Sustained CPU time per script (callbacks incl. garbage collection), decaying average over
+	// about one second of game time: stops scripts that stay just under the per-tick net.
+	double time_per_second_ms = 100.0;
+	std::size_t max_source_bytes = 256 * 1024;
+	std::size_t max_string_bytes = 256; // string outputs and names
+	int max_timers = 32;
+	int max_log_lines_per_tick = 8;
+	std::size_t max_log_line_bytes = 200;
+};
+
+// Signals shared by all scripts of one vehicle. The host writes inputs (vehicle state) and
+// declares the outputs scripts may set (lamps, door commands, displays …) with their type.
+class ScriptIO {
+public:
+	using Map = std::map<std::string, Value, std::less<>>;
+
+	void set_input(std::string_view name, Value value);
+	const Value *input(std::string_view name) const;
+	// Declares an output; its default value fixes the type (number, boolean or string).
+	void declare_output(std::string_view name, Value default_value);
+	const Value *output(std::string_view name) const;
+	const Map &outputs() const { return outputs_; }
+	Map &mutable_outputs() { return outputs_; }
+
+	void log(std::string line);
+	// Returns and clears the collected log lines (script prints and errors).
+	std::vector<std::string> drain_log();
+
+private:
+	Map inputs_;
+	Map outputs_;
+	std::vector<std::string> log_;
+};
+
+class LuaScript {
+public:
+	LuaScript(std::string name, ScriptIO *io, const Limits &limits = Limits());
+	~LuaScript();
+	LuaScript(const LuaScript &) = delete;
+	LuaScript &operator=(const LuaScript &) = delete;
+
+	// Compiles and runs the chunk (text only, never bytecode), then calls on_init().
+	// Returns false (and disables the script) on any error.
+	bool load(std::string_view source);
+	// Advances timers (on_timer) and calls on_tick(dt).
+	void tick(double dt);
+	// Delivers an event, e.g. a switch press: on_event(name, value).
+	void event(std::string_view name, const Value &value);
+
+	const std::string &name() const { return name_; }
+	bool enabled() const { return enabled_; }
+	const std::string &error() const { return error_; }
+	std::size_t memory_used() const { return memory_used_; }
+	double time() const { return time_; }
+
+	// Internal, used by the C callbacks in lua_sandbox.cpp.
+	struct Timer {
+		std::string name;
+		double remaining = 0.0;
+		double interval = 0.0; // > 0: repeating
+		std::uint64_t id = 0; // new on every start, so stale expiries can be recognised
+		bool expired = false; // one-shot timer waiting for its on_timer call
+	};
+	std::uint64_t next_timer_id() { return ++timer_ids_; }
+	static void *allocate(void *ud, void *ptr, std::size_t osize, std::size_t nsize);
+	static void count_hook(lua_State *L, lua_Debug *ar);
+	ScriptIO *io() const { return io_; }
+	const Limits &limits() const { return limits_; }
+	std::vector<Timer> &timers() { return timers_; }
+	int &log_lines_this_tick() { return log_lines_this_tick_; }
+	// Charges extra work done inside library functions to the instruction budget.
+	void charge(std::int64_t instructions);
+	// After charging work that has not been done yet: true (and the budget error is sticky) if
+	// the budget is gone, so the C function can refuse before doing it.
+	bool out_of_budget() {
+		if (instructions_left_ <= 0) {
+			budget_exceeded_ = true;
+		}
+		return budget_exceeded_;
+	}
+
+private:
+	enum class Callback { Init, Tick, Event, Timer };
+	struct Call {
+		LuaScript *self = nullptr;
+		Callback callback = Callback::Init;
+		double dt = 0.0;
+		std::string_view name;
+		const Value *value = nullptr;
+		std::string_view source;
+	};
+
+	static int protected_setup(lua_State *L);
+	static const char *read_source(lua_State *L, void *data, std::size_t *size);
+	double elapsed_ms() const {
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start_).count();
+	}
+	static int protected_load(lua_State *L);
+	static int protected_call(lua_State *L);
+	bool run(Call &call, int (*fn)(lua_State *));
+	void begin_budget();
+	void fail(std::string message);
+
+	std::string name_;
+	ScriptIO *io_;
+	Limits limits_;
+	lua_State *L_ = nullptr;
+	bool enabled_ = false;
+	std::string error_;
+	std::size_t memory_used_ = 0;
+	double time_ = 0.0;
+	std::vector<Timer> timers_;
+	std::uint64_t timer_ids_ = 0;
+	int log_lines_this_tick_ = 0;
+	// CPU budget of the current tick.
+	std::int64_t instructions_left_ = 0;
+	std::chrono::steady_clock::time_point tick_start_;
+	int hook_count_ = 0;
+	double recent_ms_ = 0.0; // decaying sum of callback CPU time
+	bool budget_exceeded_ = false;
+};
+
+} // namespace omnia::script

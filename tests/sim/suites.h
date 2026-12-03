@@ -4,3 +4,5 @@
 void run_tyre_tests();
 void run_powertrain_tests();
 void run_bus_sim_tests();
+void run_lua_sandbox_tests();
+void run_bus_package_tests();
