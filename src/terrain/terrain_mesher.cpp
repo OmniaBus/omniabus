@@ -25,6 +25,18 @@ inline uint32_t prediction(const int16_t *q, int width, int r, int c) {
 	return w + n - nw;
 }
 
+// Index of the sample nearest to `v` on a grid from `lo` every `spacing` with `n` samples whose
+// last one is clamped onto `hi`.
+size_t nearest_sample(double v, double lo, double spacing, int n, double hi) {
+	const double t = std::round((v - lo) / spacing);
+	size_t i = std::isfinite(t) ? static_cast<size_t>(std::clamp(t, 0.0, double(n - 1))) : 0;
+	if (n >= 2 && i + 2 >= size_t(n)) { // the last two samples may be closer than `spacing`
+		const double last = std::min(lo + (n - 1) * spacing, hi), before = lo + (n - 2) * spacing;
+		i = std::abs(v - last) < std::abs(v - before) ? size_t(n - 1) : size_t(n - 2);
+	}
+	return i;
+}
+
 // A distance in whole samples, at least 1 and at most `limit`.
 int samples_for(double metres, double spacing, int limit) {
 	const double n = std::round(metres / spacing);
@@ -175,9 +187,9 @@ std::array<float, 3> GroundCover::colour_at(double x, double z) const {
 	if (width <= 0 || depth <= 0 || palette.empty()) {
 		return DEFAULT_GROUND;
 	}
-	const long c = std::clamp(std::lround((x - min_x) / spacing), 0L, long(width - 1));
-	const long r = std::clamp(std::lround((z - min_z) / spacing), 0L, long(depth - 1));
-	const uint8_t k = classes[size_t(r) * width + c];
+	const size_t c = nearest_sample(x, min_x, spacing, width, max_x);
+	const size_t r = nearest_sample(z, min_z, spacing, depth, max_z);
+	const uint8_t k = classes[r * size_t(width) + c];
 	return k < palette.size() ? palette[k] : palette[0];
 }
 
@@ -253,6 +265,31 @@ float LampLight::at(double x, double y, double z) const {
 		}
 	}
 	return static_cast<float>(std::clamp(e / MAX_LEVEL, 0.0, 1.0));
+}
+
+size_t estimate_vertices(const Heightfield &hf, const MeshParams &params) {
+	if (hf.width < 2 || hf.depth < 2 || !(hf.spacing > 0.0) || !std::isfinite(hf.spacing)) {
+		return 0;
+	}
+	const int limit = std::max(hf.width, hf.depth);
+	const int chunk = samples_for(params.chunk_size, hf.spacing, limit);
+	size_t total = 0;
+	for (double spacing : params.lod_spacing) {
+		const int step = samples_for(spacing, hf.spacing, limit);
+		// Vertex lines per axis summed over the chunks (an upper bound: + 2 for the end line).
+		auto lines = [&](int n, size_t &chunks) {
+			size_t sum = 0;
+			chunks = 0;
+			for (int i0 = 0; i0 < n - 1; i0 += chunk, ++chunks) {
+				sum += size_t(std::min(chunk, n - 1 - i0) / step + 2);
+			}
+			return sum;
+		};
+		size_t cx = 0, cz = 0;
+		const size_t lx = lines(hf.width, cx), lz = lines(hf.depth, cz);
+		total += lx * lz + 2 * (lx * cz + lz * cx); // top grids + skirt rings
+	}
+	return total;
 }
 
 std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,

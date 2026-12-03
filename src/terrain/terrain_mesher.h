@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace omnia::terrain {
@@ -36,6 +37,9 @@ struct GroundCover {
 	double spacing = 4.0;
 	double min_x = 0.0;
 	double min_z = 0.0;
+	// Tile edge: the last column/row sits at min(min + (n - 1) * spacing, max) (format 0.4).
+	double max_x = std::numeric_limits<double>::infinity();
+	double max_z = std::numeric_limits<double>::infinity();
 	std::vector<uint8_t> classes;
 	std::vector<std::array<float, 3>> palette; // colour per class index (sRGB 0..1)
 
@@ -94,6 +98,10 @@ struct ChunkMesh {
 
 // Upper bound of the lamp lookup grid; larger areas get coarser cells.
 constexpr int64_t MAX_LAMP_CELLS = int64_t(1) << 22;
+
+// Number of vertices mesh_terrain() would create (all chunks and LODs, incl. skirts); callers
+// refuse grids above a budget before meshing.
+size_t estimate_vertices(const Heightfield &hf, const MeshParams &params);
 
 // Meshes every chunk and LOD. `ground` and `lamps` may be null (default grass colour, no glow).
 // Uses up to `threads` worker threads (<= 1: on the calling thread). Deterministic: the

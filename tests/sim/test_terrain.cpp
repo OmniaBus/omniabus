@@ -193,6 +193,19 @@ void test_ground_and_glow() {
 	check(g.colour_at(80.0, 44.0)[0] == 0.36f, "class beyond the palette falls back to index 0");
 	check(g.colour_at(-500.0, 9999.0)[0] == 0.36f, "outside the raster clamps to the edge");
 
+	// A 130 m span: 34 samples, the last one clamped onto x = 130 (not 132).
+	GroundCover e;
+	e.width = 34;
+	e.depth = 2;
+	e.spacing = 4.0;
+	e.max_x = 130.0;
+	e.classes.assign(68, 0);
+	e.classes[33] = 1; // last column, row 0
+	e.palette = g.palette;
+	check(e.colour_at(129.5, 0.0)[0] == 0.20f, "edge strip: 129.5 m is nearest to the clamped last sample at 130 m");
+	check(e.colour_at(128.9, 0.0)[0] == 0.36f, "128.9 m is nearest to the sample at 128 m");
+	check(e.colour_at(200.0, 0.0)[0] == 0.20f && e.colour_at(-1e300, 0.0)[0] == 0.36f, "beyond the edges");
+
 	const std::vector<float> heads = { 80.0f, static_cast<float>(plane(80.0, 40.0)) + 8.0f, 40.0f };
 	const LampLight light(heads, 0.0, 0.0, 256.0, 256.0);
 	check_near(light.at(80.0, plane(80.0, 40.0), 40.0), 1.0 / 1.5, 1e-6, "right below a lamp: 1 / MAX_LEVEL");
@@ -253,6 +266,17 @@ void test_determinism_and_errors() {
 	hf.h.pop_back();
 	check(mesh_terrain(hf, nullptr, nullptr, MeshParams(), 1).empty(), "wrong sample count -> no chunks");
 	check(mesh_terrain(make_plane(1, 5), nullptr, nullptr, MeshParams(), 1).empty(), "grid narrower than 2 samples -> no chunks");
+	size_t real = 0;
+	for (const ChunkMesh &c : mesh_terrain(make_plane(300, 200), nullptr, nullptr, MeshParams(), 1)) {
+		real += c.vertex_count();
+	}
+	const size_t est = estimate_vertices(make_plane(300, 200), MeshParams());
+	std::printf("    estimated %zu vertices, meshed %zu\n", est, real);
+	check(est >= real && est < real * 1.3, "vertex estimate is an upper bound close to the real count");
+	Heightfield big;
+	big.width = big.depth = 8193;
+	big.spacing = 4.0;
+	check(estimate_vertices(big, MeshParams()) > 60000000, "8193² samples at 4 m: ~67 M vertices estimated (refused by callers)");
 	Heightfield tiny = make_plane(40, 30, 1e-9);
 	check(mesh_terrain(tiny, nullptr, nullptr, MeshParams(), 1).size() == 3, "absurdly small spacing: step clamped, one chunk");
 	tiny.spacing = 0.0;

@@ -53,6 +53,9 @@ func test_bad_input_is_rejected() -> void:
 	assert_eq(TerrainBuilder.decode_heights(bytes, 1, 33, 0.0, 0.01).size(), 0, "too narrow")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 9000, 9000, 0.0, 0.01).size(), 0, "too large")
 	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 0.0, 0.0).size(), 0, "zero step")
+	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 0.0, 5.0).size(), 0, "step above 1 m")
+	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, 1e9, 0.01).size(), 0, "absurd offset")
+	assert_eq(TerrainBuilder.decode_heights(bytes, 33, 33, INF, 0.01).size(), 0, "infinite offset")
 	expect_error("decodes to")
 	assert_eq(TerrainBuilder.decode_heights(PackedByteArray([1, 2, 3, 4]), 33, 33, 0.0, 0.01).size(), 0, "not zstd")
 
@@ -87,6 +90,20 @@ func test_bad_build_input_is_rejected() -> void:
 	var bad: Dictionary = tile.terrain.duplicate()
 	bad.spacing = 0.0
 	assert_eq(builder.build(_heights(), bad, classes, g, colours, PackedFloat32Array()).size(), 0)
+	var origin: Dictionary = tile.terrain.duplicate()
+	origin.min_x = INF
+	assert_eq(builder.build(_heights(), origin, classes, g, colours, PackedFloat32Array()).size(), 0, "infinite origin")
+	var g_bad: Dictionary = g.duplicate()
+	g_bad.min_z = NAN
+	expect_error("invalid ground-cover grid")
+	assert_eq(builder.build(_heights(), tile.terrain, classes, g_bad, colours, PackedFloat32Array()).size(), 0,
+		"ground cover with a NaN origin")
+	expect_error("vertices (limit")
+	var huge: Dictionary = tile.terrain.duplicate()
+	huge.width = 8193
+	huge.depth = 8193
+	assert_eq(builder.build(_heights(), huge, classes, g, colours, PackedFloat32Array()).size(), 0,
+		"8193² samples at 4 m exceed the vertex budget before anything is allocated")
 	# Without ground cover: default colour, still meshed.
 	assert_eq(builder.build(_heights(), tile.terrain, PackedByteArray(), {}, PackedColorArray(),
 		PackedFloat32Array()).size(), 3, "no ground cover")

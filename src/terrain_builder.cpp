@@ -26,8 +26,9 @@ double ms_since(std::chrono::steady_clock::time_point start) {
 
 bool valid_grid(const Dictionary &d, const char *what) {
 	const int64_t w = d.get("width", 0), h = d.get("depth", 0);
-	const double s = d.get("spacing", 0.0);
-	if (w < 2 || h < 2 || w > TerrainBuilder::MAX_SIDE || h > TerrainBuilder::MAX_SIDE || !(s >= 0.01 && s <= 1000.0)) {
+	const double s = d.get("spacing", 0.0), x = d.get("min_x", 0.0), z = d.get("min_z", 0.0);
+	if (w < 2 || h < 2 || w > TerrainBuilder::MAX_SIDE || h > TerrainBuilder::MAX_SIDE || !(s >= 0.01 && s <= 1000.0) ||
+			!(std::abs(x) <= 1e7) || !(std::abs(z) <= 1e7)) {
 		UtilityFunctions::push_error(String("terrain: invalid ") + what + " grid " + Variant(d).stringify());
 		return false;
 	}
@@ -46,8 +47,10 @@ void TerrainBuilder::_bind_methods() {
 
 PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
 		double offset, double step) {
-	if (width < 2 || depth < 2 || width > MAX_SIDE || depth > MAX_SIDE || !(step > 0.0)) {
-		UtilityFunctions::push_error(vformat("terrain.bin: invalid size %d x %d or step %f", width, depth, step));
+	if (width < 2 || depth < 2 || width > MAX_SIDE || depth > MAX_SIDE || !(step > 0.0 && step <= 1.0) ||
+			!(std::abs(offset) <= 1e5)) {
+		UtilityFunctions::push_error(vformat("terrain.bin: invalid size %d x %d, offset %f or step %f", width, depth,
+				offset, step));
 		return {};
 	}
 	const int64_t bytes = width * depth * 2;
@@ -81,6 +84,12 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 	hf.spacing = terrain["spacing"];
 	hf.min_x = terrain["min_x"];
 	hf.min_z = terrain["min_z"];
+	const size_t budget = ot::estimate_vertices(hf, ot::MeshParams());
+	if (budget > MAX_VERTICES) {
+		UtilityFunctions::push_error(vformat("terrain: %d x %d samples at %f m would need ~%d vertices (limit %d)",
+				hf.width, hf.depth, hf.spacing, int64_t(budget), MAX_VERTICES));
+		return {};
+	}
 	if (heights.size() != int64_t(hf.width) * hf.depth) {
 		UtilityFunctions::push_error(vformat("terrain: %d heights for a %d x %d grid", heights.size(), hf.width, hf.depth));
 		return {};
@@ -98,6 +107,8 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 		gc.spacing = ground["spacing"];
 		gc.min_x = ground["min_x"];
 		gc.min_z = ground["min_z"];
+		gc.max_x = hf.min_x + (hf.width - 1) * hf.spacing; // last sample clamped onto the tile edge
+		gc.max_z = hf.min_z + (hf.depth - 1) * hf.spacing;
 		if (classes.size() != int64_t(gc.width) * gc.depth || palette.is_empty() || palette.size() > 256) {
 			UtilityFunctions::push_error(vformat("terrain: %d ground-cover classes for a %d x %d grid, palette of %d",
 					classes.size(), gc.width, gc.depth, palette.size()));
@@ -109,11 +120,7 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 			gc.palette.push_back({ c.r, c.g, c.b });
 		}
 	}
-	const double min_x = hf.min_x, min_z = hf.min_z;
-	if (!std::isfinite(min_x) || !std::isfinite(min_z) || std::abs(min_x) > 1e7 || std::abs(min_z) > 1e7) {
-		UtilityFunctions::push_error(vformat("terrain: invalid grid origin %f, %f", min_x, min_z));
-		return {};
-	}
+	const double min_x = hf.min_x, min_z = hf.min_z; // finite, checked by valid_grid()
 	const ot::LampLight lamps(std::vector<float>(lamp_heads.ptr(), lamp_heads.ptr() + lamp_heads.size()), min_x, min_z,
 			min_x + (hf.width - 1) * hf.spacing, min_z + (hf.depth - 1) * hf.spacing);
 

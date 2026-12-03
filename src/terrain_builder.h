@@ -20,6 +20,9 @@ protected:
 public:
 	// Largest accepted heightfield (samples per side); bounds the zstd output buffer.
 	static constexpr int64_t MAX_SIDE = 8193;
+	// Vertex budget of one tile's terrain (all LODs; Linz line 38: 0.54 M); refuses absurd grids
+	// such as 8193² samples at 4 m before allocating gigabytes.
+	static constexpr int64_t MAX_VERTICES = 8 * 1000 * 1000;
 
 	// `terrain.bin` (encoding int16-le-pred2d-zstd) -> heights in metres (offset + q * step),
 	// row-major. Empty with an error on a malformed file.
