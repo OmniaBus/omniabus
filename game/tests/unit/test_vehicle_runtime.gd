@@ -400,6 +400,28 @@ func test_decoded_image_size_is_bounded() -> void:
 	assert_true(r.get("error", "").contains("only png"), "KTX2 files are not inlined: %s" % r.get("error"))
 
 
+func test_accessor_sizes_are_bounded() -> void:
+	var accessor := { "componentType": 5126, "type": "VEC3", "count": 20000000 }
+	var r := PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [accessor] })), PKG, "")
+	assert_true(r.get("error", "").contains("without a bufferView"), "20 M zero-filled positions: %s" % r.get("error"))
+	accessor.bufferView = 0
+	accessor.count = 4000000
+	var many := []
+	for i in 3:
+		many.append(accessor)  # 3 x 12 M elements of one bufferView
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": many })), PKG, "")
+	assert_true(r.get("error", "").contains("elements together"), "shared bufferView counted per accessor: %s" % r.get("error"))
+	for bad in [{ "type": "VEC5" }, { "count": -1 }, { "count": "3" }, { "type": 3 }]:
+		var broken := { "componentType": 5126, "type": "VEC3", "count": 3, "bufferView": 0 }
+		broken.merge(bad, true)
+		r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [broken] })), PKG, "")
+		assert_true(r.get("error", "").contains("invalid count or type"), "%s -> %s" % [bad, r.get("error")])
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "SCALAR", "count": 8, "sparse": { "count": 9 } }] })), PKG, "")
+	assert_true(r.get("error", "").contains("sparse count"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "MAT4", "count": 100, "bufferView": 0 }] })), PKG, "")
+	assert_false(r.has("error"), "normal accessors pass: %s" % r.get("error"))
+
+
 func test_runtime_textures_get_mipmaps() -> void:
 	_make_package()
 	var mesh := MeshInstance3D.new()

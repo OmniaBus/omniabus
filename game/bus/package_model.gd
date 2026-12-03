@@ -16,6 +16,11 @@ const MAX_EXTERNAL_URIS := 256
 const MAX_IMAGES := 64
 const MAX_IMAGE_SIDE := 4096
 const MAX_IMAGE_PIXELS := 64 * 1024 * 1024  # all image entries together (~256 MiB RGBA)
+## Godot decodes every accessor into its own arrays (also accessors without data, which it
+## fills with zeros): bound the elements before decoding. A bus is ~10^5-10^6 elements.
+const MAX_ACCESSOR_ELEMENTS := 32 * 1024 * 1024  # components of all accessors together
+const MAX_EMPTY_ACCESSOR_ELEMENTS := 1024 * 1024  # per accessor without bufferView
+const ACCESSOR_COMPONENTS := { "SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16 }
 const CHUNK_BIN := 0x004E4942
 const GLB_MAGIC := 0x46546C67  # "glTF"
 const CHUNK_JSON := 0x4E4F534A
@@ -123,7 +128,9 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 			if key == "images":
 				item.erase("mimeType")
 			changed = true
-	var problem := _check_images(json, bytes.slice(20 + json_len))
+	var problem := _check_accessors(json)
+	if problem.is_empty():
+		problem = _check_images(json, bytes.slice(20 + json_len))
 	if not problem.is_empty():
 		return { "error": problem }
 	if not changed:
@@ -142,6 +149,33 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 	out.append_array(new_json)
 	out.append_array(rest)
 	return { "data": out }
+
+
+## Bounds the decoded size of all accessors: count x components, summed over every accessor
+## (several may share one bufferView); accessors without a bufferView must stay small.
+static func _check_accessors(json: Dictionary) -> String:
+	var accessors: Variant = json.get("accessors", [])
+	if not accessors is Array:
+		return "accessors is not an array"
+	var elements := 0
+	for i in accessors.size():
+		var a: Variant = accessors[i]
+		if not a is Dictionary:
+			return "accessors[%d] is not an object" % i
+		var count := _int(a.get("count"), -1)
+		var components: int = ACCESSOR_COMPONENTS.get(a.get("type"), 0) if a.get("type") is String else 0
+		if count < 0 or components == 0:
+			return "accessors[%d]: invalid count or type" % i
+		var n := count * components
+		if not a.has("bufferView") and n > MAX_EMPTY_ACCESSOR_ELEMENTS:
+			return "accessors[%d]: %d elements without a bufferView" % [i, n]
+		var sparse: Variant = a.get("sparse")
+		if sparse is Dictionary and _int(sparse.get("count"), -1) > count:
+			return "accessors[%d]: sparse count larger than count" % i
+		elements += n
+		if elements > MAX_ACCESSOR_ELEMENTS:
+			return "accessors: more than %d elements together" % MAX_ACCESSOR_ELEMENTS
+	return ""
 
 
 ## Bounds every images[] entry (count, side, total pixels) from the image file headers, before
