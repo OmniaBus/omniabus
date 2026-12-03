@@ -1,11 +1,12 @@
 # ADR 0015: One package concept and the mod index
 
-- **Status:** Proposed — needs the maintainer's decision (see *Open for decision*)
+- **Status:** Accepted (2026-12-03) — all recommendations, see *Decisions*
 - **Date:** 2026-12-03
 - **Refines:** ADR 0005 (decentralised mods, central `mod-index`). **Builds on:** ADR 0003
   (Lua sandbox), ADR 0010 (licences), ADR 0011 (asset storage), ADR 0012 (signed manifests,
-  CDN layout), ADR 0016 (CDN: Cloudflare R2), ADR 0013 (bus package format), ADR 0014 (asset packs). ADR 0012–0014 are
-  drafts written in parallel; where this ADR depends on them it says so.
+  CDN layout), ADR 0013 (package format, accepted), ADR 0016 (content delivery, accepted),
+  ADR 0014 (asset packs). ADR 0012 and 0014 are drafts written in parallel; where this ADR
+  depends on them it says so.
 
 ## Context
 
@@ -37,7 +38,7 @@ own repository on release), that reads everything from the release itself (no ha
 entries), computes the hash and opens the pull request, which then triggers the validation
 CI.
 
-## Decision (proposed)
+## Decision
 
 ### 1. One package concept for all content types
 
@@ -334,45 +335,46 @@ index helper with repository + tag → review → merge → publish. The `omniab
 | Malicious Lua at runtime | ADR 0003 sandbox (the boundary); static check is a review aid only |
 | Malicious text in names/descriptions | Control/format characters refused; shown as plain text |
 
-## Open for decision (maintainer)
+## Decisions (maintainer, 2026-12-03)
 
-1. **One package concept** with ADR 0013's `package.toml` as the common core, plus `kind`
-   (decided, see 16) and the optional `homepage`, `repository`, `game_version` (needs the
-   bus schema of ADR 0013 to accept them).
-2. **Distribution:** zip as a GitHub release asset `<id>-<version>.zip`, GitHub only in v0
+All recommendations accepted:
+
+1. **One package concept** on ADR 0013's `package.toml` (ADR 0013 accepted: `type =
+   "vehicle"` + `kind`, CC0 default package) as the common core, plus the optional
+   `homepage`, `repository`, `game_version`.
+2. **Distribution:** zip as a GitHub release asset `<id>-<version>.zip`; GitHub only in v0
    (Codeberg/GitLab later).
 3. **Entries as JSON**, one file per version, under `packages/<publisher>/<id>/`.
-4. **Listing triggers:** dispatch + issue form + hourly poll (no tokens for modders), rather
-   than modders pushing index PRs with their own tokens.
+4. **Listing triggers:** dispatch + issue form + hourly poll; modders need no tokens.
 5. **Namespaces** bound to GitHub account names *and* ids; new publishers via maintainer
    review.
-6. **Human review for every entry** in v0. Later option: auto-merge new versions of an
-   already listed package when CI is green and the namespace is unchanged.
+6. **Human review for every entry** in v0. (Later option: auto-merge new versions of an
+   already listed package when CI is green and the namespace is unchanged.)
 7. **Licence details:** scripts need a code licence (OSI or CC0); a licence text in the
-   archive is required (ADR 0013: recommended); `OR` expressions accepted if one choice is
-   allowed; the curated OSI list in `policy/licenses.toml`.
+   archive is required; `OR` expressions are accepted if one allowed choice includes a code
+   licence where needed; the curated list in `policy/licenses.toml`.
 8. **Limits:** 256 MiB per archive, 512 MiB unpacked, 4096 files, the file-type allow-list.
-9. ~~**Signing**~~ — **decided** (maintainer, 2026-12-03, with ADR 0016): no signing in
-   phase 1 (sha256 + HTTPS); signing is phase 2 (section 6.1) with a reserved detached
-   `v0/index.json.sig`.
-10. **Withdrawn = disabled** in the game (rather than only a warning).
+9. **Signing:** none in phase 1 (sha256 + HTTPS, ADR 0016); phase 2 per section 6.1 with
+   the reserved detached `v0/index.json.sig`.
+10. **Withdrawn = disabled** in the game (not only a warning).
 11. **Pre-releases** are listed but installed only on opt-in.
-12. **Game version:** introduce a game version number (none exists yet; e.g.
-    `application/config/version`) for `game_version`, or rely on package format + script API
-    versions only.
-13. ~~**CDN**~~ — **decided** (maintainer, 2026-12-03; ADR 0016): Cloudflare R2, bucket
-    `omniabus-mods` at `cdn-mods.omniabus.org`, via rclone (S3 API, no vendor lock-in).
-14. **Load test:** the game needs a headless `--check-package <dir>` entry point and a
-    published headless build for the index CI.
-15. **Archive provenance:** the review summary (all Lua in the check) is enough for v0; a
-    later option is rebuilding the archive with `pack` from the recorded commit in an
-    unprivileged job and requiring identical hashes (needs every package to be packed by the
-    reproducible action).
-16. ~~**Vehicle package type**~~ — **decided** (maintainer, 2026-12-03): one generic
-    `type = "vehicle"` with a required core key `kind` (`"bus"`; later `"tram"`,
-    `"trolleybus"`), and `type = "asset-pack"` for ADR 0014. `kind` is copied into the entry
-    and the compact index, so the in-game browser filters by it; the index policy lists the
-    accepted kinds per type (`policy/limits.toml`).
+12. **Game version:** the game gets a SemVer version number, starting at `0.1.0` in
+    `project.godot` (`application/config/version`); `game_version` requirements are matched
+    against it. The game change itself comes with task Q (first runtime package).
+13. **CDN:** Cloudflare R2, bucket `omniabus-mods` at `cdn-mods.omniabus.org` (ADR 0016; no
+    `mods/` prefix), via rclone (S3 API).
+14. **Load test:** a headless `--check-package <dir>` entry point in the game; it comes with
+    task Q, and the validate job's load-test step is switched on once a headless build is
+    published.
+15. **Archive provenance:** the review summary (files, hashes, all Lua) is enough for v0;
+    rebuilding archives from the recorded commit stays a later option.
+16. **Package types:** `type = "vehicle"` with a required `kind` (`"bus"`; later `"tram"`,
+    `"trolleybus"`) and `type = "asset-pack"` (ADR 0014); `kind` is copied into the entry and
+    the compact index; `policy/limits.toml` lists the accepted kinds per type.
+
+**Follow-ups:** create `OmniaBus/mod-index` from `tools/mod-index-template/` (setup checklist
+in its README); game version number and `--check-package` with task Q; enable `asset-pack` in
+`policy/limits.toml` once ADR 0014 has a validator.
 
 ## Consequences
 
@@ -391,5 +393,5 @@ index helper with repository + tag → review → merge → publish. The `omniab
   `--check-package` mode, and a version number.
 - Running costs: CDN storage/bandwidth for all listed archives (limits in `policy/`), one
   GitHub App, two protected environments.
-- `tools/mod-index-template/` moves to `OmniaBus/mod-index` once this ADR is accepted;
+- `tools/mod-index-template/` moves to `OmniaBus/mod-index` when that repository is created;
   `docs/formats/mod-index-v0/` stays here as the format the game reads.

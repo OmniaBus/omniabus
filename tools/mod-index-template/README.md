@@ -1,8 +1,7 @@
 # Template for the `OmniaBus/mod-index` repository
 
-Draft of ADR 0015 (status *Proposed*). This directory is the intended content of the
-`OmniaBus/mod-index` repository, kept here until the ADR is accepted and the repository is
-created. Workflows under `tools/mod-index-template/.github/` are **inert** here (GitHub only
+Implements ADR 0015 (accepted 2026-12-03). This directory is the intended content of the
+`OmniaBus/mod-index` repository, kept here until the repository is created. Workflows under `tools/mod-index-template/.github/` are **inert** here (GitHub only
 runs `.github/workflows/` at a repository root). The Python tools and their unit tests run in
 this repository's CI (`tools/run_tests.sh`).
 
@@ -39,7 +38,7 @@ release v1.2.0 ──action──► asset <id>-1.2.0.zip
                                                      game: index over HTTPS → archive sha256 check
 ```
 
-## Setting up the repository (when the ADR is accepted)
+## Setting up the repository
 
 1. Create `OmniaBus/mod-index` (public), copy this directory's content to its root, add a
    `LICENSE` (CC0-1.0 for entries and tools, like the mod templates in ADR 0010).
