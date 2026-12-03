@@ -4,6 +4,9 @@
 - **Date:** 2026-12-03
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid
   and tile size). Builds on ADR 0004 (overlay linked by OSM ids).
+- **Amends:** ADR 0006 — its decision "the game only loads tiles, it never generates them"
+  (also a [DECIDED] line in the workspace `CLAUDE.md`) is narrowed, see "Relation to
+  ADR 0006" below.
 
 ## Context
 
@@ -27,7 +30,7 @@ OSM, 13 653 trees). Scripts in `tools/prototypes/` (see the README there); zstd 
 | glb: terrain LOD 1 + 2 | 0.74 | 0.21 | 44 799 | 79 596 |
 | glb: buildings | 10.78 | 0.92 | 385 404 | 128 468 |
 | glb: roads + sidewalks + kerbs + markings | 11.88 | 4.34 | 434 263 | 410 824 |
-| glb: JSON chunk | 0.81 | — | | |
+| glb: JSON chunk | 0.72 | — | | |
 | `terrain.bin` (2 m float32, collision) | 7.27 | 6.08 | | |
 | `trees.bin` + `lamps.bin` + `tile.json` | 0.75 | 0.28 | | |
 | **Total** | **40.34** | **13.9** (glb as a whole: 7.51) | | |
@@ -174,6 +177,18 @@ engine version and not a documented, stable interface for other tools and mods.
   contraction in the collision path); multiplayer requires the same game version anyway.
 - Compression: one zstd stream per tile part; quantised integers (cm) instead of float32.
 
+### Relation to ADR 0006
+
+ADR 0006 decided that the importer produces finished tiles and the game never generates. Its
+reasons were speed and reproducibility: runtime generation from raw sources would be slow and
+give different results on different machines. This ADR keeps both goals but changes the
+boundary: the game still **never reads raw sources and never makes a decision** (no OSM
+parsing, no network solving, no style rules, no randomness without a seed from the tile);
+it only turns already decided, compact geometry into triangles with a deterministic,
+versioned mesher. On acceptance, ADR 0006 is marked *Amended by 0012* and the two
+`CLAUDE.md` lines ("the game only *loads* at runtime, it never generates", "finished tiles")
+are reworded to "the game never decides: it loads tiles and meshes their compact geometry".
+
 ### Migration from tile v0 (0.3), small steps
 
 Each step bumps `format_version`; the game loads only the current version (v0 allows
@@ -216,8 +231,8 @@ breaking changes until the MVP).
 
 1. Grid: Web-Mercator XYZ (recommended) vs. own lon/lat quadtree vs. S2.
 2. Base tile size: z14 (~1.6 km at Linz, recommended) vs. z13 (~3.3 km) vs. z15 (~0.8 km).
-3. Content: hybrid "decide in the importer, mesh in the client" (recommended) vs. staying
-   with baked triangles.
+3. Content: hybrid "decide in the importer, mesh in the client" (recommended; amends ADR 0006's
+   "the game never generates") vs. staying with baked triangles.
 4. Heightfield resolution: 1025² per z14 tile (~1.6 m, recommended) vs. 513² (~3.2 m,
    ~3× smaller, coarser road embankments).
 5. First step: terrain meshed in the client by C++ (recommended, ~95 ms est. per tile, threadable)

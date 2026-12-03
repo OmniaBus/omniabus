@@ -81,7 +81,7 @@ def glb_breakdown(path: Path):
                     p["vertices"] += acc["count"]
                 if attr == "INDICES":
                     p["triangles"] += acc["count"] // 3
-    json_bytes = len(json.dumps(doc).encode())
+    json_bytes = total - len(binary) - 28  # real JSON chunk: file minus header (12) and chunk headers (2 × 8)
     assert sum(p["bytes"] for p in per.values()) <= len(binary), "accessor bytes exceed the BIN chunk"
     return per, total, json_bytes
 
