@@ -268,6 +268,13 @@ void test_validation() {
 		}
 		check(has_error(errors_with("[body]", header + "]\n[body]"), "nested deeper than 32"), "deep table headers too");
 		check(errors_with("[body]", "[body]").empty(), "normal files pass the depth check");
+		const char *const headers[] = { "[\n", "[#x\n", "[=\n", "[[\n", "[ \t\n" };
+		bool all = true;
+		for (const char *h : headers) {
+			all = has_error(errors_with("[body]", std::string(h) + "[body]"), "table header without a key") && all;
+		}
+		check(all, "table headers without a key are refused before toml++ (it asserts)");
+		all = true;
 		// A wrong idea of where a multi-line string ends must not hide a deep key from the check.
 		std::string deep = "x";
 		for (int i = 0; i < 100000; ++i) {
@@ -275,7 +282,6 @@ void test_validation() {
 		}
 		const char *const prefixes[] = { "note = \"\"\"a\\\"\"\"\"\n", "note = \"\"\"a\"\"\"\"\n",
 			"note = \"\"\"a\"\"\"\"\"\n", "note = '''a''''\n", "note = '''a'''''\n" };
-		bool all = true;
 		for (const char *prefix : prefixes) {
 			const bool caught = has_error(errors_with("[body]", "[body]\n" + std::string(prefix) + deep + " = 1"), "nested deeper");
 			if (!caught) {

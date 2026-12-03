@@ -225,8 +225,11 @@ int l_charged_by_length(lua_State *L) {
 	LuaScript *s = script_of(L);
 	// Tag 1: the function reads its whole input (upper, reverse, …); tag 0: only what it returns
 	// (sub, byte, …: a parse loop calling s:byte(i) must not cost O(#s) per call).
-	const bool reads_input = lua_tointeger(L, lua_upvalueindex(2)) == 1;
-	s->charge((reads_input ? string_bytes(L, 1, lua_gettop(L)) / 16 : 0) + lua_gettop(L));
+	// Tag 2: reads its first argument whole (the format of unpack/packsize), the rest by result.
+	const lua_Integer tag = lua_tointeger(L, lua_upvalueindex(2));
+	const int top = lua_gettop(L);
+	const std::int64_t read = tag == 1 ? string_bytes(L, 1, top) : tag == 2 ? string_bytes(L, 1, std::min(top, 1)) : 0;
+	s->charge(read / 16 + top);
 	if (s->out_of_budget()) {
 		return luaL_error(L, "CPU budget exceeded");
 	}
@@ -735,8 +738,11 @@ int LuaScript::protected_setup(lua_State *L) {
 	for (const char *fn : { "lower", "pack", "reverse", "upper" }) {
 		wrap(L, fn, l_charged_by_length, 1);
 	}
-	for (const char *fn : { "byte", "char", "sub", "unpack" }) {
+	for (const char *fn : { "byte", "char", "sub" }) {
 		wrap(L, fn, l_charged_by_length, 0);
+	}
+	for (const char *fn : { "unpack", "packsize" }) {
+		wrap(L, fn, l_charged_by_length, 2);
 	}
 	lua_pop(L, 1);
 

@@ -287,6 +287,7 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 	int line = 1, dots = 0, brackets = 0;
 	char quote = 0; // inside a single-line string
 	bool header = false;
+	bool line_start = true; // only blanks so far on this line
 	std::size_t i = 0;
 	auto fail = [&](const char *what) {
 		errors.push_back(source + ":" + std::to_string(line) + ": " + what);
@@ -341,6 +342,20 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 				return fail("keys nested deeper than 32 levels");
 			}
 			dots = 0;
+		} else if (c == '[' && brackets == 0 && line_start) {
+			// Table header: toml++ asserts (and assumes in release builds) that a key follows.
+			std::size_t k = i + 1 < text.size() && text[i + 1] == '[' ? i + 2 : i + 1;
+			while (k < text.size() && (text[k] == ' ' || text[k] == '\t')) {
+				++k;
+			}
+			const char next = k < text.size() ? text[k] : '\n';
+			if (!(std::isalnum(static_cast<unsigned char>(next)) || next == '_' || next == '-' || next == '"' ||
+						next == '\'')) {
+				return fail("table header without a key");
+			}
+			brackets = 1;
+			header = true;
+			dots = 0;
 		} else if (c == '[' || c == '{') {
 			if (++brackets > MAX_BRACKET_DEPTH) {
 				return fail("arrays or inline tables nested deeper than 16 levels");
@@ -360,6 +375,9 @@ bool key_depth_ok(std::string_view text, const std::string &source, std::vector<
 			++line;
 			dots = 0;
 			quote = 0;
+			line_start = true;
+		} else if (c != ' ' && c != '\t' && c != '\r') {
+			line_start = false;
 		}
 		++i;
 	}

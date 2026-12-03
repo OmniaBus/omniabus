@@ -419,6 +419,11 @@ void test_format_and_log_hardening() {
 	ScriptIO nio;
 	LuaScript named("scripts/\xe2\x80\xae" "evil.lua", &nio);
 	check(named.name().find("\\xe2\\x80\\xae") != std::string::npos, "script names are escaped: " + named.name());
+	Fixture fmt;
+	fmt.load("local f = string.rep(' ', 200000) .. 'b' function on_tick() for i = 1, 40 do string.unpack(f, 'x') string.packsize(f) end end");
+	t1 = std::chrono::steady_clock::now();
+	fmt.script->tick(0.01);
+	check(!fmt.script->enabled() && ms_since(t1) < 20.0, "string.unpack/packsize formats are charged: " + fmt.script->error());
 	Fixture q;
 	q.load("vehicle.set('text', string.format('%q %q %s', nil, true, false))");
 	check(q.text() == "nil true false", "%q keeps nil and booleans as literals: " + q.text());
