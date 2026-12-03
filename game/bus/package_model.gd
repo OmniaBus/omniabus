@@ -21,6 +21,11 @@ const MAX_IMAGE_PIXELS := 64 * 1024 * 1024  # all image entries together (~256 M
 ## A bus is ~10^5-10^6 elements.
 const MAX_ACCESSOR_ELEMENTS := 32 * 1024 * 1024  # components, all accessors and all references
 const MAX_PRIMITIVES := 4096
+## The scene build is superlinear in the node count, and every animation channel decodes its
+## sampler again: bound the structure too (a bus has a few hundred nodes, no animations yet).
+const MAX_ENTRIES := 4096  # per top-level array (nodes, meshes, materials, animations, …)
+const MAX_CHANNELS := 4096  # animation channels together
+const MAX_JOINTS := 65536  # skin joints together
 const MAX_EMPTY_ACCESSOR_ELEMENTS := 1024 * 1024  # per accessor without bufferView
 const ACCESSOR_COMPONENTS := { "SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16 }
 const CHUNK_BIN := 0x004E4942
@@ -130,7 +135,9 @@ static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dic
 			if key == "images":
 				item.erase("mimeType")
 			changed = true
-	var problem := _check_accessors(json)
+	var problem := _check_structure(json)
+	if problem.is_empty():
+		problem = _check_accessors(json)
 	if problem.is_empty():
 		problem = _check_images(json, bytes.slice(20 + json_len))
 	if not problem.is_empty():
@@ -213,12 +220,33 @@ static func _accessor_references(json: Dictionary) -> Dictionary:
 	for skin in _array(json, "skins"):
 		if skin is Dictionary and skin.has("inverseBindMatrices"):
 			out.append(_int(skin.inverseBindMatrices, -1))
+	var channels := 0
 	for anim in _array(json, "animations"):
-		for sampler in _array(anim, "samplers"):
+		var samplers := _array(anim, "samplers")
+		# Godot decodes a sampler's input and output again for every channel that uses it.
+		for channel in _array(anim, "channels"):
+			channels += 1
+			if channels > MAX_CHANNELS:
+				return { "error": "more than %d animation channels" % MAX_CHANNELS }
+			var index := _int(channel.get("sampler") if channel is Dictionary else null, -1)
+			if index < 0 or index >= samplers.size() or not samplers[index] is Dictionary:
+				return { "error": "animation channel sampler %d out of range" % index }
 			for key in ["input", "output"]:
-				if sampler is Dictionary and sampler.has(key):
-					out.append(_int(sampler[key], -1))
+				out.append(_int(samplers[index].get(key), -1))
 	return { "list": out }
+
+
+## Entry counts: every top-level array, skin joints together.
+static func _check_structure(json: Dictionary) -> String:
+	for key in json:
+		if json[key] is Array and json[key].size() > MAX_ENTRIES:
+			return "%s: more than %d entries" % [key, MAX_ENTRIES]
+	var joints := 0
+	for skin in _array(json, "skins"):
+		joints += _array(skin, "joints").size()
+		if joints > MAX_JOINTS:
+			return "skins: more than %d joints together" % MAX_JOINTS
+	return ""
 
 
 static func _array(d: Variant, key: String) -> Array:

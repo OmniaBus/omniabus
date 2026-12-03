@@ -432,9 +432,31 @@ func test_accessor_sizes_are_bounded() -> void:
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions],
 			"skins": [{ "inverseBindMatrices": 7 }] })), PKG, "")
 	assert_true(r.get("error", "").contains("out of range"), str(r.get("error")))
-	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "meshes": [{ "primitives": [
+	# Every animation channel decodes its sampler again.
+	var channels := []
+	for i in 1000:
+		channels.append({ "sampler": 0, "target": { "node": 0, "path": "translation" } })
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "nodes": [{}],
+			"animations": [{ "samplers": [{ "input": 0, "output": 0 }], "channels": channels }] })), PKG, "")
+	assert_true(r.get("error", "").contains("over all references"), "1000 channels on one sampler: %s" % r.get("error"))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions],
+			"animations": [{ "samplers": [], "channels": [{ "sampler": 3 }] }] })), PKG, "")
+	assert_true(r.get("error", "").contains("sampler 3 out of range"), str(r.get("error")))
+	# Structure: entries per top-level array, joints.
+	var nodes := []
+	nodes.resize(PackageModel.MAX_ENTRIES + 1)
+	nodes.fill({})
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "nodes": nodes })), PKG, "")
+	assert_true(r.get("error", "").contains("nodes: more than"), str(r.get("error")))
+	var joints := []
+	joints.resize(PackageModel.MAX_JOINTS / 2 + 1)
+	joints.fill(0)
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "skins": [{ "joints": joints }, { "joints": joints }] })), PKG, "")
+	assert_true(r.get("error", "").contains("joints together"), str(r.get("error")))
+	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [positions], "nodes": [{}], "meshes": [{ "primitives": [
 			{ "attributes": { "POSITION": 0, "NORMAL": 0 }, "targets": [{ "POSITION": 0 }] }] }],
-			"animations": [{ "samplers": [{ "input": 0, "output": 0 }] }] })), PKG, "")
+			"animations": [{ "samplers": [{ "input": 0, "output": 0 }],
+				"channels": [{ "sampler": 0, "target": { "node": 0, "path": "translation" } }] }] })), PKG, "")
 	assert_false(r.has("error"), "a few references pass: %s" % r.get("error"))
 	r = PackageModel.inline_glb(_glb(JSON.stringify({ "accessors": [{ "type": "MAT4", "count": 100, "bufferView": 0 }] })), PKG, "")
 	assert_false(r.has("error"), "normal accessors pass: %s" % r.get("error"))
