@@ -1,9 +1,10 @@
 # ADR 0012: Global tile grid and tile content
 
 - **Status:** Proposed
-- **Date:** 2026-12-03
+- **Date:** 2026-12-03 (extended the same day after maintainer feedback)
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid
-  and tile size). Builds on ADR 0004 (overlay linked by OSM ids).
+  and tile size). Builds on ADR 0004 (overlay linked by OSM ids). Related, drafted in
+  parallel: ADR 0014 (placed objects), ADR 0016 (CDN layout on Cloudflare R2).
 - **Amends:** ADR 0006 — its decision "the game only loads tiles, it never generates them"
   (also a [DECIDED] line in the workspace `CLAUDE.md`) is narrowed, see "Relation to
   ADR 0006" below.
@@ -87,7 +88,7 @@ centre is denser than the suburbs).
 With compact content, the 2 m heightfield is ~90 % of the bytes (Austria: ~15 GB, of which
 buildings 0.14 GB and roads 0.18 GB). Alpine terrain compresses worse than Linz, so the
 Austria figures may be 1.5–2× higher for terrain. Trees are not extrapolated: forests are
-48 % of Austria; explicit tree records do not scale there (see "Later steps").
+48 % of Austria; explicit tree records do not scale there (see migration step 8, "Later").
 
 ## Options
 
@@ -154,11 +155,39 @@ engine version and not a documented, stable interface for other tools and mods.
   resolution). int16 with a per-tile offset and step (≤ 2 cm), predictor + zstd. That is
   ~1.6× the samples of the 2 m grid measured above: ~0.75 MB per z14 tile at Linz, Austria
   ~24 GB of terrain (513² would be ~8 GB: coarser grids compress less per sample).
-- **Versioning and CDN (ADR 0006):** every tile file is addressed by its content hash
-  (`tiles/<format-major>/<z>/<x>/<y>/<sha256>.<ext>`), so CDN objects are immutable and cache
-  forever. Only small **manifests** change: one per z8 region (~100 km) listing, per tile,
-  format version, data version, size and sha256 of each part. The client verifies every
-  sha256 before use (v0 writes the hashes but never checks them).
+- **Versioning and CDN (ADR 0006, ADR 0016):** every tile part is addressed by its content
+  hash, so CDN objects are immutable and cache forever. **Region manifests** (one per z8
+  region, ~100 km) list, per tile, format version, data version, size and `sha256` of each
+  part; they are content-addressed too. Each data release has **one head** that lists the
+  region manifests by `sha256`. The bucket layout and URLs (Cloudflare R2 under
+  `cdn.omniabus.org`) are defined in ADR 0016, not here. The client verifies every `sha256`
+  before use (v0 writes the hashes but never checks them).
+- **Integrity, phase 1 (maintainer decision 2026-12-03, with ADR 0016): no signing.** The
+  game fetches the release head over **HTTPS from an omniabus.org domain** and verifies
+  every region manifest and every part by `sha256` against it. Parts may therefore come from
+  any mirror or cache — a changed byte fails its hash — as long as the head itself comes from
+  our domain. Heads, manifests and the mod index are unsigned; no keys or secrets are needed.
+- **Signing, later phase:** the head reserves an optional `signature` field (and ADR 0016 a
+  detached-signature location); a phase-1 client ignores it, so adding signatures needs no
+  format break. Signing becomes necessary when heads themselves are mirrored or distributed
+  offline. Planned scheme: Ed25519; an offline **root key** (public half compiled into the
+  game) only certifies short-lived **signing keys**; rotation = the root certifies a new
+  signing key; a compromised signing key is revoked by a root-signed revocation list or a
+  game release, never by the compromised key itself.
+- **Freshness:** release heads carry a release number (and, once signed, an expiry date).
+  For the *latest* pointer the client never goes back to an older release than it has seen
+  (no rollback); an explicitly named older release (e.g. pinned by a multiplayer session) is
+  still accepted while it is inside the retention period.
+- **Retention:** every data release stays on the CDN for a fixed period after it was
+  superseded (proposed: 90 days), independent of the format-major window below.
+- **Compatibility policy (from the MVP on):** the format major is part of the CDN path
+  (ADR 0016). Minor versions only add (readers ignore unknown fields and parts).
+  Each part (terrain, network, …) also has its own schema version; the format version is the
+  combination the importer writes, and a part schema change that old clients cannot ignore
+  bumps the major. A new major is built and published **next to** the old one; the CDN keeps
+  at least the current and the previous major (deprecation window e.g. 12 months or two game releases,
+  announced in the index). The client loads the newest major it understands. Until the MVP,
+  breaking changes stay allowed as today.
 - **Overlay (ADR 0004):** overlay entries key on the **OSM element type and id**
   (`n123`, `w456`, `r789` — OSM ids are only unique per type; v0 stores bare ids) plus, for
   POIs, a WGS84 anchor. Overlay data is tile-independent; the importer decides which tiles an
@@ -176,6 +205,44 @@ engine version and not a documented, stable interface for other tools and mods.
   geometry must be bit-identical between clients of one game version (no fast-math, no FMA
   contraction in the collision path); multiplayer requires the same game version anyway.
 - Compression: one zstd stream per tile part; quantised integers (cm) instead of float32.
+
+### What is not in a tile
+
+- **Timetables (GTFS) are a separate layer**, versioned per feed and released on their own
+  cycle (operators change timetables several times a year; historical timetables may be
+  wanted). They reference stops through stable stop ids; the importer derives the mapping GTFS
+  `stop_id` → stop in a tile (OSM `ref`/`gtfs:stop_id` tags, name and distance matching) and
+  the overlay (ADR 0004) only corrects it.
+- **Raw OSM tags** (and the v0 `roads` list in `tile.json`) stay on the importer side; the
+  client only gets decided data it renders or simulates — including display names of stops,
+  routes and places (ADR 0014).
+
+### Delivery, cache and sessions
+
+- **Client cache:** a content-addressed store (by sha256) with a user-set size budget
+  (default e.g. 5 GB). Eviction is least-recently-used, weighted by distance from the player;
+  tiles of the running session and pinned offline packs are never evicted.
+- **Offline region packs:** a named subset of the manifests (e.g. "Upper Austria complete",
+  ~3.6 GB with 1025² heights) that the player downloads in one go and pins. Packs are just
+  lists of content hashes, so they share cached files with normal streaming.
+- **Multiplayer:** the session handshake carries the game/mesher version and the data
+  release (manifest release number + hash of the region manifests in use). All players must
+  use the same data; a client with another release downloads the session's release by its
+  name (allowed while it is in the retention period, see freshness) or cannot join.
+
+### Open data obligations (ODbL)
+
+Tiles contain data derived from OSM, so they are a derivative database (ODbL) and are
+themselves released under the **ODbL** (share-alike, §4.4) with the notice §4.2 requires.
+For every data release we **offer** (linked from the game and the download page) a
+machine-readable release note: importer version (git tag/commit), the exact OSM input (planet
+replication sequence number / timestamp, or the extract itself kept with the release —
+Geofabrik does not archive old extracts for long), the `world` overlay commit (the
+"additional contents") and the DEM and imagery sources with their versions. Together with the
+GPL importer this is the "method of making the alterations (such as an algorithm), including
+any additional Contents" that ODbL §4.6(b) accepts instead of the whole derived database. The
+notes stay available as long as the release is distributed. Attribution for all sources ships
+with each release and is shown in the game.
 
 ### Relation to ADR 0006
 
@@ -198,19 +265,31 @@ breaking changes until the MVP).
    `terrain.bin` becomes int16 cm (offset + step in `tile.json`) and feeds both collision and a
    C++ terrain mesher (LODs and skirts as today); add a ground-cover raster (`uint8`, 4 m) with
    a palette in `tile.json`; the baked street-light glow on terrain is computed in the client
-   from `lamps.bin` (roads keep their baked alpha until step 4). Verify sha256 on load.
+   from `lamps.bin` (roads keep their baked alpha until step 5). Verify sha256 on load.
    Line-38 tile: 40.3 → ~25 MB (−37 %; heightfield zstd-packed, the rest raw), 13.9 → ~7 MB
    (−50 %) with every part zstd-compressed.
 2. **0.5 — zstd + manifest:** every part zstd-compressed, a manifest per tile set; record DEM
    fill info (v0 roadmap item).
-3. **0.6 — global grid:** importer cuts z14 tiles with `z/x/y` ids and `enu-v1` frames
+3. **0.6 — placed objects** (ADR 0014): lamps and trees become generic instances; the OSM
+   `roads` list leaves `tile.json`.
+4. **0.7 — global grid:** importer cuts z14 tiles with `z/x/y` ids and `enu-v1` frames
    (ellipsoidal heights, geoid applied — ADR 0007); several Linz tiles; streaming and a loading
    screen in the game.
-4. **0.7 — roads:** centrelines + cross-section profiles + node heights + junction polygons;
-   C++ road mesher (carriageway, sidewalks, kerbs, markings, collision); drop them from the glb.
-5. **0.8 — buildings:** footprint + heights + levels + roof + style seed + shop flags; C++
+5. **0.8 — roads and lane graph:** centrelines + cross-section profiles + node heights +
+   junction polygons; C++ road mesher (carriageway, sidewalks, kerbs, markings, collision);
+   drop them from the glb. The same step writes the **lane graph**, so AI traffic (phase 3)
+   needs no format change: lanes per segment (id, direction, width, allowed vehicles such as
+   bus lanes, speed limit), lane connections through junctions (turn relations incl. OSM
+   `turn:lanes` and restriction relations), stop lines per approach, priority/give-way, and
+   signal groups that link to signal controllers (ADR 0014).
+6. **0.9 — buildings:** footprint + heights + levels + roof + style seed + shop flags; C++
    building mesher; the glb is then empty except for referenced POI models.
-6. **Later:** far-LOD pyramid (z12/z10/z8 heightfields and silhouettes); vegetation from
+7. **0.10 — structures:** explicit descriptions for **bridges** (deck profile, piers,
+   abutments, railings), **tunnels** (portals, tube profile, a cut-out in the terrain mesh and
+   collision) and **multi-level junctions** (ramps with their own height profile, layer
+   order). Today they are projected onto the ground mask (a v0 limitation); until this step
+   bridges stay straight spans as in v0.
+8. **Later:** far-LOD pyramid (z12/z10/z8 heightfields and silhouettes); vegetation from
    wood polygons + seed rules in the client instead of per-tree records (needed before
    forested regions); imagery layer and attribution per tile (ADR 0011).
 
@@ -225,8 +304,11 @@ breaking changes until the MVP).
 - A debugging tool that dumps a client-meshed tile as glb is needed.
 - The z14 tile size varies with latitude (2.45 km at the equator, 1.22 km at 60°); acceptable
   for streaming, and dense areas can split to z15.
-- Bridges, tunnels and multi-level junctions need explicit descriptions (deck, ramps) —
-  they are currently projected onto the ground mask and are a known v0 limitation.
+- Bridges, tunnels and multi-level junctions get explicit descriptions in step 0.10; until
+  then the v0 limitation (projected onto the ground mask) remains.
+- Phase 1 needs no keys; mirrors are safe for parts and manifests but not for the head. Once
+  signing is introduced, it needs an offline key-handling process.
+- Two format majors on the CDN at times doubles storage for the deprecation window.
 
 ## Open — decisions for the maintainer
 
@@ -238,3 +320,6 @@ breaking changes until the MVP).
    ~3× smaller, coarser road embankments).
 5. First step: terrain meshed in the client by C++ (recommended, ~95 ms est. per tile, threadable)
    or GDScript (~465 ms per tile — slower than loading the baked terrain, ~255 ms).
+6. Retention of superseded data releases (proposed: 90 days); when to introduce signing
+   (proposed: when heads are first mirrored or shipped offline).
+7. Deprecation window for old format majors after the MVP (proposed: 12 months / two releases).

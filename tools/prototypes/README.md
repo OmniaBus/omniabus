@@ -14,3 +14,9 @@ ADR 0012 (global tile grid and tile content) — run against a tile-v0 directory
 | `terrain_mesh_bench.cpp` | Same terrain meshing in plain C++ (no GPU upload): `g++ -O2 -std=c++17 terrain_mesh_bench.cpp -o tmb && ./tmb terrain.bin <width> <depth> <spacing>` |
 
 The importer venv (`~/OmniaBus/.tools/venv-importer`) has numpy and pyosmium.
+
+ADR 0014 (placed objects):
+
+| Script | Measures |
+|--------|----------|
+| `instances_estimate.py <tile_dir>` | Re-encodes `trees.bin` + `lamps.bin` as generic instance records (class string table, cm positions, params blob) and compares raw/zstd sizes with v0. Needs numpy + `zstd`. |
