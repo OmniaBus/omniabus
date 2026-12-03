@@ -168,9 +168,9 @@ engine version and not a documented, stable interface for other tools and mods.
   every region manifest and every part by `sha256` against it. Parts may therefore come from
   any mirror or cache — a changed byte fails its hash — as long as the head itself comes from
   our domain. Heads, manifests and the mod index are unsigned; no keys or secrets are needed.
-- **Signing, later phase:** the head reserves an optional `signature` field (and ADR 0016 a
-  detached-signature location); a phase-1 client ignores it, so adding signatures needs no
-  format break. Signing becomes necessary when heads themselves are mirrored or distributed
+- **Signing, later phase (ADR 0016 phase 2):** the signature is a **detached envelope** over
+  the unchanged head (`latest/world-<major>.sig`, ADR 0016 §2/§4); a phase-1 client never
+  reads it, so adding signatures needs no format break. Signing becomes necessary when heads themselves are mirrored or distributed
   offline. Planned scheme: Ed25519; an offline **root key** (public half compiled into the
   game) only certifies short-lived **signing keys**; rotation = the root certifies a new
   signing key; a compromised signing key is revoked by a root-signed revocation list or a
@@ -180,14 +180,14 @@ engine version and not a documented, stable interface for other tools and mods.
   (no rollback); an explicitly named older release (e.g. pinned by a multiplayer session) is
   still accepted while it is inside the retention period.
 - **Retention:** every data release stays on the CDN for a fixed period after it was
-  superseded (proposed: 90 days), independent of the format-major window below.
+  superseded (**90 days**), independent of the format-major window below.
 - **Compatibility policy (from the MVP on):** the format major is part of the CDN path
   (ADR 0016). Minor versions only add (readers ignore unknown fields and parts).
   Each part (terrain, network, …) also has its own schema version; the format version is the
   combination the importer writes, and a part schema change that old clients cannot ignore
   bumps the major. A new major is built and published **next to** the old one; the CDN keeps
-  at least the current and the previous major (deprecation window e.g. 12 months or two game releases,
-  announced in the index). The client loads the newest major it understands. Until the MVP,
+  at least the current and the previous major (deprecation window **12 months or two game
+  releases**, announced in the index). The client loads the newest major it understands. Until the MVP,
   breaking changes stay allowed as today.
 - **Overlay (ADR 0004):** overlay entries key on the **OSM element type and id**
   (`n123`, `w456`, `r789` — OSM ids are only unique per type; v0 stores bare ids) plus, for
