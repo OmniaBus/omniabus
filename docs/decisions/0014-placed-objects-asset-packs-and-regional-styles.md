@@ -80,7 +80,11 @@ Every placed object is one record:
   ignores the object. Unknown parameters and links are ignored. **New classes therefore need
   no format bump**; only a new record layout bumps the `instances` schema version.
 - **Links** point into the `network` part (signal groups, lighting schedules, lanes, stop
-  ids) or to other instances (a cable lamp's anchor poles), by tile-local ids.
+  ids) or to other instances (a cable lamp's anchor poles), by tile-local ids. An
+  instance's id is its **record index** in the `instances` part; links never cross tiles,
+  and all parts of a tile are rebuilt together, so indices stay consistent within one tile
+  build (they are not stable across builds — the overlay keys on OSM ids and anchors, never
+  on instance indices).
 - **Binary layout** (column-wise, zstd): class index `u16` into a per-tile string table,
   position `int32` cm × 3, heading `int16` (1/10 000 rad), scale `u16` (1/1000), params
   offset `u32` into a per-tile params blob (typed key/value; `0xFFFFFFFF` = none), links in
@@ -134,6 +138,12 @@ lane graph (ADR 0012 step 0.8); lamps link to a lighting schedule (today: all la
 - **Improving a lamp model = a new pack version**; tiles stay unchanged and are not
   re-downloaded.
 - Attribution of every loaded asset is shown in the game alongside tile attribution.
+- **Budgets:** a class→model mapping multiplies over every instance (13 653 trees on the
+  line-38 tile), so the class registry gives each class a budget (triangles per LOD,
+  texture size, draw calls, file size). Pack CI rejects assets over budget, and the client
+  checks the same limits when it loads a pack and falls back to the built-in asset for that
+  class if one is exceeded — this also bounds damage from a broken or hostile community pack
+  while packs are unsigned (phase 1, ADR 0012).
 
 ### 5. Hand-made landmarks (example: Cologne Cathedral)
 
@@ -189,11 +199,11 @@ authors = ["…"]
 repository = "https://github.com/OmniaBus/world-assets"
 game_version = ">=0.6"
 
+# asset-pack fields (this ADR); plain keys must come before the first [table]
+region = "at.ooe.linz"
+
 [dependencies]
 "omniabus.at-street-furniture" = "^7.0"
-
-# asset-pack fields (this ADR)
-region = "at.ooe.linz"
 
 [style]                                   # class -> asset
 "street_light.suspended" = "linz_cable_lamp"
@@ -244,9 +254,12 @@ Manifest entry for one tile:
     "network":   { "sha256": "…", "size": 90000,  "schema": 1 },
     "buildings": { "sha256": "…", "size": 62000,  "schema": 1 },
     "instances": { "sha256": "…", "size": 55000,  "schema": 1 },
-    "source":    { "sha256": "…", "size": 85000,  "schema": 1, "optional": true } },
-  "packs": { "omniabus.linz-street-furniture": "3.1.0", "omniabus.at-street-furniture": "7.2.0" } }
+    "source":    { "sha256": "…", "size": 85000,  "schema": 1, "optional": true } } }
 ```
+
+The tile entry names no asset packs: the client picks styles from the tile's region keys
+(section 4), and the release head lists the official packs (id, version, `sha256`) for the
+whole release, so a pack update changes the head but no region manifest.
 
 (`8842/5672` is the z14 tile at 14.2872° E, 48.3292° N, the v0 tile origin; the z8 parent is
 `138/88`. Sizes are scaled by area (2.6 of 7.26 km²) from the line-38 measurements in ADR 0012

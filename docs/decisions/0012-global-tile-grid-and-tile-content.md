@@ -159,7 +159,7 @@ engine version and not a documented, stable interface for other tools and mods.
   hash, so CDN objects are immutable and cache forever. **Region manifests** (one per z8
   region, ~100 km) list, per tile, format version, data version, size and `sha256` of each
   part; they are content-addressed too. Each data release has **one head** that lists the
-  region manifests by `sha256`. The bucket layout and URLs (Cloudflare R2 under
+  region manifests and the official asset packs (ADR 0014; id, version) by `sha256`. The bucket layout and URLs (Cloudflare R2 under
   `cdn.omniabus.org`) are defined in ADR 0016, not here. The client verifies every `sha256`
   before use (v0 writes the hashes but never checks them).
 - **Integrity, phase 1 (maintainer decision 2026-12-03, with ADR 0016): no signing.** The
@@ -226,7 +226,8 @@ engine version and not a documented, stable interface for other tools and mods.
   ~3.6 GB with 1025² heights) that the player downloads in one go and pins. Packs are just
   lists of content hashes, so they share cached files with normal streaming.
 - **Multiplayer:** the session handshake carries the game/mesher version and the data
-  release (manifest release number + hash of the region manifests in use). All players must
+  release (release number + `sha256` of the release head, which pins region manifests and
+  official asset packs). All players must
   use the same data; a client with another release downloads the session's release by its
   name (allowed while it is in the retention period, see freshness) or cannot join.
 
@@ -239,8 +240,8 @@ machine-readable release note: importer version (git tag/commit), the exact OSM 
 replication sequence number / timestamp, or the extract itself kept with the release —
 Geofabrik does not archive old extracts for long), the `world` overlay commit (the
 "additional contents") and the DEM and imagery sources with their versions. Together with the
-GPL importer this is the "method of making the alterations (such as an algorithm), including
-any additional Contents" that ODbL §4.6(b) accepts instead of the whole derived database. The
+GPL importer this is the "method of making the alterations to the Database (such as an
+algorithm), including any additional Contents …" that ODbL §4.6(b) accepts instead of the whole derived database. The
 notes stay available as long as the release is distributed. Attribution for all sources ships
 with each release and is shown in the game.
 
