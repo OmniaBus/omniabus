@@ -5,13 +5,23 @@ extends "res://tests/framework/test_case.gd"
 const DEFAULT_DIR := "res://vehicles/default"
 const BUS_SCENE := preload("res://bus/bus.tscn")
 const SCRATCH := "user://bus_package_test"
+const OUTSIDE := "user://bus_package_outside.lua"
 
 
 func after_each() -> void:
-	if DirAccess.dir_exists_absolute(SCRATCH):
-		for f in DirAccess.get_files_at(SCRATCH):
-			DirAccess.remove_absolute(SCRATCH.path_join(f))
-		DirAccess.remove_absolute(SCRATCH)
+	_remove_tree(SCRATCH)
+	if FileAccess.file_exists(OUTSIDE):
+		DirAccess.remove_absolute(OUTSIDE)
+
+
+func _remove_tree(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for d in DirAccess.get_directories_at(dir):
+		_remove_tree(dir.path_join(d))
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)
 
 
 func _default() -> BusPackage:
@@ -65,7 +75,7 @@ func test_door_positions_in_vehicle_frame() -> void:
 
 
 func _write(name: String, text: String) -> void:
-	DirAccess.make_dir_recursive_absolute(SCRATCH)
+	DirAccess.make_dir_recursive_absolute(SCRATCH.path_join(name).get_base_dir())
 	var f := FileAccess.open(SCRATCH.path_join(name), FileAccess.WRITE)
 	f.store_string(text)
 	f.close()
@@ -170,3 +180,56 @@ func test_package_without_lights_or_scripts() -> void:
 	assert_true(bus.package != null, "loads: lights, displays, switches and scripts are optional")
 	assert_eq(bus.lamp("stop_request"), 0.0, "undeclared lamps read as off")
 	assert_eq(bus.scripts.get_script_count(), 0)
+
+
+## A scratch copy of the default package with `vehicle.toml` edited by `edit` and `script` as the
+## only script.
+func _scratch_package(edit: Callable, script: String) -> void:
+	_write("package.toml", FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml")))
+	_write("vehicle.toml", edit.call(FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))))
+	_write("scripts/doors.lua", script)
+
+
+func test_symlink_out_of_the_package_is_refused() -> void:
+	_scratch_package(func(t: String) -> String: return t, "")
+	DirAccess.remove_absolute(SCRATCH.path_join("scripts/doors.lua"))
+	var f := FileAccess.open(OUTSIDE, FileAccess.WRITE)
+	f.store_string("secret = 1")
+	f.close()
+	assert_eq(DirAccess.open(SCRATCH).create_link(ProjectSettings.globalize_path(OUTSIDE),
+			ProjectSettings.globalize_path(SCRATCH.path_join("scripts/doors.lua"))), OK, "symlink created")
+	var pkg := BusPackage.new()
+	assert_eq(pkg.load(SCRATCH), OK, "the definition itself is fine")
+	var host := VehicleScriptHost.new()
+	assert_false(host.load_package(pkg), "the script behind the symlink is not loaded")
+	assert_eq(host.get_script_count(), 0)
+
+
+func test_toggle_switch_keys_and_left_doors() -> void:
+	_scratch_package(func(t: String) -> String:
+		t = t.replace("side = \"right\"\nz = 3.6", "side = \"left\"\nz = 3.6")
+		return t + "\n[[switches]]\nname = \"hazard\"\nkind = \"toggle\"\nkey = \"H\"\n" \
+				+ "\n[[switches]]\nname = \"taken\"\nkind = \"push\"\nkey = \"1\"\n",
+		"function on_event(name, value) vehicle.set('display.front', name .. '=' .. tostring(value)) end")
+	set_env("OMNIABUS_BUS", SCRATCH)
+	var bus := _bus_in_tree()
+	assert_true(bus.package != null, "loads")
+	bus.press_switch("hazard")
+	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=true", "toggle on")
+	bus.press_switch("hazard", false)
+	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=true", "releasing a toggle sends nothing")
+	bus.external_control = false
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_H
+	key.pressed = true
+	bus._unhandled_input(key)
+	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=false", "key H toggles off")
+	var one := InputEventKey.new()
+	one.physical_keycode = KEY_1
+	one.pressed = true
+	bus.selector = 0
+	bus._unhandled_input(one)
+	assert_eq(bus.selector, 1, "a switch cannot take a fixed driving key")
+	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=false", "and gets no event")
+	var rear: Dictionary = bus._doors[2]
+	assert_true(rear.node.position.x < 0.0, "left door on the left (-x)")

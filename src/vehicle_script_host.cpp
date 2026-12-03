@@ -95,17 +95,25 @@ bool VehicleScriptHost::load_package(const Ref<BusPackage> &p_package) {
 	for (const omnia::package::Display &x : d.displays) {
 		io_.declare_output("display." + x.name, x.text);
 	}
+	// The CPU limits are a budget per vehicle: all scripts of a package share them.
+	omnia::script::Limits shared = limits_;
+	if (d.scripts.size() > 1) {
+		const double n = static_cast<double>(d.scripts.size());
+		shared.instructions_per_tick = std::max<int64_t>(1000, static_cast<int64_t>(limits_.instructions_per_tick / n));
+		shared.time_per_tick_ms = limits_.time_per_tick_ms / n;
+		shared.time_per_second_ms = limits_.time_per_second_ms / n;
+	}
 	bool ok = true;
 	for (const std::string &file : d.scripts) {
 		std::string source;
 		String err;
-		if (!BusPackage::read_text(p_package->get_directory().path_join(str(file)),
+		if (!BusPackage::read_text(p_package->get_directory(), str(file),
 					static_cast<int64_t>(limits_.max_source_bytes), source, err)) {
 			UtilityFunctions::push_warning("Vehicle script: ", err);
 			ok = false;
 			continue;
 		}
-		auto script = std::make_unique<omnia::script::LuaScript>(file, &io_, limits_);
+		auto script = std::make_unique<omnia::script::LuaScript>(file, &io_, shared);
 		ok = script->load(source) && ok;
 		scripts_.push_back(std::move(script));
 	}

@@ -190,7 +190,7 @@ void test_infinite_loops() {
 	}
 	{
 		Fixture f;
-		f.load("local n = 0 function on_tick() for i = 1, 20000 do n = n + i end end");
+		f.load("local n = 0 function on_tick() for i = 1, 4000 do n = n + i end end");
 		for (int i = 0; i < 100; ++i) {
 			f.script->tick(0.01);
 		}
@@ -212,6 +212,19 @@ void test_hidden_cpu_work() {
 		f.script->tick(0.01);
 		check(!f.script->enabled() && f.error_contains("CPU budget"), "sorting long strings is charged: " + f.script->error());
 		check(ms_since(t0) < 20.0, "and stopped before sorting");
+	}
+	{
+		// Sparse table: raw length 2^61, the pre-scan of table.sort must not run before charging.
+		Fixture f;
+		f.load(R"(
+			local t = {}
+			for _, k in ipairs({ 1, 2, 4, 5, 8, 9 }) do t[k] = k end
+			for k = 1, 58 do t[8 * 2^k] = k t[8 * 2^k + 1] = k end
+			function on_tick() table.sort(t) end
+		)");
+		const auto t0 = std::chrono::steady_clock::now();
+		f.script->tick(0.01);
+		check(!f.script->enabled() && ms_since(t0) < 50.0, "sorting a sparse table with a huge border stops at once: " + f.script->error());
 	}
 	{
 		// Ephemeron chain: the collector's atomic phase is quadratic in the chain length.
@@ -304,7 +317,9 @@ void test_memory_limit() {
 void test_c_function_guards() {
 	std::printf("library guards\n");
 	const auto t0 = std::chrono::steady_clock::now();
-	Fixture f;
+	Limits generous; // one load runs all probes, each needs its share of the budget
+	generous.instructions_per_tick = 200000;
+	Fixture f(generous);
 	f.load(R"(
 		local r = {}
 		local function try(name, fn) local ok, err = pcall(fn) r[#r + 1] = name .. "=" .. (ok and "ok" or "err") end
@@ -403,8 +418,11 @@ void test_log_flood() {
 	f.load("function on_tick() for i = 1, 100 do print(string.rep('y', 500)) end end");
 	f.script->tick(0.01);
 	const auto log = f.io.drain_log();
-	check(f.script->enabled() && log.size() == 9, "lines per tick are limited (+1 notice): " + std::to_string(log.size()) + " " + f.script->error());
+	check(f.script->enabled() && log.size() == 20, "lines are limited (burst of 20): " + std::to_string(log.size()) + " " + f.script->error());
 	check(log[0].size() <= 220, "long lines are truncated");
+	f.script->tick(0.5);
+	const auto later = f.io.drain_log();
+	check(!later.empty() && later[0].find("80 lines suppressed") != std::string::npos, "suppressed lines are reported");
 }
 
 void test_example_script_cost() {

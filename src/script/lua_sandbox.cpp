@@ -130,14 +130,9 @@ int l_print(lua_State *L) {
 	s->charge(static_cast<std::int64_t>(len / 16));
 	{
 		const Limits &lim = s->limits();
-		int &lines = s->log_lines_this_tick();
-		if (lines < lim.max_log_lines_per_tick) {
-			std::string line = "[" + s->name() + "] " + std::string(msg, std::min(len, lim.max_log_line_bytes));
-			s->io()->log(std::move(line));
-		} else if (lines == lim.max_log_lines_per_tick) {
-			s->io()->log("[" + s->name() + "] (log limit reached, further output this tick dropped)");
+		if (s->take_log_token()) {
+			s->io()->log("[" + s->name() + "] " + std::string(msg, std::min(len, lim.max_log_line_bytes)));
 		}
-		++lines;
 	}
 	return 0;
 }
@@ -279,6 +274,13 @@ int l_table_guarded(lua_State *L) {
 			break;
 		}
 		case T_SORT: {
+			// Charge the comparisons first: the raw length of a sparse table can be huge, and
+			// the scan below must stay within the budget too.
+			const double n = static_cast<double>(len);
+			s->charge(static_cast<std::int64_t>(std::min(n + n * std::log2(n + 1.0), 1e15)));
+			if (s->out_of_budget()) {
+				return luaL_error(L, "CPU budget exceeded");
+			}
 			// Comparing strings is O(length) in C: charge by the longest element.
 			size_t longest = 0;
 			for (lua_Integer i = 1; i <= len; ++i) {
@@ -287,12 +289,11 @@ int l_table_guarded(lua_State *L) {
 				}
 				lua_pop(L, 1);
 			}
-			const double n = static_cast<double>(len);
-			s->charge(static_cast<std::int64_t>(n + n * std::log2(n + 1.0) * (1.0 + static_cast<double>(longest) / 16.0)));
+			s->charge(static_cast<std::int64_t>(n * std::log2(n + 1.0) * static_cast<double>(longest) / 16.0));
 			break;
 		}
 		default:
-			s->charge(static_cast<std::int64_t>(len));
+			s->charge(len > static_cast<lua_Integer>(1e15) ? static_cast<std::int64_t>(1e15) : static_cast<std::int64_t>(len));
 			break;
 	}
 	if (s->out_of_budget()) {
@@ -521,7 +522,7 @@ std::vector<std::string> ScriptIO::drain_log() {
 // --- LuaScript ---
 
 LuaScript::LuaScript(std::string name, ScriptIO *io, const Limits &limits) :
-		name_(std::move(name)), io_(io), limits_(limits) {}
+		name_(std::move(name)), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second) {}
 
 LuaScript::~LuaScript() {
 	if (L_ != nullptr) {
@@ -564,6 +565,25 @@ void LuaScript::count_hook(lua_State *L, lua_Debug *) {
 	}
 }
 
+bool LuaScript::take_log_token() {
+	if (log_tokens_ >= 1.0) {
+		log_tokens_ -= 1.0;
+		return true;
+	}
+	++log_suppressed_;
+	return false;
+}
+
+void LuaScript::refill_log_tokens(double dt) {
+	const double burst = static_cast<double>(limits_.max_log_lines_per_second);
+	log_tokens_ = std::min(burst, log_tokens_ + std::max(dt, 0.0) * burst);
+	if (log_suppressed_ > 0 && log_tokens_ >= 1.0) {
+		log_tokens_ -= 1.0;
+		io_->log("[" + name_ + "] (" + std::to_string(log_suppressed_) + " lines suppressed)");
+		log_suppressed_ = 0;
+	}
+}
+
 void LuaScript::charge(std::int64_t instructions) {
 	instructions_left_ -= instructions;
 	if (instructions_left_ <= 0 && L_ != nullptr && hook_count_ != 1) {
@@ -575,7 +595,6 @@ void LuaScript::charge(std::int64_t instructions) {
 void LuaScript::begin_budget() {
 	instructions_left_ = limits_.instructions_per_tick;
 	tick_start_ = std::chrono::steady_clock::now();
-	log_lines_this_tick_ = 0;
 	hook_count_ = HOOK_EVERY;
 	lua_sethook(L_, &LuaScript::count_hook, LUA_MASKCOUNT, HOOK_EVERY);
 }
@@ -803,6 +822,7 @@ void LuaScript::tick(double dt) {
 	begin_budget();
 	time_ += dt;
 	recent_ms_ *= std::exp(-std::max(dt, 0.0)); // CPU time of about the last second
+	refill_log_tokens(dt);
 	// Expire first, then call on_timer in start order. A timer stopped or restarted by an
 	// earlier callback of this tick does not fire with its old expiry.
 	std::vector<std::pair<std::string, std::uint64_t>> fired;

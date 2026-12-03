@@ -712,8 +712,8 @@
         },
         "files": {
           "type": "array",
-          "description": "Lua files relative to the package root (up to 32).",
-          "maxItems": 32,
+          "description": "Lua files relative to the package root (up to 16).",
+          "maxItems": 16,
           "items": {
             "allOf": [
               {
@@ -1138,7 +1138,8 @@
         "source": {
           "type": "string",
           "description": "Signal that drives the needle.",
-          "maxLength": 64
+          "maxLength": 64,
+          "minLength": 1
         },
         "axis": {
           "type": "string",

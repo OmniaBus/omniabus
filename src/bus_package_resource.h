@@ -36,8 +36,10 @@ public:
 
 	const omnia::package::VehicleDefinition &definition() const { return definition_; }
 
-	// Reads a package file with a size limit; empty String and an error entry on failure.
-	static bool read_text(const String &p_path, int64_t p_max_bytes, std::string &r_text, String &r_error);
+	// Reads the package file <p_root>/<p_relative> with a size limit. On a real file system the
+	// file must be a regular file whose real path (symlinks resolved) stays inside the package.
+	static bool read_text(const String &p_root, const String &p_relative, int64_t p_max_bytes, std::string &r_text,
+			String &r_error);
 
 private:
 	bool loaded_ = false;

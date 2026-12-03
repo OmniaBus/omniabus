@@ -253,6 +253,12 @@ void test_validation() {
 				  "exactly two axles"),
 			"two axles in format 0.1");
 	check(has_error(errors_with("z = -3.2625", "z = 9.0"), "front to rear"), "axle order");
+	check(has_error(errors_with("driven = true", "driven = false"), "at least one axle must be driven"), "a driven axle");
+	check(has_error(errors_with("steered = true", "steered = false"), "steers the front axle only"), "front axle steers");
+	check(has_error(errors_with("[tyres.default]", "[tyres.summer]"), "no [tyres.default]"), "tyre reference exists");
+	check(has_error(errors_with("[body]", "[body]\nfriction_note = \"\""), "unknown key") &&
+					has_error(errors_with("text = \"\"", "text = \"\"\nnode = \"\""), "displays[0].node: must not be empty"),
+			"empty optional strings are errors (except texts)");
 	check(has_error(errors_with("upshift_rpm = [1300.0, 1900.0]", "upshift_rpm = [600.0, 900.0]"), "above downshift_rpm"),
 			"upshift points above downshift points");
 	check(has_error(errors_with("[scripts]", "[[instruments]]\nname = \"speedometer\"\nnode = \"\"\nsource = \"speed\"\n"

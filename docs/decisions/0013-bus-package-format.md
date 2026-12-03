@@ -75,10 +75,10 @@ reproduced exactly.
 7. Sandbox restrictions that modders will notice: no pattern matching (`gsub/match/gmatch`;
    a step-counting matcher could be added later), no coroutines, no `__gc`, `table.*` refuses
    tables with `__index/__newindex/__len`.
-8. Default limits: 512 KiB memory, 100 000 instructions per tick and per event (max 32 events
-   per tick), 50 ms wall clock per batch, 100 ms per second sustained — all per script; a
-   per-vehicle budget (all scripts together, a few ms per tick) would be stricter; scripts
-   run at the physics rate (120 Hz) — with many AI buses a lower script rate may be needed.
+8. Default limits: 512 KiB memory per script; CPU per vehicle, split between its scripts:
+   20 000 instructions per tick and per event (max 32 events per tick), 50 ms wall clock per
+   batch, 100 ms per second sustained; max 16 scripts. Scripts run at the physics rate
+   (120 Hz) — with many AI buses a lower script rate may be needed.
 9. Script API style: string-named signals (`vehicle.set("lamp.stop_request", 1)`) rather than
    generated objects (`lamps.stop_request:set(1)`); outputs must be declared by the definition.
 10. Node names: the normative list in the format doc adopts the names of the first bus model

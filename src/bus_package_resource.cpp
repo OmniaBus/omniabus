@@ -1,6 +1,9 @@
 #include "bus_package_resource.h"
 
+#include <filesystem>
+
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
 using namespace godot;
@@ -41,7 +44,38 @@ void BusPackage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_script_paths"), &BusPackage::get_script_paths);
 }
 
-bool BusPackage::read_text(const String &p_path, int64_t p_max_bytes, std::string &r_text, String &r_error) {
+namespace {
+// Symlinks, devices and FIFOs must not let a package read (or block on) files outside it. Paths
+// inside an exported .pck have no file system path: there is nothing to resolve.
+bool inside_package(const String &p_root, const String &p_path, String &r_error) {
+	namespace fs = std::filesystem;
+	const String root = ProjectSettings::get_singleton()->globalize_path(p_root);
+	const String path = ProjectSettings::get_singleton()->globalize_path(p_path);
+	if (root.begins_with("res://") || root.begins_with("user://")) {
+		return true;
+	}
+	std::error_code ec;
+	const fs::path real_root = fs::canonical(fs::u8path(root.utf8().get_data()), ec);
+	if (ec) {
+		return true; // not on the file system (e.g. packed)
+	}
+	const fs::path real = fs::canonical(fs::u8path(path.utf8().get_data()), ec);
+	const bool regular = !ec && fs::is_regular_file(real, ec) && !ec;
+	const fs::path rel = regular ? real.lexically_relative(real_root) : fs::path();
+	if (!regular || rel.empty() || *rel.begin() == "..") {
+		r_error = p_path + String(": not a regular file inside the package");
+		return false;
+	}
+	return true;
+}
+} // namespace
+
+bool BusPackage::read_text(const String &p_root, const String &p_relative, int64_t p_max_bytes, std::string &r_text,
+		String &r_error) {
+	const String p_path = p_root.path_join(p_relative);
+	if (!inside_package(p_root, p_path, r_error)) {
+		return false;
+	}
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
 	if (f.is_null()) {
 		r_error = p_path + String(": cannot open");
@@ -67,7 +101,7 @@ Error BusPackage::load(const String &p_dir) {
 
 	std::string text;
 	String err;
-	if (!read_text(p_dir.path_join("package.toml"), MAX_TOML_BYTES, text, err)) {
+	if (!read_text(p_dir, "package.toml", MAX_TOML_BYTES, text, err)) {
 		errors_.push_back(err);
 		return ERR_FILE_NOT_FOUND;
 	}
@@ -75,7 +109,7 @@ Error BusPackage::load(const String &p_dir) {
 		errors_ = strings(errors);
 		return ERR_PARSE_ERROR;
 	}
-	if (!read_text(p_dir.path_join(str(manifest_.definition)), MAX_TOML_BYTES, text, err)) {
+	if (!read_text(p_dir, str(manifest_.definition), MAX_TOML_BYTES, text, err)) {
 		errors_.push_back(err);
 		return ERR_FILE_NOT_FOUND;
 	}

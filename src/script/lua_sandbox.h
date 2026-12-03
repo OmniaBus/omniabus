@@ -34,7 +34,7 @@ using Value = std::variant<std::monostate, double, bool, std::string>;
 struct Limits {
 	std::size_t memory_bytes = 512 * 1024; // per script, all Lua allocations
 	// Per script and entry point: load, each tick (timers + on_tick together), each event.
-	std::int64_t instructions_per_tick = 100000;
+	std::int64_t instructions_per_tick = 20000;
 	// Wall-clock safety net per script and tick for work the instruction count does not see
 	// (one VM instruction can compare or copy a long string). Generous: OS preemption counts too.
 	double time_per_tick_ms = 50.0;
@@ -44,7 +44,7 @@ struct Limits {
 	std::size_t max_source_bytes = 256 * 1024;
 	std::size_t max_string_bytes = 256; // string outputs and names
 	int max_timers = 32;
-	int max_log_lines_per_tick = 8;
+	int max_log_lines_per_second = 20; // token bucket, burst of the same size
 	std::size_t max_log_line_bytes = 200;
 };
 
@@ -107,7 +107,7 @@ public:
 	ScriptIO *io() const { return io_; }
 	const Limits &limits() const { return limits_; }
 	std::vector<Timer> &timers() { return timers_; }
-	int &log_lines_this_tick() { return log_lines_this_tick_; }
+	bool take_log_token(); // false = line dropped (counted, reported later)
 	// Charges extra work done inside library functions to the instruction budget.
 	void charge(std::int64_t instructions);
 	// After charging work that has not been done yet: true (and the budget error is sticky) if
@@ -151,7 +151,9 @@ private:
 	double time_ = 0.0;
 	std::vector<Timer> timers_;
 	std::uint64_t timer_ids_ = 0;
-	int log_lines_this_tick_ = 0;
+	void refill_log_tokens(double dt);
+	double log_tokens_ = 20.0;
+	std::uint64_t log_suppressed_ = 0;
 	// CPU budget of the current tick.
 	std::int64_t instructions_left_ = 0;
 	std::chrono::steady_clock::time_point tick_start_;

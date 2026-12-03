@@ -35,7 +35,7 @@ function on_event(name, pressed)
 			if not timer.active("close") then
 				start_closing()
 			end
-		elseif math.abs(vehicle.get("speed")) < MAX_OPEN_SPEED then
+		elseif math.abs(vehicle.get("speed") or 0) < MAX_OPEN_SPEED then
 			command_doors(true)
 			vehicle.set("lamp.stop_request", 0)
 		end

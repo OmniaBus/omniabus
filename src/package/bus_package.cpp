@@ -10,7 +10,13 @@
 // shared libstdc++ the iostream locale facets crashed (float parsing via istringstream).
 #define TOML_EXCEPTIONS 0
 #define TOML_ENABLE_FORMATTERS 0
+// Apple's libc++ lacks floating-point from_chars on older SDKs; macOS links libc++ dynamically, so
+// the static-libstdc++ problem does not apply there.
+#if defined(__APPLE__)
+#define TOML_FLOAT_CHARCONV 0
+#else
 #define TOML_FLOAT_CHARCONV 1
+#endif
 #include "toml.hpp"
 
 namespace omnia::package {
@@ -94,7 +100,10 @@ public:
 		return *v;
 	}
 
-	std::string string(const std::string &key, const std::string &fallback, bool required, std::size_t max_len = 256) {
+	// Empty strings are errors (absent keys are how optional values are left out), except
+	// where an empty text is meaningful (allow_empty).
+	std::string string(const std::string &key, const std::string &fallback, bool required, std::size_t max_len = 256,
+			bool allow_empty = false) {
 		const toml::node *n = get(key, required);
 		if (n == nullptr) {
 			return fallback;
@@ -108,7 +117,7 @@ public:
 			error(n, key, "longer than " + std::to_string(max_len) + " bytes");
 			return fallback;
 		}
-		if (required && v->empty()) {
+		if (!allow_empty && v->empty()) {
 			error(n, key, "must not be empty");
 			return fallback;
 		}
@@ -420,7 +429,7 @@ bool parse_manifest(std::string_view text, const std::string &source, Manifest &
 	if (m.authors.empty() && doc.get("authors")) {
 		root.error(doc.get("authors"), "authors", "needs at least one entry");
 	}
-	m.description = root.string("description", "", false, 4096);
+	m.description = root.string("description", "", false, 4096, true);
 	m.definition = root.string("definition", "", true);
 	check_path(root, "definition", m.definition, ".toml");
 	for (const char *key : { "repository", "homepage" }) {
@@ -738,7 +747,7 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		x.name = s.name("name", true);
 		x.kind = s.choice("kind", "destination", true, { "destination", "side", "rear", "route_number", "interior", "dashboard" });
 		x.node = s.string("node", "", false);
-		x.text = s.string("text", "", false, 256);
+		x.text = s.string("text", "", false, 256, true);
 		s.finish();
 		unique(s, "display", x.name);
 		d.displays.push_back(std::move(x));
@@ -778,7 +787,7 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		Section s = root.sub("scripts", false);
 		if (s.present()) {
 			d.script_api = s.integer("api", 0, true, 0, 0);
-			d.scripts = s.strings("files", true, 32);
+			d.scripts = s.strings("files", true, 16);
 			for (std::size_t i = 0; i < d.scripts.size(); ++i) {
 				check_path(s, "files", d.scripts[i], ".lua");
 			}

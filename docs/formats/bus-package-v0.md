@@ -195,7 +195,7 @@ Used once a package has a model; the placeholder bus has no cockpit.
 
 ### `[scripts]`
 
-`api` (script API version, currently `0`), `files` (up to 32 `*.lua` paths). Each file runs
+`api` (script API version, currently `0`), `files` (up to 16 `*.lua` paths). Each file runs
 in its own sandbox.
 
 ## Signals
@@ -277,7 +277,7 @@ All callbacks are optional. Functions:
 | `timer.start(name, seconds[, repeating])` | (Re)starts a timer, 0 < seconds ≤ 1 day, max 32 per script. |
 | `timer.stop(name)`, `timer.active(name)` | |
 | `omnia.time()`, `omnia.api` | Script time (s, sum of `dt`), API version. |
-| `print(...)` | To the game log, max 8 lines per tick, lines cut at 200 bytes. |
+| `print(...)` | To the game log, max 20 lines per second (burst 20; dropped lines are counted and reported), lines cut at 200 bytes. |
 
 **Available Lua:** `assert error getmetatable ipairs next pairs pcall print rawequal rawget
 rawlen rawset select setmetatable tonumber tostring type xpcall _G _VERSION`, `math.*`,
@@ -297,10 +297,11 @@ len lower pack packsize rep reverse sub unpack upper`.
 | `string.format("%p")`, addresses in `tostring` | Memory addresses would weaken ASLR; `tostring({})` gives `table: #1`. |
 | `table.*` on tables with `__index`, `__newindex` or `__len` | A stateful metamethod could make the C loop run forever. |
 
-**Limits per script** (game defaults, not set by the package):
+**Limits** (game defaults, not set by the package). Memory is per script; the CPU limits are a
+budget per **vehicle**, split evenly between its scripts:
 
 - **Memory** 512 KiB (custom allocator; allocations beyond it fail).
-- **Instructions** 100 000 per callback batch (the tick with its timers, each event, the load),
+- **Instructions** 20 000 per callback batch (the tick with its timers, each event, the load),
   counted by a hook every 100 instructions; library functions charge the work they do in C
   (copying, sorting — by the length of the longest string —, searching) to the same budget and
   refuse before doing it when the budget is gone.
@@ -311,6 +312,8 @@ len lower pack packsize rep reverse sub unpack upper`.
   of Lua's code generator are quadratic).
 - **Sustained CPU** 100 ms per second (decaying average over about one second of game time,
   callbacks including garbage collection): stops scripts that stay just under the per-batch net.
+- The instruction budget at 120 Hz (≈ 2.4 M instructions per second, a few tens of ms) stays
+  below the sustained limit, so a script using its full budget every tick is not disabled.
 - At most 32 events per tick reach the scripts. Source ≤ 256 KiB. The random generator is
   seeded by the host (Lua's own seed is the time and a heap address, recoverable from
   `math.random(0)`).
@@ -357,6 +360,12 @@ mass, centre of mass and body with `bus.tscn`):
 `BusVehicle.apply_package()` applies a loaded package; without one (or if it fails to load)
 the defaults in `bus_params.h` and `bus.tscn` remain. `OMNIABUS_BUS=<dir>` selects another
 package for testing.
+
+**Placeholder body:** without a model, the game builds a box from `[body]`; its lamps and the
+driver's camera still use the geometry of the default 12 m bus in format 0.1.
+
+Package files are read only if they are regular files whose real path stays inside the package
+(symlinks to other places, devices and FIFOs are refused).
 
 **Exporting the game:** `*.toml` and `*.lua` are not Godot resources; an export preset must
 include them (*Resources → Filters to export non-resource files*: `*.toml, *.lua`).
