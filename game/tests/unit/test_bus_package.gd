@@ -249,3 +249,16 @@ func test_scripts_share_the_tick_budget_but_load_with_their_own() -> void:
 	assert_false(bus.scripts.is_script_enabled(1), "two scripts share 20 000 instructions per tick (15 000 alone would fit)")
 	assert_true(bus.scripts.get_script_error(1).contains("CPU budget"), bus.scripts.get_script_error(1))
 	assert_false(bus._switch_keys.values().has("mod"), "keys with modifiers are not mapped")
+
+
+func test_vehicle_cpu_budget_spares_healthy_scripts() -> void:
+	var host := VehicleScriptHost.new()
+	host.set_limits(512 * 1024, 10000000, 50.0, 0.05)  # 0.05 ms per second for the whole vehicle
+	assert_true(host.add_script("heavy.lua", "function on_tick() local n = 0 for i = 1, 200000 do n = n + i end end"))
+	assert_true(host.add_script("light.lua", "function on_tick() end"))
+	host.tick(0.01)
+	assert_false(host.is_script_enabled(0), "the heavy script is stopped")
+	for i in 5:
+		host.tick(0.01)
+	assert_true(host.is_script_enabled(1), "the dead script's CPU history does not get the light one disabled: "
+			+ host.get_script_error(1))

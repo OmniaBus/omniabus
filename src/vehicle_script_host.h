@@ -24,7 +24,8 @@ protected:
 public:
 	static constexpr int MAX_EVENTS_PER_TICK = 32;
 
-	void set_limits(int64_t p_memory_bytes, int64_t p_instructions_per_tick, double p_time_per_tick_ms);
+	void set_limits(int64_t p_memory_bytes, int64_t p_instructions_per_tick, double p_time_per_tick_ms,
+			double p_time_per_second_ms = 100.0);
 	// Declares the outputs the package defines (lamp.*, door.*, display.*) and loads its scripts.
 	bool load_package(const Ref<BusPackage> &p_package);
 	void declare_output(const String &p_name, const Variant &p_default);

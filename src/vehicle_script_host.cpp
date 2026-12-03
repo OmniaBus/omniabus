@@ -57,8 +57,9 @@ Variant to_variant(const Value &v) {
 } // namespace
 
 void VehicleScriptHost::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_limits", "memory_bytes", "instructions_per_tick", "time_per_tick_ms"),
-			&VehicleScriptHost::set_limits);
+	ClassDB::bind_method(D_METHOD("set_limits", "memory_bytes", "instructions_per_tick", "time_per_tick_ms",
+								 "time_per_second_ms"),
+			&VehicleScriptHost::set_limits, DEFVAL(100.0));
 	ClassDB::bind_method(D_METHOD("load_package", "package"), &VehicleScriptHost::load_package);
 	ClassDB::bind_method(D_METHOD("declare_output", "name", "default_value"), &VehicleScriptHost::declare_output);
 	ClassDB::bind_method(D_METHOD("add_script", "name", "source"), &VehicleScriptHost::add_script);
@@ -74,11 +75,13 @@ void VehicleScriptHost::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("drain_log"), &VehicleScriptHost::drain_log);
 }
 
-void VehicleScriptHost::set_limits(int64_t p_memory_bytes, int64_t p_instructions_per_tick, double p_time_per_tick_ms) {
+void VehicleScriptHost::set_limits(int64_t p_memory_bytes, int64_t p_instructions_per_tick, double p_time_per_tick_ms,
+		double p_time_per_second_ms) {
 	ERR_FAIL_COND_MSG(!scripts_.empty(), "set_limits() must be called before scripts are added");
 	limits_.memory_bytes = static_cast<size_t>(std::clamp<int64_t>(p_memory_bytes, 16 * 1024, 64 * 1024 * 1024));
 	limits_.instructions_per_tick = std::clamp<int64_t>(p_instructions_per_tick, 1000, 100000000);
 	limits_.time_per_tick_ms = std::clamp(p_time_per_tick_ms, 0.1, 1000.0);
+	limits_.time_per_second_ms = std::clamp(p_time_per_second_ms, 0.01, 10000.0);
 	cpu_.set_limit(limits_.time_per_second_ms);
 }
 
@@ -162,7 +165,11 @@ void VehicleScriptHost::run_all(F fn) {
 	for (size_t i = 0; i < scripts_.size(); ++i) {
 		const auto start = std::chrono::steady_clock::now();
 		fn(*scripts_[i]);
-		cpu_.add(i, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+		if (scripts_[i]->enabled()) {
+			cpu_.add(i, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+		} else {
+			cpu_.remove(i); // a dead script's history must not get a healthy one disabled
+		}
 	}
 	// The sustained limit holds for the vehicle as a whole: disable the heaviest scripts.
 	for (int v = cpu_.victim(); v >= 0; v = cpu_.victim()) {

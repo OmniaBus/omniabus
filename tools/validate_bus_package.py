@@ -84,10 +84,61 @@ def _validator(name: str):
 	return Validator(schema)
 
 
+def _unsafe_char(c: str) -> bool:
+	o = ord(c)
+	return ((o < 0x20 and c != "\t") or 0x7f <= o <= 0x9f or o in (0x2028, 0x2029)
+			or 0x202a <= o <= 0x202e or 0x2066 <= o <= 0x2069)
+
+
 def printable(text: str) -> str:
-	"""Escapes control characters: keys and values come from untrusted packages, and a newline
-	could forge log lines or CI workflow commands (::error ...)."""
-	return "".join(f"\\x{ord(c):02x}" if (ord(c) < 0x20 and c != "\t") or ord(c) == 0x7f else c for c in text)
+	"""Escapes what could forge log lines, CI workflow commands (::error ...) or control a
+	terminal: C0/C1 controls, line separators, bidi overrides (as the game's util/printable.h)."""
+	return "".join("".join(f"\\x{b:02x}" for b in c.encode("utf-8")) if _unsafe_char(c) else c for c in text)
+
+
+MAX_KEY_DEPTH = 32
+
+
+def key_depth_problem(text: str) -> str | None:
+	"""Mirror of key_depth_ok in src/package/bus_package.cpp: refuses dotted keys and table
+	headers nested deeper than MAX_KEY_DEPTH (the game's TOML parser recurses per level)."""
+	line, dots, quote, header, i = 1, 0, "", False, 0
+	while i < len(text):
+		c = text[i]
+		if not quote and text[i:i + 3] in ('"""', "'''"):
+			end = text.find(text[i:i + 3], i + 3)
+			stop = len(text) if end < 0 else end + 3
+			line += text.count("\n", i, stop)
+			i = stop
+			continue
+		if quote:
+			if c == "\\" and quote == '"':
+				i += 2
+				continue
+			if c in (quote, "\n"):
+				quote = ""
+		elif c in "\"'":
+			quote = c
+		elif c == "#":
+			end = text.find("\n", i)
+			i = len(text) if end < 0 else end
+			continue
+		elif c == ".":
+			dots += 1
+			if dots > MAX_KEY_DEPTH and header:
+				return f"line {line}: keys nested deeper than {MAX_KEY_DEPTH} levels"
+		elif c == "=":
+			if dots > MAX_KEY_DEPTH:
+				return f"line {line}: keys nested deeper than {MAX_KEY_DEPTH} levels"
+			dots = 0
+		elif c in ",{]":
+			dots, header = 0, False
+		elif c == "[":
+			dots, header = 0, True
+		if c == "\n":
+			line, dots, header, quote = line + 1, 0, False, ""
+		i += 1
+	return None
 
 
 def format_path(parts) -> str:
@@ -155,7 +206,7 @@ def is_safe_relative_path(path: str) -> bool:
 	"""Mirror of omnia::package::is_safe_relative_path (bytes, not code points)."""
 	if not path or len(path.encode("utf-8")) > 256 or path[0] == "/" or path[-1] == "/":
 		return False
-	if any(c in path for c in ("\\", ":", "\0")) or "//" in path:
+	if any(c in path for c in ("\\", ":")) or "//" in path or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path):
 		return False
 	return all(part not in (".", "..") for part in path.split("/"))
 
@@ -165,14 +216,15 @@ def _is_number(x) -> bool:
 
 
 def _non_finite(node, path, out):
-	if isinstance(node, float) and not math.isfinite(node):
-		out.append((path, f"must be a finite number (got {node})"))
-	elif isinstance(node, dict):
-		for k, v in node.items():
-			_non_finite(v, path + [k], out)
-	elif isinstance(node, list):
-		for i, v in enumerate(node):
-			_non_finite(v, path + [i], out)
+	stack = [(node, path)]  # iterative: hostile files can nest deeply
+	while stack:
+		node, path = stack.pop()
+		if isinstance(node, float) and not math.isfinite(node):
+			out.append((path, f"must be a finite number (got {node})"))
+		elif isinstance(node, dict):
+			stack.extend((v, path + [k]) for k, v in node.items())
+		elif isinstance(node, list):
+			stack.extend((v, path + [i]) for i, v in enumerate(node))
 
 
 def vehicle_rules(d: dict) -> list[tuple[list, str]]:
@@ -272,13 +324,20 @@ def _load_toml(path: Path, errors: list[str]):
 		errors.append(f"{path}: {problem or 'file not found'}")
 		return None
 	try:
-		with path.open("rb") as f:
-			return tomllib.load(f)
+		raw = path.read_bytes()
+		problem = key_depth_problem(raw.decode("utf-8"))
+		if problem:
+			errors.append(f"{path}: {problem}")
+			return None
+		return tomllib.loads(raw.decode("utf-8"))
 	except tomllib.TOMLDecodeError as e:
 		errors.append(f"{path}: {e}")
 		return None
 	except RecursionError:
 		errors.append(f"{path}: nesting too deep")
+		return None
+	except (ValueError, UnicodeDecodeError) as e:  # e.g. integers > 4300 digits, invalid UTF-8
+		errors.append(f"{path}: {e}")
 		return None
 
 
@@ -387,6 +446,10 @@ SELF_TEST_CASES = [
 	("empty switch key", "vehicle.toml", 'key = "O"', 'key = ""', "key"),
 	("control characters in keys", "vehicle.toml", "[body]", '[body]\n"x\\n::error file=README.md::forged" = 1', "\\x0a::error"),
 	("deep nesting", "vehicle.toml", "[body]", "deep = " + "[" * 600 + "]" * 600 + "\n[body]", "nesting too deep"),
+	("deep dotted key", "vehicle.toml", "[body]", "[body]\nx" + ".a" * 3000 + " = 1", "nested deeper than 32"),
+	("huge integer", "vehicle.toml", "mass = 13000.0", "mass = " + "9" * 5000, "vehicle.toml"),
+	("switch key name", "vehicle.toml", 'key = "O"', 'key = "\\n::error::x"', "key"),
+	("path with control character", "vehicle.toml", 'files = ["scripts/doors.lua"]', 'files = ["scripts/do\\nors.lua"]', "files"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
 ]
@@ -465,7 +528,10 @@ def main(argv: list[str]) -> int:
 	if args.self_test:
 		ok = self_test()
 	for pkg in args.packages:
-		errors = check_package(pkg)
+		try:
+			errors = check_package(pkg)
+		except Exception as e:  # one hostile package must not stop the others
+			errors = [f"{pkg}: validation failed: {type(e).__name__}: {e}"]
 		for line in errors:
 			print(printable(line))
 		if errors:

@@ -378,6 +378,27 @@ void test_format_and_log_hardening() {
 	check(!log.empty() && log[0].find('\n') == std::string::npos && log[0].find("\\x0a") != std::string::npos &&
 					log[0].find("\\x1b") != std::string::npos,
 			"control characters are escaped in the log");
+	Fixture c1;
+	c1.load("print('\\u{9b}2J \\u{202e}x')");
+	const auto c1log = c1.io.drain_log();
+	check(!c1log.empty() && c1log[0].find("\\xc2\\x9b") != std::string::npos && c1log[0].find("\\xe2\\x80\\xae") != std::string::npos,
+			"C1 controls and bidi overrides are escaped: " + (c1log.empty() ? std::string() : c1log[0]));
+	Fixture stall;
+	stall.load(R"(
+		local big = string.rep("a", 100000)
+		function on_tick() local x for i = 1, 350 do x = big:upper() end end
+	)");
+	auto t1 = std::chrono::steady_clock::now();
+	stall.script->tick(0.01);
+	check(!stall.script->enabled() && ms_since(t1) < 20.0, "O(n) string functions are charged by length: " + stall.script->error());
+	Fixture cat;
+	cat.load(R"(
+		local s = string.rep("a", 100000)
+		function on_tick() for i = 1, 1000 do local x = s .. s end end
+	)");
+	t1 = std::chrono::steady_clock::now();
+	cat.script->tick(0.01);
+	check(!cat.script->enabled() && ms_since(t1) < 20.0, "allocated bytes are charged (long-string concatenation): " + cat.script->error());
 	Fixture q;
 	q.load("vehicle.set('text', string.format('%q %q %s', nil, true, false))");
 	check(q.text() == "nil true false", "%q keeps nil and booleans as literals: " + q.text());

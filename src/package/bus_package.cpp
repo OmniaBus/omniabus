@@ -1,7 +1,10 @@
 #include "bus_package.h"
 
+#include "util/printable.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <limits>
 #include <set>
@@ -25,20 +28,7 @@ namespace {
 
 constexpr double INF = std::numeric_limits<double>::infinity();
 
-// Keys come from untrusted packages: escape control characters before they reach a log.
-std::string printable(const std::string &s) {
-	std::string out;
-	for (unsigned char c : s) {
-		if ((c < 0x20 && c != '\t') || c == 0x7f) {
-			char buf[8];
-			std::snprintf(buf, sizeof(buf), "\\x%02x", c);
-			out += buf;
-		} else {
-			out += static_cast<char>(c);
-		}
-	}
-	return out;
-}
+using omnia::util::printable;
 
 // Shortest-ish human form of a number for messages ("0", "2.5", "1e+06").
 std::string num(double v) {
@@ -286,7 +276,79 @@ private:
 	std::set<std::string> used_;
 };
 
+// toml++ limits the nesting of arrays and inline tables but not of dotted keys or table headers
+// (`a.a.a….b = 1`, `[a.a.a…]`): it builds and destroys those tables recursively, so a few
+// hundred KB of dots overflow the stack. Count the dots of every key before parsing.
+constexpr int MAX_KEY_DEPTH = 32;
+
+bool key_depth_ok(std::string_view text, const std::string &source, std::vector<std::string> &errors) {
+	int line = 1, dots = 0;
+	char quote = 0; // inside a single-line string
+	bool header = false;
+	std::size_t i = 0;
+	auto fail = [&]() {
+		errors.push_back(source + ":" + std::to_string(line) + ": keys nested deeper than " +
+				std::to_string(MAX_KEY_DEPTH) + " levels");
+		return false;
+	};
+	while (i < text.size()) {
+		const char c = text[i];
+		if (quote == 0 && (text.substr(i, 3) == "\"\"\"" || text.substr(i, 3) == "'''")) {
+			// Multi-line string: skip to its end, counting lines.
+			const std::string_view delim = text.substr(i, 3);
+			const std::size_t end = text.find(delim, i + 3);
+			const std::size_t stop = end == std::string_view::npos ? text.size() : end + 3;
+			for (std::size_t k = i; k < stop; ++k) {
+				line += text[k] == '\n';
+			}
+			i = stop;
+			continue;
+		}
+		if (quote != 0) {
+			if (c == '\\' && quote == '"') {
+				i += 2;
+				continue;
+			}
+			if (c == quote || c == '\n') {
+				quote = 0;
+			}
+		} else if (c == '"' || c == '\'') {
+			quote = c;
+		} else if (c == '#') {
+			const std::size_t end = text.find('\n', i);
+			i = end == std::string_view::npos ? text.size() : end;
+			continue;
+		} else if (c == '.') {
+			if (++dots > MAX_KEY_DEPTH && header) {
+				return fail();
+			}
+		} else if (c == '=') {
+			if (dots > MAX_KEY_DEPTH) {
+				return fail();
+			}
+			dots = 0;
+		} else if (c == ',' || c == '{' || c == ']') {
+			dots = 0;
+			header = false;
+		} else if (c == '[') {
+			header = true;
+			dots = 0;
+		}
+		if (c == '\n') {
+			++line;
+			dots = 0;
+			header = false;
+			quote = 0;
+		}
+		++i;
+	}
+	return true;
+}
+
 bool parse_toml(std::string_view text, const std::string &source, toml::table &out, std::vector<std::string> &errors) {
+	if (!key_depth_ok(text, source, errors)) {
+		return false;
+	}
 	toml::parse_result result = toml::parse(text, source);
 	if (!result) {
 		const toml::parse_error &err = result.error();
@@ -400,6 +462,11 @@ void read_fuel(Section s) {
 bool is_safe_relative_path(std::string_view path) {
 	if (path.empty() || path.size() > 256 || path.front() == '/' || path.back() == '/') {
 		return false;
+	}
+	for (char c : path) {
+		if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
+			return false;
+		}
 	}
 	if (path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos ||
 			path.find('\0') != std::string_view::npos || path.find("//") != std::string_view::npos) {
@@ -772,6 +839,13 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		x.name = s.name("name", true);
 		x.kind = s.choice("kind", "push", true, { "push", "toggle" });
 		x.key = s.string("key", "", false, 16);
+		for (char c : x.key) {
+			if (!std::isalnum(static_cast<unsigned char>(c)) && c != '+' && c != ' ') {
+				s.error(s.table()->get("key"), "key", "must be a key name like \"O\" or \"F5\" (letters, digits, '+', ' ')");
+				x.key.clear();
+				break;
+			}
+		}
 		x.node = s.string("node", "", false);
 		s.finish();
 		unique(s, "switch", x.name);

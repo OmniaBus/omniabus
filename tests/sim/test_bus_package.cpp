@@ -255,6 +255,22 @@ void test_validation() {
 	check(has_error(errors_with("z = -3.2625", "z = 9.0"), "front to rear"), "axle order");
 	check(has_error(errors_with("[body]", "[body]\n\"x\\n::error forged\" = 1"), "\\x0a::error forged: unknown key"),
 			"control characters in keys are escaped in messages");
+	{
+		std::string dotted = "[body]\nx";
+		for (int i = 0; i < 150000; ++i) {
+			dotted += ".a";
+		}
+		check(has_error(errors_with("[body]", dotted + " = 1\n[body]"), "nested deeper than 32"),
+				"deeply dotted keys are refused before parsing (no stack overflow)");
+		std::string header = "[x";
+		for (int i = 0; i < 150000; ++i) {
+			header += ".a";
+		}
+		check(has_error(errors_with("[body]", header + "]\n[body]"), "nested deeper than 32"), "deep table headers too");
+		check(errors_with("[body]", "[body]").empty(), "normal files pass the depth check");
+	}
+	check(has_error(errors_with("key = \"O\"", "key = \"\\n::error::x\""), "must be a key name"), "switch keys are key names");
+	check(!is_safe_relative_path("scripts/a\nb.lua"), "paths with control characters are unsafe");
 	check(has_error(errors_with("driven = true", "driven = false"), "at least one axle must be driven"), "a driven axle");
 	check(has_error(errors_with("steered = true", "steered = false"), "steers the front axle only"), "front axle steers");
 	check(has_error(errors_with("[tyres.default]", "[tyres.summer]"), "no [tyres.default]"), "tyre reference exists");

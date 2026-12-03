@@ -141,7 +141,7 @@
     "package_path": {
       "type": "string",
       "maxLength": 256,
-      "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00]+)*$",
+      "pattern": "^(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+(?:/(?!\\.\\.?(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]+)*$",
       "errorMessage": "must be a relative path inside the package (no \"..\", \"\\\", \":\" or leading \"/\")",
       "description": "Path relative to the package root: '/'-separated, no '.' or '..' segments, no '\\', ':', NUL, '//', leading or trailing '/'.",
       "minLength": 1

@@ -7,6 +7,7 @@
 #include <random>
 
 #include "lua.hpp"
+#include "util/printable.h"
 
 // Lua reports errors with longjmp (it is compiled as C). The lua_CFunctions below must therefore
 // never hold C++ objects with destructors across a Lua API call that can raise an error (any
@@ -31,22 +32,8 @@ LuaScript *script_of(lua_State *L) {
 
 } // namespace
 
-// Script text goes to the game log: escape control characters (newlines could forge log lines,
-// ESC starts terminal sequences).
 std::string printable(std::string s) {
-	std::string out;
-	out.reserve(s.size());
-	for (unsigned char c : s) {
-		if ((c < 0x20 && c != '\t') || c == 0x7f) {
-			static const char *const HEX = "0123456789abcdef";
-			out += "\\x";
-			out += HEX[c >> 4];
-			out += HEX[c & 15];
-		} else {
-			out += static_cast<char>(c);
-		}
-	}
-	return out;
+	return omnia::util::printable(s);
 }
 
 namespace {
@@ -220,6 +207,29 @@ int l_string_rep(lua_State *L) {
 		return luaL_error(L, "CPU budget exceeded");
 	}
 	return call_original(L);
+}
+
+// O(length) library functions (upper, reverse, sub, …): charge the bytes they read before the
+// call (refusing when the budget is gone) and the bytes they return after it.
+std::int64_t string_bytes(lua_State *L, int from, int to) {
+	std::int64_t bytes = 0;
+	for (int i = from; i <= to; ++i) {
+		if (lua_type(L, i) == LUA_TSTRING) {
+			bytes += static_cast<std::int64_t>(lua_rawlen(L, i));
+		}
+	}
+	return bytes;
+}
+
+int l_charged_by_length(lua_State *L) {
+	LuaScript *s = script_of(L);
+	s->charge(string_bytes(L, 1, lua_gettop(L)) / 16 + lua_gettop(L));
+	if (s->out_of_budget()) {
+		return luaL_error(L, "CPU budget exceeded");
+	}
+	const int results = call_original(L);
+	s->charge(string_bytes(L, lua_gettop(L) - results + 1, lua_gettop(L)) / 16 + results);
+	return results;
 }
 
 // Scans a string.format format for the %p conversion (prints addresses).
@@ -574,6 +584,11 @@ void *LuaScript::allocate(void *ud, void *ptr, std::size_t osize, std::size_t ns
 	void *p = std::realloc(ptr, nsize);
 	if (p != nullptr) {
 		s->memory_used_ = s->memory_used_ - old + nsize;
+		if (nsize > old) {
+			// Bytes written by one VM instruction (a..b on long strings) or a library function are
+			// work the instruction count does not see: charge 1 instruction per 64 bytes.
+			s->charge(static_cast<std::int64_t>((nsize - old) / 64));
+		}
 	}
 	return p;
 }
@@ -705,6 +720,9 @@ int LuaScript::protected_setup(lua_State *L) {
 	wrap(L, "find", l_string_find);
 	wrap(L, "rep", l_string_rep);
 	wrap(L, "format", l_string_format);
+	for (const char *fn : { "byte", "char", "lower", "pack", "reverse", "sub", "unpack", "upper" }) {
+		wrap(L, fn, l_charged_by_length);
+	}
 	lua_pop(L, 1);
 
 	lua_getfield(L, -1, "table");
@@ -715,6 +733,12 @@ int LuaScript::protected_setup(lua_State *L) {
 	wrap(L, "unpack", l_table_guarded, T_UNPACK);
 	wrap(L, "sort", l_table_guarded, T_SORT);
 	wrap(L, "move", l_table_guarded, T_MOVE);
+	lua_pop(L, 1);
+
+	lua_getfield(L, -1, "utf8");
+	for (const char *fn : { "char", "codepoint", "len", "offset" }) {
+		wrap(L, fn, l_charged_by_length);
+	}
 	lua_pop(L, 1);
 
 	lua_getfield(L, -1, "math");

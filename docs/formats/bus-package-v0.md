@@ -305,8 +305,9 @@ divided wall-clock net would let OS preemption disable healthy scripts):
 - **Instructions** 20 000 per callback batch (the tick with its timers, each event); loading
   (chunk + `on_init`) gets at least 200 000 once,
   counted by a hook every 100 instructions; library functions charge the work they do in C
-  (copying, sorting — by the length of the longest string —, searching) to the same budget and
-  refuse before doing it when the budget is gone.
+  (copying, case conversion, sorting — by the length of the longest string —, searching) to the
+  same budget and refuse before doing it when the budget is gone; every allocated byte is
+  charged too (1 instruction per 64 bytes), which covers long-string concatenation.
 - **Wall clock** 50 ms per batch as a safety net for work no instruction count sees (comparing
   or copying long strings in one instruction, garbage collection): checked in the hook, in the
   allocator when it is at the memory limit (no endless emergency collections), after every
@@ -338,6 +339,8 @@ gets a test in `tests/sim/test_lua_sandbox.cpp`.
   this game version". Before 1.0 any change may break (then MAJOR stays 0 and MINOR is bumped).
   From 1.0: new optional keys → MINOR, anything else → MAJOR.
 - The script API version (`scripts.api`) is versioned separately; format 0.1 supports API 0.
+- Keys may be nested at most 32 levels (dotted keys and table headers; checked before parsing).
+  Switch keys are key names (letters, digits, `+`, space); paths contain no control characters.
 - **Strict:** unknown keys, wrong types (`true` is not `1`, `2.5` is not an integer), values
   out of range and references to missing tables or files are errors, reported as
   `file:line: path.to.key: message`. A package that does not validate is not loaded; the game
