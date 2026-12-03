@@ -152,7 +152,11 @@ Both write the same tile entries, so the client does not care how a tile was mad
   per ~100 km region — fast for curated and already folded areas) → the tile entry path of
   the current recipe and the tile's overlay digest (from the overlay index) → ask the build
   service (§4).
-- **Fold:** a scheduled job (daily, only when there are new entries) lists the new tile
+- **Fold:** a scheduled workflow **in the release repository** (importer now, `world` later —
+  the single writer of releases, ADR 0016; concurrency groups are per repository, so it
+  shares `cdn-publish-<bucket>` with release and overlay publishing there; a fold dropped by
+  GitHub's cancel-pending rule simply runs the next day) — daily, only when there are new
+  entries — lists the new tile
   entries of the current recipe, writes new region manifests that include them, and
   publishes the **same release again** through ADR 0016's normal pipeline: a new release
   index and head with the same `release` number and a higher **`fold` serial** (new head
@@ -190,6 +194,9 @@ Both write the same tile entries, so the client does not care how a tile was mad
   2. The release job writes a mutable marker `warming/<major>.json` naming the new recipe,
      then builds the **warm set** under it (requested in the last 90 days, or on a line
      selected in that time; the Worker keeps these counters, §4) and the curated regions.
+     It does not run its own build matrix: it hands the tile list to the coordinator (§4) as
+     lowest-priority work and waits until it is built, so warming never takes the job slots
+     reserved for players.
   3. Only then the new release (new recipe) goes live and the marker is removed. Unchanged
      tiles cost upload nothing: identical bytes have identical hashes, so `rclone
      --immutable` skips them.
@@ -324,8 +331,11 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
 - **GitHub limits:** standard runners for public repositories are free (4 vCPU, 16 GB RAM,
   14 GB SSD), up to **20 concurrent jobs** per free organisation, 6 h per job; more jobs wait
   in the queue. With ~14 jobs and ~3–4 min per tile including job overhead (one job per
-  tile), that is roughly **~250 tiles per hour**; bundled warm-set jobs (several tiles per
-  job, 4 vCPUs) reach **~300–400 per hour**. Throughput, not money, is the limit (§10).
+  tile), that is roughly **~250 tiles per hour** for players. Warm-set and curated builds
+  get only the ~5 unreserved slots: bundled (several tiles per job, 4 vCPUs) that is
+  **~100–150 tiles per hour**, ~17 000–25 000 per week. A curated Austria (~32 000 tiles)
+  therefore takes ~9–13 days per recipe, so curated countries may be refreshed less often
+  than monthly. Throughput, not money, is the limit (§10).
 - **GitHub terms (risk):** GitHub's terms for Actions restrict it to producing, testing,
   deploying and publishing the repository's project and name "serverless computing" as not
   allowed. Building and publishing the project's own map data in batches is the former;
@@ -477,7 +487,7 @@ public channel, so it is kept as coarse as possible:
 | R2 operations (~6 Class A per tile; per-line catalogue objects ~0.3 M Class A per month worldwide) | free tier | free tier (+ catalogue: may reach the 1 M free Class A, then ≈ 0–1 USD/month) | ~1.2 M Class A once ≈ 1 USD |
 | Workers + Durable Objects | free | free | free, or 5 USD/month (Paid) |
 | GitHub Actions (public repo, standard runners) | 0 | 0 (~330 runner-hours) | 0 (~6 700 runner-hours, spread over time) |
-| Monthly refresh of the warm set | 0 | 0 (~1–1.5 days of CI at full use per 10 000 tiles) | 0, but ~3–4 weeks of CI per month — the warm set needs a cap or a slower refresh cadence there |
+| Monthly refresh of the warm set (~100–150 tiles/h, §4) | 0 | 0 (~3–4 days per 10 000 tiles) | 0, but far more than a month — the warm set needs a cap there |
 
 So money is not the constraint for years; **CI throughput and GitHub's terms are**.
 
@@ -524,7 +534,8 @@ On-demand building needs tiles that can be built **one at a time**:
   release index fields `recipe`, `catalogue` and `overlay`; head field **`fold`**
   (no-rollback on `(release, fold, generated)`, the +100 bound on `release` only, publish
   check per §2); **GC roots** extended to the entries of live, retained and warming recipes
-  and their source snapshots, re-listing entries before deleting (§2); a second publisher
+  and their source snapshots, re-listing entries before deleting (§2); the daily fold as a
+  scheduled workflow of the release repository; a second publisher
   repository `tile-builder` with its own R2 token; new host `build.omniabus.org` (Worker, no
   content). Phase 2: a `build` signing role; unfolded entries are accepted only with a valid
   `build` signature.
@@ -549,9 +560,8 @@ On-demand building needs tiles that can be built **one at a time**:
    (same release number, new `fold` serial); warm set (90 days) rebuilt before a new recipe
    goes live, protected from GC while warming; per-session fallback to the previous recipe
    with a swap once the new one covers the 3×3. *Recommendation: yes* — with a **warm-set
-   cap** (e.g. the 20 000 most requested tiles) once a monthly refresh no longer fits into
-   about a week of CI (§10, from ~50 000 visited tiles); tiles beyond it are rebuilt on
-   request.
+   cap** (e.g. the 15 000 most requested tiles) once a refresh no longer fits into about a
+   week (§4/§10, from ~20 000 visited tiles); tiles beyond it are rebuilt on request.
 5. **Recipe cadence:** monthly OSM snapshot (with the catalogue). *Recommendation: monthly;*
    an importer release may start a new recipe in between.
 6. **Source shards:** extracts are kept in any case (~3.50 USD/month). Shards for all regions
