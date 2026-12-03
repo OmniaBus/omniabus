@@ -84,11 +84,17 @@ def _validator(name: str):
 	return Validator(schema)
 
 
+def printable(text: str) -> str:
+	"""Escapes control characters: keys and values come from untrusted packages, and a newline
+	could forge log lines or CI workflow commands (::error ...)."""
+	return "".join(f"\\x{ord(c):02x}" if (ord(c) < 0x20 and c != "\t") or ord(c) == 0x7f else c for c in text)
+
+
 def format_path(parts) -> str:
 	out = ""
 	for p in parts:
 		out += f"[{p}]" if isinstance(p, int) else (f".{p}" if out else str(p))
-	return out
+	return printable(out)
 
 
 TYPE_TEXT = {"number": "a number", "integer": "an integer", "string": "a string", "boolean": "true or false",
@@ -271,6 +277,9 @@ def _load_toml(path: Path, errors: list[str]):
 	except tomllib.TOMLDecodeError as e:
 		errors.append(f"{path}: {e}")
 		return None
+	except RecursionError:
+		errors.append(f"{path}: nesting too deep")
+		return None
 
 
 def _report(file: Path, schema_errs, rule_errs, errors: list[str]):
@@ -376,6 +385,8 @@ SELF_TEST_CASES = [
 	("kind required", "package.toml", 'kind = "bus"', "# no kind", "kind"),
 	("empty display node", "vehicle.toml", 'text = ""', 'text = ""\nnode = ""', "node"),
 	("empty switch key", "vehicle.toml", 'key = "O"', 'key = ""', "key"),
+	("control characters in keys", "vehicle.toml", "[body]", '[body]\n"x\\n::error file=README.md::forged" = 1', "\\x0a::error"),
+	("deep nesting", "vehicle.toml", "[body]", "deep = " + "[" * 600 + "]" * 600 + "\n[body]", "nesting too deep"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
 ]
@@ -456,7 +467,7 @@ def main(argv: list[str]) -> int:
 	for pkg in args.packages:
 		errors = check_package(pkg)
 		for line in errors:
-			print(line)
+			print(printable(line))
 		if errors:
 			ok = False
 		else:

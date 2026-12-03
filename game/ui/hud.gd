@@ -83,13 +83,11 @@ func _process(_delta: float) -> void:
 
 ## Keys of the bus package's switches, e.g. "  O Doors  B Stop request".
 func _switch_help() -> String:
-	var package = _bus.get("package")
-	if package == null:
+	if not _bus.has_method("switch_key_help"):
 		return ""
 	var text := ""
-	for s in package.get_switches():
-		if not s.key.is_empty():
-			text += "  %s %s" % [s.key, SWITCH_LABELS.get(s.name, s.name.capitalize())]
+	for entry in _bus.switch_key_help():  # only keys the bus accepted
+		text += "  %s %s" % [entry[0], SWITCH_LABELS.get(entry[1], entry[1].capitalize())]
 	return text
 
 

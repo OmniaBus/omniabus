@@ -25,6 +25,21 @@ namespace {
 
 constexpr double INF = std::numeric_limits<double>::infinity();
 
+// Keys come from untrusted packages: escape control characters before they reach a log.
+std::string printable(const std::string &s) {
+	std::string out;
+	for (unsigned char c : s) {
+		if ((c < 0x20 && c != '\t') || c == 0x7f) {
+			char buf[8];
+			std::snprintf(buf, sizeof(buf), "\\x%02x", c);
+			out += buf;
+		} else {
+			out += static_cast<char>(c);
+		}
+	}
+	return out;
+}
+
 // Shortest-ish human form of a number for messages ("0", "2.5", "1e+06").
 std::string num(double v) {
 	char buf[32];
@@ -49,7 +64,7 @@ public:
 		} else if (table_ != nullptr && table_->source().begin.line > 0) {
 			s += ":" + std::to_string(table_->source().begin.line);
 		}
-		errors_.push_back(s + ": " + qualified(key) + ": " + message);
+		errors_.push_back(printable(s + ": " + qualified(key) + ": " + message));
 	}
 
 	const toml::node *get(const std::string &key, bool required) {
@@ -275,7 +290,7 @@ bool parse_toml(std::string_view text, const std::string &source, toml::table &o
 	toml::parse_result result = toml::parse(text, source);
 	if (!result) {
 		const toml::parse_error &err = result.error();
-		errors.push_back(source + ":" + std::to_string(err.source().begin.line) + ": " + std::string(err.description()));
+		errors.push_back(printable(source + ":" + std::to_string(err.source().begin.line) + ": " + std::string(err.description())));
 		return false;
 	}
 	out = std::move(result).table();

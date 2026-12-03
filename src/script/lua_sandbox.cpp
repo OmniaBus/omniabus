@@ -253,7 +253,9 @@ int l_string_format(lua_State *L) {
 		// Convert everything but numbers and strings here, once: a __tostring checked now could
 		// be removed by an earlier argument's __tostring before the original format runs.
 		const int t = lua_type(L, i);
-		if (t != LUA_TNUMBER && t != LUA_TSTRING) {
+		// nil and booleans have no metatable in the sandbox (no debug.setmetatable): left as they are
+		// so %q keeps formatting them as literals.
+		if (t != LUA_TNUMBER && t != LUA_TSTRING && t != LUA_TNIL && t != LUA_TBOOLEAN) {
 			push_safe_string(L, i);
 			lua_replace(L, i);
 		}
@@ -607,6 +609,41 @@ void LuaScript::refill_log_tokens(double dt) {
 	}
 }
 
+void VehicleCpuBudget::decay(double dt) {
+	const double f = std::exp(-std::max(dt, 0.0));
+	for (double &r : recent_) {
+		r *= f;
+	}
+}
+
+void VehicleCpuBudget::add(std::size_t script, double ms) {
+	if (recent_.size() <= script) {
+		recent_.resize(script + 1, 0.0);
+	}
+	recent_[script] += ms;
+}
+
+void VehicleCpuBudget::remove(std::size_t script) {
+	if (script < recent_.size()) {
+		recent_[script] = 0.0;
+	}
+}
+
+double VehicleCpuBudget::total() const {
+	double sum = 0.0;
+	for (double r : recent_) {
+		sum += r;
+	}
+	return sum;
+}
+
+int VehicleCpuBudget::victim() const {
+	if (recent_.empty() || !(total() > limit_)) {
+		return -1;
+	}
+	return static_cast<int>(std::max_element(recent_.begin(), recent_.end()) - recent_.begin());
+}
+
 void LuaScript::charge(std::int64_t instructions) {
 	instructions_left_ -= instructions;
 	if (instructions_left_ <= 0 && L_ != nullptr && hook_count_ != 1) {
@@ -616,6 +653,7 @@ void LuaScript::charge(std::int64_t instructions) {
 }
 
 void LuaScript::begin_budget(bool loading) {
+	loading_ = loading;
 	instructions_left_ = loading ? std::max(limits_.instructions_per_tick, limits_.instructions_per_load)
 								 : limits_.instructions_per_tick;
 	tick_start_ = std::chrono::steady_clock::now();
@@ -793,8 +831,11 @@ bool LuaScript::run(Call &call, int (*fn)(lua_State *)) {
 	}
 	std::string message;
 	if (budget_exceeded_) {
-		message = "CPU budget exceeded (" + std::to_string(limits_.instructions_per_tick) + " instructions or " +
-				std::to_string(limits_.time_per_tick_ms) + " ms per tick)";
+		message = loading_ ? "CPU budget exceeded while loading (" +
+						std::to_string(std::max(limits_.instructions_per_tick, limits_.instructions_per_load)) +
+						" instructions or " + std::to_string(limits_.time_per_tick_ms) + " ms)"
+						   : "CPU budget exceeded (" + std::to_string(limits_.instructions_per_tick) + " instructions or " +
+						std::to_string(limits_.time_per_tick_ms) + " ms per tick)";
 	} else if (status == LUA_ERRMEM) {
 		message = "memory limit exceeded (" + std::to_string(limits_.memory_bytes) + " bytes)";
 	} else if (lua_type(L_, -1) == LUA_TSTRING) {

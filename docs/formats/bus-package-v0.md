@@ -313,7 +313,9 @@ divided wall-clock net would let OS preemption disable healthy scripts):
   callback and while compiling (the source is fed to the compiler in 256-byte pieces; parts
   of Lua's code generator are quadratic).
 - **Sustained CPU** 100 ms per second (decaying average over about one second of game time,
-  callbacks including garbage collection): stops scripts that stay just under the per-batch net.
+  callbacks including garbage collection), per script **and** for all scripts of a vehicle
+  together (then the heaviest script is disabled): stops scripts that stay just under the
+  per-batch net.
 - The instruction budget at 120 Hz (≈ 2.4 M instructions per second, a few tens of ms) stays
   below the sustained limit, so a script using its full budget every tick is not disabled.
 - At most 32 events per tick reach the scripts. Source ≤ 256 KiB. The random generator is

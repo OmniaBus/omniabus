@@ -1,6 +1,7 @@
 #include "vehicle_script_host.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -78,6 +79,7 @@ void VehicleScriptHost::set_limits(int64_t p_memory_bytes, int64_t p_instruction
 	limits_.memory_bytes = static_cast<size_t>(std::clamp<int64_t>(p_memory_bytes, 16 * 1024, 64 * 1024 * 1024));
 	limits_.instructions_per_tick = std::clamp<int64_t>(p_instructions_per_tick, 1000, 100000000);
 	limits_.time_per_tick_ms = std::clamp(p_time_per_tick_ms, 0.1, 1000.0);
+	cpu_.set_limit(limits_.time_per_second_ms);
 }
 
 bool VehicleScriptHost::load_package(const Ref<BusPackage> &p_package) {
@@ -146,15 +148,27 @@ void VehicleScriptHost::send_event(const String &p_name, const Variant &p_value)
 		return; // each event gets a full CPU budget per script, so their number is limited
 	}
 	const std::string name = utf8(p_name);
-	for (auto &s : scripts_) {
-		s->event(name, v);
-	}
+	run_all([&](omnia::script::LuaScript &s) { s.event(name, v); });
 }
 
 void VehicleScriptHost::tick(double p_dt) {
 	events_this_tick_ = 0;
-	for (auto &s : scripts_) {
-		s->tick(p_dt);
+	cpu_.decay(p_dt);
+	run_all([&](omnia::script::LuaScript &s) { s.tick(p_dt); });
+}
+
+template <typename F>
+void VehicleScriptHost::run_all(F fn) {
+	for (size_t i = 0; i < scripts_.size(); ++i) {
+		const auto start = std::chrono::steady_clock::now();
+		fn(*scripts_[i]);
+		cpu_.add(i, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+	}
+	// The sustained limit holds for the vehicle as a whole: disable the heaviest scripts.
+	for (int v = cpu_.victim(); v >= 0; v = cpu_.victim()) {
+		scripts_[v]->disable("vehicle CPU limit exceeded (" + std::to_string(limits_.time_per_second_ms) +
+				" ms per second for all scripts together)");
+		cpu_.remove(static_cast<size_t>(v));
 	}
 }
 

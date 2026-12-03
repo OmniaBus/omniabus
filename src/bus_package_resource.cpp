@@ -51,7 +51,7 @@ bool inside_package(const String &p_root, const String &p_path, String &r_error)
 	namespace fs = std::filesystem;
 	const String root = ProjectSettings::get_singleton()->globalize_path(p_root);
 	const String path = ProjectSettings::get_singleton()->globalize_path(p_path);
-	if (!root.is_absolute_path()) {
+	if (p_root.begins_with("res://") && !root.is_absolute_path()) {
 		return true; // res:// of an exported game: inside the .pck, no file system path
 	}
 	std::error_code ec;

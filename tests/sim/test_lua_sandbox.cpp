@@ -378,11 +378,32 @@ void test_format_and_log_hardening() {
 	check(!log.empty() && log[0].find('\n') == std::string::npos && log[0].find("\\x0a") != std::string::npos &&
 					log[0].find("\\x1b") != std::string::npos,
 			"control characters are escaped in the log");
+	Fixture q;
+	q.load("vehicle.set('text', string.format('%q %q %s', nil, true, false))");
+	check(q.text() == "nil true false", "%q keeps nil and booleans as literals: " + q.text());
+	Fixture slow;
+	check(!slow.load("local n = 0 for i = 1, 1e9 do n = n + 1 end") && slow.error_contains("while loading"),
+			"a load over its budget says so: " + slow.script->error());
 	Fixture init;
 	check(init.load("local n = 0 function on_init() for i = 1, 30000 do n = n + i end end") && init.script->enabled(),
 			"loading has a larger one-off budget than a tick: " + init.script->error());
 	init.script->tick(0.01);
 	check(init.script->enabled(), "and keeps running");
+}
+
+void test_vehicle_cpu_budget() {
+	std::printf("vehicle CPU budget\n");
+	VehicleCpuBudget b(100.0);
+	b.add(0, 30.0);
+	b.add(1, 50.0);
+	b.add(2, 10.0);
+	check(b.victim() == -1, "under the limit nobody is disabled");
+	b.add(2, 20.0); // 110 ms in total
+	check(b.victim() == 1, "over the limit the heaviest script is chosen");
+	b.remove(1);
+	check(b.victim() == -1 && std::abs(b.total() - 60.0) < 1e-9, "removing it brings the vehicle back under");
+	b.decay(1.0);
+	check(std::abs(b.total() - 60.0 * std::exp(-1.0)) < 1e-9, "usage decays over about a second");
 }
 
 void test_error_isolation() {
@@ -490,6 +511,7 @@ void run_lua_sandbox_tests() {
 	test_c_function_guards();
 	test_no_addresses();
 	test_format_and_log_hardening();
+	test_vehicle_cpu_budget();
 	test_error_isolation();
 	test_log_flood();
 	test_example_script_cost();

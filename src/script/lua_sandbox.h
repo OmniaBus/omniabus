@@ -77,6 +77,24 @@ private:
 	std::vector<std::string> log_;
 };
 
+// Sustained CPU time of all scripts of one vehicle: a decaying sum over about one second per
+// script. Over the limit, the heaviest script is the one to disable.
+class VehicleCpuBudget {
+public:
+	explicit VehicleCpuBudget(double limit_ms_per_second = 100.0) : limit_(limit_ms_per_second) {}
+	void set_limit(double limit_ms_per_second) { limit_ = limit_ms_per_second; }
+	void decay(double dt);
+	void add(std::size_t script, double ms);
+	void remove(std::size_t script); // forget a disabled script
+	double total() const;
+	// Index of the heaviest script while the total exceeds the limit, else -1.
+	int victim() const;
+
+private:
+	double limit_;
+	std::vector<double> recent_;
+};
+
 class LuaScript {
 public:
 	LuaScript(std::string name, ScriptIO *io, const Limits &limits = Limits());
@@ -91,6 +109,12 @@ public:
 	void tick(double dt);
 	// Delivers an event, e.g. a switch press: on_event(name, value).
 	void event(std::string_view name, const Value &value);
+	// Disables the script from outside (e.g. the vehicle's CPU budget); logged once.
+	void disable(std::string reason) {
+		if (enabled_) {
+			fail(std::move(reason));
+		}
+	}
 
 	const std::string &name() const { return name_; }
 	bool enabled() const { return enabled_; }
@@ -165,6 +189,7 @@ private:
 	int hook_count_ = 0;
 	double recent_ms_ = 0.0; // decaying sum of callback CPU time
 	bool budget_exceeded_ = false;
+	bool loading_ = false;
 };
 
 } // namespace omnia::script

@@ -53,6 +53,14 @@ func _physics_process(delta: float) -> void:
 		_run_scripts(delta)
 
 
+## Accepted switch keys for help texts: [[key text, switch name], …].
+func switch_key_help() -> Array:
+	var out := []
+	for code in _switch_keys:
+		out.append([OS.get_keycode_string(code), _switch_keys[code]])
+	return out
+
+
 ## Lamp state set by the scripts (0..1), 0 for unknown lamps.
 func lamp(name: String) -> float:
 	var value: Variant = scripts.get_output("lamp." + name) if scripts else null

@@ -47,6 +47,10 @@ private:
 	omnia::script::ScriptIO io_;
 	omnia::script::Limits limits_;
 	std::vector<std::unique_ptr<omnia::script::LuaScript>> scripts_;
+	omnia::script::VehicleCpuBudget cpu_;
+	// Runs fn(script) for every script, charging its wall time to the vehicle budget.
+	template <typename F>
+	void run_all(F fn);
 	int events_this_tick_ = 0;
 };
 
