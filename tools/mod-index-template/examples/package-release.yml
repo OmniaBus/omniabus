@@ -1,0 +1,24 @@
+# Example for a package repository (e.g. OmniaBus/bus-linz-ag): .github/workflows/release.yml
+# Publish a GitHub release with tag v<version> (= `version` in package.toml); this workflow
+# attaches the checked package archive, and the mod index lists it after review.
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write  # attach the archive to the release
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true  # if models/textures are stored with Git LFS
+      # Pin to a full commit sha of OmniaBus/mod-index (this job may write to your releases);
+      # replace the placeholder with the sha of the action's current release.
+      - uses: OmniaBus/mod-index/action@0000000000000000000000000000000000000000

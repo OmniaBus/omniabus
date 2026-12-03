@@ -1,0 +1,6 @@
+# Publisher namespace "omniabus": package ids omniabus.* (ADR 0015).
+# Only repositories owned by these GitHub accounts may publish under this namespace.
+# github_ids pins the numeric account ids, so a deleted and re-registered account name
+# cannot take over the namespace. Changes need maintainer review (CODEOWNERS).
+github = ["OmniaBus"]
+github_ids = [364124090]

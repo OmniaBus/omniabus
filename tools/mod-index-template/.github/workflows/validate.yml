@@ -1,0 +1,129 @@
+# Validation of index pull requests (ADR 0015). Runs on `pull_request` — never on
+# `pull_request_target` — so it gets a read-only token and no environment secrets, also for
+# PRs opened by the index bot from a branch of this repository. (Same-repository PRs could
+# read *repository* secrets: this repository keeps every secret in an environment.) It downloads and checks untrusted package
+# content; the optional game load test runs package Lua inside the game's sandbox (ADR 0003).
+#
+# What a PR can and cannot do: it can change this workflow and the tools it runs, so the result
+# of this check alone proves nothing about PRs that touch anything outside packages/ and
+# namespaces/. Those paths are owned by the maintainers (CODEOWNERS + ruleset: code-owner
+# review required). Entry PRs are checked with the tools and policy of the base commit.
+# Nothing here writes caches or artifacts that a privileged workflow would read.
+name: validate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Game commit whose package validators and headless build are used (bump deliberately).
+  GAME_REF: ${{ vars.GAME_REF || 'main' }}
+
+jobs:
+  entries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the base (trusted tools and policy)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the pull request (data only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the Lua compiler (parse-only script check)
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Entries, immutability, namespaces, releases, archives, licences, scripts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/review"
+          python3 base/tools/omnia_index.py --policy base/policy verify-changed \
+            --root pr --base base --download "$RUNNER_TEMP/dl" --luac luac5.4 \
+            --unpack "$RUNNER_TEMP/packages" --summary "$RUNNER_TEMP/review/review.md"
+
+      # Files and full Lua sources of what ships, for the reviewer. GitHub drops step
+      # summaries above 1 MiB, so large ones are only linked; the artifact always has it.
+      - name: Review summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/review/review.md"
+          [ -f "$f" ] || exit 0
+          if [ "$(stat -c %s "$f")" -le 900000 ]; then
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Review summary too large for this page: download the \`review-summary\` artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: review-summary
+          path: ${{ runner.temp }}/review/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Check out the game's package validators
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OmniaBus/omniabus
+          ref: ${{ env.GAME_REF }}
+          path: game
+          persist-credentials: false
+          sparse-checkout: tools
+          lfs: false
+
+      - name: Type-specific validation (vehicle/bus -> validate_bus_package.py, ADR 0013)
+        run: |
+          shopt -s nullglob
+          for dir in "$RUNNER_TEMP"/packages/*/; do
+            kind=$(python3 -c 'import sys, tomllib; m = tomllib.load(open(sys.argv[1], "rb")); print(m["type"] + "/" + m.get("kind", ""))' "$dir/package.toml")
+            case "$kind" in
+              vehicle/bus) python3 game/tools/validate_bus_package.py "$dir" ;;
+              *) echo "::error::no validator for package type $kind"; exit 1 ;;
+            esac
+          done
+
+      # Loads every changed package in the headless game: glTF import, definition, Lua
+      # on_init inside the sandbox with its CPU and memory limits. Enabled once the game
+      # publishes a headless build with its --check-package entry point (ADR 0015 decision 14).
+      - name: Headless load test
+        if: vars.GAME_LOAD_TEST == 'true'
+        env:
+          GAME_BUILD_URL: ${{ vars.GAME_BUILD_URL }}
+          GAME_BUILD_SHA256: ${{ vars.GAME_BUILD_SHA256 }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/game.zip" "$GAME_BUILD_URL"
+          echo "${GAME_BUILD_SHA256}  $RUNNER_TEMP/game.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/game.zip" -d "$RUNNER_TEMP/game"
+          for dir in "$RUNNER_TEMP"/packages/*/; do
+            timeout 300 "$RUNNER_TEMP/game/omniabus" --headless --check-package "$dir"
+          done
+
+  tools:
+    # Unit tests of the PR's own tools (meaningful for maintainer PRs that change them).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
+      - run: python3 -m unittest discover -s tools -p 'test_*.py'

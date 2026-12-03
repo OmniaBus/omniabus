@@ -1,0 +1,33 @@
+name: List a package release
+description: Ask the index helper to list a release of your package (first listing or a new version).
+title: "Listing request"
+labels: [listing-request]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The index helper downloads the release's `<id>-<version>.zip` asset, checks it and opens a
+        pull request with the index entry. Nothing is listed without a review.
+        Rules: POLICY.md (open licences only, no NC/ND; no executables; size limits).
+  - type: input
+    id: repository
+    attributes:
+      label: Repository
+      description: "https://github.com/<owner>/<repo>"
+      placeholder: https://github.com/OmniaBus/bus-linz-ag
+    validations:
+      required: true
+  - type: input
+    id: tag
+    attributes:
+      label: Release tag
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Rights
+      options:
+        - label: I am an author of this package or act for its authors, and its licence allows redistribution and modification.
+          required: true

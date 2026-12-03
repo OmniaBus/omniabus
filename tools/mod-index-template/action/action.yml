@@ -1,0 +1,70 @@
+# Reusable action for package repositories (ADR 0015), used on release:
+#   uses: OmniaBus/mod-index/action@<commit sha>
+# It packs the package directory into a reproducible <id>-<version>.zip, runs the same
+# checks as the index (archive safety, manifest, licence allow-list, Lua parse check),
+# refuses a tag that does not match the manifest version and uploads the archive to the
+# release. The index's hourly poll then opens the index pull request; a first listing is
+# requested once through the issue form (link in the job summary). No index token needed.
+name: OmniaBus package
+description: Pack, check and attach an OmniaBus package to a GitHub release for the mod index.
+inputs:
+  package-dir:
+    description: Package root (the directory with package.toml).
+    default: "."
+  tag:
+    description: Release tag (default the tag that triggered the workflow).
+    default: ${{ github.event.release.tag_name || github.ref_name }}
+  upload:
+    description: Attach the archive to the release ("true"/"false").
+    default: "true"
+  token:
+    description: Token with contents:write on this repository (release upload).
+    default: ${{ github.token }}
+outputs:
+  archive:
+    description: Path of the packed archive.
+    value: ${{ steps.pack.outputs.archive }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+    - name: Install the Lua compiler (parse-only check)
+      shell: bash
+      run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
+    - name: Pack and check
+      id: pack
+      shell: bash
+      env:
+        PKG_DIR: ${{ inputs.package-dir }}
+        TAG: ${{ inputs.tag }}
+        TOOLS: ${{ github.action_path }}/../tools
+        POLICY: ${{ github.action_path }}/../policy
+      run: |
+        out="$RUNNER_TEMP/omnia-package"
+        archive=$(python3 "$TOOLS/omnia_index.py" --policy "$POLICY" pack "$PKG_DIR" --out-dir "$out" --tag "$TAG")
+        python3 "$TOOLS/omnia_index.py" --policy "$POLICY" check-archive "$archive" --luac luac5.4
+        echo "archive=$archive" >> "$GITHUB_OUTPUT"
+    - name: Attach to the release (never replaces an existing asset)
+      if: inputs.upload == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        ARCHIVE: ${{ steps.pack.outputs.archive }}
+      run: gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY"
+    - name: Summary
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        ARCHIVE: ${{ steps.pack.outputs.archive }}
+      run: |
+        repo="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+        q=$(python3 -c 'import sys, urllib.parse as u; print(u.urlencode({"template": "listing-request.yml", "repository": sys.argv[1], "tag": sys.argv[2]}))' "$repo" "$TAG")
+        {
+          echo "Packed \`$(basename "$ARCHIVE")\` (sha256 \`$(sha256sum "$ARCHIVE" | cut -d' ' -f1)\`)."
+          echo
+          echo "Already listed packages are picked up by the index within about an hour."
+          echo "First listing: [request it here](https://github.com/OmniaBus/mod-index/issues/new?${q})."
+        } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,31 @@
+name: Report a listed package
+description: Licence problem, copyright claim, broken or malicious package. Security problems that could hurt players (sandbox escape) go to a private security advisory instead.
+title: "Report: "
+labels: [report]
+body:
+  - type: input
+    id: package
+    attributes:
+      label: Package id and version
+      placeholder: omniabus.bus-linz-ag 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Copyright or licence claim (takedown request)
+        - Wrong or missing attribution
+        - Broken package
+        - Offensive content
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: For a takedown request, identify the work and your rights to it (see POLICY.md).
+    validations:
+      required: true
