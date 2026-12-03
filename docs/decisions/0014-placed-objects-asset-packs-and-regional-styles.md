@@ -128,11 +128,14 @@ lane graph (ADR 0012 step 0.8); lamps link to a lighting schedule (today: all la
   Linz cable lamp; a German style maps `traffic_light.vehicle.3aspect` to a German head.
   Regional style rules that the importer needs (where cable lamps go) stay importer-side;
   only the visual mapping is in the style.
-- **Asset packs** are versioned, content-addressed packages of `type = "asset-pack"` in the
-  common package manifest (section 6), listing per asset the files by sha256 (glTF,
-  KTX2/textures) and the attribution,
-  delivered via the CDN and listed by `sha256` in the release head of ADR 0012. Their sources live in
-  `world-assets` (Git LFS, ADR 0011). The client loads packs on demand for the regions it
+- **Asset packs** are versioned packages of `type = "asset-pack"` in the common package
+  manifest (section 6), listing per asset the files by `sha256` (glTF, KTX2/textures) and
+  the attribution. **On the CDN** a pack is its `package.toml` stored content-addressed plus
+  each file stored under its own `sha256`, so unchanged files are shared between pack
+  versions; the `<id>-<version>.zip` of ADR 0015 is only the authoring / mod-index form.
+  **Official** packs are pinned in the release head of ADR 0012 by the `sha256` of their
+  `package.toml`; community packs come through the mod index (ADR 0015). Sources of official
+  packs live in `world-assets` (Git LFS, ADR 0011). The client loads packs on demand for the regions it
   enters. A **minimal built-in fallback pack** ships with the game (in `omniabus`), so a
   tile always renders.
 - **Improving a lamp model = a new pack version**; tiles stay unchanged and are not
@@ -142,8 +145,11 @@ lane graph (ADR 0012 step 0.8); lamps link to a lighting schedule (today: all la
   line-38 tile), so the class registry gives each class a budget (triangles per LOD,
   texture size, draw calls, file size). Pack CI rejects assets over budget, and the client
   checks the same limits when it loads a pack and falls back to the built-in asset for that
-  class if one is exceeded — this also bounds damage from a broken or hostile community pack
-  while packs are unsigned (phase 1, ADR 0012).
+  class if one is exceeded. These budgets protect frame time and VRAM; they do not protect
+  the parsers. Against broken or hostile files (packs are unsigned in phase 1, ADR 0012) the
+  client also checks the declared file sizes before download and decode, verifies every
+  `sha256`, and decodes glTF/KTX2 with hard limits (buffer, image and accessor sizes) before
+  any budget check runs.
 
 ### 5. Hand-made landmarks (example: Cologne Cathedral)
 
