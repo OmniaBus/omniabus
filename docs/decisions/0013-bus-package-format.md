@@ -1,0 +1,102 @@
+# ADR 0013: Bus package format and vehicle script sandbox
+
+- **Status:** Proposed — needs the maintainer's decision (see *Open for decision*)
+- **Date:** 2026-12-03
+
+## Context
+
+ADR 0003 fixes the shape of a bus package (glTF model with separate moving parts +
+definition file + sandboxed Lua scripts, loaded at runtime) but not the formats. Phase 2
+(physics, real bus model, cockpit, doors, kneeling, air brakes, sound) needs them: every
+vehicle system that becomes moddable needs a home in the definition, and the scripting API
+becomes a public interface that is hard to change once mods exist. Until now the only bus was
+hard-coded in `src/sim/bus_params.h`, `game/bus/bus.tscn` and `game/bus/bus.gd`.
+
+Requirements: hand-editable by modders (comments matter), strictly validated (typos must not
+pass silently, untrusted packages must not reach outside their directory), versioned, SI units
+(ADR 0007), checkable by the `mod-index` CI (ADR 0005), and the existing driving behaviour
+reproduced exactly.
+
+## Decision (proposed)
+
+1. **Package = directory** with `package.toml` (manifest, identical for every package type —
+   the mod index reads only this), `vehicle.toml` (definition), optional `model.glb`,
+   `scripts/*.lua`, `textures/`, later `sounds/`. Full specification:
+   `docs/formats/bus-package-v0.md`; JSON Schemas in `docs/formats/schemas/`.
+2. **Definition language: TOML.**
+   - *JSON*: no comments, no trailing commas, unfriendly for hand editing; Godot reads it
+     natively, but that saves only a 0.5 MB header-only parser.
+   - *YAML*: comments, but implicit typing (`no` → false, `1.10` → 1.1, `0755` octal),
+     indentation-sensitive, a large spec; parsers differ in edge cases (a risk for a format
+     validated both by the game and by CI).
+   - *TOML*: comments, explicit types (integer/float/bool/string/arrays/tables), unambiguous,
+     small spec, maps 1:1 onto JSON so JSON Schema can describe it; Python reads it with the
+     standard library (`tomllib`, for the importer and the mod-index CI). Parser in the game:
+     **toml++ 3.4.0** (MIT, single header, vendored in `extern/tomlplusplus/`).
+3. **Units and frames:** SI everywhere, rpm only in keys ending in `_rpm`, angles in rad.
+   Positions are given in the **vehicle frame** of `BusVehicle` and of the bus model
+   (+X right, +Y up, −Z forward, origin on the ground under the
+   middle of the body), so definition, model and physics agree without conversion. Node names
+   follow the normative list in the format doc (`Wheel_FL`, `Door1_Front`, `Light_Head_L`, `Display_Front`, …);
+   the definition binds them explicitly.
+4. **Strict validation and versioning:** unknown keys, wrong types and out-of-range values are
+   errors with `file:line: key.path: message`; a package that fails is not loaded and the
+   built-in bus is used. `format_version = "MAJOR.MINOR"` (now `"0.1"`); the game refuses
+   other majors and newer minors. Package-relative paths only (no `..`, absolute paths, `\`,
+   `:`). Sections for systems not simulated yet (kneeling, retarder, air brakes, electrics,
+   fuel) are *reserved*: specified and validated now, simulated later.
+5. **Scripts: Lua 5.4** (5.4.9, MIT, vendored unmodified in `extern/lua/`), one `lua_State` per
+   script with:
+   - a whitelisted environment (`base` subset, `string`, `table`, `math`, `utf8`; no `io`,
+     `os`, `package`, `debug`, `coroutine`, `load*`, bytecode), library functions whose C loops
+     could run unbounded are guarded or removed (Lua patterns, `string.rep("", huge)`,
+     `table.*` through metamethods), no memory addresses, no `__gc`;
+   - a memory limit through a custom allocator, a CPU budget through an instruction-count
+     hook plus a wall-clock safety net, error isolation (a failing script disables itself);
+   - **API 0**: callbacks `on_init/on_tick/on_event/on_timer`, `vehicle.get/set` on named
+     signals (inputs = vehicle state, outputs = declared lamps/doors/displays/kneel), timers,
+     `print`.
+6. **Prototype:** `BusPackage` (loader), `BusVehicle.apply_package()`, `VehicleScriptHost`
+   (runs the scripts), the built-in bus as `game/vehicles/default/` with a door/stop-request
+   script. The hard-coded defaults stay as the fallback.
+
+## Open for decision (maintainer)
+
+1. TOML as the definition language (alternatives above).
+2. Positions in the Godot vehicle frame (−Z forward, +X right) like the first bus model,
+   rather than the glTF convention (+Z forward, +X left), which Blender exports produce.
+3. Separate manifest and definition files; package id scheme `publisher.name`.
+   *Decided by the maintainer (2026-12-03):* `type = "vehicle"` with a required `kind`
+   (kebab-case: `"bus"` now, later `"trolleybus"`, `"tram"`, `"coach"`, …).
+4. Strictness: unknown keys are errors (vs. warnings); the game refuses newer minor versions.
+5. SI in files without exceptions besides rpm (no degrees, no km/h, Ah as coulombs).
+6. Lua 5.4.9 rather than Lua 5.5 (released 2025-12, fewer modders know it), LuaJIT (no 5.4
+   features, JIT harder to sandbox) or Luau (C++ dependency, different dialect).
+7. Sandbox restrictions that modders will notice: no pattern matching (`gsub/match/gmatch`;
+   a step-counting matcher could be added later), no coroutines, no `__gc`, `table.*` refuses
+   tables with `__index/__newindex/__len`.
+8. Default limits: 512 KiB memory, 100 000 instructions per tick and per event (max 32 events
+   per tick), 50 ms wall clock per batch, 100 ms per second sustained — all per script; a
+   per-vehicle budget (all scripts together, a few ms per tick) would be stricter; scripts
+   run at the physics rate (120 Hz) — with many AI buses a lower script rate may be needed.
+9. Script API style: string-named signals (`vehicle.set("lamp.stop_request", 1)`) rather than
+   generated objects (`lamps.stop_request:set(1)`); outputs must be declared by the definition.
+10. Node naming convention for models (proposal in the format doc; to be aligned with the
+    glTF bus model).
+11. License of the default package: CC0 as an example package (ADR 0010 also allows reading it
+    as a game asset, which would be CC BY-SA 4.0).
+
+## Consequences
+
+- Buses become data: new vehicles need no recompilation; the mod-index CI can validate
+  packages with `tools/validate_bus_package.py` and the JSON Schemas.
+- Two validators (C++ in the game, Python/JSON Schema for tools) must be kept in step; the
+  self-test of the Python validator mirrors the C++ tests.
+- The script API and the signal names are a public interface: changes need an API version.
+- Format 0.1 still hard-wires a solo bus (two axles, one tyre model, one collision box);
+  articulated buses, a real glTF model, sounds and the reserved systems extend it.
+- `*.toml` and `*.lua` must be added to the export filter of every export preset.
+- Next step: the Linz city bus model (`game/assets/vehicles/bus-linz-ag/`) as the first real package in its own
+  repository — `model.glb`, a `vehicle.toml` binding its nodes, scripts for doors, kneeling,
+  stop request and destination display; the game then needs the model loader to animate door
+  leaves, wheels, steering wheel and lamps from the package instead of `bus.gd`'s placeholder.

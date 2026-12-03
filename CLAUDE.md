@@ -17,6 +17,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
     **no Godot includes** so it stays unit-testable. Parameters: `src/sim/bus_params.h`.
   - `src/bus_vehicle.*` — `BusVehicle` (RigidBody3D): ray suspension, feeds `BusSim`, applies forces.
 - `game/bus/` (bus scene, visuals, keyboard input), `game/world/test_track.gd`, `game/ui/hud.gd`.
+- Bus packages (format `docs/formats/bus-package-v0.md`, ADR 0013 *proposed*): `package.toml` +
+  `vehicle.toml` (TOML, SI, vehicle frame +X right/−Z forward like the bus model) + `scripts/*.lua`. Built-in bus =
+  `game/vehicles/default/` (must keep reproducing `bus_params.h`; `OMNIABUS_BUS=<dir>` picks another).
+  Loader: `src/package/` (pure C++, toml++ in `extern/tomlplusplus/`), Godot side `BusPackage`,
+  `BusVehicle.apply_package()`. Lua sandbox: `src/script/lua_sandbox.*` (pure C++, Lua 5.4.9 vendored
+  unmodified in `extern/lua/`), Godot side `VehicleScriptHost`. Lua C functions must not keep C++
+  objects with destructors alive across Lua API calls (longjmp). No iostreams in the extension (static
+  libstdc++ vs. the GPU driver's shared one crashed `istringstream` on the real renderer). Every sandbox hole gets a test in
+  `tests/sim/test_lua_sandbox.cpp`. `tools/validate_bus_package.py` = JSON Schema check for tools/CI.
 - `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=
   2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
   sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement
