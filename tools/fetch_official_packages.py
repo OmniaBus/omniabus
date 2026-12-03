@@ -115,14 +115,25 @@ def allowed_file(name: str) -> bool:
 
 
 def check_archive(data: bytes, pin: dict) -> list[zipfile.ZipInfo]:
-	"""Verifies hash and entries; returns the file entries."""
+	"""Verifies hash, entries and that the manifest matches the pin; returns the file entries."""
 	digest = hashlib.sha256(data).hexdigest()
 	if digest != pin["sha256"]:
 		raise FetchError(f"{pin['archive']}: sha256 {digest} does not match the pin {pin['sha256']}")
+	files, manifest = check_entries(data, pin["archive"])
+	if manifest.get("id") != pin["id"]:
+		raise FetchError(f"{pin['archive']}: package.toml id {manifest.get('id')!r} is not the pinned {pin['id']!r}")
+	if "v" + str(manifest.get("version")) != pin["tag"]:
+		raise FetchError(f"{pin['archive']}: package.toml version {manifest.get('version')!r} does not match tag {pin['tag']}")
+	return files
+
+
+def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]:
+	"""The rules every package archive must meet (ADR 0015); returns file entries and manifest."""
+	pin = {"archive": label}
 	try:
 		zf = zipfile.ZipFile(io.BytesIO(data))
 	except zipfile.BadZipFile as e:
-		raise FetchError(f"{pin['archive']}: not a zip archive ({e})") from e
+		raise FetchError(f"{label}: not a zip archive ({e})") from e
 	infos = zf.infolist()
 	if len(infos) > MAX_FILES:
 		raise FetchError(f"{pin['archive']}: more than {MAX_FILES} entries")
@@ -155,19 +166,20 @@ def check_archive(data: bytes, pin: dict) -> list[zipfile.ZipInfo]:
 	names = {i.filename for i in files}
 	if "package.toml" not in names:
 		raise FetchError(f"{pin['archive']}: no package.toml at the archive root")
-	manifest = tomllib.loads(zf.read("package.toml").decode("utf-8"))
-	if manifest.get("id") != pin["id"]:
-		raise FetchError(f"{pin['archive']}: package.toml id {manifest.get('id')!r} is not the pinned {pin['id']!r}")
-	if "v" + str(manifest.get("version")) != pin["tag"]:
-		raise FetchError(f"{pin['archive']}: package.toml version {manifest.get('version')!r} does not match tag {pin['tag']}")
-	return files
+	return files, tomllib.loads(zf.read("package.toml").decode("utf-8"))
 
 
 def install(data: bytes, pin: dict, dest: Path) -> Path:
 	"""Checks the archive and unpacks it to dest/<id> (replacing an older copy)."""
-	files = check_archive(data, pin)
+	return unpack(data, check_archive(data, pin), pin["archive"], dest / pin["id"], pin["sha256"])
+
+
+def unpack(data: bytes, files: list[zipfile.ZipInfo], label: str, target: Path, stamp: str | None) -> Path:
+	"""Unpacks checked entries to target via a temporary sibling directory."""
+	pin = {"archive": label, "id": target.name}
+	dest = target.parent
+	dest.mkdir(parents=True, exist_ok=True)
 	zf = zipfile.ZipFile(io.BytesIO(data))
-	target = dest / pin["id"]
 	tmp = dest / (pin["id"] + ".new")
 	if tmp.exists():
 		shutil.rmtree(tmp)
@@ -185,7 +197,8 @@ def install(data: bytes, pin: dict, dest: Path) -> Path:
 					dst.write(chunk)
 			if out.suffix.lower() in IMPORTABLE:
 				out.with_name(out.name + ".import").write_text(KEEP_IMPORT)
-		(tmp / STAMP).write_text(pin["sha256"] + "\n")
+		if stamp:
+			(tmp / STAMP).write_text(stamp + "\n")
 		if target.exists():
 			shutil.rmtree(target)
 		tmp.rename(target)
@@ -206,7 +219,22 @@ def main(argv: list[str]) -> int:
 	parser.add_argument("--dest", type=Path, default=DEST)
 	parser.add_argument("--force", action="store_true", help="download even if the pinned version is installed")
 	parser.add_argument("--list", action="store_true", help="print the package directories and exit")
+	parser.add_argument("--unpack", nargs=2, metavar=("ZIP", "DIR"),
+			help="check a package archive with the same rules (no pin) and unpack it to DIR (CI)")
 	args = parser.parse_args(argv)
+	if args.unpack:
+		zip_path, target = Path(args.unpack[0]), Path(args.unpack[1])
+		try:
+			data = zip_path.read_bytes()
+			if len(data) > MAX_ARCHIVE:
+				raise FetchError(f"{zip_path}: larger than {MAX_ARCHIVE} bytes")
+			files, _ = check_entries(data, zip_path.name)
+			unpack(data, files, zip_path.name, target, None)
+		except (FetchError, OSError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+			print(f"fetch_official_packages: {e}", file=sys.stderr)
+			return 1
+		print(f"{zip_path}: unpacked to {target}")
+		return 0
 	try:
 		pins = load_pins(args.pins)
 	except (FetchError, tomllib.TOMLDecodeError, OSError) as e:

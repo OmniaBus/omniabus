@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-package-manifest-v0.schema.json",
-  "title": "OmniaBus package manifest (package.toml), package format 0.1",
+  "title": "OmniaBus package manifest (package.toml), package format 0.1 and 0.2",
   "description": "Manifest of an OmniaBus package (docs/formats/bus-package-v0.md, ADR 0013). The TOML file is validated as the equivalent JSON data. Authoritative validator: src/package/bus_package.cpp (parse_manifest).",
   "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: format_version is checked first and a different MAJOR or a newer MINOR stops all further checks; the files named by definition and model must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262, not before a trailing newline). Differences to the game: the game parses MAJOR.MINOR with sscanf, which also accepts leading zeros, whitespace or signs ('00.1'); this schema does not. Versions follow SemVer 2.0 without +build metadata (the mod index refuses it). 'errorMessage' is a non-standard annotation with the game's error text.",
   "type": "object",
@@ -23,7 +23,7 @@
       "maxLength": 16,
       "pattern": "^0\\.[012]$",
       "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.2)",
-      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.1.",
+      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.2.",
       "minLength": 1
     },
     "id": {
@@ -41,7 +41,7 @@
       "maxLength": 64,
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
       "errorMessage": "must be a semantic version like \"1.2.0\"",
-      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release / +build suffix).",
+      "description": "Semantic version of this package (MAJOR.MINOR.PATCH, optional -pre-release suffix; no +build metadata).",
       "minLength": 1
     },
     "type": {
@@ -159,7 +159,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^\\s*(?:\\*|[xX]|(?:[<>]=?|[=^~])?\\s*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)\\s*(?:,\\s*(?:\\*|[xX]|(?:[<>]=?|[=^~])?\\s*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)\\s*)*$",
+      "pattern": "^[ \\t]*(?:\\*|[xX]|(?:[<>]=?|[=^~])?[ \\t]*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)[ \\t]*(?:,[ \\t]*(?:\\*|[xX]|(?:[<>]=?|[=^~])?[ \\t]*(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:\\.(?:(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|[*xX]))?|[*xX](?:\\.[*xX])?))?)[ \\t]*)*$",
       "description": "Version requirement in Cargo syntax (ADR 0015): comma-separated comparators, e.g. \">=1.2, <2\", \"^1.4\", \"~1.4.2\", \"=2.0.0\", \"*\".",
       "errorMessage": "is not a version requirement"
     }

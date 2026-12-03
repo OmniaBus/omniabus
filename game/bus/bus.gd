@@ -65,7 +65,7 @@ var _display_labels: Array[Label3D] = []
 var _destination := ["", ""]
 # Displays the scripts write (package displays bound to a node): name, panel, kind, label, text.
 var _script_displays: Array[Dictionary] = []
-# Lamps on model nodes: [output name, [MeshInstance3D, …], lit material, lit?]
+# Lamps on model nodes: [lamp name, [[MeshInstance3D, material before], …], lit material, lit?]
 var _lamp_nodes: Array = []
 # Doors: name, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
 var _doors: Array[Dictionary] = []
@@ -85,7 +85,10 @@ func _ready() -> void:
 		sounds.name = "WarningSounds"
 		add_child(sounds)
 		sounds.setup(self, package.get_sounds())
-	set_destination(_destination[0], _destination[1])
+	# A route set before _ready (the world places the bus first) reaches the scripts now.
+	var route: Array = _destination
+	_destination = ["", ""]
+	set_destination(route[0], route[1])
 	var lights := preload("res://bus/bus_lights.gd").new()
 	lights.name = "Lights"
 	add_child(lights)
@@ -235,7 +238,7 @@ func _run_scripts(delta: float) -> void:
 func _apply_script_outputs() -> void:
 	kneel = bool(scripts.get_output("kneel")) if can_kneel() else false
 	for d in _script_displays:
-		var text: Variant = scripts.get_output("display." + d.name)
+		var text: Variant = scripts.get_output(d.output)
 		if text is String and text != d.text:
 			d.text = text
 			_show_script_display(d)
@@ -243,8 +246,11 @@ func _apply_script_outputs() -> void:
 		var lit := lamp(lamp_node[0]) > 0.5
 		if lit != lamp_node[3]:
 			lamp_node[3] = lit
-			for mesh in lamp_node[1]:
-				mesh.material_override = lamp_node[2] if lit else null
+			for m in lamp_node[1]:
+				# Remember the material it had (bus_lights.gd may own it) and give it back.
+				if lit:
+					m[1] = m[0].material_override
+				m[0].material_override = lamp_node[2] if lit else m[1]
 	if sounds:
 		sounds.update(scripts)
 
@@ -284,32 +290,37 @@ func set_destination(line: String, towards: String) -> void:
 
 ## A Label3D with `text` on the display panel, facing `facing` (vehicle frame), fitted into it.
 func _make_label(panel: MeshInstance3D, facing: Vector3, text: String) -> Label3D:
-		var box := panel.get_aabb()
-		var label := Label3D.new()
-		label.name = panel.name + "_Text"
-		label.text = text
-		label.font_size = DISPLAY_FONT_SIZE
-		label.modulate = DISPLAY_COLOR
-		label.font = ThemeDB.fallback_font  # the font measured below
-		label.outline_size = 0
-		label.shaded = false
-		# Opaque prepass: depth-sorted with the scene instead of the transparent pass.
-		label.alpha_cut = Label3D.ALPHA_CUT_OPAQUE_PREPASS
-		label.double_sided = false
-		label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# Same range as its panel, so the text never outlives or vanishes before it.
-		label.visibility_range_end = panel.visibility_range_end
-		label.visibility_range_end_margin = panel.visibility_range_end_margin
-		# Fit the text into the panel (75 % of its height, at most 94 % of its width).
-		var width := maxf(absf(box.size.dot(facing.cross(Vector3.UP))), 0.01)
-		var text_px := label.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, DISPLAY_FONT_SIZE)
-		label.pixel_size = minf(box.size.y * 0.75 / DISPLAY_FONT_SIZE, width * 0.94 / maxf(text_px.x, 1.0))
-		# Label3D shows its text towards +z: turn it to the panel's facing.
-		label.basis = Basis(Vector3.UP, atan2(facing.x, facing.z))
-		# In front of the panel's outermost point (the front panel curves back into the roof).
-		label.position = box.get_center() + facing * (absf(box.size.dot(facing)) * 0.5 + 0.004)
-		panel.add_child(label)
-		return label
+	var label := Label3D.new()
+	label.name = panel.name + "_Text"
+	label.font_size = DISPLAY_FONT_SIZE
+	label.modulate = DISPLAY_COLOR
+	label.font = ThemeDB.fallback_font  # the font measured in _fit_label
+	label.outline_size = 0
+	label.shaded = false
+	# Opaque prepass: depth-sorted with the scene instead of the transparent pass.
+	label.alpha_cut = Label3D.ALPHA_CUT_OPAQUE_PREPASS
+	label.double_sided = false
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Same range as its panel, so the text never outlives or vanishes before it.
+	label.visibility_range_end = panel.visibility_range_end
+	label.visibility_range_end_margin = panel.visibility_range_end_margin
+	# Label3D shows its text towards +z: turn it to the panel's facing.
+	label.basis = Basis(Vector3.UP, atan2(facing.x, facing.z))
+	var box := panel.get_aabb()
+	# In front of the panel's outermost point (the front panel curves back into the roof).
+	label.position = box.get_center() + facing * (absf(box.size.dot(facing)) * 0.5 + 0.004)
+	_fit_label(label, panel, facing, text)
+	panel.add_child(label)
+	return label
+
+
+## Sets the text and fits it into the panel (75 % of its height, at most 94 % of its width).
+static func _fit_label(label: Label3D, panel: MeshInstance3D, facing: Vector3, text: String) -> void:
+	var box := panel.get_aabb()
+	label.text = text
+	var width := maxf(absf(box.size.dot(facing.cross(Vector3.UP))), 0.01)
+	var text_px := label.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, DISPLAY_FONT_SIZE)
+	label.pixel_size = minf(box.size.y * 0.75 / DISPLAY_FONT_SIZE, width * 0.94 / maxf(text_px.x, 1.0))
 
 
 ## Package displays bound to a model node: their text comes from the output display.<name>.
@@ -323,19 +334,20 @@ func _build_script_displays() -> void:
 		if panel == null:
 			push_warning("Bus package: display %s: model has no mesh node %s" % [d.name, d.node])
 			continue
-		var entry := { "name": d.name, "panel": panel, "kind": d.kind, "label": null, "text": d.text }
+		var entry := { "name": d.name, "output": "display." + d.name, "panel": panel,
+				"facing": display_facing(d.kind, panel), "label": null, "text": d.text }
 		_script_displays.append(entry)
 		_show_script_display(entry)
 
 
 func _show_script_display(d: Dictionary) -> void:
+	var empty: bool = d.text.strip_edges().is_empty()
 	if d.label:
-		d.label.get_parent().remove_child(d.label)
-		d.label.queue_free()
-		d.label = null
-	if d.text.strip_edges().is_empty():
-		return
-	d.label = _make_label(d.panel, display_facing(d.kind, d.panel), d.text)
+		d.label.visible = not empty
+		if not empty:
+			_fit_label(d.label, d.panel, d.facing, d.text)  # in place: scripts may change it every tick
+	elif not empty:
+		d.label = _make_label(d.panel, d.facing, d.text)
 
 
 ## Which way a display of `kind` faces: front for destination/route number, back for rear,
@@ -361,7 +373,7 @@ func _build_lamp_nodes() -> void:
 		for node_name in l.nodes:
 			var mesh := model.find_child(node_name) as MeshInstance3D
 			if mesh:
-				meshes.append(mesh)
+				meshes.append([mesh, null])
 			else:
 				push_warning("Bus package: light %s: model has no mesh node %s" % [l.name, node_name])
 		if meshes.is_empty():

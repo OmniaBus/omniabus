@@ -111,6 +111,16 @@ class FetchTests(unittest.TestCase):
 			with self.assertRaisesRegex(fop.FetchError, pattern):
 				fop.load_pins(pins)
 
+	def test_unpack_command_checks_without_a_pin(self):
+		zip_path = self.dest / "pkg.zip"
+		zip_path.write_bytes(make_zip(GOOD))
+		self.assertEqual(fop.main(["--unpack", str(zip_path), str(self.dest / "out")]), 0)
+		self.assertTrue((self.dest / "out/package.toml").is_file())
+		self.assertFalse((self.dest / "out" / fop.STAMP).exists(), "no pin, no stamp")
+		zip_path.write_bytes(make_zip(GOOD, symlink="link.lua"))
+		self.assertEqual(fop.main(["--unpack", str(zip_path), str(self.dest / "bad")]), 1)
+		self.assertFalse((self.dest / "bad").exists())
+
 	def test_repository_pins_parse(self):
 		self.assertIsInstance(fop.load_pins(fop.PINS), list)
 

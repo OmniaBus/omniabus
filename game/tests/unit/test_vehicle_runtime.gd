@@ -16,6 +16,8 @@ function on_event(name, value)
 		vehicle.set("kneel", not vehicle.get("kneel"))
 	elseif name == "switch.doors" and value then
 		vehicle.set("sound.door_buzzer", not vehicle.get("sound.door_buzzer"))
+	elseif name == "switch.stop_request" and value then
+		vehicle.set("lamp.hazard", (vehicle.get("lamp.hazard") or 0) > 0 and 0 or 1)
 	elseif name == "passenger.stop_request" then
 		vehicle.set("lamp.stop_request", 1)
 		vehicle.set("sound.stop_chime", true)
@@ -176,6 +178,19 @@ func test_check_package_reports_problems() -> void:
 	r = PackageCheck.run(PKG)
 	assert_eq(r.code, PackageCheck.EXIT_INVALID, "definition errors")
 
+	# One of two scripts unreadable (over 256 KiB): the game would skip it, the check must fail.
+	_make_package(PKG, func(t: String) -> String: return t.replace('files = ["scripts/runtime.lua"]',
+			'files = ["scripts/runtime.lua", "scripts/big.lua"]'))
+	_write(PKG.path_join("scripts/big.lua"), "-- " + "x".repeat(300 * 1024))
+	r = PackageCheck.run(PKG)
+	assert_eq(r.code, PackageCheck.EXIT_INVALID, "an unreadable script fails the check")
+	assert_true("\n".join(r.errors).contains("scripts/big.lua: cannot be read"), "\n".join(r.errors))
+
+	# Displays and lamps need meshes.
+	_make_package(PKG, func(t: String) -> String: return t.replace('node = "Display_Rear"', 'node = "Interior"'))
+	r = PackageCheck.run(PKG)
+	assert_true("\n".join(r.errors).contains('node "Interior" must be a mesh'), "\n".join(r.errors))
+
 	assert_eq(PackageCheck.run("user://no/such/package").code, PackageCheck.EXIT_USAGE, "missing directory")
 	assert_eq(PackageCheck.run("").code, PackageCheck.EXIT_USAGE, "no directory")
 
@@ -192,18 +207,34 @@ func test_check_package_command_line() -> void:
 
 func test_model_uris_must_stay_inside_the_package() -> void:
 	_make_package()
-	var glb := _glb('{"asset":{"version":"2.0"},"images":[{"uri":"../../secret.png"}]}')
-	assert_true(PackageModel.check_glb(glb, PKG, "").contains("must be a file inside the package"), "../")
-	glb = _glb('{"asset":{"version":"2.0"},"buffers":[{"uri":"%2e%2e/x.bin","byteLength":4}]}')
-	assert_true(PackageModel.check_glb(glb, PKG, "").contains("inside the package"), "%-escaped ..")
-	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"/etc/passwd"}]}')
-	assert_true(PackageModel.check_glb(glb, PKG, "").contains("inside the package"), "absolute")
-	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"textures/missing.png"}]}')
-	assert_true(PackageModel.check_glb(glb, PKG, "").contains("missing.png"), "missing file")
-	_write(PKG.path_join("textures/ok.png"), "x")
-	glb = _glb('{"asset":{"version":"2.0"},"images":[{"uri":"textures/ok.png"},{"uri":"data:image/png;base64,AA=="}]}')
-	assert_eq(PackageModel.check_glb(glb, PKG, ""), "", "files inside the package and data: URIs are fine")
-	assert_true(PackageModel.check_glb("not a model".to_utf8_buffer(), PKG, "").contains("not a binary glTF"), "not glb")
+	var bad := {
+		'{"images":[{"uri":"../../secret.png"}]}': "must be a file inside the package",
+		'{"buffers":[{"uri":"%2e%2e/x.bin","byteLength":4}]}': "inside the package",
+		'{"images":[{"uri":"/etc/passwd"}]}': "inside the package",
+		'{"images":[{"uri":"textures/missing.png"}]}': "missing.png",
+		'{"images":[{"uri":"textures/evil.tres"}]}': "only png",
+		'{"buffers":[{"uri":"textures/ok.png","byteLength":1}]}': "only bin",
+	}
+	for json in bad:
+		var r := PackageModel.inline_glb(_glb(json), PKG, "")
+		assert_true(r.get("error", "").contains(bad[json]), "%s -> %s" % [json, r])
+	assert_true(PackageModel.inline_glb("not a model".to_utf8_buffer(), PKG, "").error.contains("not a binary glTF"))
+
+
+func test_model_files_are_inlined_as_data_uris() -> void:
+	_make_package()
+	_write(PKG.path_join("textures/a+b.png"), "png bytes")
+	_write(PKG.path_join("textures/a b.png"), "other")
+	var r := PackageModel.inline_glb(_glb('{"images":[{"uri":"textures/a+b.png"},{"uri":"data:image/png;base64,AA=="}],"x":0.1234567890123}'), PKG, "")
+	assert_false(r.has("error"), str(r))
+	var bytes: PackedByteArray = r.data
+	assert_eq(bytes.decode_u32(8), bytes.size(), "glb length")
+	assert_eq(bytes.decode_u32(12) % 4, 0, "JSON chunk aligned")
+	var json: Dictionary = JSON.parse_string(bytes.slice(20, 20 + bytes.decode_u32(12)).get_string_from_utf8())
+	assert_eq(json.images[0].uri, "data:image/png;base64," + Marshalls.raw_to_base64("png bytes".to_utf8_buffer()),
+			"'+' kept like Godot's own file decoding; no path left for the ResourceLoader")
+	assert_eq(json.images[1].uri, "data:image/png;base64,AA==", "data: URIs stay")
+	assert_eq(json.x, 0.1234567890123, "full float precision")
 
 
 ## A minimal .glb with the given JSON chunk.
@@ -271,8 +302,37 @@ func test_route_inputs_drive_script_displays() -> void:
 	assert_vec_near(-rear.global_basis.z, Vector3.FORWARD, 1e-3, "rear label faces backward")
 	bus.set_destination("", "")
 	await _frames(2)
-	assert_true(bus.model.find_child("Display_Front_Text", true, false) == null or
-			bus.model.find_child("Display_Front_Text", true, false).is_queued_for_deletion(), "empty text turns it dark")
+	assert_false(front.visible, "empty text turns it dark")
+
+
+func test_route_set_before_the_bus_is_ready() -> void:
+	# linz.tscn places the bus (and sets the route) before the bus's _ready ran.
+	set_env("OMNIABUS_BUS", _make_package())
+	var bus := BUS_SCENE.instantiate() as BusVehicle
+	bus.external_control = true
+	bus.set_destination("38", "Jäger im Tal")
+	add_to_tree(bus)
+	await _frames(2)
+	var front := bus.model.find_child("Display_Front_Text", true, false) as Label3D
+	assert_true(front != null and front.text == "38  Jäger im Tal", "route.changed reached the scripts after _ready")
+	bus.set_destination("33", "Pleschinger See")
+	await _frames(2)
+	assert_eq(bus.model.find_child("Display_Front_Text", true, false), front, "the label is updated in place")
+	assert_eq(front.text, "33  Pleschinger See")
+
+
+func test_lamp_nodes_give_back_their_material() -> void:
+	var bus := _bus_in_tree(_make_package())
+	var indicator := bus.model.find_child("Indicator_FL") as MeshInstance3D
+	var own := StandardMaterial3D.new()
+	indicator.material_override = own
+	bus.press_switch("stop_request")
+	await _frames(2)
+	assert_true(indicator.material_override != own and indicator.material_override is StandardMaterial3D and
+			indicator.material_override.emission_enabled, "lit while lamp.hazard is on")
+	bus.press_switch("stop_request")
+	await _frames(2)
+	assert_eq(indicator.material_override, own, "the material it had before comes back")
 
 
 func test_stop_request_lamp_nodes_and_sounds() -> void:

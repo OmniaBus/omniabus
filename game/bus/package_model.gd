@@ -1,13 +1,18 @@
 class_name PackageModel
 ## Loads the glTF model of a vehicle package at runtime (manifest key `model`, no import step).
 ## The file is untrusted: it is read through BusPackage.read_file (regular file inside the
-## package, size limit) and every external URI it references must be a file inside the package
-## too (glTF may point at "../" or absolute paths otherwise).
+## package, size limit). External buffers and images it references are read the same way and
+## inlined as data: URIs before Godot parses the file, so GLTFDocument never opens a path itself
+## (it would hand image paths to the ResourceLoader, which also loads .tres scripts and follows
+## .import remaps). Images must be .png/.jpg/.jpeg/.webp/.ktx2, buffers .bin.
 
 const MAX_MODEL_BYTES := 128 * 1024 * 1024
-const MAX_TEXTURE_BYTES := 64 * 1024 * 1024
+const MAX_EXTERNAL_BYTES := 64 * 1024 * 1024  # per referenced file
 const GLB_MAGIC := 0x46546C67  # "glTF"
 const CHUNK_JSON := 0x4E4F534A
+const IMAGE_TYPES := { "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+	"ktx2": "image/ktx2" }
+const BUFFER_TYPES := { "bin": "application/octet-stream" }
 
 
 ## {"scene": Node3D} or {"error": String}. `pkg` must be loaded and have a model.
@@ -18,14 +23,13 @@ static func load_model(pkg: BusPackage) -> Dictionary:
 	var file: Dictionary = BusPackage.read_file(pkg.get_directory(), rel, MAX_MODEL_BYTES)
 	if file.has("error"):
 		return { "error": file.error }
-	var bytes: PackedByteArray = file.data
-	var problem := check_glb(bytes, pkg.get_directory(), rel.get_base_dir())
-	if not problem.is_empty():
-		return { "error": "%s: %s" % [rel, problem] }
+	var inlined := inline_glb(file.data, pkg.get_directory(), rel.get_base_dir())
+	if inlined.has("error"):
+		return { "error": "%s: %s" % [rel, inlined.error] }
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	var base := pkg.get_directory().path_join(rel.get_base_dir())
-	var err := doc.append_from_buffer(bytes, base, state)
+	# Every URI is a data: URI now; the base path is never used to open files.
+	var err := doc.append_from_buffer(inlined.data, "", state)
 	if err != OK:
 		return { "error": "%s: not a valid glTF file (%s)" % [rel, error_string(err)] }
 	var root := doc.generate_scene(state) as Node3D
@@ -34,39 +38,65 @@ static func load_model(pkg: BusPackage) -> Dictionary:
 	return { "scene": root }
 
 
-## "" if `bytes` is a binary glTF 2.0 file whose external URIs all stay inside the package
-## (`root` = package directory, `sub` = the model's directory inside it), else the problem.
-static func check_glb(bytes: PackedByteArray, root: String, sub: String) -> String:
+## Checks a binary glTF 2.0 file and replaces every external buffer/image URI by a data: URI
+## with the bytes of that package file (`root` = package directory, `sub` = the model's
+## directory inside it). {"data": PackedByteArray} or {"error": String}.
+static func inline_glb(bytes: PackedByteArray, root: String, sub: String) -> Dictionary:
 	if bytes.size() < 20 or bytes.decode_u32(0) != GLB_MAGIC:
-		return "not a binary glTF (.glb) file"
+		return { "error": "not a binary glTF (.glb) file" }
 	if bytes.decode_u32(4) != 2:
-		return "glTF version %d is not supported (2 is)" % bytes.decode_u32(4)
+		return { "error": "glTF version %d is not supported (2 is)" % bytes.decode_u32(4) }
 	var json_len := bytes.decode_u32(12)
-	if bytes.decode_u32(16) != CHUNK_JSON or 20 + json_len > bytes.size():
-		return "the first chunk is not the JSON chunk"
+	if bytes.decode_u32(16) != CHUNK_JSON or json_len % 4 != 0 or 20 + json_len > bytes.size():
+		return { "error": "the first chunk is not a valid JSON chunk" }
 	var json: Variant = JSON.parse_string(bytes.slice(20, 20 + json_len).get_string_from_utf8())
 	if not json is Dictionary:
-		return "the JSON chunk does not parse"
+		return { "error": "the JSON chunk does not parse" }
+	var changed := false
 	for key in ["buffers", "images"]:
 		var list: Variant = json.get(key, [])
 		if not list is Array:
-			return "%s is not an array" % key
+			return { "error": "%s is not an array" % key }
 		for item in list:
 			if not item is Dictionary or not item.has("uri"):
 				continue
 			if not item.uri is String:
-				return "%s: uri is not a string" % key
+				return { "error": "%s: uri is not a string" % key }
 			var uri: String = item.uri
 			if uri.begins_with("data:"):
 				continue
-			# Godot decodes %-escapes before opening the file: check the decoded path.
-			var path := sub.path_join(uri.uri_decode()) if not sub.is_empty() else uri.uri_decode()
+			# Decoded like Godot's own loader would (uri_file_decode keeps '+').
+			var decoded := uri.uri_file_decode()
+			var path := sub.path_join(decoded) if not sub.is_empty() else decoded
 			if not safe_relative_path(path):
-				return "%s: uri \"%s\" must be a file inside the package" % [key, uri]
-			var f: Dictionary = BusPackage.read_file(root, path, MAX_TEXTURE_BYTES)
+				return { "error": "%s: uri \"%s\" must be a file inside the package" % [key, uri] }
+			var types: Dictionary = IMAGE_TYPES if key == "images" else BUFFER_TYPES
+			var ext := path.get_extension().to_lower()
+			if not types.has(ext):
+				return { "error": "%s: uri \"%s\": only %s files" % [key, uri, ", ".join(types.keys())] }
+			var f: Dictionary = BusPackage.read_file(root, path, MAX_EXTERNAL_BYTES)
 			if f.has("error"):
-				return "%s: uri \"%s\": %s" % [key, uri, f.error]
-	return ""
+				return { "error": "%s: uri \"%s\": %s" % [key, uri, f.error] }
+			item.uri = "data:%s;base64,%s" % [types[ext], Marshalls.raw_to_base64(f.data)]
+			if key == "images":
+				item.erase("mimeType")
+			changed = true
+	if not changed:
+		return { "data": bytes }
+	var new_json := JSON.stringify(json, "", false, true).to_utf8_buffer()  # full float precision
+	while new_json.size() % 4 != 0:
+		new_json.append(0x20)
+	var rest := bytes.slice(20 + json_len)  # the BIN chunk (if any) unchanged
+	var out := PackedByteArray()
+	out.resize(20)
+	out.encode_u32(0, GLB_MAGIC)
+	out.encode_u32(4, 2)
+	out.encode_u32(8, 20 + new_json.size() + rest.size())
+	out.encode_u32(12, new_json.size())
+	out.encode_u32(16, CHUNK_JSON)
+	out.append_array(new_json)
+	out.append_array(rest)
+	return { "data": out }
 
 
 ## Package-relative path: no "..", ".", empty parts, backslashes, colons or leading "/"

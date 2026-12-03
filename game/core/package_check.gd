@@ -83,14 +83,20 @@ static func _check_model(pkg: BusPackage, r: Dictionary) -> void:
 		r.errors.append("package.toml: model: " + loaded.error)
 		return
 	var scene: Node3D = loaded.scene
-	var names := {}
+	var names := {}  # node name -> node
 	_collect_names(scene, names)
 	var wheels_bound := false
 	for b in pkg.get_node_bindings():
 		if b.key.begins_with("axles["):
 			wheels_bound = true
+		var where := "%s: %s" % [pkg.get_manifest().definition, b.key]
 		if not names.has(b.node):
-			r.errors.append("%s: %s: no node \"%s\" in the model" % [pkg.get_manifest().definition, b.key, b.node])
+			r.errors.append("%s: no node \"%s\" in the model" % [where, b.node])
+		elif (b.key.begins_with("displays[") or b.key.begins_with("lights[")) and not names[b.node] is MeshInstance3D:
+			r.errors.append("%s: node \"%s\" must be a mesh (the game draws on it)" % [where, b.node])
+	for lamp in ["Light_Head_L", "Light_Head_R", "Light_Tail_L", "Light_Tail_R"]:
+		if not names.get(lamp) is MeshInstance3D:
+			r.warnings.append("model: no mesh %s: the game's head/tail lights have no lens there" % lamp)
 	if not wheels_bound:
 		for n in REQUIRED_NODES:
 			if not names.has(n):
@@ -106,17 +112,23 @@ static func _check_model(pkg: BusPackage, r: Dictionary) -> void:
 
 
 static func _collect_names(node: Node, out: Dictionary) -> void:
-	out[String(node.name)] = true
+	out[String(node.name)] = node
 	for child in node.get_children():
 		_collect_names(child, out)
 
 
 static func _check_scripts(pkg: BusPackage, r: Dictionary) -> void:
 	var host := VehicleScriptHost.new()
-	var loaded := host.load_package(pkg)
+	if not host.load_package(pkg):
+		# A script that cannot be read is skipped by the game: the package must not pass.
+		var loaded := []
+		for i in host.get_script_count():
+			loaded.append(host.get_script_name(i))
+		for full in pkg.get_script_paths():
+			var path: String = full.trim_prefix(pkg.get_directory().path_join(""))
+			if not loaded.has(path):
+				r.errors.append("%s: cannot be read (regular file inside the package, at most 256 KiB)" % path)
 	if host.get_script_count() == 0:
-		if not loaded:
-			r.errors.append("scripts could not be read")
 		r.log.append_array(host.drain_log())
 		return
 	# Inputs as the bus sets them, at a standstill and then driving.

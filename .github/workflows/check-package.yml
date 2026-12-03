@@ -45,6 +45,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Check out the game
+        uses: actions/checkout@v7
+        with:
+          repository: OmniaBus/omniabus
+          ref: ${{ inputs.game-ref }}
+          path: omniabus
+          submodules: recursive
+          lfs: false
+
       - name: Check out the package
         if: inputs.package-artifact == ''
         uses: actions/checkout@v7
@@ -68,8 +77,8 @@ jobs:
             if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
               echo "::error::artifact $ARTIFACT must hold exactly one .zip"; exit 1
             fi
-            mkdir unpacked
-            unzip -q "$1" -d unpacked
+            # The same archive rules as the game's installer (no symlinks, allowed file types, …).
+            python3 omniabus/tools/fetch_official_packages.py --unpack "$1" unpacked
             dir="$PWD/unpacked"
           else
             dir="$(realpath -m "package-repo/$PACKAGE_PATH")"
@@ -79,15 +88,6 @@ jobs:
             echo "::error::no package.toml in the package root"; exit 1
           fi
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
-
-      - name: Check out the game
-        uses: actions/checkout@v7
-        with:
-          repository: OmniaBus/omniabus
-          ref: ${{ inputs.game-ref }}
-          path: omniabus
-          submodules: recursive
-          lfs: false
 
       - uses: actions/setup-python@v7
         with:
@@ -147,7 +147,9 @@ jobs:
           timeout 600 "$godot" --headless --path omniabus/game -- --check-package "$PACKAGE_DIR" \
             | tee "$RUNNER_TEMP/check.log" || status=$?
           # A game that failed to start (e.g. the extension did not load) must not pass silently.
-          if [ "$status" -eq 0 ] && ! grep -q '^check-package: .*: OK$' "$RUNNER_TEMP/check.log"; then
+          # Script prints are prefixed "check-package: script:" and cannot fake the verdict line.
+          if [ "$status" -eq 0 ] && ! grep -v '^check-package: script: ' "$RUNNER_TEMP/check.log" \
+              | grep -qE '^check-package: [a-z0-9._-]+ [0-9A-Za-z.+-]+: OK$'; then
             echo "::error::--check-package did not report OK"; exit 1
           fi
           exit "$status"
