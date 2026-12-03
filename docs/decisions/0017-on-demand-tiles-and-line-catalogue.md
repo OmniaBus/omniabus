@@ -132,7 +132,8 @@ Both write the same tile entries, so the client does not care how a tile was mad
   when ADR 0016's optional cache rule is added, it gets a status-code TTL of 0 for `404` under
   `tiles/*/r/*`, otherwise a tile that was just built would stay invisible.
 - **The release index names the recipe** (new field `recipe`, with its inputs in clear text
-  for the ODbL note) and an **overlay index** by sha256 (new field `overlay`).
+  for the ODbL note) and the **overlay index** (new field `overlay`: a map
+  `"8/x/y" → {sha256, size}` like `regions`, listed in the release's `.objects`).
 - **Overlay index:** per z8 region a content-addressed file (`overlay/<major>/<sha256>.json`)
   mapping every tile that has overlay entries to its digest, and each digest to the overlay
   entries (by sha256) it covers; every other tile uses `base`. Only the release job writes
@@ -160,15 +161,19 @@ Both write the same tile entries, so the client does not care how a tile was mad
   `(release, fold, generated)` (phase 2 re-signs keep `fold` and only advance `generated`);
   the +100 bound applies to `release` only. ADR 0016's publish check is amended accordingly:
   a fold needs the live `release` (same recipe) and a higher `fold`; a new recipe needs a
-  higher `release`. Everything a fold references — parts
-  *and* tile entries — is in its `.objects` list, so GC works as before and phase-2
-  signatures cover folded tiles.
+  higher `release`. A fold takes **only entries whose overlay digest matches the overlay
+  index of the release it publishes** — at most one per tile, so rows dropped by an overlay
+  change (and late builds for an old digest) never come back. Fold and overlay publishing
+  run in the same concurrency group (ADR 0016's `cdn-publish-<bucket>`). Everything a fold
+  references — parts *and* tile entries — is in its `.objects` list, so GC works as before
+  and phase-2 signatures cover folded tiles.
 - **Fold watchdog:** a job that does not run cannot fail, so the Worker's cron trigger (§4)
-  checks once a day whether any tile reported `done` more than 3 days ago is still missing
-  from the live region manifests, and if so sends an alert e-mail (and the daily status
-  issue, §4, shows it) — well inside GC's 7-day grace period. A quiet week without builds
-  raises nothing. This catches every reason the fold stopped, including GitHub disabling
-  scheduled workflows in public repositories after 60 days without commits (ADR 0016).
+  checks once a day whether any tile reported `done` more than 3 days ago **for the live
+  recipe and its current overlay digest** is still missing from the live region manifests,
+  and if so sends an alert e-mail (and the daily status issue, §4, shows it) — well inside
+  GC's 7-day grace period. A quiet week without builds raises nothing. This catches every
+  reason the fold stopped, including GitHub disabling scheduled workflows in public
+  repositories after 60 days without commits (ADR 0016).
 - **Write-once:** tile entries and parts are uploaded with `rclone copy --immutable`. A second
   build of the same tile must produce identical bytes (§6); if it does not, the upload fails,
   the first version stays, and the mismatch is reported as a determinism bug. A wrong tile is
@@ -202,7 +207,10 @@ Both write the same tile entries, so the client does not care how a tile was mad
   recipe covers the 3×3, the client swaps the whole load set — at the next stop, or behind a
   short fade. If the player outruns the old recipe's tiles first, it is the same situation
   as a cold area (§3, §8). A cold area therefore waits only when it was never built at all.
-- **Multiplayer:** a session pins the recipe and the release (head hash, ADR 0012). Clients
+- **Multiplayer:** a session pins the recipe and the release (head hash, ADR 0012). After
+  an overlay change the service builds only the live digests, so a pinned session meets a
+  soft barrier (§8) at tiles that were never built under its digests — acceptable for a rare
+  case; the session can move to the live release at its next start. Clients
   may also use write-once entries of the pinned recipe that are newer than the pinned
   release: an entry never changes, so everyone gets the same bytes.
 - **Format majors** behave as in ADR 0012: a new major is a new recipe space
@@ -261,14 +269,14 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
 ```
 
 - **Worker on `build.omniabus.org`** (one-level subdomain, ADR 0016's certificate note).
-  `POST /v0/request` with `{major, recipe, kind: "start"|"ring"|"line", centre tile | line id
-  + start stop, heading, speed, game version}` — the client sends a **centre and a kind**, the Worker computes the tile
-  set itself, so one request is bounded (any centre on land is allowed; the budgets below
-  bound the total). Answer per tile: `ready`, `queued`
+  `POST /v0/request` with `{major, recipe, kind: "start"|"ring"|"line", centre tile | line
+  id + start stop, heading, speed, game version}` — the client sends a **centre and a
+  kind**, the Worker computes the tile set itself, so one request is bounded (any centre on
+  land is allowed; the budgets below bound the total). Answer per tile: `ready`, `queued`
   (position, estimate), `building`, `failed` (reason) or `refused` (reason).
   `GET /v0/status` returns the same for a set of tiles; the client polls every ~10 s while it
-  waits. The Worker never serves tile bytes — the CDN does, so the trust model of ADR 0016 is
-  unchanged.
+  waits. The Worker never serves tile bytes — the CDN does, so the trust model of ADR 0016
+  is unchanged.
 - **Existence check:** the Worker reads the tile entry key through an R2 binding (a Class B
   read; no build if it exists).
 - **One coordinator Durable Object** holds everything that must be counted in one place:
@@ -287,13 +295,14 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
   is bundled per z8 shard, at most ~20 min per job, and no new bundle is dispatched while a
   start waits. The ~4–5 min first start of §3 holds when the reserved slots are free; under
   load (several starts at once, busy CI) the progress screen shows the queue.
-- **Keeping tile ids out of public runs:** the dispatch input is only an **opaque batch id**,
-  and matrix entries are indices with a fixed job name. Each build job fetches its tiles from the Worker with a **GitHub OIDC token** (`id-token:
-  write`, no stored secret — ADR 0016's "build jobs have no secrets" holds); the Worker
-  checks repository, workflow, `main` and that the run belongs to the batch. Tile ids
-  therefore never appear in inputs, job names or logs. Artifacts between build and publish
-  are encrypted with a per-batch key handed out the same way and kept for one day (artifacts
-  of public repositories are downloadable).
+- **Keeping tile ids out of public runs:** the dispatch input is only an **opaque batch
+  id**, and matrix entries are indices with a fixed job name. Each build job fetches its
+  tiles from the Worker with a **GitHub OIDC token** (`id-token: write`, no stored secret —
+  ADR 0016's "build jobs have no secrets" holds); the Worker checks repository, workflow,
+  `main` and that the run belongs to the batch. Tile ids therefore never appear in inputs,
+  job names or logs. Artifacts between build and publish are encrypted with a per-batch key
+  handed out the same way and kept for one day (artifacts of public repositories are
+  downloadable).
 - **Untrusted input:** the fetched list is still validated (regex, count,
   recipe = the live or warming one) and passed to scripts through `env:`, never
   interpolated into `run:`.
@@ -305,11 +314,11 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
   release, GC and (phase 2) re-sign workflows and the `world-head` artifact. A leaked App key
   can start, stop or disable on-demand builds, nothing else. The workflow checks out the
   importer at the tag the recipe names.
-- **Workflow:** follows ADR 0016 §4 — build jobs without secrets (matrix with
-  `fail-fast: false`), then one publish job in environment `publish` (`if: always()`, so
-  one failed tile does not hold back the others) that uploads the parts of every tile whose
-  build succeeded, then its entry (entry last, so an entry never points to missing parts),
-  and reports `done`/`failed` per tile to the Worker (a failure counts only for that tile); the Worker
+- **Workflow:** follows ADR 0016 §4 — build jobs without secrets (matrix with `fail-fast:
+  false`), then one publish job in environment `publish` (`if: always()`, so one failed tile
+  does not hold back the others) that uploads the parts of every tile whose build succeeded,
+  then its entry (entry last, so an entry never points to missing parts), and reports
+  `done`/`failed` per tile to the Worker (a failure counts only for that tile); the Worker
   double-checks the entry in R2. The `tile-builder` repository has its own R2 token (ADR
   0016: one token per publisher). Run logs never print tile ids.
 - **GitHub limits:** standard runners for public repositories are free (4 vCPU, 16 GB RAM,
@@ -365,30 +374,32 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
   downloads each extract once, verifies its `.md5` and extracts the bus lines for the
   catalogue. It **keeps every extract in R2** (`sources/osm/<snapshot>/extracts/…`):
   Geofabrik does not archive old extracts, and a shard cut later must come from the same
-  snapshot as the recipe. It then cuts **z8 source shards** (z8 bounds + 2 km buffer, complete ways and
-  relations, `osmium extract --strategy=smart`). A z8 region that crosses a border is cut
-  from the **merge** of all extracts that touch it (`osmium merge`; extracts of the same day
-  come from the same planet state, so objects agree) — never from one country alone, or a
-  road would end at the border in one tile and continue in its neighbour. Shards go to R2 as
-  `sources/osm/<snapshot>/<z8 x>/<z8 y>/<sha256>.osm.pbf`, each named by a write-once
-  pointer `sources/osm/<snapshot>/shards/<z8 x>/<z8 y>.json` (a shard cut later adds a
-  pointer; nothing has to grow). The extracts are listed with their hashes in an immutable
-  `sources/osm/<snapshot>/<sha256>.index.json`. A build job downloads only its shard (tens to
-  a few hundred MB instead of a 4 GB country). The shards are also the **ODbL input** of the
-  recipe (§7) — stored once per snapshot instead of once per release.
+  snapshot as the recipe. It then cuts **z8 source shards** (z8 bounds + 2 km buffer,
+  complete ways and relations, `osmium extract --strategy=smart`). A z8 region that crosses
+  a border is cut from the **merge** of all extracts that touch it (`osmium merge`; extracts
+  of the same day come from the same planet state, so objects agree) — never from one
+  country alone, or a road would end at the border in one tile and continue in its
+  neighbour. Shards go to R2 as `sources/osm/<snapshot>/<z8 x>/<z8 y>/<sha256>.osm.pbf`,
+  each named by a write-once pointer `sources/osm/<snapshot>/shards/<z8 x>/<z8 y>.json` (a
+  shard cut later adds a pointer; nothing has to grow). The extracts are listed with their
+  hashes in an immutable `sources/osm/<snapshot>/<sha256>.index.json`. A build job downloads
+  only its shard (tens to a few hundred MB instead of a 4 GB country). The shards are also
+  the **ODbL input** of the recipe (§7) — stored once per snapshot instead of once per
+  release.
 - Option: shards for **all** regions every month, or only for regions with requests in the
   last 90 days plus curated ones, the rest cut **lazily from the stored extracts** of the
   same snapshot when first requested (cheaper; the first request in a new region waits for
-  its shard, ~5–15 min). The size of a full set is **to be measured**: the planet PBF is ~80 GB,
-  and buffers plus complete relations duplicate data along every shard edge — estimate
+  its shard, ~5–15 min). The size of a full set is **to be measured**: the planet PBF is ~80
+  GB, and buffers plus complete relations duplicate data along every shard edge — estimate
   ~100–150 GB per snapshot.
 - **DEM:** read only the tile window from cloud-optimised GeoTIFFs over `/vsicurl/`, as today
   for BEV: national 1 m DTMs where the recipe lists one (Austria: BEV ALS DTM), else
   Copernicus GLO-30 (AWS open data). GLO-30 is a *surface* model (buildings, trees); the
   importer must flatten it under building footprints and forests are a known artefact. The
   geoid grid (ADR 0007) is small and kept in the Actions cache.
-- **Caching:** Actions cache (10 GB per repository) for the toolchain, the geoid and recently
-  used shards; everything else from R2 (no egress fees).
+- **Caching:** Actions cache (10 GB per repository) only for the toolchain and the geoid.
+  Shards always come from R2 (no egress fees): an Actions cache key would print the z8
+  region into the public log (§9).
 - **Geofabrik fair use:** one download per extract per month from one job; no downloads per
   tile build.
 
@@ -442,8 +453,8 @@ Requests reveal roughly **where a player is** (to ~1.6 km) and which line they p
 downloads do the same today (ADR 0016). Building in a **public** repository adds a second,
 public channel, so it is kept as coarse as possible:
 
-- No accounts, no client id, no telemetry in the request: exactly the fields of §4 (kind,
-  centre tile or line id + start stop, heading, speed, game version).
+- No accounts, no client id, no telemetry in the request: exactly the fields of §4 (major,
+  recipe, kind, centre tile or line id + start stop, heading, speed, game version).
 - IP addresses are used only for rate limiting, as a hash with a daily rotating salt, kept
   in the Durable Object for at most 24 h. No request logs are stored beyond Cloudflare's
   defaults (Workers Logs off); the warm-set counters store tile ids and counts, not who asked.
@@ -512,11 +523,11 @@ On-demand building needs tiles that can be built **one at a time**:
   `warming/<major>.json` (mutable marker); sources per recipe instead of per release number;
   release index fields `recipe`, `catalogue` and `overlay`; head field **`fold`**
   (no-rollback on `(release, fold, generated)`, the +100 bound on `release` only, publish
-  check per §2);
-  **GC roots** extended to the entries of live, retained and warming recipes and their
-  source snapshots, re-listing entries before deleting (§2); a second publisher repository `tile-builder` with its own R2 token;
-  new host `build.omniabus.org` (Worker, no content). Phase 2: a `build` signing role;
-  unfolded entries are accepted only with a valid `build` signature.
+  check per §2); **GC roots** extended to the entries of live, retained and warming recipes
+  and their source snapshots, re-listing entries before deleting (§2); a second publisher
+  repository `tile-builder` with its own R2 token; new host `build.omniabus.org` (Worker, no
+  content). Phase 2: a `build` signing role; unfolded entries are accepted only with a valid
+  `build` signature.
 - **ADR 0006:** unchanged in spirit — the importer still builds tiles, on project
   infrastructure; the game still never reads raw sources.
 
@@ -537,7 +548,10 @@ On-demand building needs tiles that can be built **one at a time**:
 4. **Versioning:** recipe + per-tile overlay digest + write-once tile entries + daily fold
    (same release number, new `fold` serial); warm set (90 days) rebuilt before a new recipe
    goes live, protected from GC while warming; per-session fallback to the previous recipe
-   with a swap once the new one covers the 3×3. *Recommendation: yes.*
+   with a swap once the new one covers the 3×3. *Recommendation: yes* — with a **warm-set
+   cap** (e.g. the 20 000 most requested tiles) once a monthly refresh no longer fits into
+   about a week of CI (§10, from ~50 000 visited tiles); tiles beyond it are rebuilt on
+   request.
 5. **Recipe cadence:** monthly OSM snapshot (with the catalogue). *Recommendation: monthly;*
    an importer release may start a new recipe in between.
 6. **Source shards:** extracts are kept in any case (~3.50 USD/month). Shards for all regions
