@@ -275,7 +275,8 @@ class ArchiveTest(TempDir):
                                  "licence text is required")
         ok = self.inspect(package_files(LICENSE=None) | {"LICENSES/MIT.txt": "MIT"})
         self.assertEqual(ok.problems.errors, [])
-        for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md", "LICENSE-MIT", "COPYING-LESSER"):
+        for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md", "LICENSE-MIT", "COPYING-LESSER",
+                     "LICENSE-CC-BY-SA-4.0", "LICENSES/Apache-2.0", "LICENSES/CC0-1.0.txt"):
             ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
             self.assertEqual(ok.problems.errors, [], name)
         for name in ("license_plate.png", "licenses.txt"):
@@ -494,6 +495,13 @@ class EntryTest(TempDir):
         # The yank notice of a yank-only edit is checked strictly too.
         self.write(dict(e, yanked={"reason": "", "date": "yesterday"}))
         self.assertTrue(any("yanked must be" in x for x in oi.check_entries(self.root, POLICY, base).errors))
+
+    def test_non_object_entry_is_an_error_not_a_crash(self):
+        e, _ = self.entry()
+        dest = self.write(e)
+        for bad in ("[1, 2]", '"text"', "42"):
+            dest.write_text(bad)
+            self.assertTrue(oi.check_entries(self.root, POLICY).errors, bad)
 
     def test_hidden_entry_files_are_refused_and_never_indexed(self):
         e, _ = self.entry()
@@ -888,6 +896,13 @@ class WorkflowHelperTest(TempDir):
         self.assertEqual(oi.check_entries(self.root, strict).errors, [])
         idx = oi.build_index(self.root, strict, 1, ADDED)
         self.assertTrue(idx["packages"][e["id"]]["versions"]["1.0.0"]["withdrawn"])
+        # Lifting a yank re-offers the version: that edit must pass today's rules.
+        base2 = self.tmp / "base2"
+        shutil.copytree(self.root, base2)
+        dest = oi.entry_path(self.root, e["id"], e["version"])
+        oi.entry_path(base2, e["id"], e["version"]).write_text(
+            json.dumps(dict(e, yanked={"reason": "examining a claim", "date": ADDED})))
+        self.assertTrue(oi.check_entries(self.root, strict, base2).errors)
         # A yank-only edit against base is still allowed after such changes.
         base = self.tmp / "base"
         shutil.copytree(self.root, base)

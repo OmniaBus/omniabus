@@ -90,6 +90,20 @@ TEXT_BASENAMES = {"license", "licence", "copying", "notice", "authors", "credits
 # LICENSE, LICENSE.md, LICENSE-MIT.txt, COPYING, … (text only; not e.g. license_plate.png).
 LICENSE_FILE_RE = re.compile(r"(?i)(?:license|licence|copying)(?:[-.][a-z0-9.-]*)?")
 LICENSE_TEXT_SUFFIXES = ("", ".txt", ".md")
+
+
+def _licence_text_name(name: str) -> bool:
+    """A licence text file: LICENSE*/LICENCE*/COPYING* at the root or any file in LICENSES/,
+    without extension, as .txt/.md, or ending in an SPDX version (LICENSE-CC-BY-SA-4.0,
+    LICENSES/Apache-2.0)."""
+    base = PurePosixPath(name).name
+    if "/" not in name:
+        if not LICENSE_FILE_RE.fullmatch(base):
+            return False
+    elif not (name.startswith("LICENSES/") and name.count("/") == 1):
+        return False
+    suffix = PurePosixPath(base).suffix.lower()
+    return suffix in LICENSE_TEXT_SUFFIXES or bool(re.fullmatch(r"\.[0-9]+", suffix))
 # Magic numbers of executables, nested archives and Lua bytecode.
 FORBIDDEN_MAGIC = {
     b"\x7fELF": "ELF executable",
@@ -566,7 +580,9 @@ def _ext_allowed(name: str, policy: Policy) -> bool:
     suffix = PurePosixPath(base).suffix.lower()
     if suffix in policy.extensions:
         return True
-    if suffix == "" and (base.lower() in TEXT_BASENAMES or LICENSE_FILE_RE.fullmatch(base)):
+    if suffix == "" and base.lower() in TEXT_BASENAMES:
+        return True
+    if _licence_text_name(name):
         return True
     return False
 
@@ -684,9 +700,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         scripts = [n for n in info.files if n.lower().endswith(".lua")]
         p.extend(check_manifest(manifest, policy, bool(scripts), f"{where}:package.toml"))
 
-        if not any("/" not in n and LICENSE_FILE_RE.fullmatch(n)
-                   and PurePosixPath(n).suffix.lower() in LICENSE_TEXT_SUFFIXES for n in names) \
-                and not any(n.startswith("LICENSES/") for n in names):
+        if not any(_licence_text_name(n) for n in names):
             p.error(where, "a licence text is required at the root (LICENSE, LICENSE.md, "
                            "COPYING or a LICENSES/ directory)")
 
@@ -1053,6 +1067,16 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
         # yanking must stay possible after a policy change or namespace transfer; the yank
         # notice itself is still checked strictly below.
         new_entries = {(f.parent.name, f.name[: -len(".json")]) for f in changed_entries(root, base)}
+        # Lifting a yank re-offers the version for new installs: it must pass today's rules.
+        for f in _json_files(root, "packages"):
+            old = base / f.relative_to(root)
+            try:
+                was = json.loads(old.read_text("utf-8")) if old.exists() else None
+                now = json.loads(f.read_text("utf-8"))
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                continue
+            if isinstance(was, dict) and "yanked" in was and not (isinstance(now, dict) and "yanked" in now):
+                new_entries.add((f.parent.name, f.name[: -len(".json")]))
     namespaces = load_namespaces(root)
     for pub, ns in namespaces.items():
         where = f"namespaces/{pub}.toml"
@@ -1094,7 +1118,7 @@ def check_entries(root: Path, policy: Policy, base: Path | None = None,
         # new listings or a withdrawal of that very entry.
         is_new = new_entries is not None and (pid, version) in new_entries
         sub = check_entry(e, policy, rel)
-        if not is_new and "yanked" in e and not notice_ok(e["yanked"]):
+        if not is_new and isinstance(e, dict) and "yanked" in e and not notice_ok(e["yanked"]):
             p.error(rel, "yanked must be {reason: 1-500 characters, date: UTC timestamp}")
             continue
         if sub.errors and not is_new and _entry_usable(e):

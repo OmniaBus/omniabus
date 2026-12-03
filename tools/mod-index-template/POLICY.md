@@ -1,6 +1,6 @@
 # Mod index policy
 
-Draft for the `OmniaBus/mod-index` repository (ADR 0015). Changes need maintainer review.
+Policy of the `OmniaBus/mod-index` repository (ADR 0015, accepted). Changes need maintainer review.
 
 ## What can be listed
 

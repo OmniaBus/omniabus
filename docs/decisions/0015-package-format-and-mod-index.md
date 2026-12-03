@@ -53,12 +53,12 @@ files and has its own format document and validator:
 | `name` | yes | Display name. |
 | `version` | yes | SemVer `MAJOR.MINOR.PATCH[-pre]`. The index refuses `+build` metadata (it does not order versions). |
 | `type` | yes | `vehicle` or `asset-pack` (ADR 0014) — **decided** by the maintainer (2026-12-03); later `style`, `map-overlay`, `sound`, each with its ADR and validator. |
-| `kind` | for `vehicle` | Vehicle class: `bus` now; later `tram`, `trolleybus`, each with its validator. Other types have no `kind`. **New** (not yet in ADR 0013). |
+| `kind` | for `vehicle` | Vehicle class: `bus` now; later `tram`, `trolleybus`, each with its validator. Other types have no `kind`. (ADR 0013) |
 | `license` | yes | SPDX expression for everything in the package. |
 | `authors` | yes | 1–64 strings. |
 | `description` | no | ≤ 4096 bytes, plain text. |
-| `homepage`, `repository` | no | `https://` URLs. **New** (not yet in ADR 0013). |
-| `game_version` | no | Version requirement on the game, e.g. `">=0.3"`. **New.** |
+| `homepage`, `repository` | no | `https://` URLs. |
+| `game_version` | no | Version requirement on the game, e.g. `">=0.3"` (matched against the game's SemVer version, decision 12). |
 | `[dependencies]` | no | `"<package id>" = "<requirement>"` (as in ADR 0013). |
 
 Requirements: comma-separated comparators that all must hold — `">=1.2, <2"`, `"^1.4"`
@@ -85,9 +85,11 @@ compression ratio ≤ 200 (zip bombs), only the file types of the allow-list (`.
 "loading a model" would become "running code") and nothing with an executable, nested-archive
 or Lua-bytecode magic number. glTF files may reference only files inside the package (or
 `data:` URIs). The index additionally requires a **licence text** at the root — `LICENSE`, `LICENCE` or
-`COPYING`, optionally with a `-`/`.` suffix and no extension, `.txt` or `.md` (`LICENSE`,
-`LICENSE-MIT`, `COPYING.md`; `COPYING.LESSER` must be renamed, e.g. `COPYING-LESSER`), or a
-`LICENSES/` directory — ADR 0013 only recommends it. Limits (tunable in
+`COPYING`, optionally with a `-`/`.` suffix, without extension, as `.txt`/`.md` or ending
+in an SPDX version (`LICENSE`, `LICENSE-MIT`, `COPYING.md`, `LICENSE-CC-BY-SA-4.0`;
+`COPYING.LESSER` must be renamed, e.g. `COPYING-LESSER`), or files in a `LICENSES/`
+directory named the same way (`LICENSES/Apache-2.0.txt`, `LICENSES/CC0-1.0`) — ADR 0013 only
+recommends it. Limits (tunable in
 `policy/limits.toml`): 256 MiB archive, 512 MiB unpacked, 256 MiB per file, 4096 files,
 64 KiB manifest, 256 KiB per script.
 
@@ -106,8 +108,8 @@ mod-index/
   POLICY.md, README.md
 ```
 
-The complete draft lives in `tools/mod-index-template/` of this repository until the ADR is
-accepted and the repository is created (its tools and tests run in our CI meanwhile).
+The complete template lives in `tools/mod-index-template/` of this repository until the
+repository is created (its tools and tests run in our CI meanwhile).
 
 - **One small file per package version** — parallel pull requests never conflict, history
   and blame are per version, and immutability is checkable per file.

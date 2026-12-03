@@ -100,7 +100,7 @@ jobs:
 
       # Loads every changed package in the headless game: glTF import, definition, Lua
       # on_init inside the sandbox with its CPU and memory limits. Enabled once the game
-      # publishes a headless build with a package-check entry point (ADR 0015, open point).
+      # publishes a headless build with its --check-package entry point (ADR 0015 decision 14).
       - name: Headless load test
         if: vars.GAME_LOAD_TEST == 'true'
         env:
