@@ -484,7 +484,8 @@ def classify(p, n, lod):
                 return "Display", "Display_Front"
             return ("Paint_Orange" if ax > WINDSCREEN[0] and n[2] > -0.6 else "Paint_Black"), "body"
         if ax < WINDSCREEN[0] and WINDSCREEN[1] < y < WINDSCREEN[2]:
-            return ("Glass_Clear" if lod == 0 else "Glass_Dark"), "body"
+            # Far LODs: dark but not the glowing "Window" (the cab is not the lit passenger area).
+            return ("Glass_Clear" if lod == 0 else "Door_Glass"), "body"
         if FRONT_LAMP_Y[0] < y < FRONT_LAMP_Y[1] and ax > HEADLIGHT_X[0]:
             if ax < HEADLIGHT_X[1]:
                 return "Lamp_Head", "Light_Head_" + s
@@ -517,16 +518,18 @@ def classify(p, n, lod):
         return "Paint_Orange", "body"
     if y < SKIRT_TOP:
         return "Paint_Silver", "body"
+    if lod == 2 and x > 0 and y < DOOR_TOP and any(z0 < z < z1 for z0, z1 in DOORS):
+        return "Door_Glass", "body"  # far away: doors painted on (like the leaves, no glow)
     if WIN_BOT < y < WIN_TOP:
         if lod == 0 and x > 0 and DISPLAY_SIDE[0] < z < DISPLAY_SIDE[1] and DISPLAY_SIDE[2] < y < DISPLAY_SIDE[3]:
             return "Display", "Display_Side"
         if lod == 2:
-            return "Glass_Dark", "body"  # one band, no pillars
+            return ("Door_Glass" if z < CAB_Z else "Glass_Dark"), "body"  # one band, no pillars
         panes = LEFT_PANES if x < 0 else RIGHT_PANES
         if in_ranges(z, panes):
-            return ("Glass_Clear" if lod == 0 and z < CAB_Z else "Glass_Dark"), "body"
-    if lod == 2 and x > 0 and y < DOOR_TOP and any(z0 < z < z1 for z0, z1 in DOORS):
-        return "Glass_Dark", "body"  # far away: doors painted on, no leaves
+            if z < CAB_Z:
+                return ("Glass_Clear" if lod == 0 else "Door_Glass"), "body"
+            return "Glass_Dark", "body"
     return "Paint_Black", "body"
 
 
@@ -579,7 +582,7 @@ def build_body(lod):
             corners = [add(v, mul(nv, 0.004)) for v, nv in zip(corners, normals)]
         mesh.quad(mat, corners, normals)
         # (Not the tight bottom edge below the cab floor: insetting would fold its faces.)
-        if lod == INNER_SKIN_LOD and c[2] < CAB_Z and c[1] > FLOOR + RY_BOT + 0.01 and not mat.startswith("Glass"):
+        if lod == INNER_SKIN_LOD and c[2] < CAB_Z and c[1] > FLOOR + RY_BOT + 0.01 and "Glass" not in mat:
             # Inner skin of the cab: pillars, header and roof seen from the driver's seat.
             ins = [add(v, mul(nv, -0.025)) for v, nv in zip(corners, normals)]
             inner.quad("Interior", ins[::-1], [mul(nv, -1.0) for nv in normals[::-1]])

@@ -66,6 +66,32 @@ func test_steering_wheel_faces_the_driver() -> void:
 	assert_true(sw.position.z < -5.0 and sw.position.x < 0.0, "wheel in front of the driver's seat, left")
 
 
+func test_only_passenger_windows_glow() -> void:
+	# The "Window" material glows at night (lit interior): in no LOD may it cover the cab
+	# (z < -4.25) or the painted-on doors of LOD 2 — else the glow pops at LOD switches.
+	var m := _model()
+	var doors := [Vector2(-5.75, -4.55), Vector2(-1.25, 0.05), Vector2(3.30, 4.60)]
+	for lod in 3:
+		var body := m.find_child("Body_LOD%d" % lod) as MeshInstance3D
+		var found := false
+		for i in body.mesh.get_surface_count():
+			if body.mesh.surface_get_material(i).resource_name != "Window":
+				continue
+			found = true
+			var arrays := body.mesh.surface_get_arrays(i)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var bad := 0
+			for t in range(0, idx.size(), 3):
+				var c := (v[idx[t]] + v[idx[t + 1]] + v[idx[t + 2]]) / 3.0
+				if c.z < -4.25:
+					bad += 1
+				elif c.x > 1.2 and c.y < 2.42 and doors.any(func(d): return c.z > d.x and c.z < d.y):
+					bad += 1
+			assert_eq(bad, 0, "LOD %d: no glowing window triangles in the cab or doors" % lod)
+		assert_true(found, "LOD %d has passenger windows" % lod)
+
+
 func test_door_leaves_hinge_at_the_opening_edges() -> void:
 	var m := _model()
 	for door in [1, 2, 3]:

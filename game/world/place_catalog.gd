@@ -80,7 +80,8 @@ static func places() -> Array:
 				out.append({
 					"name": stop.name, "region": region, "detail": "Haltestelle, Richtung " + towards,
 					"tile_dir": dir, "position": pos, "heading": atan2(-fwd.x, -fwd.z),
-					"line": String(route.get("ref", "")), "towards": towards,
+					"line": String(route.get("ref", "")),
+					"towards": towards if String(route.name).contains("=>") else "",
 				})
 	out.append({"name": "Teststrecke", "region": "Entwicklung", "detail": "Physik- und Funktionstests", "test_track": true})
 	return out

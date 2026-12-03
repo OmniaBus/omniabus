@@ -206,6 +206,18 @@ func test_start_place_line_shown_on_the_displays() -> void:
 	assert_eq(bus.destination, ["38", "Jäger im Tal"], "start place line and direction")
 
 
+func test_tile_without_routes_leaves_the_displays_dark() -> void:
+	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(_broken_copy(func(t): t.routes = [])))
+	var bus := _world().get_node("../Bus") as Node3D
+	assert_eq(bus.destination, [], "no route: set_destination not called")
+
+
+func test_route_name_without_arrow_shows_the_line_only() -> void:
+	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(_broken_copy(func(t): t.routes[0].name = "Bus T1")))
+	var bus := _world().get_node("../Bus") as Node3D
+	assert_eq(bus.destination, ["T1", ""], "line without destination")
+
+
 ## Copies the fixture to user://test_tile, applying `edit` to tile.json and `terrain` bytes.
 func _broken_copy(edit: Callable, terrain_bytes := -1) -> String:
 	var dst := "user://test_tile"

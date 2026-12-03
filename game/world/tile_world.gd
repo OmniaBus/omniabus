@@ -588,7 +588,9 @@ func _place_bus() -> void:
 		return
 	if not tile.get("routes", []).is_empty():
 		var route: Dictionary = tile.routes[0]
-		_set_destination(bus, String(route.get("ref", "")), String(route.name).get_slice("=>", 1).strip_edges())
+		var name := String(route.name)
+		var towards := name.get_slice("=>", 1).strip_edges() if name.contains("=>") else ""
+		_set_destination(bus, String(route.get("ref", "")), towards)
 	var sp: Dictionary = tile.spawn
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(sp.heading_deg)), Vector3(sp.position[0], sp.position[1], sp.position[2]))
 	bus.global_transform = xf
