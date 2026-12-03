@@ -321,20 +321,27 @@ def head_floor(candidates: list[tuple[str, bytes, dict, bool]], root_pub, now: _
 
 
 def release_check(release: int, live: int, unsigned: int, pointer: bool, first_release: bool,
-                  recover: bool, seen: int, own: int) -> int:
+                  recover: bool, seen: int, own: int, warnings: list[str] | None = None) -> int:
     """Decides whether `release` may be published (ADR 0016 §4); returns the base it must exceed.
 
-    live: newest valid live release (0 = none); unsigned: last phase-1 release (0 = none);
-    pointer: a pointer exists in the bucket; seen: with `recover`, the highest release players
-    saw (entered by the maintainer); own: release of the workflow's own last head, unverified."""
+    live: newest valid live release (0 = none); unsigned: last phase-1 release read unverified
+    from the bucket (0 = none); pointer: a pointer exists in the bucket; seen: with `recover`,
+    the highest release players saw (entered by the maintainer); own: release of the workflow's
+    own last head, unverified. `unsigned` only matters for the first signed release: once a
+    valid signed head is live it is ignored, and under `recover` (when the bucket is suspect)
+    a value above `seen` only produces a warning."""
+    warnings = warnings if warnings is not None else []
     if not 1 <= release <= MAX_RELEASE:
         raise ValueError(f"release must be 1..{MAX_RELEASE}")
     if recover:
         if live:
             raise ValueError(f"recover set, but valid release {live} is live")
-        if seen < max(unsigned, own, 1):
+        if seen < max(own, 1):
             raise ValueError(f"recover needs the highest release players saw (seen_release); it "
-                             f"cannot be below {max(unsigned, own, 1)}")
+                             f"cannot be below {max(own, 1)}")
+        if unsigned > seen:
+            warnings.append(f"the bucket's unsigned pointer claims release {unsigned} > seen_release "
+                            f"{seen}: ignored (unverified)")
         base = seen
     elif live == 0:
         if pointer:
@@ -346,7 +353,7 @@ def release_check(release: int, live: int, unsigned: int, pointer: bool, first_r
     else:
         if first_release:
             raise ValueError(f"first_release set, but release {live} is live")
-        base = max(live, unsigned)
+        base = live
     if release <= base:
         raise ValueError(f"release {release} <= {base}")
     if base and release > base + MAX_RELEASE_JUMP:
@@ -637,8 +644,11 @@ def _run(a) -> int:
         print(json.dumps({"file": name, "release": head["release"] if head else 0,
                           "generated": head["generated"] if head else None}))
     elif a.cmd == "release-check":
+        warnings: list[str] = []
         base = release_check(a.release, a.live, a.unsigned, a.pointer, a.first_release, a.recover,
-                             a.seen, a.own)
+                             a.seen, a.own, warnings)
+        for w in warnings:
+            print(f"::warning::{w}", file=sys.stderr)
         print(f"release {a.release} ok (above {base})")
     elif a.cmd == "check-objects":
         missing, unchecked = check_objects(a.release_index, a.objects.read_text("utf-8").split(),

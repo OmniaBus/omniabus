@@ -433,6 +433,14 @@ class ReleaseCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "jumps"):
             self.check(400, pointer=True, recover=True, seen=250, own=250)
 
+    def test_planted_unsigned_pointer_cannot_block(self):
+        # A valid signed head is live: the (unverified) phase-1 pointer no longer matters.
+        self.assertEqual(self.check(11, live=10, unsigned=2_000_000_000, pointer=True), 10)
+        # Under recover an in-range planted value only warns.
+        warnings = []
+        self.assertEqual(oc.release_check(251, 0, 1_000_000_000, True, False, True, 250, 250, warnings), 250)
+        self.assertIn("ignored", warnings[0])
+
     def test_cli(self):
         rc, out, _ = run_cli("release-check", "--release", 11, "--live", 10, "--pointer")
         self.assertEqual(rc, 0)
