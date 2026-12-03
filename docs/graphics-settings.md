@@ -1,0 +1,51 @@
+# Graphics settings
+
+All options live in `Game.settings` (`game/core/game.gd`), are saved in `user://settings.cfg` and
+apply live (menu and pause menu share `menu/settings_panel.gd`), except the renderer.
+
+| Setting | Values | Applied by |
+|---------|--------|------------|
+| `msaa` | 0 / 2 / 4 | viewport `msaa_3d` |
+| `aa_post` | `off` / `fxaa` / `taa` (TAA: Forward+ only) | viewport `screen_space_aa` / `use_taa` |
+| `upscaler`, `render_scale` | `bilinear` / `fsr1` / `fsr2` (FSR 2: Forward+ only), 50–100 % | viewport `scaling_3d_mode` / `scaling_3d_scale` |
+| `shadows`, `shadow_distance` | 0 off / 1 low (2048 atlas) / 2 high (4096 atlas), 30–300 m | `RenderingServer` atlas + filter, sun `directional_shadow_max_distance` |
+| `ssao` | on / off (Forward+ only) | environment |
+| `view_distance` | 800–5000 m | camera `far`, fog density |
+| `tree_quality` | 0–3 → `TREE_QUALITY` (LOD 1/2 start, fade-out range) | `visibility_range_*` of the tree MultiMeshInstance3Ds (meta `tree_lod`) |
+| `terrain_quality` | 0–3 → `TERRAIN_QUALITY` (end of LOD 0 / LOD 1 chunks) | `visibility_range_*` of the terrain meshes (meta `terrain_lod`) |
+| `vsync`, `fps_limit` | on/off, 0 (unlimited) … 240 | `DisplayServer`, `Engine.max_fps` |
+| `renderer` | `forward_plus` / `mobile` | **needs a restart**, see below |
+
+The presets `low`, `medium`, `high`, `ultra` (`Game.PRESETS`) set the first eight rows;
+`Game.current_preset()` says `custom` as soon as one value differs. Vsync, fps limit, renderer,
+window mode, time and audio are not part of a preset. A first start on an integrated GPU selects
+`low`; the default on any other GPU is `high`.
+
+**Renderer.** Godot reads the renderer at startup only. The choice is written to
+`user://override.cfg` (`application/config/project_settings_override` in `project.godot`); the
+settings screen shows "Neustart erforderlich" with a restart button (`Game.restart()`, which drops
+an explicit `--rendering-method` from the command line). The Mobile renderer has no SSAO, and
+TAA / FSR 2 fall back to FXAA / FSR 1 there (`Game.effective_graphics()`; the stored choice is kept).
+
+**Tools.** `OMNIABUS_PRESET=low|medium|high|ultra` and `OMNIABUS_SETTINGS="key=value,…"` override
+the settings in memory only (never saved) — for `perf_probe.sh`, `perf_breakdown.sh`,
+`tree_views.sh`, screenshots. `RENDERER=mobile tools/perf_breakdown.sh` / `--rendering-method mobile`
+select the renderer for a run.
+
+## Measured cost (Intel UHD 630, 1600×900, Forward+, 12:00 in June, GPU ms)
+
+`tools/perf_probe.sh` at five route positions (5 / 35 / 55 / 65 / 95 %; 55 % is the tree avenue):
+
+| Preset | 5 % | 35 % | 55 % | 65 % | 95 % |
+|--------|----:|-----:|-----:|-----:|-----:|
+| Low (mean of 2 runs) | 13.0 | 13.3 | 11.6 | 12.5 | 11.5 |
+| Medium | 22.4 | 23.5 | 22.0 | 22.5 | 22.6 |
+| High | 41.5 | 44.1 | 36.2 | 38.6 | 48.2 |
+| Ultra | 43.7 | 54.2 | 39.0 | 41.8 | 47.1 |
+| Low, Mobile renderer | 13.0 | 10.2 | 9.4 | 10.2 | 11.7 |
+| Medium, Mobile renderer | 23.3 | 21.3 | 17.4 | 18.4 | 20.8 |
+| High, Mobile renderer | 28.7 | 27.4 | 21.6 | 23.5 | 33.5 |
+
+Single measurements vary by about ±2 ms between runs. Optional extras on top of Low: **FSR 1 +3 ms** (up to +6 ms in other
+spots), **TAA +4…6 ms**, **FSR 2 +17 ms** — none is in a preset; bilinear upscaling at 75 % is cheap.
+The Mobile renderer saves up to 15 ms at High, and terrain + buildings + roads dominate what is left on Low (`perf_breakdown.sh`).
