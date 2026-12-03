@@ -368,8 +368,10 @@ mass, centre of mass and body with `bus.tscn`):
 the defaults in `bus_params.h` and `bus.tscn` remain. `OMNIABUS_BUS=<dir>` selects another
 package for testing.
 
-**Placeholder body:** without a model, the game builds a box from `[body]`; its lamps and the
-driver's camera still use the geometry of the default 12 m bus in format 0.1.
+**Model:** format 0.1 does not load `model` yet: every package is shown with the built-in Linz
+city bus model (`game/assets/vehicles/bus-linz-ag/`); `[body]` sets only the collision box. Door
+leaves of that model (`Door<n>_Front/_Rear`) turn with the package's doors (n = door number from
+the front, angles from `open_angles` or the nodes' `open_angle` extras).
 
 Package files are read only if they are regular files whose real path stays inside the package
 (symlinks to other places, devices and FIFOs are refused).

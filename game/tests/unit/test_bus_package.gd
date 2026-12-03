@@ -145,6 +145,9 @@ func test_bus_scene_runs_the_door_script() -> void:
 	await _frames(60)  # 0.5 s at 120 Hz
 	assert_between(bus.door_position("front"), 0.1, 0.5, "doors open over open_time (2.5 s)")
 	assert_eq(bus.lamp("door_open"), 1.0, "door telltale")
+	var leaves: Array = bus._doors[0].leaves
+	assert_eq(leaves.size(), 2, "both leaves of the model's front door are driven")
+	assert_false(leaves[0][0].basis.is_equal_approx(leaves[0][1]), "and swing open")
 	assert_eq(bus.lamp("stop_request"), 0.0, "opening the doors clears the stop request")
 
 	bus.press_switch("doors")
@@ -231,8 +234,7 @@ func test_toggle_switch_keys_and_left_doors() -> void:
 	bus._unhandled_input(one)
 	assert_eq(bus.selector, 1, "a switch cannot take a fixed driving key")
 	assert_eq(bus.scripts.get_output("display.front"), "switch.hazard=false", "and gets no event")
-	var rear: Dictionary = bus._doors[2]
-	assert_true(rear.node.position.x < 0.0, "left door on the left (-x)")
+	assert_eq(bus.package.get_doors()[2].side, "left", "left door from the package")
 
 
 func test_scripts_share_the_tick_budget_but_load_with_their_own() -> void:

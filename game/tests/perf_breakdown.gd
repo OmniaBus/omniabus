@@ -1,10 +1,12 @@
 # GPU cost breakdown: renders fixed views with one feature disabled at a time and reports
 # the GPU frame time. Run on a display without VSync: tools/perf_breakdown.sh
+# The baseline follows the Game settings (OMNIABUS_PRESET=low|medium|high|ultra,
+# OMNIABUS_SETTINGS="key=value,..."); a variant only removes a feature that is on in it.
 extends SceneTree
 
 const SPOTS := [0.05, 0.35]  # town, forest edge
 const VARIANTS := ["baseline", "no_shadows", "no_msaa", "no_fog", "no_trees", "no_buildings",
-	"no_terrain_lod0", "no_lamp_lights", "no_sky_light", "all_off"]
+	"no_terrain_lod0", "no_terrain_all", "no_roads", "no_lamp_lights", "no_sky_light", "no_post_aa", "bilinear_up", "full_scale", "all_off"]
 var _scene: Node
 var _spot := 0
 var _variant := 0
@@ -73,8 +75,19 @@ func _apply() -> void:
 	var v: String = VARIANTS[_variant]
 	var off_all := v == "all_off"
 	var world: Node = _scene.get_node("TileWorld")
-	(_scene.get_node("Sun") as DirectionalLight3D).shadow_enabled = not (v == "no_shadows" or off_all)
-	root.msaa_3d = Viewport.MSAA_DISABLED if (v == "no_msaa" or off_all) else Viewport.MSAA_4X
+	var game := root.get_node("Game")
+	(_scene.get_node("Sun") as DirectionalLight3D).shadow_enabled = int(game.settings.shadows) > 0 and not (v == "no_shadows" or off_all)
+	game.apply_graphics(root)
+	if v == "no_msaa" or off_all:
+		root.msaa_3d = Viewport.MSAA_DISABLED
+	if v == "no_post_aa":
+		root.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		root.use_taa = false
+	if v == "bilinear_up":
+		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	if v == "full_scale":
+		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		root.scaling_3d_scale = 1.0
 	var env: Environment = (_scene.get_node("WorldEnvironment") as WorldEnvironment).environment
 	env.fog_enabled = not (v == "no_fog" or off_all)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR if (v == "no_sky_light" or off_all) else Environment.AMBIENT_SOURCE_SKY
@@ -86,8 +99,10 @@ func _apply() -> void:
 			hide = v == "no_trees" or off_all  # trees are the coloured multimeshes
 		elif n.begins_with("buildings"):
 			hide = v == "no_buildings" or off_all
-		elif n.ends_with("_lod0"):
-			hide = v == "no_terrain_lod0" or off_all
+		elif n.begins_with("terrain"):
+			hide = v == "no_terrain_all" or off_all or (n.ends_with("_lod0") and v == "no_terrain_lod0")
+		elif n.begins_with("roads"):
+			hide = v == "no_roads" or off_all
 		gi.visible = not hide
 	var lights := world.get_node_or_null("StreetLights")
 	if lights:
