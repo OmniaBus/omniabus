@@ -16,6 +16,7 @@ void fragment() {
 var entries: VBoxContainer
 var _pending: Array = []  # [text, action, hint] added before _build()
 var _hint := ""
+var _notice := {}  # a message from the game (failed start) that the entry hints must not hide
 
 
 func _init() -> void:
@@ -31,8 +32,8 @@ func add_entry(text: String, action: Callable, hint := "") -> Button:
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.custom_minimum_size = Vector2(0, 52)
 	b.pressed.connect(action)
-	b.focus_entered.connect(func(): set_status(hint if not hint.is_empty() else _hint))
-	b.mouse_entered.connect(func(): set_status(hint if not hint.is_empty() else _hint))
+	b.focus_entered.connect(_show_hint.bind(hint))
+	b.mouse_entered.connect(_show_hint.bind(hint))
 	if entries == null:
 		_pending.append(b)
 	else:
@@ -77,6 +78,24 @@ func _build() -> void:
 
 	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")
 	set_status(_hint)
+
+
+## Each visit: a notice left by the game (why the last start failed, from the loading screen) shows
+## in the status line until the player leaves the home screen. take_menu_notice() comes with the
+## loading screen's menu-theme change (#42); until that is merged the game has none.
+func on_shown() -> void:
+	_notice = Game.take_menu_notice() if Game.has_method("take_menu_notice") else {}
+	if not _notice.is_empty():
+		set_status(String(_notice.text), String(_notice.get("tone", "error")))
+
+
+func on_hidden() -> void:
+	_notice = {}
+
+
+func _show_hint(hint: String) -> void:
+	if _notice.is_empty():
+		set_status(hint if not hint.is_empty() else _hint)
 
 
 ## "OmniaBus" on a bus destination display: amber text on black behind an LED dot mask.

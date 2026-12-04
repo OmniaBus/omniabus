@@ -191,3 +191,23 @@ func test_no_pause_while_the_loading_screen_is_up() -> void:
 	assert_false(tree.paused, "and nothing paused or resumed the tree")
 	await _esc()
 	assert_true(p.visible and tree.paused, "Esc pauses again after the load")
+
+
+func test_home_shows_a_game_notice_over_the_hints() -> void:
+	var menu := await _menu()
+	var home: MenuScreen = menu.home
+	home._notice = {"text": "Die Karte konnte nicht geladen werden.", "tone": "error"}
+	home.set_status(home._notice.text, "error")
+	home.entry("Linien").grab_focus()
+	assert_eq(home.status_label.text, "Die Karte konnte nicht geladen werden.", "focus hint does not hide the notice")
+	menu.open_settings()
+	await tree.process_frame
+	await _esc()
+	home.entry("Mods").grab_focus()
+	assert_eq(home.status_label.text, "Busse und Erweiterungen installieren", "notice gone after leaving the home screen")
+	if game().has_method("take_menu_notice"):
+		game().menu_notice = {"text": "Fehler beim Laden", "tone": "error"}
+		menu.open_settings()
+		await tree.process_frame
+		await _esc()
+		assert_eq(home.status_label.text, "Fehler beim Laden", "Game.take_menu_notice() shown on return")
