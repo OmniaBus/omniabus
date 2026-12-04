@@ -70,6 +70,16 @@ weather_snow={
 "value": 0.0
 }
 
+weather_road_snow={
+"type": "float",
+"value": 0.0
+}
+
+weather_road_wet={
+"type": "float",
+"value": 0.0
+}
+
 wind={
 "type": "vec4",
 "value": Vector4(1, 0, 0, 0)

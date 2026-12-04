@@ -238,6 +238,118 @@ func test_snow_builds_up_and_melts() -> void:
 	assert_near(w.snow_cover, 0.0, 1e-6, "gone within another mild half day")
 
 
+## A weather with `types` from slot 3000 on at `temperature`, settled `hours` after their start.
+func _scripted(types: Array[int], temperature: float, hours: float) -> Weather:
+	var src := ScriptedSource.new()
+	src.first = 3000.0
+	src.types = types
+	src.temperature = temperature
+	var w := Weather.new(src)
+	w.settle(3000.0 * Weather.SLOT + hours * 3600.0)
+	return w
+
+
+## Steps `w` forward by `seconds` in `step` increments from `t`; returns the new time.
+func _run(w: Weather, t: float, seconds: float, step := 60.0) -> float:
+	var end := t + seconds
+	while t < end:
+		t += step
+		w.update(t, step, 0.0)
+	return t
+
+
+func test_snow_depth_and_cover() -> void:
+	var w := _scripted([T.SNOW, T.SNOW], -4.0, 4.0)
+	assert_between(w.snow_depth, 0.05, 0.12, "~2 cm/h of snow (%.3f m)" % w.snow_depth)
+	assert_true(w.snow_cover > 0.95, "closed cover")
+	assert_near(w.snow_cover, 1.0 - exp(-w.snow_depth / Weather.SNOW_COVER_DEPTH), 1e-3, "cover from depth")
+	var wet := _scripted([T.SNOW, T.SNOW], 1.0, 4.0)
+	assert_true(wet.snow_depth < 0.6 * w.snow_depth, "wet snow near freezing piles up less")
+
+
+func test_snow_pack_lasts_in_frost_and_melts_in_thaw() -> void:
+	var w := _scripted([T.SNOW, T.SNOW], -5.0, 6.0)
+	var depth := w.snow_depth
+	var t := _run(w, 3002.0 * Weather.SLOT, 2.0 * 86400.0, 900.0)  # two clear, frosty days
+	assert_true(w.snow_depth > 0.6 * depth, "frost keeps the pack (%.3f of %.3f m)" % [w.snow_depth, depth])
+	assert_true(w.snow_depth < depth, "settling and a little sun")
+	assert_true(w.snow_cover > 0.9, "still white")
+	(w.source as ScriptedSource).temperature = 5.0
+	_run(w, t, 86400.0, 900.0)
+	assert_near(w.snow_cover, 0.0, 1e-6, "a mild day melts it")
+
+
+func test_sun_melts_a_little_even_in_frost() -> void:
+	var src := Weather.FixedSource.new(T.CLEAR)
+	var w := Weather.new(src)
+	var noon := _unix("2026-02-10T11:00:00")
+	var night := _unix("2026-02-10T23:00:00")
+	var c := w.conditions_at(noon)
+	c.temperature = -2.0
+	w.snow_depth = 0.1
+	w._accumulate(c, 3600.0, noon)
+	var by_day := 0.1 - w.snow_depth
+	w.snow_depth = 0.1
+	w._accumulate(c, 3600.0, night)
+	var by_night := 0.1 - w.snow_depth
+	assert_true(by_day > by_night * 2.0, "sun melts (%.4f vs %.4f m/h)" % [by_day, by_night])
+
+
+func test_roads_are_cleared() -> void:
+	var w := _scripted([T.SNOW, T.SNOW], -4.0, 3.0)
+	assert_between(w.road_snow, 0.3, 0.8, "heavy snowfall whitens the roads for a while (%.2f)" % w.road_snow)
+	assert_true(w.road_wetness >= w.road_snow, "slushy")
+	var t := _run(w, 3002.0 * Weather.SLOT + Weather.TRANSITION, 1800.0)
+	assert_true(w.road_snow < 0.05, "cleared within half an hour after the snow (%.3f)" % w.road_snow)
+	assert_true(w.snow_cover > 0.9, "the ground stays white")
+	assert_true(w.road_wetness > 0.7, "salt slush keeps the roads wet (%.2f)" % w.road_wetness)
+	(w.source as ScriptedSource).temperature = -14.0
+	_run(w, t, 600.0)
+	assert_true(w.road_wetness < 0.1, "salt stops working in hard frost: dry roads")
+	var thaw := _scripted([T.SNOW], 1.2, 2.0)
+	assert_near(thaw.road_snow, 0.0, 0.02, "no layer on salted roads just above freezing")
+
+
+func test_light_snow_leaves_the_roads_black() -> void:
+	var src := ScriptedSource.new()
+	src.temperature = -4.0
+	var w := Weather.new(src)
+	var c := {"rain": 0.0, "snow": 0.25, "temperature": -4.0, "gloom": 0.7, "fog": 0.0}
+	for i in 24:
+		w._accumulate(c, 300.0)
+	assert_eq(w.road_snow, 0.0, "light snow melts on the salted roads")
+	assert_true(w.snow_depth > 0.0, "but settles on the ground")
+
+
+func test_winter_start_after_recent_snow_is_white() -> void:
+	# Snow a few days ago (two slots), clear frost since: starting the game today shows it.
+	var w := _scripted([T.SNOW, T.SNOW, T.CLEAR], -6.0, 5.0 * 24.0)
+	assert_true(w.snow_cover > 0.9, "covered at the start (%.2f)" % w.snow_cover)
+	assert_eq(w.road_snow, 0.0, "roads long cleared")
+	var old := _scripted([T.SNOW, T.SNOW, T.CLEAR], -6.0, 20.0 * 24.0)
+	assert_eq(old.snow_cover, 0.0, "snow older than the settled history is not invented")
+
+
+func test_snow_changed_signal() -> void:
+	var src := ScriptedSource.new()
+	src.first = 3000.0
+	src.types = [T.SNOW, T.SNOW]
+	src.temperature = -4.0
+	var w := Weather.new(src)
+	var seen: Array = []
+	w.snow_changed.connect(func(cover: float, depth: float, road: float) -> void: seen.append([cover, depth, road]))
+	var t := 3000.0 * Weather.SLOT
+	w.update(t, 0.0, 0.0)
+	var first := seen.size()
+	_run(w, t, 3600.0)
+	assert_true(seen.size() > first + 3, "reports while snow builds up (%d)" % seen.size())
+	var last: Array = seen[-1]
+	assert_near(last[0], w.snow_cover, Weather.SNOW_SIGNAL_STEP + 1e-6, "latest cover")
+	var n := seen.size()
+	w.update(t + 3660.0, 0.0, 0.0)
+	assert_eq(seen.size(), n, "no change, no signal")
+
+
 func test_settle_after_a_jump() -> void:
 	var w := Weather.new(Weather.FixedSource.new(T.SNOW))
 	w.update(_unix("2026-07-15T12:00:00"), 0.0, 0.0)
