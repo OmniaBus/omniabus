@@ -102,6 +102,11 @@ struct MeshParams {
 	// moved onto its edge (heights sampled there), so neighbouring tiles meet without overlap.
 	bool clip = false;
 	ClipQuad quad;
+	// Terrain holes (tunnel portals, structures.bin): polygons of x, z per vertex. Triangles of
+	// the LODs below `hole_lods` whose centroid lies inside one are left out (coarser LODs are
+	// beyond the portals' view range and keep the ground closed).
+	std::vector<std::vector<float>> holes;
+	int hole_lods = 2;
 };
 
 // One chunk at one LOD. Positions are relative to (centre_x, 0, centre_z). Triangles are
@@ -139,6 +144,31 @@ std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *gr
 // tile edge) at (x, z): the triangles between its grid vertices, not the bilinear raster.
 // Things drawn just above the ground (water strips) use it so the mesh never covers them.
 double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z);
+
+// Edges of a polygon (x, z per vertex) sorted for a scanline fill along increasing z.
+struct EdgeTable {
+	struct Edge {
+		double z0, z1, x0, dxdz; // z0 < z1; x at z0; slope
+	};
+	std::vector<Edge> edges; // by z0
+	double min_x = 0, max_x = 0, min_z = 0, max_z = 0;
+	explicit EdgeTable(const std::vector<float> &xz);
+};
+
+// Scanline fill over an EdgeTable for NON-DECREASING z (active edge list): crossings(z) gives
+// the sorted x where the line at z crosses the polygon; points between crossings 0-1, 2-3, …
+// lie inside (even-odd rule). Cost per query: the edges active at z (2 for a convex polygon).
+class Sweep {
+public:
+	explicit Sweep(const EdgeTable &t) :
+			t_(t) {}
+	void crossings(double z, std::vector<double> &out);
+
+private:
+	const EdgeTable &t_;
+	size_t next_ = 0;
+	std::vector<size_t> active_;
+};
 
 // Default ground colour (no land use), sRGB.
 constexpr std::array<float, 3> DEFAULT_GROUND = { 0.36f, 0.48f, 0.27f };

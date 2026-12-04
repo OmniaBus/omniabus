@@ -5,7 +5,8 @@ extends SubViewport
 ## `STRIP_ROWS` rows (bounds the transient multisampled render target), read back, mipmapped
 ## (the mip levels give the soft falloff away from the edges), then freed.
 ## Needs a renderer: on the headless display server the ground simply has no verges.
-## Limitation: a pure top-down projection, so bridges also mark the ground below them.
+## A pure top-down projection: covered areas (bridge decks, tunnels; StructureLayer cover quads)
+## are blanked out, so the ground below a bridge or above a tunnel gets no road marks.
 
 const METRES_PER_PIXEL := 1.0
 const MAX_PIXELS := 16 * 1024 * 1024  # larger tiles get a coarser mask (RG8: 32 MB + mips)
@@ -24,8 +25,10 @@ var _cam: Camera3D
 
 
 ## `rect`: world x/z area to cover, with the carriageways and sidewalks below `meshes` (only
-## those touching `rect` are copied); `materials` get the mask as shader parameters.
-func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
+## those touching `rect` are copied); `materials` get the mask as shader parameters; `covers`:
+## covered areas (StructureLayer.COVER_FLOATS each, x/z of four corners first, world frame)
+## drawn as "no road".
+func _init(meshes: Node, rect: Rect2, materials: Array, covers := PackedFloat32Array()) -> void:
 	name = "GroundMask"
 	_materials = materials
 	_texel = maxf(METRES_PER_PIXEL, sqrt(rect.size.x * rect.size.y / MAX_PIXELS))
@@ -65,6 +68,43 @@ func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.transform = src.global_transform
 		add_child(mi)
+	_add_covers(covers)
+
+
+## The covered areas as black quads at the height of their underside: roads below a deck or in
+## a tunnel are hidden, the road on a deck stays above them.
+func _add_covers(covers: PackedFloat32Array) -> void:
+	var verts := PackedVector3Array()
+	var n := StructureLayer.COVER_FLOATS
+	for i in range(0, covers.size() - n + 1, n):
+		var q := Rect2(covers[i], covers[i + 1], 0.0, 0.0)
+		for k in range(1, 4):
+			q = q.expand(Vector2(covers[i + k * 2], covers[i + k * 2 + 1]))
+		if not q.intersects(_rect, true):
+			continue
+		var p: Array[Vector3] = []
+		for k in 4:
+			p.append(Vector3(covers[i + k * 2], covers[i + 8], covers[i + k * 2 + 1]))
+		verts.append_array([p[0], p[1], p[2], p[0], p[2], p[3]])
+	if verts.is_empty():
+		return
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	# Opaque: the additive road meshes below fail the depth test.
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.0, 0.0, 0.0)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED  # quads of either winding
+	mat.disable_fog = true
+	var mi := MeshInstance3D.new()
+	mi.name = "Covers"
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 func _ready() -> void:

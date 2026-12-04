@@ -228,6 +228,7 @@ int main() {
 		{ "bus package", run_bus_package_tests },
 		{ "terrain", run_terrain_tests },
 		{ "water", run_water_tests },
+		{ "structures", run_structures_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {

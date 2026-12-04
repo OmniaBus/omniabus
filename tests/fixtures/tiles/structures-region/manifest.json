@@ -1,0 +1,148 @@
+{
+ "format": "omniabus-tile-manifest",
+ "format_version": "0.7",
+ "id": "structures-region",
+ "name": "Brückendorf",
+ "grid": {
+  "scheme": "web-mercator-xyz",
+  "z": 17
+ },
+ "frame": "enu-v1",
+ "attribution": [
+  "Synthetic test data",
+  "No real map data"
+ ],
+ "spawn": {
+  "tile": "17/70737/45382",
+  "position": [
+   -48.4551,
+   299.9998,
+   1.5088
+  ],
+  "heading_deg": -90.0
+ },
+ "lines": [
+  {
+   "osm_relation": 3101,
+   "ref": "T2",
+   "name": "Bus T2: Brückendorf => Tunnelberg",
+   "stops": [
+    1101,
+    1102
+   ],
+   "tiles": [
+    "17/70737/45382",
+    "17/70738/45382"
+   ]
+  },
+  {
+   "osm_relation": 3102,
+   "ref": "T2",
+   "name": "Bus T2: Tunnelberg => Brückendorf",
+   "stops": [
+    1102,
+    1101
+   ],
+   "tiles": [
+    "17/70738/45382",
+    "17/70737/45382"
+   ]
+  }
+ ],
+ "tiles": {
+  "17/70737/45382": {
+   "format_version": "0.7",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.286346435546875,
+    "lat": 48.329778269719306
+   },
+   "bounds_lonlat": [
+    14.28497314453125,
+    48.32886523970466,
+    14.2877197265625,
+    48.33069128338717
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "bc4fbb5999f173c8b6655e7e54d87ea9d204982f81e71880d92278245b4f24a6",
+     "size": 7000,
+     "raw_size": 6988
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "a886d32980353de758c2e35ac99fbddfcaa8ac39b8e49229e561f11be27cc5a5",
+     "size": 8462,
+     "raw_size": 8450
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "bb4e56dc840c73ca1b1bd3045c5ccaa7368bb078b6a2a84c5cb68b1314824665",
+     "size": 2928,
+     "raw_size": 2916
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "ebc288b325ba9ad310fa304f68a7d658e93f454bb57dea52be4633bd5c3c4911",
+     "size": 6607,
+     "raw_size": 6595
+    },
+    "structures.bin": {
+     "file": "structures.bin.zst",
+     "sha256": "3ba23186b5974d367603ae928b40028653a236cbca306d2268d10ff718380c1e",
+     "size": 516,
+     "raw_size": 504,
+     "part_version": 1
+    }
+   }
+  },
+  "17/70738/45382": {
+   "format_version": "0.7",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.289093017578125,
+    "lat": 48.329778269719306
+   },
+   "bounds_lonlat": [
+    14.2877197265625,
+    48.32886523970466,
+    14.29046630859375,
+    48.33069128338717
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "5513fe535999ec32b7e1845ea74658962f007d92103377efff93f632ed30af3a",
+     "size": 6364,
+     "raw_size": 6352
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "b8d7a5519db0cd9eb9c03e29c1a7ea9f2538f9999fd24f5c0685729b89555569",
+     "size": 8462,
+     "raw_size": 8450
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "bb4e56dc840c73ca1b1bd3045c5ccaa7368bb078b6a2a84c5cb68b1314824665",
+     "size": 2928,
+     "raw_size": 2916
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "ec8f29979ee64c71ca1beb14c1dcb08ad7ba59ab8bc2e8b73ad3be0c57aa2e10",
+     "size": 5992,
+     "raw_size": 5980
+    },
+    "structures.bin": {
+     "file": "structures.bin.zst",
+     "sha256": "ac9c148092528d3d9f07c2ddad8d6ede65e6bc376f34d4da6106744ca4de50a2",
+     "size": 452,
+     "raw_size": 440,
+     "part_version": 1
+    }
+   }
+  }
+ }
+}

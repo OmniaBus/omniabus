@@ -62,7 +62,8 @@ inline float quantise(double v) {
 }
 
 ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,
-		const MeshParams &params, int r0, int r1, int c0, int c1, int chunk_samples, int lod) {
+		const MeshParams &params, const std::vector<EdgeTable> &hole_tables, int r0, int r1, int c0, int c1,
+		int chunk_samples, int lod) {
 	const double s = hf.spacing;
 	const int step = samples_for(params.lod_spacing[lod], s, std::max(hf.width, hf.depth));
 	const std::vector<int> rows = grid_lines(r0, r1, step);
@@ -148,12 +149,68 @@ ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const Lam
 		m.colours[k * 4 + 3] = lit ? quantise(lamps->at(x, y, z)) : 0.0f;
 	}
 
+	// Holes that reach into this chunk (bounding boxes against the chunk's).
+	std::vector<const EdgeTable *> holes;
+	if (lod < params.hole_lods) {
+		const double x0 = hf.min_x + c0 * s, x1 = hf.min_x + c1 * s, z0 = hf.min_z + r0 * s, z1 = hf.min_z + r1 * s;
+		for (const EdgeTable &h : hole_tables) {
+			if (!h.edges.empty() && h.max_x >= x0 && h.min_x <= x1 && h.max_z >= z0 && h.min_z <= z1) {
+				holes.push_back(&h);
+			}
+		}
+	}
+	// Triangles to drop, filled row by row: per grid row, the two centroid lines (triangle a-b-c
+	// at 1/3 and b-d-c at 2/3 of the row, measured on the unclipped grid) against each hole's
+	// edges, so the cost is O(rows x hole vertices), not O(triangles x hole vertices).
+	std::vector<uint8_t> drop;
+	if (!holes.empty()) {
+		drop.assign(size_t(nr - 1) * size_t(nc - 1) * 2, 0);
+		std::vector<double> cx[2];
+		for (int t = 0; t < 2; ++t) {
+			for (int j = 0; j + 1 < nc; ++j) {
+				const double xa = hf.min_x + cols[j] * s, xb = hf.min_x + cols[j + 1] * s;
+				cx[t].push_back(t == 0 ? (2.0 * xa + xb) / 3.0 : (xa + 2.0 * xb) / 3.0); // ascending
+			}
+		}
+		std::vector<double> cross;
+		std::vector<Sweep> sweeps;
+		for (const EdgeTable *h : holes) {
+			sweeps.emplace_back(*h);
+		}
+		for (int i = 0; i + 1 < nr; ++i) {
+			const double za = hf.min_z + rows[i] * s, zb = hf.min_z + rows[i + 1] * s;
+			for (int t = 0; t < 2; ++t) { // z increases: row i at 1/3, at 2/3, then row i + 1
+				const double z = t == 0 ? (2.0 * za + zb) / 3.0 : (za + 2.0 * zb) / 3.0;
+				for (Sweep &sw : sweeps) {
+					sw.crossings(z, cross);
+					for (size_t k = 0; k + 1 < cross.size(); k += 2) {
+						auto lo = std::lower_bound(cx[t].begin(), cx[t].end(), cross[k]);
+						auto hi = std::lower_bound(cx[t].begin(), cx[t].end(), cross[k + 1]);
+						for (auto it = lo; it != hi; ++it) {
+							drop[(size_t(i) * (nc - 1) + size_t(it - cx[t].begin())) * 2 + t] = 1;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	// Two triangles per grid cell, clockwise seen from above, then the skirt walls.
 	m.indices.reserve(size_t(nr - 1) * (nc - 1) * 6 + ring.size() * 6);
 	for (int i = 0; i + 1 < nr; ++i) {
 		for (int j = 0; j + 1 < nc; ++j) {
 			const int32_t a = i * nc + j, b = a + 1, c = a + nc, d = c + 1;
-			m.indices.insert(m.indices.end(), { a, b, c, b, d, c });
+			if (holes.empty()) {
+				m.indices.insert(m.indices.end(), { a, b, c, b, d, c });
+				continue;
+			}
+			const size_t cell = (size_t(i) * (nc - 1) + j) * 2;
+			if (!drop[cell]) {
+				m.indices.insert(m.indices.end(), { a, b, c });
+			}
+			if (!drop[cell + 1]) {
+				m.indices.insert(m.indices.end(), { b, d, c });
+			}
 		}
 	}
 	const int32_t nring = static_cast<int32_t>(ring.size());
@@ -167,6 +224,48 @@ ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const Lam
 }
 
 } // namespace
+
+EdgeTable::EdgeTable(const std::vector<float> &xz) {
+	const size_t n = xz.size() / 2;
+	for (size_t i = 0, j = n ? n - 1 : 0; i < n; j = i++) {
+		double xa = xz[j * 2], za = xz[j * 2 + 1], xb = xz[i * 2], zb = xz[i * 2 + 1];
+		if (i == 0) {
+			min_x = max_x = xb;
+			min_z = max_z = zb;
+		}
+		min_x = std::min(min_x, xb);
+		max_x = std::max(max_x, xb);
+		min_z = std::min(min_z, zb);
+		max_z = std::max(max_z, zb);
+		if (za == zb || !std::isfinite(xa) || !std::isfinite(za) || !std::isfinite(xb) || !std::isfinite(zb)) {
+			continue; // horizontal (never crossed, half-open rule below) or broken
+		}
+		if (za > zb) {
+			std::swap(xa, xb);
+			std::swap(za, zb);
+		}
+		edges.push_back({ za, zb, xa, (xb - xa) / (zb - za) });
+	}
+	std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) { return a.z0 < b.z0; });
+}
+
+void Sweep::crossings(double z, std::vector<double> &out) {
+	out.clear();
+	while (next_ < t_.edges.size() && t_.edges[next_].z0 <= z) {
+		active_.push_back(next_++);
+	}
+	size_t keep = 0;
+	for (size_t k : active_) {
+		const EdgeTable::Edge &e = t_.edges[k];
+		if (e.z1 <= z) {
+			continue; // ended: z0 <= z < z1 is the crossing rule
+		}
+		active_[keep++] = k;
+		out.push_back(e.x0 + (z - e.z0) * e.dxdz);
+	}
+	active_.resize(keep);
+	std::sort(out.begin(), out.end());
+}
 
 double Heightfield::sample(double x, double z) const {
 	if (!std::isfinite(x) || !std::isfinite(z)) { // std::clamp keeps NaN: int(NaN) would index anywhere
@@ -405,12 +504,18 @@ std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *gr
 			}
 		}
 	}
+	std::vector<EdgeTable> hole_tables;
+	for (const std::vector<float> &h : params.holes) {
+		if (h.size() >= 6) {
+			hole_tables.emplace_back(h);
+		}
+	}
 	std::vector<ChunkMesh> out(jobs.size());
 	std::atomic<size_t> next{ 0 };
 	auto work = [&]() {
 		for (size_t k = next++; k < jobs.size(); k = next++) {
 			const Job &j = jobs[k];
-			out[k] = mesh_chunk(hf, ground, lamps, params, j.r0, j.r1, j.c0, j.c1, chunk, j.lod);
+			out[k] = mesh_chunk(hf, ground, lamps, params, hole_tables, j.r0, j.r1, j.c0, j.c1, chunk, j.lod);
 		}
 	};
 	const int n = std::clamp(threads, 1, 64);
