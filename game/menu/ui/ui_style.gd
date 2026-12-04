@@ -1,7 +1,7 @@
 class_name UiStyle
 extends RefCounted
 ## Palette, type scale and spacing of the menus (docs/ui/menu-guidelines.md). The shared Theme
-## `menu/ui/menu_theme.tres` is generated from these values by `tools/ui/make_menu_theme.gd`;
+## `menu/ui/menu_theme.tres` is generated from these values by `menu/ui/make_menu_theme.gd`;
 ## code uses the constants only for what a Theme cannot express (status tones, list marks).
 ##
 ## Look: a night-time bus stop. Asphalt background, shelter-grey panels, the amber of an LED

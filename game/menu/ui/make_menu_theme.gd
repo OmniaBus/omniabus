@@ -188,6 +188,8 @@ static func build() -> Theme:
 		t.set_stylebox("focus", type, focus_ring())
 		t.set_stylebox("selected", type, sel)
 		t.set_stylebox("selected_focus", type, sel_focus)
+		t.set_stylebox("hovered_selected", type, sel)
+		t.set_stylebox("hovered_selected_focus", type, sel_focus)
 		t.set_stylebox("hovered", type, box(S.SHELTER, Color(0, 0, 0, 0), 0, Vector2(8, 4)))
 		t.set_stylebox("cursor", type, box(Color(0, 0, 0, 0), S.MUTED, 1))
 		t.set_stylebox("cursor_unfocused", type, StyleBoxEmpty.new())
@@ -198,7 +200,7 @@ static func build() -> Theme:
 		t.set_constant("v_separation", type, 6)
 	t.set_constant("line_separation", "ItemList", 6)
 	t.set_stylebox("custom_button", "Tree", StyleBoxEmpty.new())
-	t.set_stylebox("selected", "Tree", sel)
+	t.set_stylebox("hovered_dimmed", "Tree", box(S.SHELTER, Color(0, 0, 0, 0), 0, Vector2(8, 4)))
 	t.set_constant("item_margin", "Tree", 18)
 
 	# Dropdowns and popups.

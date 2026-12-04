@@ -114,8 +114,9 @@ func test_busy_screen_refuses_to_leave() -> void:
 	var b := s.push(_screen("B")) as Probe
 	b.busy = true
 	await _press(_esc())
+	assert_eq(s.depth(), 2, "Esc refused while busy")
 	b.back_button.pressed.emit()
-	assert_eq(s.depth(), 2, "still on B")
+	assert_eq(s.depth(), 2, "back button refused while busy")
 	b.busy = false
 	b.back_button.pressed.emit()
 	assert_eq(s.depth(), 1)
@@ -192,3 +193,22 @@ func test_esc_closes_an_open_dropdown_first() -> void:
 	assert_eq(s.depth(), 2, "and stayed on the screen")
 	await _press(_esc())
 	assert_eq(s.depth(), 1, "the next Esc goes back")
+
+
+func test_disabled_back_blocks_esc_and_labels_update_live() -> void:
+	var s := _stack()
+	s.push(_screen("A"))
+	var b := s.push(_screen("B")) as Probe
+	b.set_back_enabled(false)
+	await _press(_esc())
+	assert_eq(s.depth(), 2, "Esc refused while the back button is disabled")
+	b.set_back_enabled(true)
+	b.back_text = "Abbrechen"
+	assert_eq(b.back_button.text, "‹  Abbrechen", "back_text applies after the build")
+	b.show_back = false
+	assert_false(b.back_button.visible)
+	await _press(_esc())
+	assert_eq(s.depth(), 2, "no back button, no Esc back")
+	b.show_back = true
+	await _press(_esc())
+	assert_eq(s.depth(), 1)

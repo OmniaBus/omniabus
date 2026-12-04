@@ -22,9 +22,15 @@ signal back_requested
 		if title_label != null:
 			title_label.text = value
 ## Text of the back button ("Zurück"; the pause screen says "Weiterfahren").
-var back_text := "Zurück"
+var back_text := "Zurück":
+	set(value):
+		back_text = value
+		_apply_flags()
 ## False hides the back button (the home screen; Esc then does nothing there).
-var show_back := true
+var show_back := true:
+	set(value):
+		show_back = value
+		_apply_flags()
 ## False keeps the screen alive when it is popped (e.g. a browser whose data is slow to load);
 ## the owner frees it.
 var free_on_pop := true
@@ -51,7 +57,7 @@ func _ready() -> void:
 		_build_scaffold()
 		_built = true
 		_build()
-		_update_footer()
+		_apply_flags()
 
 
 ## Fill `content` here. Called once, after the scaffold exists.
@@ -94,7 +100,7 @@ func set_primary(text: String, action: Callable = Callable()) -> Button:
 		primary_button.pressed.disconnect(c.callable)
 	if action.is_valid():
 		primary_button.pressed.connect(action)
-	_update_footer()
+	_apply_flags()
 	return primary_button
 
 
@@ -105,7 +111,7 @@ func add_action(text: String, action: Callable) -> Button:
 	b.custom_minimum_size = Vector2(0, UiStyle.ROW_HEIGHT)
 	b.pressed.connect(action)
 	footer_actions.add_child(b)
-	_update_footer()
+	_apply_flags()
 	return b
 
 
@@ -196,8 +202,11 @@ func _build_scaffold() -> void:
 	foot.add_child(primary_button)
 
 
-## The footer band shows even when empty, so the content ends at the same height on every screen.
-func _update_footer() -> void:
+## Applies back_text / show_back (also when they change after the build). The footer band always
+## shows (even when empty), so the content ends at the same height on every screen.
+func _apply_flags() -> void:
+	if back_button == null:
+		return
 	back_button.text = "‹  " + back_text
 	back_button.visible = show_back
 

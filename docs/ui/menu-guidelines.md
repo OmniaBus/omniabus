@@ -90,7 +90,7 @@ regenerate: `godot --headless --path game --script res://menu/ui/make_menu_theme
 
 - Mouse, keyboard and gamepad must all reach every control. Keyboard: arrows / Tab move the
   focus, Enter confirms, Esc goes back. Gamepad: d-pad or left stick move, A confirms, B goes
-  back, Start opens and closes the pause menu. (`MenuStack.ensure_gamepad_actions()` adds A and
+  back; Start for the pause menu follows with the menu rework. (`MenuStack.ensure_gamepad_actions()` adds A and
   B to `ui_accept` / `ui_cancel`; Godot doesn't map them by default.)
 - Every interactive control keeps the default `FOCUS_ALL`; the focus ring (amber outline) must
   always be visible.
