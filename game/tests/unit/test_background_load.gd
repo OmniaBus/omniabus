@@ -32,11 +32,15 @@ func _world(dir: String, background: bool) -> Node3D:
 
 
 ## Every node below `world`: path, class and what it shows or collides with, sorted (generated
-## names like @MeshInstance3D@123 without their counter).
+## names like @MeshInstance3D@123 without their counter). Without the ground-mask renderer (a
+## SubViewport with its own camera and meshes, real GPU only): it comes and goes as the masks of
+## the tiles near the bus render, starting the frame after either load ends.
 func _summary(world: Node) -> PackedStringArray:
 	var out := PackedStringArray()
 	var counter := RegEx.create_from_string("@\\d+$")
 	for node in world.find_children("*", "", true, false):
+		if node is SubViewport or node.get_viewport() != world.get_viewport():
+			continue
 		var path := counter.sub(str(world.get_path_to(node)), "@", true)
 		var what := ""
 		if node is MeshInstance3D and node.mesh:
@@ -57,6 +61,7 @@ func _summary(world: Node) -> PackedStringArray:
 func test_background_load_builds_the_same_world() -> void:
 	for name: String in FIXTURES:
 		var sync := _world(fixture_tile_dir(name), false)
+		await tree.process_frame  # both summaries a frame after their load: same deferred work done
 		var expected := _summary(sync)
 		sync.get_parent().free()
 		var world := _world(fixture_tile_dir(name), true)
