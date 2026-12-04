@@ -114,10 +114,12 @@ func test_meshes_get_materials_and_visibility_ranges() -> void:
 ## Checked at every terrain_quality: Low (iGPU default) switched LODs at 100 m and showed pits there.
 func test_terrain_lods_cover_every_distance_exactly_once() -> void:
 	var world := _world()
+	var original: int = game().settings.terrain_quality  # Game is shared between tests
 	for quality in game().TERRAIN_QUALITY.size():
 		game().settings.terrain_quality = quality
 		game().apply_terrain_quality(world)
 		_check_terrain_lods(world, quality)
+	game().settings.terrain_quality = original
 
 
 func _check_terrain_lods(world: Node3D, quality: int) -> void:
