@@ -25,10 +25,10 @@ const LAMP_COLORS := { "indicator_left": Color(1.0, 0.55, 0.1), "indicator_right
 # Built-in fallback when no package loads (the default package has the same values).
 const BODY_SIZE := Vector3(2.55, 2.75, 12.135)  # width, height, length (m)
 const BODY_BOTTOM := 0.35  # m above ground at nominal ride height
-# Fixed game keys that package switches cannot take (driving, camera, HUD, menu).
+# Fixed game keys that package switches cannot take (driving, camera, fly mode, HUD, menu).
 const RESERVED_KEYS: Array[Key] = [
 	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_F, KEY_R,
-	KEY_SPACE, KEY_C, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
+	KEY_SPACE, KEY_C, KEY_G, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
 ]
 const GearSelector := preload("res://bus/gear_selector.gd")
 
@@ -201,6 +201,14 @@ func press_switch(name: String, pressed := true) -> void:
 		_toggles[name] = not _toggles[name]
 		pressed = _toggles[name]
 	scripts.send_event("switch." + name, pressed)
+
+
+## Releases the push switches whose keys are held right now (their key-up would not reach the
+## bus once something else takes the controls, e.g. the fly mode).
+func release_held_switches() -> void:
+	for code: Key in _switch_keys:
+		if not _toggles.has(_switch_keys[code]) and Input.is_physical_key_pressed(code):
+			press_switch(_switch_keys[code], false)
 
 
 ## A passenger pressed a stop button (event "passenger.stop_request" for the scripts).

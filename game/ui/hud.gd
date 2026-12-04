@@ -1,15 +1,22 @@
 extends CanvasLayer
-## Driver display: speed, engine speed, gear, pedals. F3 toggles wheel debug data.
+## Driver display: speed, engine speed, gear, pedals. F3 toggles wheel debug data. In fly mode
+## (world/fly_mode.gd) it shows the ghost's speed and height and the fly keys instead.
 
 @export var bus_path: NodePath
 
 const GearSelector := preload("res://bus/gear_selector.gd")
 const NOTICE_TIME := 2.5  # s
+const FLY_HELP := "WASD fliegen  E/Leertaste hoch  Q/Strg runter  rechte Maustaste umsehen  Mausrad Tempo  Umschalt schnell  Alt langsam  H zum Bus  T nächste Haltestelle  G zurück in den Bus\nF2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü\nPad: Sticks fliegen/umsehen, RT/LT hoch/runter, LB/RB Tempo, Y Bus, X Haltestelle, Back zurück"
 
 const SWITCH_LABELS := { "doors": "Türen", "door_front": "Vordertür", "stop_request": "Halt", "kneel": "Absenken",
 	"destination": "Ziel" }
 
 var _bus: BusVehicle
+var _panel: PanelContainer
+var _help: Label
+var _drive_help := ""
+var _fly: Node  # world/fly_mode.gd, null in scenes without it
+var _fly_status: Label
 var _speed: Label
 var _status: Label
 var _debug: Label
@@ -22,12 +29,12 @@ var _notice_left := 0.0
 
 func _ready() -> void:
 	_bus = get_node(bus_path)
-	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 16)
-	add_child(panel)
+	_panel = PanelContainer.new()
+	_panel.position = Vector2(16, 16)
+	add_child(_panel)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(260, 0)
-	panel.add_child(box)
+	_panel.add_child(box)
 
 	_speed = Label.new()
 	_speed.add_theme_font_size_override("font_size", 44)
@@ -40,9 +47,13 @@ func _ready() -> void:
 	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
 
 	var help := Label.new()
-	help.text = "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	_help = help
+	_drive_help = "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  C Kamera  G Flugmodus  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	help.text = _drive_help
 	# The bus may load its package after the HUD is ready.
-	(func() -> void: help.text = help.text.replace("L Licht", "L Licht" + _switch_help())).call_deferred()
+	(func() -> void:
+		_drive_help = _drive_help.replace("L Licht", "L Licht" + _switch_help())
+		_on_fly_toggled(_fly != null and _fly.active)).call_deferred()
 	help.add_theme_font_size_override("font_size", 16)
 	help.add_theme_color_override("font_outline_color", Color.BLACK)
 	help.add_theme_constant_override("outline_size", 6)
@@ -65,6 +76,17 @@ func _ready() -> void:
 	if _bus.has_signal("selector_refused"):
 		_bus.selector_refused.connect(_on_selector_refused)
 
+	_fly_status = Label.new()
+	_fly_status.position = Vector2(16, 16)
+	_fly_status.add_theme_font_size_override("font_size", 22)
+	_fly_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fly_status.add_theme_constant_override("outline_size", 6)
+	_fly_status.visible = false
+	add_child(_fly_status)
+	_fly = get_tree().get_first_node_in_group("fly_mode")
+	if _fly:
+		_fly.toggled.connect(_on_fly_toggled)
+
 	_debug = Label.new()
 	_debug.position = Vector2(16, 260)
 	_debug.add_theme_font_size_override("font_size", 14)
@@ -77,6 +99,13 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F3:
 		_debug.visible = not _debug.visible
+
+
+func _on_fly_toggled(flying: bool) -> void:
+	_panel.visible = not flying
+	_fly_status.visible = flying
+	_help.text = FLY_HELP if flying else _drive_help
+	_help.offset_top = -36 - 22 * _help.text.count("\n")
 
 
 func _on_selector_refused(target: int, reason: int) -> void:
@@ -94,6 +123,8 @@ func _process(delta: float) -> void:
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.visible = _notice_left > 0.0
+	if _fly_status.visible:
+		_fly_status.text = _fly_text()
 	_speed.text = "%3d km/h" % roundi(absf(_bus.get_speed()) * 3.6)
 	var rpm := _bus.get_engine_rpm()
 	_status.text = "%s   %4d rpm%s%s" % [
@@ -112,6 +143,17 @@ func _process(delta: float) -> void:
 	_brake_bar.value = _bus.brake
 	if _debug.visible:
 		_debug.text = _debug_text()
+
+
+func _fly_text() -> String:
+	var h: float = _fly.height_above_ground()
+	var v: float = _fly.current_speed()
+	var text := "Flugmodus   %s m/s   %s" % ["%.1f" % v if v < 10.0 else str(roundi(v)),
+		"%d m über Grund" % roundi(h) if is_finite(h) else "kein Boden"]
+	var clock := get_tree().get_first_node_in_group("game_clock")
+	if clock:
+		text += "\n" + clock.local_time_text()
+	return text
 
 
 ## Keys of the bus package's switches, e.g. "  O Doors  B Stop request".
