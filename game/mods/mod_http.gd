@@ -148,9 +148,13 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 			await get_tree().process_frame
 	if file != null:
 		file.close()
-	# A body without a known length (chunked) that ends in a broken connection was cut off; with a
-	# known length the byte count below decides (a server closing after "Content-Length: 0" is fine).
-	if had_body and total < 0 and not client.get_status() in [HTTPClient.STATUS_CONNECTED, HTTPClient.STATUS_DISCONNECTED]:
+	# Chunked bodies are complete only when the terminating 0-chunk arrived (HTTPClient is then
+	# CONNECTED; a cut anywhere, even a clean close or TLS close_notify, leaves DISCONNECTED or an
+	# error). Bodies without length or chunking end with the connection. With a known length the
+	# byte count below decides (a server closing after "Content-Length: 0" is fine).
+	var chunked: bool = out.headers.get("transfer-encoding", "").to_lower().contains("chunked")
+	var complete := [HTTPClient.STATUS_CONNECTED] if chunked else [HTTPClient.STATUS_CONNECTED, HTTPClient.STATUS_DISCONNECTED]
+	if had_body and total < 0 and not client.get_status() in complete:
 		return "Übertragung abgebrochen (%d Bytes erhalten)" % got
 	if total >= 0 and got != total:
 		return "Übertragung abgebrochen (%d von %d Bytes)" % [got, total]
