@@ -60,14 +60,21 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   "humidity" noise, snow only below 1 °C, fog on cold-season mornings, thunderstorms on summer
   afternoons; `FixedSource` from the setting; an online source would implement the same API),
   blended over 30 min, plus wind with gusts, lightning (soft single pulses ≥ 6 s apart, signal
-  `thunder` as sound hook, setting `lightning`) and ground state (wetness, snow cover; re-settled
-  over 72 h after a jump). The sky clock owns it (`clock.weather`, group `game_clock`) and drives
+  `thunder` as sound hook, setting `lightning`) and ground state: wetness, a snow pack
+  (`snow_depth` m → `snow_cover` 0..1; ~2 cm/h in snowfall, melts by degree-hours, rain and sun),
+  cleared roads (`road_snow`: fresh layer only in heavy snowfall in frost, cleared with a 10 min
+  time constant; `road_wetness`: rain + salt slush down to ~-8 °C), signal `snow_changed`;
+  re-settled after a jump (snow over 14 days hourly, the last 72 h in 15 min steps). The sky clock owns it (`clock.weather`, group `game_clock`) and drives
   light/gloom (shadows off under a closed deck), fog on top of the view-distance base
   (`base_fog_density` meta from `Game.apply_world`), `world/precipitation.gd` (GPU rain/snow
-  around the camera) and globals `weather_wetness`, `weather_snow`, `wind` (dir.xy world x/z,
-  mean speed, gust speed m/s) read by `lit_surface` (wet/puddles/snow per material:
-  `wet_response`, `puddle_amount`, `snow_from`) and `building` (wet walls, roof snow).
-  Env: `OMNIABUS_WEATHER=<name>` (overrides the setting), `OMNIABUS_SNOW_COVER=0..1`,
+  around the camera) and globals `weather_wetness`, `weather_snow`, `weather_road_snow`,
+  `weather_road_wet`, `wind` (dir.xy world x/z, mean speed, gust speed m/s) read by `lit_surface`
+  (per material `wet_response`, `puddle_amount`, `salted`, `snow_mode`: 1 open ground = white in
+  noise patches, slopes/forest floor last, verges first; 2 carriageway = cleared, berm along the
+  ground-mask edges, slush inside it; 3 sidewalk = shovelled; 4 markings; 0 `snow_from` level)
+  and `building` (wet walls, roof snow). Green ground turns olive in autumn and dull brown-green
+  in winter (tinted after the texture). Snow costs ~0 ms on Low, ≲1 ms on High (no extra fetch).
+  Env: `OMNIABUS_WEATHER=<name>` (overrides the setting), `OMNIABUS_SNOW_COVER=0..1`, `OMNIABUS_ROAD_SNOW=0..1`,
   `OMNIABUS_FLASH=0..1` (hold a lightning flash); `VIEW_HIDE_BUS=1` for `tree_views.sh`.
 - Night: global shader uniform `night_level` (project `shader_globals`, set by the sky clock).
   `shaders/lit_surface.gdshader` (terrain/roads: baked lamp light from vertex alpha),

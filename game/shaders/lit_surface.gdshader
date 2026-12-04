@@ -5,16 +5,22 @@
 // dusty road edges and gutters along kerbs. Street-light illumination is baked into the vertex
 // colour alpha by the importer and shown as emitted light at night.
 // Weather (globals set by the sky clock): wet surfaces get darker and glossy with puddles in
-// noise "low spots" and along gutters; snow cover settles on grass first and on roads last
-// (it also melts there first), and lingers along the carriageway edges.
+// noise "low spots" and along gutters. Snow (snow_mode): open ground turns white with the snow
+// cover in noise patches (slopes and forest floor last, verges first: the plough throws snow
+// there); carriageways stay cleared — dark and wet from salt slush, a white berm along the edges
+// and slush in the gutter, a fresh layer only in heavy snowfall (weather_road_snow); sidewalks
+// are shovelled and trampled, only partly white.
 shader_type spatial;
 render_mode cull_back;
 
 global uniform float night_level;
 global uniform float season_dormant;
 global uniform float season_spring;
+global uniform float season_autumn;
 global uniform float weather_wetness;  // 0 dry .. 1 soaked
-global uniform float weather_snow;  // 0 none .. 1 closed snow cover
+global uniform float weather_snow;  // 0 none .. 1 closed snow cover on open ground
+global uniform float weather_road_snow;  // 0 cleared .. 1 fresh layer on the roads (heavy snowfall)
+global uniform float weather_road_wet;  // 0 dry .. 1 wet roads (rain, salt slush, melt water)
 
 uniform vec3 albedo_color : source_color = vec3(1.0);
 uniform bool use_vertex_rgb = false;  // ground cover colours from the tile (sRGB)
@@ -46,7 +52,11 @@ uniform vec3 verge_color : source_color = vec3(0.44, 0.42, 0.38);  // gravel and
 
 uniform float wet_response = 0.0;  // how much rain darkens and smooths it (asphalt 1, grass ~0.3)
 uniform float puddle_amount = 0.0;  // puddles on paved, textured surfaces
-uniform float snow_from = 0.0;  // snow cover level where this surface starts to turn white
+uniform float salted = 0.0;  // how much the road wetness (salt slush) applies (carriageway 1)
+// 0 generic (white from the cover level snow_from), 1 open ground, 2 cleared carriageway,
+// 3 shovelled sidewalk, 4 road markings (follow the carriageway's fresh layer).
+uniform int snow_mode = 0;
+uniform float snow_from = 0.0;  // snow_mode 0: snow cover level where this surface starts to turn white
 
 varying vec3 world_pos;
 
@@ -68,16 +78,14 @@ void fragment() {
 
 	vec3 base = use_vertex_rgb ? srgb_to_linear(COLOR.rgb) : albedo_color;
 	float green = 0.0;
+	float forest = 0.0;  // dark green ground cover (forest, wood): less snow below the canopy
 	if (use_vertex_rgb) {
 		green = clamp((base.g - max(base.r, base.b)) * 8.0, 0.0, 1.0);
+		forest = (1.0 - smoothstep(0.34, 0.39, COLOR.g)) * green;
 		// Meadow patches: lusher, darker grass and drier, yellower grass.
 		float dry = clamp(variation * 1.8 + 0.5, 0.0, 1.0);
 		vec3 patches = mix(base * vec3(0.86, 1.0, 0.82), base * vec3(1.22, 1.1, 0.72), dry);
 		base = mix(base, patches, green * macro_hue);
-		// Green ground cover follows the season: dull grey-brown in winter, fresh in spring.
-		vec3 winter = vec3(dot(base, vec3(0.35, 0.45, 0.2))) * vec3(1.05, 0.98, 0.85);
-		base = mix(base, winter, green * season_dormant * 0.85);
-		base = mix(base, base * vec3(1.05, 1.12, 0.9), green * season_spring);
 	}
 	base *= 1.0 + macro_amount * variation;
 
@@ -105,9 +113,22 @@ void fragment() {
 		vec3 nm = texture(normal_tex, uv).rgb * 2.0 - 1.0;
 		n_ws = normalize(vec3(nm.x * normal_strength, 1.0, -nm.y * normal_strength));
 	}
+	if (use_vertex_rgb) {
+		// Green ground cover follows the season (after the texture, whose own green would come
+		// back otherwise): olive in autumn, dull brown-green in winter, fresh in spring. Lawns in
+		// residential areas are only faintly green: any green tinge counts as plants.
+		float veg = smoothstep(0.0, 0.04, base.g - max(base.r, base.b));
+		float lum = dot(base, vec3(0.35, 0.45, 0.2));
+		base = mix(base, lum * vec3(1.15, 1.04, 0.6), veg * season_autumn * 0.55);
+		vec3 winter = mix(vec3(lum) * vec3(1.1, 1.0, 0.7), base, 0.2);
+		base = mix(base, winter, veg * season_dormant * 0.85);
+		base = mix(base, base * vec3(1.05, 1.12, 0.9), veg * season_spring);
+	}
 	float gutter = 0.0;  // kerbside edge of the carriageway (puddles collect here)
 	float snow_edge = 0.0;  // carriageway edges, where snow lingers
-	float n_fine = -1.0;  // fine noise, fetched by the edge code (reused for puddles)
+	float n_fine = -1.0;  // fine noise, fetched by the edge code (reused for puddles and snow)
+	float near_road = 0.0;  // ground: next to a carriageway (verge, where ploughed snow lands)
+	float berm_t = 2.0;  // carriageway: < ~0.7 at its outer edge (where the berm lies)
 
 	if (edge_mode != 0 && road_mask_rect.z > 0.0) {
 		vec2 muv = (p - road_mask_rect.xy) * road_mask_rect.zw;
@@ -132,6 +153,7 @@ void fragment() {
 			vec3 dried = mix(base, vec3(dot(base, vec3(0.4, 0.45, 0.15))) * vec3(1.15, 1.05, 0.85), 0.3);
 			base = mix(base, dried, dusty * green);
 			float bare = max(shoulder, worn) * near_fade;
+			near_road = smoothstep(0.08, 0.35, near_mask.r + wobble * 0.5) * near_fade;
 			base = mix(base, grit, bare);
 			rough = mix(rough, 0.95, bare);
 		} else {
@@ -142,17 +164,20 @@ void fragment() {
 			base = mix(base, base * 0.72, edge * kerbside);
 			gutter = edge * kerbside;
 			snow_edge = edge;
+			berm_t = mix(2.0, near_mask.r + wobble * 0.15, near_fade);
 			base = mix(base, grit * 0.8, edge * (1.0 - kerbside) * 0.4);
 			rough = mix(rough, 0.95, edge * 0.6);
 		}
 	}
 
-	if (weather_wetness > 0.0 && wet_response > 0.0) {
-		float wet = weather_wetness * wet_response;
-		// Water fills the pores: darker and much glossier.
+	// Salt slush makes roads damp and dark, less glossy than rain; puddles only come from rain.
+	float wetness = max(weather_wetness, weather_road_wet * salted * 0.75);
+	if (wetness > 0.0 && wet_response > 0.0) {
+		float wet = wetness * wet_response;
+		// Water fills the pores: darker and much glossier (a salt film less so).
 		base *= mix(1.0, 0.6, wet);
-		rough = mix(rough, 0.2, wet);
-		if (puddle_amount > 0.0 && use_texture) {
+		rough = mix(rough, 0.2, max(weather_wetness, weather_road_wet * salted * 0.4) * wet_response);
+		if (puddle_amount > 0.0 && use_texture && weather_wetness > 0.0) {
 			// Puddles grow out of the low spots (fine noise) and the gutters as it gets wetter.
 			float n_p = n_fine >= 0.0 ? n_fine : texture(ground_noise, p / 14.0).r;
 			float level = n_p * 0.75 + n_mid * 0.25 + gutter * 0.3;
@@ -162,14 +187,49 @@ void fragment() {
 			n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), puddle));
 		}
 	}
-	if (weather_snow > 0.0) {
-		float n_s = texture(ground_noise, p / 23.0).r;
-		float cover = weather_snow - snow_from + (n_s - 0.5) * 0.35 + (n_mid - 0.5) * 0.2 + snow_edge * 0.3;
+	if (weather_snow > 0.0 || weather_road_snow > 0.0) {
+		// Patches from the fine noise (fetched by the edge code; else the mid-scale one, no extra fetch).
+		float breakup = ((n_fine >= 0.0 ? n_fine : n_mid) - 0.5) * 0.5 + (n_macro - 0.5) * 0.3;
 		// Only on surfaces facing up (face normal from derivatives; the tile's vertex normals
 		// are not reliable for this): kerb sides and steep embankments stay dark.
 		float up = abs(normalize(cross(dFdx(world_pos), dFdy(world_pos))).y);
-		float s = smoothstep(0.0, 0.25, cover) * smoothstep(0.55, 0.85, up);
-		base = mix(base, vec3(0.8, 0.82, 0.86) * (0.93 + 0.07 * lum_ratio), s);
+		float s = 0.0;
+		vec3 snow_col = vec3(0.8, 0.82, 0.86);
+		if (snow_mode == 1) {
+			// Thin cover: grass pokes through, slopes and the forest floor stay patchy longest;
+			// the verges get the ploughed snow from the road.
+			float cover = weather_snow * (1.0 + 0.6 * near_road) + breakup * 0.9 - (1.0 - up) * 1.5 - forest * 0.3;
+			s = smoothstep(0.25, 0.5, cover) * mix(0.8, 1.0, weather_snow);
+		} else if (snow_mode == 2) {
+			// Cleared: only a fresh layer in heavy snowfall, broken up by the traffic.
+			float layer = weather_road_snow * (1.0 + breakup);
+			s = smoothstep(0.0, 0.5, layer) * 0.88;
+			snow_col = vec3(0.64, 0.65, 0.68);  // trodden, grey
+			// Ploughed snow piles up along the edges (a wider berm with more snow), and the salt
+			// slush gathers just inside it.
+			float there = smoothstep(0.0, 0.15, weather_snow);
+			float b0 = mix(0.42, 0.6, weather_snow);
+			float berm = (1.0 - smoothstep(b0 - 0.05, b0 + 0.03, berm_t)) * there;
+			float slush = (1.0 - smoothstep(b0 + 0.02, b0 + 0.16, berm_t)) * (1.0 - berm) * there;
+			base = mix(base, vec3(0.2, 0.19, 0.17), slush * 0.6);
+			rough = mix(rough, 0.12, slush * weather_road_wet);
+			n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), slush * 0.8));
+			s = max(s, berm * (0.85 + 0.15 * breakup));
+			snow_col = mix(snow_col, vec3(0.74, 0.75, 0.78), berm);  // piled up, grit and exhaust on it
+		} else if (snow_mode == 3) {
+			// Shovelled and trampled: patchy, greyish; a fresh layer while it snows hard.
+			float cover = weather_snow * 0.7 + weather_road_snow * 0.5 + breakup * 1.2 - 0.35;
+			s = smoothstep(0.05, 0.35, cover) * 0.9;
+			snow_col = vec3(0.68, 0.69, 0.72);
+		} else if (snow_mode == 4) {
+			s = smoothstep(0.0, 0.5, weather_road_snow * (1.0 + breakup)) * 0.88;
+			snow_col = vec3(0.64, 0.65, 0.68);
+		} else {
+			float cover = weather_snow - snow_from + breakup * 0.7 + snow_edge * 0.3;
+			s = smoothstep(0.0, 0.25, cover);
+		}
+		s *= smoothstep(0.55, 0.85, up);
+		base = mix(base, snow_col * (0.93 + 0.07 * lum_ratio), s);
 		rough = mix(rough, 0.7, s);
 		n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), s * 0.7));
 	}

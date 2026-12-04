@@ -209,6 +209,27 @@ func test_snow_cover_override() -> void:
 	assert_near(_clock("2026-06-21T13:00:00")._snow_applied, 0.7, 1e-6, "override")
 
 
+func test_road_snow_globals() -> void:
+	var clock := _clock("2026-01-15T12:00:00", {}, "snow")
+	assert_true(clock.weather.road_snow > 0.2, "heavy snowfall: a layer on the roads")
+	assert_near(clock._road_snow_applied, clock.weather.road_snow, 1e-6, "road snow global")
+	assert_near(clock._road_wet_applied, clock.weather.road_wetness, 1e-6, "road wetness global")
+	clock.weather.road_snow = 0.003
+	clock._apply_weather()
+	clock.weather.road_snow = 0.0
+	clock._apply_weather()
+	assert_eq(clock._road_snow_applied, 0.0, "the final 0 is applied (cleared roads)")
+
+
+func test_road_snow_overrides() -> void:
+	set_env("OMNIABUS_SNOW_COVER", "0.8")
+	var clock := _clock("2026-06-21T13:00:00")
+	assert_eq(clock._road_snow_applied, 0.0, "cleared roads")
+	assert_near(clock._road_wet_applied, 0.68, 1e-6, "salt slush with the snow cover override")
+	set_env("OMNIABUS_ROAD_SNOW", "0.5")
+	assert_near(_clock("2026-06-22T13:00:00")._road_snow_applied, 0.5, 1e-6, "road snow override")
+
+
 func test_cloud_override() -> void:
 	set_env("OMNIABUS_CLOUDS", "0.9")
 	assert_near(_clock("2026-05-10T09:00:00")._sky.get_shader_parameter("cloud_coverage"), 0.9, 1e-6, "override")

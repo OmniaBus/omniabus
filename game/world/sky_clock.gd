@@ -2,7 +2,8 @@ extends Node
 ## Game clock and sky: moves the sun to its real position for the game date/time at the
 ## world's location and adapts sunlight, sky and fog (day, twilight, night).
 ## Local weather (world/weather.gd) drives cloud cover, light, fog, rain/snow particles,
-## lightning and the shader globals `weather_wetness`, `weather_snow` and `wind`.
+## lightning and the shader globals `weather_wetness`, `weather_snow` (cover of open ground),
+## `weather_road_snow`, `weather_road_wet` (cleared roads: fresh layer, salt slush) and `wind`.
 ## Clouds (shaders/sky.gdshader) drift with the wind.
 ## Keys: F6 / F7 = one hour back / forward, F8 = time speed (1x, 60x, 600x).
 
@@ -40,14 +41,17 @@ var _cover_applied := -1.0
 var _gloom_applied := -1.0  # gloom at the last sky colour update
 var _wet_applied := -1.0
 var _snow_applied := -1.0
+var _road_snow_applied := -1.0
+var _road_wet_applied := -1.0
 var _flash_applied := 0.0
 var _sky_elevation := 999.0  # sun elevation at the last sky colour update
 var _sun_dir_applied := Vector3.ZERO  # sun direction last applied to the light (ZERO = none yet;
 										# angle_to() against a zero vector is 0, so it needs the explicit check)
 var _applied_time_setting := ""  # time_mode + fixed_time the clock was last set from
 var _applied_weather_setting := ""
-var _override_cover := -1.0  # OMNIABUS_CLOUDS / _SNOW_COVER / _FLASH (0..1), -1 = none
+var _override_cover := -1.0  # OMNIABUS_CLOUDS / _SNOW_COVER / _ROAD_SNOW / _FLASH (0..1), -1 = none
 var _override_snow := -1.0
+var _override_road_snow := -1.0
 var _override_flash := -1.0
 
 
@@ -62,6 +66,7 @@ func _ready() -> void:
 	# Screenshot/probe overrides are fixed for the run: read them once, not every frame.
 	_override_cover = _env_override("OMNIABUS_CLOUDS")
 	_override_snow = _env_override("OMNIABUS_SNOW_COVER")
+	_override_road_snow = _env_override("OMNIABUS_ROAD_SNOW")
 	_override_flash = _env_override("OMNIABUS_FLASH")
 	_apply_time_setting()
 	if OS.has_environment("OMNIABUS_TIME"):  # e.g. 2026-06-21T05:30:00 (local Austrian time)
@@ -209,8 +214,14 @@ func _apply_weather() -> bool:
 		_cover_applied = cover
 		_sky.set_shader_parameter("cloud_coverage", cover)
 	var snow := weather.snow_cover
+	var road_snow := weather.road_snow
+	var road_wet := weather.road_wetness
 	if _override_snow >= 0.0:
 		snow = _override_snow
+		road_wet = maxf(road_wet, snow * 0.85)  # salt slush, as Weather would have it
+	if _override_road_snow >= 0.0:
+		road_snow = _override_road_snow
+		road_wet = maxf(road_wet, road_snow)
 	# The shaders skip their weather code at exactly 0: always push the final 0 (and 1).
 	if _changed(weather.wetness, _wet_applied, 0.005):
 		_wet_applied = weather.wetness
@@ -218,6 +229,12 @@ func _apply_weather() -> bool:
 	if _changed(snow, _snow_applied, 0.005):
 		_snow_applied = snow
 		RenderingServer.global_shader_parameter_set("weather_snow", _snow_applied)
+	if _changed(road_snow, _road_snow_applied, 0.005):
+		_road_snow_applied = road_snow
+		RenderingServer.global_shader_parameter_set("weather_road_snow", _road_snow_applied)
+	if _changed(road_wet, _road_wet_applied, 0.005):
+		_road_wet_applied = road_wet
+		RenderingServer.global_shader_parameter_set("weather_road_wet", _road_wet_applied)
 	var w := weather.wind
 	RenderingServer.global_shader_parameter_set("wind", Vector4(weather.wind_direction.x, weather.wind_direction.y,
 			weather.wind_speed, weather.gust_speed))
