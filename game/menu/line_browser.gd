@@ -40,7 +40,7 @@ var _loading := 0  # catalogue fetches in flight
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	custom_minimum_size = Vector2(1180, 640)
+	custom_minimum_size = Vector2(1100, 600)  # fits the default 1152×648 window
 
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 12)
@@ -72,14 +72,14 @@ func _ready() -> void:
 	add_child(body)
 
 	tree = Tree.new()
-	tree.custom_minimum_size = Vector2(280, 0)
+	tree.custom_minimum_size = Vector2(260, 0)
 	tree.hide_root = true
 	tree.item_selected.connect(_on_region_selected)
 	tree.item_collapsed.connect(_on_item_collapsed)
 	body.add_child(tree)
 
 	lines_list = ItemList.new()
-	lines_list.custom_minimum_size = Vector2(380, 0)
+	lines_list.custom_minimum_size = Vector2(360, 0)
 	lines_list.item_selected.connect(func(i): _show_line(_shown_lines[i]))
 	body.add_child(lines_list)
 
