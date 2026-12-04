@@ -17,12 +17,12 @@ const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows 
 
 @export var bus_path: NodePath
 ## Road and building collision is built at load for tiles within this distance (m) of the bus,
-## for the others once the focus comes this close (a few ms per physics frame). Terrain collision
+## for the others once the bus comes this close (a few ms per physics frame). Terrain collision
 ## is always built at load.
 @export var collision_reach := 600.0
-## What the near-tile work (ground masks, road/building collision) follows instead of the bus:
-## the ghost camera of the fly mode (world/fly_mode.gd) while flying, else null. Same reach and
-## budgets either way.
+## What the ground masks follow instead of the bus: the ghost camera of the fly mode
+## (world/fly_mode.gd) while flying, else null. Same reach either way. Road/building collision
+## stays with the bus (the ghost passes through buildings and needs only terrain and decks).
 var focus: Node3D
 
 ## Every tile near the bus has its ground mask (each takes a few frames with a GPU read-back;
@@ -711,7 +711,7 @@ func _focus_xz() -> Variant:
 	return Vector2(at.global_position.x, at.global_position.z) if at else null
 
 
-## The node the near-tile work follows: `focus` if set, else the bus (null without either).
+## The node the ground masks follow: `focus` if set, else the bus (null without either).
 func focus_node() -> Node3D:
 	if is_instance_valid(focus):
 		return focus
@@ -951,10 +951,10 @@ func _physics_process(_delta: float) -> void:
 		_build_collision_job()
 
 
-## Queues the road/building meshes of every tile within `collision_reach` of the focus (bus or
-## ghost; all tiles if there is neither).
+## Queues the road/building meshes of every tile within `collision_reach` of the bus (all tiles
+## if there is no bus).
 func _queue_near_collision() -> void:
-	var bus := focus_node()
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 	var at := Vector2.ZERO
 	if bus:
 		var p := to_local(bus.global_position)

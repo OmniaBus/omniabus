@@ -2,14 +2,15 @@ extends Node
 ## Fly mode ("Flugmodus"): a ghost camera that flies freely through the world to look at it.
 ## G toggles between the bus and the ghost (pad: Back). While flying the bus stays where it is,
 ## held by its brakes (its own simulation keeps running); the bus camera keeps its view (chase or
-## driver) and takes over again when the ghost lands. The near-tile work of the TileWorld (ground
-## masks, road/building collision) follows the ghost (`TileWorld.focus`) with the same reach and
+## driver) and takes over again when the ghost lands. The ground masks of the TileWorld follow
+## the ghost (`TileWorld.focus`) with the same reach and
 ## budgets as for the bus — nothing else loads.
 ##
 ## Keys: WASD fly along the view, E/Space up, Q/Ctrl down, right mouse button held = look around,
 ## mouse wheel = speed, Shift fast, Alt slow, H to the bus, T next stop.
 ## Pad: left stick fly, right stick look, RT/LT up/down, LB slow, RB fast, Y bus, X next stop.
 ## The ghost passes through buildings but stays CLEARANCE above terrain, roads and bridges.
+## L (bus lights) keeps working: the bus ignores keys while it is held, so fly mode passes it on.
 
 ## Entered or left fly mode.
 signal toggled(active: bool)
@@ -63,7 +64,6 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.name = "FlyCamera"
 	camera.fov = 70.0
-	camera.far = _rig.far if _rig else 3000.0
 	add_child(camera)
 	if OS.get_environment("OMNIABUS_FLY") == "1" or Game.start_place.get("fly", false):
 		enter.call_deferred()
@@ -79,12 +79,15 @@ func enter() -> void:
 	if active:
 		return
 	active = true
+	_follow_view_distance()
 	var from := _rig.global_transform if _rig else camera.global_transform
 	_set_view(from.origin, -from.basis.z)
 	camera.current = true
 	if _rig:
 		_rig.set_process_unhandled_input(false)  # C would switch its view unseen
 	if _bus and not _bus.get("external_control"):
+		if _bus.has_method("release_held_switches"):
+			_bus.release_held_switches()
 		_held_bus = true
 		_bus.set("external_control", true)
 		_bus.set("throttle", 0.0)
@@ -168,6 +171,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				to_bus()
 			STOP_KEY:
 				next_stop()
+			KEY_L:
+				_toggle_bus_lights()
 	elif event is InputEventJoypadButton and event.pressed:
 		match event.button_index:
 			JOY_BUTTON_Y:
@@ -191,6 +196,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	_follow_view_distance()  # the settings may change it while flying
 	var pad := Vector2(_axis(JOY_AXIS_RIGHT_X), _axis(JOY_AXIS_RIGHT_Y))
 	if pad != Vector2.ZERO:
 		look(-pad.x * PAD_LOOK * delta, -pad.y * PAD_LOOK * delta)
@@ -198,12 +204,17 @@ func _process(delta: float) -> void:
 	var right := _key(KEY_D) - _key(KEY_A) + _axis(JOY_AXIS_LEFT_X)
 	var up := maxf(_key(KEY_E), _key(KEY_SPACE)) - maxf(_key(KEY_Q), _key(KEY_CTRL)) \
 		+ Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)
+	fly(Vector3(right, up, -forward), current_speed() * delta)
+
+
+## The speed with Shift/Alt (pad RB/LB) applied, m/s.
+func current_speed() -> float:
 	var factor := 1.0
 	if Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_SHOULDER):
 		factor *= FAST
 	if Input.is_physical_key_pressed(KEY_ALT) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
 		factor *= SLOW
-	fly(Vector3(right, up, -forward), speed * factor * delta)
+	return speed * factor
 
 
 ## Turns the view by `yaw` (left positive) and `pitch` (up positive), radians.
@@ -230,7 +241,8 @@ func fly(input: Vector3, distance: float) -> void:
 
 ## The point `to` (coming from `from`) moved so that the ghost stays CLEARANCE above terrain,
 ## roads and decks: it slides along a surface it would pass through, and is lifted if it is
-## closer than CLEARANCE above one. Outside the region nothing holds it but MAX_HEIGHT.
+## closer than CLEARANCE above one. Outside the region nothing holds it but MAX_HEIGHT; a ghost
+## that comes back in below the terrain there is lifted onto it.
 func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 	var motion := to - from
 	if motion.length() > 1e-6:
@@ -243,8 +255,24 @@ func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 	var below := _ground_ray(to + Vector3.UP * 0.01, to + Vector3.DOWN * CLEARANCE)
 	if not below.is_empty():
 		to.y = below.position.y + CLEARANCE
+	elif _ground_ray(to, to + Vector3.DOWN * 10000.0).is_empty():
+		# Nothing below: outside the region, or under its terrain (no ray hits it from below).
+		var top := _ground_ray(Vector3(to.x, MAX_HEIGHT + 1000.0, to.z), to)
+		if not top.is_empty():
+			to.y = top.position.y + CLEARANCE
 	to.y = minf(to.y, MAX_HEIGHT)
 	return to
+
+
+func _follow_view_distance() -> void:
+	if _rig:
+		camera.far = _rig.far  # Game.apply_world sets the view distance on the bus camera
+
+
+func _toggle_bus_lights() -> void:
+	var lights := _bus.get_node_or_null("Lights") if _bus else null
+	if _held_bus and lights and "mode" in lights:
+		lights.mode = (lights.mode + 1) % 3
 
 
 func _look_from(eye: Vector3, at: Vector3) -> void:

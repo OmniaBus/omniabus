@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Fly mode (world/fly_mode.gd): G toggles a ghost camera; the bus is held and restored, the
-## TileWorld's near-tile work follows the ghost, the ghost stays above the ground.
+## TileWorld's ground masks follow the ghost, the ghost stays above the ground.
 
 const FLY := preload("res://world/fly_mode.gd")
 const RIG := preload("res://bus/camera_rig.gd")
@@ -32,10 +32,18 @@ func _scene(collision_reach := -1.0) -> Node:
 	var bus := Node3D.new()
 	bus.name = "Bus"
 	var controls := GDScript.new()
-	controls.source_code = "extends Node3D\nvar external_control := false\nvar throttle := 0.0\nvar brake := 0.0\n"
+	controls.source_code = "extends Node3D\nvar external_control := false\nvar throttle := 0.0\nvar brake := 0.0\n" \
+		+ "var released := 0\nfunc release_held_switches() -> void:\n\treleased += 1\n"
 	controls.reload()
 	bus.set_script(controls)
 	root.add_child(bus)
+	var lights := Node.new()
+	lights.name = "Lights"
+	var mode := GDScript.new()
+	mode.source_code = "extends Node\nvar mode := 2\n"
+	mode.reload()
+	lights.set_script(mode)
+	bus.add_child(lights)
 	var world: Node3D = TILE_WORLD.new()
 	world.name = "TileWorld"
 	world.bus_path = NodePath("../Bus")
@@ -86,8 +94,15 @@ func test_g_toggles_between_bus_and_ghost() -> void:
 	assert_true(bus.external_control, "the driver's keys no longer reach the bus")
 	assert_eq(bus.throttle, 0.0, "throttle released")
 	assert_eq(bus.brake, 1.0, "the bus is held")
-	assert_eq(world.focus_node(), fly.camera, "near-tile work follows the ghost")
+	assert_eq(world.focus_node(), fly.camera, "ground masks follow the ghost")
 	assert_eq(fly.camera.far, 2500.0, "same view distance as the bus camera")
+	assert_eq(bus.released, 1, "push switches held at the toggle are released")
+	rig.far = 4000.0  # view distance changed in the settings while flying
+	fly._process(0.016)
+	assert_eq(fly.camera.far, 4000.0, "follows the view distance setting")
+	var lights: Node = bus.get_node("Lights")
+	_press(fly, KEY_L)
+	assert_eq(lights.mode, 0, "L still cycles the bus lights")
 	assert_false(rig.is_processing_unhandled_input(), "C does not switch the hidden bus camera")
 
 	fly.fly(Vector3(0, 0, -1), 30.0)
@@ -96,7 +111,7 @@ func test_g_toggles_between_bus_and_ghost() -> void:
 	assert_true(rig.current, "the bus camera renders again")
 	assert_eq(rig.mode, RIG.Mode.DRIVER, "in the view it had")
 	assert_false(bus.external_control, "the driver has the bus again")
-	assert_eq(world.focus_node(), bus, "near-tile work follows the bus again")
+	assert_eq(world.focus_node(), bus, "ground masks follow the bus again")
 	assert_true(rig.is_processing_unhandled_input(), "C works again")
 
 
@@ -211,7 +226,19 @@ func test_h_and_t_jump_to_the_bus_and_the_stops() -> void:
 	assert_true(fly.active, "still flying")
 
 
-func test_near_tile_collision_follows_the_ghost() -> void:
+func test_back_from_outside_the_region_lands_on_the_terrain() -> void:
+	var fly := _scene()
+	await tree.physics_frame
+	await tree.physics_frame
+	fly.enter()
+	fly._set_view(Vector3(300, -80, 0), Vector3.LEFT)  # outside the fixture (±64 m), below its terrain
+	fly.fly(Vector3(0, 0, -1), 300.0)  # back in, horizontally
+	var p: Vector3 = fly.camera.global_position
+	assert_near(p.x, 0.0, 0.01, "flew in")
+	assert_near(p.y - _h(p.x, p.z), FLY.CLEARANCE, 0.1, "lifted onto the terrain (road at x 0: +5 cm), not stuck under it")
+
+
+func test_masks_follow_the_ghost_collision_stays_with_the_bus() -> void:
 	set_env("OMNIABUS_TILE", fixture_tile_dir("mini-region"))
 	var fly := _scene(20.0)  # spawn at x -33: the east tile (x > 51) is out of reach
 	var east := fly.get_node("../TileWorld/Tile_" + EAST.replace("/", "_"))
@@ -220,7 +247,7 @@ func test_near_tile_collision_follows_the_ghost() -> void:
 	fly._set_view(Vector3(SEAM_X + 30.0, 300.0, 0.0), Vector3.DOWN)
 	for i in 40:
 		await tree.physics_frame
-	assert_true(east.get_node("RoadCollision").get_child_count() > 0, "built once the ghost is near")
+	assert_eq(east.get_node("RoadCollision").get_child_count(), 0, "road collision stays with the bus")
 	assert_eq(fly.get_node("../TileWorld")._focus_xz(), Vector2(SEAM_X + 30.0, 0.0), "masks follow the ghost")
 	fly.leave()
 	var bus := fly.get_node("../Bus") as Node3D

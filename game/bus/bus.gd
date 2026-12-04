@@ -203,6 +203,14 @@ func press_switch(name: String, pressed := true) -> void:
 	scripts.send_event("switch." + name, pressed)
 
 
+## Releases the push switches whose keys are held right now (their key-up would not reach the
+## bus once something else takes the controls, e.g. the fly mode).
+func release_held_switches() -> void:
+	for code: Key in _switch_keys:
+		if not _toggles.has(_switch_keys[code]) and Input.is_physical_key_pressed(code):
+			press_switch(_switch_keys[code], false)
+
+
 ## A passenger pressed a stop button (event "passenger.stop_request" for the scripts).
 func request_stop() -> void:
 	if scripts:
