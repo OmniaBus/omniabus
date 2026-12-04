@@ -10,7 +10,9 @@
 // All: fresnel, two layers of normal-mapped waves driven by the global `wind` (calm water is a
 // mirror, wind roughens it), flow along the river (two-phase flow map from the vertex colour),
 // rain ripples (`weather_rain`), sun and street light highlights from Godot's lights (no shadows
-// received: they cost ~3 ms), ice on ponds in a cold spell (`water_ice`, snow on top).
+// received: they cost ~3 ms), ice on ponds in a cold spell (`water_ice`, snow on top). Below a
+// bridge deck (cover map, shaders/cover.gdshaderinc) there are no rain ripples or snow, and the
+// water gets less sky light and no sun glint.
 // Vertex colour (WaterBuilder): rg = flow velocity x/z in the tile frame (v / FLOW_SCALE + 0.5),
 // b = 1 for water that may freeze, a = 0 on the banks of strips. UV.y = metres along a strip.
 
@@ -21,6 +23,8 @@ global uniform float weather_rain;  // 0 dry .. 1 heavy rain
 global uniform float weather_snow;  // snow cover (snow on ice)
 global uniform float water_ice;  // 0 open water .. 1 ponds frozen solid
 global uniform vec4 wind;  // xy = direction (world x/z), z = mean speed, w = speed incl. gust (m/s)
+
+#include "res://shaders/cover.gdshaderinc"
 
 uniform sampler2D wave_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ice_noise : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -136,6 +140,8 @@ vec4 reflect_screen(vec3 origin, vec3 dir, mat4 proj, mat4 inv_proj) {
 void fragment() {
 	vec2 p = v_world.xz;
 	float t = TIME;
+	vec4 covered = cover_at(v_world);
+	float under = under_cover(v_world, covered);
 	vec2 wdir = length(wind.xy) > 0.01 ? normalize(wind.xy) : vec2(1.0, 0.0);
 	float gust = wind.w;
 	// Calm water is nearly a mirror; at ~8 m/s the waves are fully developed.
@@ -163,7 +169,7 @@ void fragment() {
 	float dist = length(VERTEX);
 	s *= mix(1.0, 0.5, smoothstep(150.0, 900.0, dist));
 	if (weather_rain > 0.01) {
-		float fade = (1.0 - smoothstep(20.0, 70.0, dist)) * weather_rain;
+		float fade = (1.0 - smoothstep(20.0, 70.0, dist)) * weather_rain * (1.0 - under);
 		if (fade > 0.0) {
 			vec2 r = ripples(p * 2.3, t) + ripples(p * 3.1 + 17.0, t * 1.17 + 0.4);
 			s += r * 0.35 * fade;
@@ -231,7 +237,7 @@ void fragment() {
 #endif
 #endif
 	if (ice > 0.0) {
-		float snow = smoothstep(0.1, 0.6, weather_snow);
+		float snow = smoothstep(0.1, 0.6, weather_snow) * (1.0 - under);
 		vec3 ice_col = mix(vec3(0.55, 0.62, 0.66), vec3(0.85, 0.88, 0.9), snow) * (1.0 - 0.8 * night_level);
 		ALBEDO = mix(ALBEDO, ice_col, ice);
 		ROUGHNESS = mix(ROUGHNESS, mix(0.25, 0.9, snow), ice);
@@ -244,4 +250,7 @@ void fragment() {
 		ALPHA = mix(ALPHA, edge, ice);
 #endif
 	}
+	// Below a deck: less sky light and reflection, no sun glint (water receives no shadows).
+	AO = mix(1.0, mix(0.35, 0.08, covered.g), under);
+	AO_LIGHT_AFFECT = 0.8 * under;
 }

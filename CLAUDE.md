@@ -175,6 +175,16 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   ripples from the global `weather_rain`, ponds freeze with `water_ice` (`Weather.ice`).
   `WorldRegion` loads 0.7 and 0.8 regions, ignores unknown parts and skips parts whose
   `part_version` is newer (`has_part`). Fixture `tests/fixtures/tiles/mini-water` (same generator).
+- Bridges/tunnels: optional tile part `structures.bin` (contract/structures, tile-v0.md) → C++
+  `src/structures/` (pure: parse, mesher, collision, cover quads, terrain holes; tests
+  `tests/sim/test_structures.cpp`) behind `StructureBuilder`; `world/structures.gd`
+  (`StructureLayer`: materials `shaders/structure.gdshader`, collision, tunnel lights, cover map =
+  globals `cover_map`/`cover_rect` read via `shaders/cover.gdshaderinc`: dry/no snow below decks
+  and in tunnels, tunnel AO/lamp light). Terrain holes at portals in the mesher and as NaN
+  samples in the Jolt heightfield (NaN = hole; INF breaks it). Precipitation stops at geometry via
+  a camera-following `GPUParticlesCollisionHeightField3D`. Fixture `tests/fixtures/tiles/
+  structures-region` (`make_structures_region.py`: bridge across a tile edge + tunnel), test
+  `game/tests/unit/test_structures.gd`, CI autopilot `route-drive-structures`.
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in

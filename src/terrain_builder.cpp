@@ -191,6 +191,29 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 		}
 		params.clip = true;
 	}
+	if (terrain.has("holes")) {
+		// Terrain holes at tunnel portals (structures.bin): [PackedFloat32Array x, z, ...].
+		const Variant v = terrain["holes"];
+		const Array holes = v.get_type() == Variant::ARRAY ? Array(v) : Array();
+		for (int64_t i = 0; i < holes.size(); ++i) {
+			const Variant h = holes[i];
+			if (h.get_type() != Variant::PACKED_FLOAT32_ARRAY) {
+				UtilityFunctions::push_error("terrain: hole " + String::num_int64(i) + " is not a PackedFloat32Array");
+				return {};
+			}
+			const PackedFloat32Array xz = h;
+			bool finite = xz.size() >= 6 && xz.size() % 2 == 0 && xz.size() <= 2 * 4096 && i < 1024;
+			for (int64_t k = 0; finite && k < xz.size(); ++k) {
+				finite = std::isfinite(xz[k]) && std::fabs(xz[k]) <= 1e7;
+			}
+			if (!finite) {
+				UtilityFunctions::push_error("terrain: hole " + String::num_int64(i) +
+						" must have 3..4096 finite vertices (and at most 1024 holes)");
+				return {};
+			}
+			params.holes.emplace_back(xz.ptr(), xz.ptr() + xz.size());
+		}
+	}
 	const auto start = std::chrono::steady_clock::now();
 	const int threads = int(std::max(1u, std::thread::hardware_concurrency()));
 	const std::vector<ot::ChunkMesh> chunks = ot::mesh_terrain(hf, has_ground ? &gc : nullptr, &lamps, params, threads);

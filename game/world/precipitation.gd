@@ -1,7 +1,10 @@
 extends Node3D
 ## Rain and snow around the active camera: GPU particles emitted from a box above the camera
 ## (world-space particles, so they keep falling where they are while the camera moves). They
-## slant with the wind. No occlusion: it also rains under bridges and inside the bus.
+## slant with the wind. A collision heightfield baked from above around the camera hides them
+## where they hit something: no rain under bridges, in tunnels or inside the bus. It follows the
+## camera in SHELTER_STEP jumps, so it is baked a few times per second when driving, not every
+## frame (each bake is a depth render of the 48 m box).
 ## Intensity 0 stops and hides a system, so clear weather costs nothing.
 
 const RAIN_AMOUNT := 4000
@@ -12,11 +15,13 @@ const RAIN_LIFETIME := 2.2
 const SNOW_LIFETIME := 9.0
 const RAIN_TOP := 11.0  # m above the camera where particles start
 const SNOW_TOP := 9.0
+const SHELTER_STEP := 4.0  # m: the shelter heightfield moves (and is re-baked) in steps of this
 
 var rain := 0.0
 var snow := 0.0
 var _rain: GPUParticles3D
 var _snow: GPUParticles3D
+var _shelter: GPUParticlesCollisionHeightField3D
 var _rain_mat: StandardMaterial3D
 var _snow_mat: StandardMaterial3D
 var _wind_applied := Vector3(INF, 0.0, 0.0)
@@ -37,6 +42,13 @@ func _ready() -> void:
 	flake.size = Vector2(0.08, 0.08)
 	flake.material = _snow_mat
 	_snow = _particles("Snow", SNOW_AMOUNT, SNOW_LIFETIME, Vector3(12.0, 0.5, 12.0), flake, _snow_mat)
+	_shelter = GPUParticlesCollisionHeightField3D.new()
+	_shelter.name = "Shelter"
+	_shelter.size = Vector3(48.0, 48.0, 48.0)
+	_shelter.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_256
+	_shelter.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	_shelter.visible = false
+	add_child(_shelter)
 
 
 ## Intensities 0..1, wind in m/s (world), light 0..1 (dims the particles at night/in gloom).
@@ -45,6 +57,7 @@ func set_weather(rain_amount: float, snow_amount: float, wind: Vector3, light: f
 	snow = snow_amount
 	_set_amount(_rain, rain)
 	_set_amount(_snow, snow)
+	_shelter.visible = _rain.emitting or _snow.emitting  # bakes only while something falls
 	if wind.distance_to(_wind_applied) > 0.3:
 		_wind_applied = wind
 		_aim(_rain, Vector3(wind.x * 0.8, -RAIN_SPEED, wind.z * 0.8), 2.0, 0.08)
@@ -68,6 +81,9 @@ func _process(delta: float) -> void:
 		if _cam_velocity.length() > 60.0:  # teleport
 			_cam_velocity = Vector3.ZERO
 	_last_cam_pos = pos
+	var snapped := (pos / SHELTER_STEP).round() * SHELTER_STEP
+	if not _shelter.global_position.is_equal_approx(snapped):
+		_shelter.global_position = snapped  # UPDATE_MODE_WHEN_MOVED: one bake per step
 	# Emit upwind and ahead of the camera, so the drops reach it and the space ahead is
 	# already filled when the camera moves.
 	var drift := Vector3(_wind_applied.x, 0.0, _wind_applied.z) if _wind_applied.x != INF else Vector3.ZERO
@@ -113,6 +129,7 @@ func _particles(node_name: String, amount: int, lifetime: float, extents: Vector
 	m.emission_box_extents = extents
 	m.gravity = Vector3.ZERO
 	m.particle_flag_align_y = true  # streaks point along their velocity (slanted rain)
+	m.collision_mode = ParticleProcessMaterial.COLLISION_HIDE_ON_CONTACT
 	p.process_material = m
 	add_child(p)
 	return p

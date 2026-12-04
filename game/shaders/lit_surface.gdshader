@@ -13,6 +13,8 @@
 shader_type spatial;
 render_mode cull_back;
 
+#include "res://shaders/cover.gdshaderinc"
+
 global uniform float night_level;
 global uniform float season_dormant;
 global uniform float season_spring;
@@ -130,7 +132,11 @@ void fragment() {
 	float near_road = 0.0;  // ground: next to a carriageway (verge, where ploughed snow lands)
 	float berm_t = 2.0;  // carriageway: < ~0.7 at its outer edge (where the berm lies)
 
-	if (edge_mode != 0 && road_mask_rect.z > 0.0) {
+	// Below bridges and in tunnels (cover map): dry, no snow, dark except for tunnel lamps. The
+	// road mask leaves covered places out, so roads there skip the edge effects.
+	vec4 covered = cover_at(world_pos);
+	float under = under_cover(world_pos, covered);
+	if (edge_mode != 0 && road_mask_rect.z > 0.0 && !(edge_mode == 2 && under > 0.5)) {
 		vec2 muv = (p - road_mask_rect.xy) * road_mask_rect.zw;
 		// Never sharper than the pixel footprint, so distant edges don't shimmer.
 		float lod = log2(max(length(dFdx(p)), length(dFdy(p))) / road_mask_texel);
@@ -173,11 +179,11 @@ void fragment() {
 	// Salt slush makes roads damp and dark, less glossy than rain; puddles only come from rain.
 	float wetness = max(weather_wetness, weather_road_wet * salted * 0.75);
 	if (wetness > 0.0 && wet_response > 0.0) {
-		float wet = wetness * wet_response;
+		float wet = wetness * wet_response * (1.0 - under);
 		// Water fills the pores: darker and much glossier (a salt film less so).
 		base *= mix(1.0, 0.6, wet);
-		rough = mix(rough, 0.2, max(weather_wetness, weather_road_wet * salted * 0.4) * wet_response);
-		if (puddle_amount > 0.0 && use_texture && weather_wetness > 0.0) {
+		rough = mix(rough, 0.2, max(weather_wetness, weather_road_wet * salted * 0.4) * wet_response * (1.0 - under));
+		if (puddle_amount > 0.0 && use_texture && weather_wetness > 0.0 && under < 0.5) {
 			// Puddles grow out of the low spots (fine noise) and the gutters as it gets wetter.
 			float n_p = n_fine >= 0.0 ? n_fine : texture(ground_noise, p / 14.0).r;
 			float level = n_p * 0.75 + n_mid * 0.25 + gutter * 0.3;
@@ -228,7 +234,7 @@ void fragment() {
 			float cover = weather_snow - snow_from + breakup * 0.7 + snow_edge * 0.3;
 			s = smoothstep(0.0, 0.25, cover);
 		}
-		s *= smoothstep(0.55, 0.85, up);
+		s *= smoothstep(0.55, 0.85, up) * (1.0 - under);
 		base = mix(base, snow_col * (0.93 + 0.07 * lum_ratio), s);
 		rough = mix(rough, 0.7, s);
 		n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), s * 0.7));
@@ -242,4 +248,8 @@ void fragment() {
 	// Lit surfaces look like their own colour under warm light; a small floor keeps dark
 	// asphalt from swallowing the light completely.
 	EMISSION = (base * 0.8 + vec3(0.025)) * lamp_color * COLOR.a * lamp_strength * night_level;
+	float tunnel = under * covered.g;
+	AO = mix(1.0, 0.08, tunnel);
+	AO_LIGHT_AFFECT = tunnel;
+	EMISSION += (base * 0.8 + vec3(0.02)) * vec3(1.0, 0.93, 0.8) * covered.b * tunnel * 0.7;
 }

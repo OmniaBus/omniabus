@@ -94,6 +94,42 @@ As in 0.4 (below) with these differences:
   `lines[k].tiles[i]`; the last point of piece `i` is the first point of piece `i + 1` (the same WGS84
   vertex). No `stops` indices (the line lists them) and no `spawn` (the manifest has it).
 
+### Optional part `structures.bin`: bridges and tunnels (part_version 1)
+
+Added after 0.7 as an optional part (no `format_version` change of its own; the manifest entry
+carries `"part_version": 1`; a newer version is skipped with a warning (the tile still loads); `raw_size` is limited to
+32 MiB). A tile with the part has a header in `tile.json`:
+`"structures": { "encoding": "omniabus-structures-v1", "decks": D, "tunnels": T, "holes": H }`
+(counts must match the part; a part without header, or a header without part, is an error).
+
+The road or rail **surface** on a bridge or in a tunnel stays where it is (roads in `meshes.glb`
+at their real level, tracks from the rail part); `structures.bin` carries the structure around
+it. Little-endian, packed, tile frame:
+
+| Record | Layout |
+|--------|--------|
+| header (20 B) | `char[4] "OBST"`, `u32` version = 1, `u32` deck count, `u32` tunnel count, `u32` hole count |
+| deck (32 B) | `u8` structure (0 beam, 1 arch, 2 truss, 3 suspension, 4 cable-stayed, 5 tied arch), `u8` material (0 concrete, 1 steel, 2 stone, 3 brick, 4 wood), `u8` carries (0 road, 1 rail, 2 path, 3 mixed), `u8` flags (1 START_OPEN, 2 END_OPEN, 4 NO_DECK_TOP), `u8` parapet left, `u8` parapet right (0 none, 1 steel railing, 2 concrete, 3 stone, 4 noise wall, 5 wooden railing; left/right of the point order), `u8` osm_type (1 way, 2 relation), `u8` 0, `u32` point count (≥ 2), `u64` osm_id, `f32` parapet height left, `f32` right (0 = default per type), `f32` super height (truss height) |
+| deck point (24 B) | `f32` x, y, z (centreline; y = road surface, or rail formation level = track − 0.65 m), `f32` width left, `f32` width right (centreline to the outer deck edge, 0 < w ≤ 100), `f32` depth (top to soffit, 0.2–30; arches: the arch profile) — points ≤ 2 m apart (5 m on arches) |
+| supports | `u32` count, then per support (32 B): `u8` kind (0 round column, 1 wall pier, 2 abutment, 3 pylon), `u8` material, `u16` 0, `f32` x, y_top (deck underside), z, y_bottom (foot, below ground), heading (rad about +y, long axis), length, width |
+| tunnel (28 B) | `u8` shape (0 box, 1 arched, 2 pipe), `u8` carries (as decks, plus 4 water = culvert), `u8` flags (1 START_OPEN, 2 END_OPEN, 4 UNLIT, 8 GALLERY), `u8` osm_type, `u32` point count (≥ 2), `u64` osm_id, `f32` clear width (3–60; culverts 0.3–60), `f32` clear height (2.5–15; culverts ≥ 0.3), `u32` 0 |
+| tunnel point (12 B) | `f32` x, y, z: road surface / rail formation / culvert bed on the centreline, ≤ 10 m apart |
+| hole | `u32` vertex count (≥ 3), then x, z (`f32`) per vertex |
+
+- **Seams:** decks and tunnels are cut at the tile edge; the cut point lies on the original
+  centreline and appears in both tiles, whose pieces get START_OPEN/END_OPEN there (no end face,
+  abutment or portal). Supports belong to the tile that owns their position.
+- **Portals** are drawn at every tunnel end that is not open; the importer carves the approach
+  cutting down to the road. **Holes** cut the terrain open where it would close the portal:
+  every tile lists the holes that overlap its own heightfield (duplicates across neighbours
+  are intended). The game drops terrain triangles whose centroid lies in a hole (LOD 0 and 1)
+  and every collision triangle touching a sample in or within one sample of a hole.
+- Limits (the game refuses the tile above them): ≤ 65535 decks and tunnels each, ≤ 1024 holes;
+  ≤ 16384 points per deck or tunnel and ≤ 1 M deck points, tunnel points and supports in total;
+  ≤ 1024 supports per deck; ≤ 4096 vertices per hole and ≤ 65536 hole vertices in total;
+  enum values and flags as listed (pipes only for culverts; culverts may also be box or arched); coordinates within 50 km of the
+  origin and ±10 km in height; no trailing bytes. Meshing stops at 4 M triangles per tile.
+
 ### Frame `enu-v1` and ownership
 
 - Each tile has a true East-North-Up frame (via ECEF) at the geodetic point of its Mercator tile
@@ -219,6 +255,20 @@ raster that does not cover the terrain exactly this way).
   semantics, the game decides the look (`game/world/ground_cover.gd`); unknown names get the
   default look.
 
+### Bridges and tunnels in the game (not part of the format)
+
+The C++ `StructureBuilder` (`src/structures/`) meshes every deck (slab on a narrower girder, or a
+solid spandrel section for arches, stone, brick and timber), parapets, truss members, cable fans
+from pylons (cable-stayed), arch ribs with hangers over each span (tied arch; suspension bridges
+are drawn as beams for now), supports,
+tunnel tubes (lining inside, shell outside), portal facades (up to the terrain above them),
+culvert headwalls and tunnel lamps, per 256 m chunk and material (`structures_<material>_…`,
+small parts `structdetail_…` with a shorter view distance), plus collision (deck tops, parapets,
+supports, tunnel walls, ceilings and portals). Covered areas (below decks, inside tunnels) go
+into a cover map around the camera (`shaders/cover.gdshaderinc`): no wetness or snow there,
+tunnels lose sky light and sun and are lit by their lamps; rain and snow particles stop at any
+geometry above them (a collision heightfield follows the camera).
+
 ### Terrain in the game (not part of the format)
 
 The C++ mesher (`src/terrain/`) builds the terrain from `terrain.bin` as the 0.3 importer did:
@@ -280,6 +330,8 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## Changelog
 
+- Optional part `structures.bin` (part_version 1, contract/structures): bridge decks, parapets,
+  supports, tunnel tubes, portals, culverts and terrain holes; the game meshes them.
 - 0.8: optional part `water.bin` (water areas, waterways, flow direction, surface heights; per-part
   `part_version`); unknown parts are ignored. Placed objects move to the next version (0.9).
 
@@ -303,6 +355,6 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## v0 limitations
 
-No intersection polygons, bridges or tunnels
-(tunnels are skipped), no building multipolygons/parts, no placed objects (0.9), no streaming
+No intersection polygons, no bridges or tunnels without the optional `structures.bin`
+part, no building multipolygons/parts, no placed objects (0.9), no streaming
 (a region loads as a whole).

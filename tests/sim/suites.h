@@ -8,3 +8,4 @@ void run_lua_sandbox_tests();
 void run_bus_package_tests();
 void run_terrain_tests();
 void run_water_tests();
+void run_structures_tests();

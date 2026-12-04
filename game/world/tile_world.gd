@@ -43,6 +43,7 @@ const LAMP_CELL := 200.0  # m, grid for finding the lamps near a tile
 const LAMP_REACH := 40.0  # m around a tile whose lamps light its ground (mesher reach 30 m)
 const COLLISION_BUDGET_USEC := 3000  # per physics frame
 var _ms := {}  # load time per step, summed over the tiles
+var structures: StructureLayer  # bridges and tunnels of all tiles
 
 
 func _ready() -> void:
@@ -97,6 +98,8 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 			lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
 	_lamp_cells = lamp_cells(lamps)
 	_materials = _make_materials()
+	structures = StructureLayer.new()
+	add_child(structures)
 	for id in ids:
 		var err := _load_tile(id, lamps)
 		if err != OK:
@@ -115,6 +118,10 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	print("region %s (format %s) loaded: %d tiles, %d roads, %d stops, %d routes in %d ms (%s)"
 		% [region.id, region.format_version, ids.size(), tile.roads, tile.stops.size(), tile.routes.size(),
 		(Time.get_ticks_usec() - t0) / 1000, ", ".join(steps)])
+	if structures.stats.decks + structures.stats.tunnels > 0:
+		print("structures: %d bridge decks, %d tunnels, %d terrain holes, %d triangles (meshing %d ms, upload %d ms)"
+			% [structures.stats.decks, structures.stats.tunnels, structures.stats.holes, structures.stats.triangles,
+			structures.stats.mesh_ms, structures.stats.upload_ms])
 	return OK
 
 
@@ -134,8 +141,13 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	node.transform = region.transform(anchor, id)
 	node.set_meta("tile_id", id)
 	add_child(node)
+	var parsed := {}
+	var built := StructureLayer.open_part(region, id, meta, parsed)
+	if parsed.error != OK:
+		return parsed.error
+	var holes: Array = built.get_holes() if built else []
 	var heights := PackedFloat32Array()
-	var err := _load_terrain(meta, region.part(id, "terrain.bin", false), node, heights)
+	var err := _load_terrain(meta, region.part(id, "terrain.bin", false), node, heights, holes)
 	if err != OK:
 		return err
 	t = _time("terrain decode + collision", t)
@@ -158,7 +170,7 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
 	var heads := lamp_heads_near(lamps, _lamp_cells, _scene_rect(meta, node.transform),
 		node.transform.affine_inverse())
-	err = _build_terrain_meshes(id, meta, heights, heads, scene)
+	err = _build_terrain_meshes(id, meta, heights, heads, scene, holes)
 	if err != OK:
 		return err
 	t = _time("terrain meshes", t)
@@ -168,6 +180,9 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 		if ws.is_empty():
 			return ERR_FILE_CORRUPT
 		t = _time("water", t)
+	if built:
+		structures.add_tile(node, built, node.global_transform, heights, meta.terrain)
+		t = _time("structures", t)
 	_assign_materials(scene)  # includes the flat building normals
 	t = _time("materials + building normals", t)
 	_add_collision_bodies(node)
@@ -217,7 +232,7 @@ func _update_ground_masks() -> void:
 	for key in ["terrain", "roads"]:
 		ground.append((_materials[key] as ShaderMaterial).duplicate())
 	_set_ground_materials(job[0], ground)
-	var mask := GroundMask.new(self, job[1], ground)
+	var mask := GroundMask.new(self, job[1], ground, structures.cover_world())
 	mask.name = "GroundMask"
 	mask.finished.connect(func(_tex: ImageTexture) -> void:
 		job[2] = ground
@@ -312,8 +327,10 @@ static func _arr3(v: Vector3) -> PackedFloat32Array:
 	return PackedFloat32Array([v.x, v.y, v.z])
 
 
-## Decodes `terrain.bin` into `heights` (resized in place) and builds its collision below `node`.
-func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heights: PackedFloat32Array) -> Error:
+## Decodes `terrain.bin` into `heights` (resized in place) and builds its collision below `node`,
+## open at the terrain `holes` (tunnel portals, StructureLayer).
+func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heights: PackedFloat32Array,
+		holes: Array = []) -> Error:
 	var t: Dictionary = meta.get("terrain", {})
 	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
 	if t.get("encoding") != encoding:
@@ -333,7 +350,7 @@ func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heig
 	var shape := HeightMapShape3D.new()
 	shape.map_width = width
 	shape.map_depth = depth
-	shape.map_data = decoded
+	shape.map_data = decoded if holes.is_empty() else StructureBuilder.collision_heights(decoded, t, holes)
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	var s: float = t.spacing
@@ -360,10 +377,10 @@ func _lamp_records(id: String) -> PackedFloat32Array:
 
 ## Terrain render meshes from the heightfield (C++ TerrainBuilder): chunks of 256 m, LOD 0-2
 ## with skirts, ground-cover colours in the vertex RGB, street-light glow in the alpha (LOD 0-1);
-## format 0.7 clips them to the tile's corner quad. Added below `parent` as
+## format 0.7 clips them to the tile's corner quad, `holes` cut the tunnel portals out. Added below `parent` as
 ## terrain_<row>_<col>_lod<lod>. `heads`: lamp heads (x, y, z) in the tile frame.
 func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
-		parent: Node3D) -> Error:
+		parent: Node3D, holes: Array = []) -> Error:
 	var g: Dictionary = meta.get("groundcover", {})
 	if g.get("encoding") != GROUNDCOVER_ENCODING:
 		push_error("ground cover encoding %s, expected %s" % [g.get("encoding"), GROUNDCOVER_ENCODING])
@@ -382,10 +399,11 @@ func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32A
 				% [axis[1], g.get(axis[1]), axis[0], g.get(axis[0]), t.get(axis[1]), expected])
 			return ERR_FILE_CORRUPT
 	var classes := region.part(id, "groundcover.bin")
-	var grid := t
+	var grid := t.duplicate()
 	if meta.has("corners"):
-		grid = t.duplicate()
 		grid.clip = meta.corners
+	if not holes.is_empty():
+		grid.holes = holes
 	var builder := TerrainBuilder.new()
 	var chunks := builder.build(heights, grid, classes, g,
 		GroundCover.palette_colours(g.palette, region.has_part(id, "water.bin")), heads)

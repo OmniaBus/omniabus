@@ -39,3 +39,16 @@ func test_rain_slants_downwind() -> void:
 	assert_true(m.direction.x > 0.3, "drifts east with an east-going wind")
 	var snow := (p.get_node("Snow") as GPUParticles3D).process_material as ParticleProcessMaterial
 	assert_true(snow.direction.x > absf(snow.direction.y), "light snow is blown more than it falls")
+
+
+func test_shelter_bakes_only_while_something_falls() -> void:
+	var p := _make()
+	var shelter := p.get_node("Shelter") as GPUParticlesCollisionHeightField3D
+	assert_eq(shelter.update_mode, GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED,
+		"baked only when moved (in SHELTER_STEP jumps, not every frame)")
+	p.set_weather(0.0, 0.0, Vector3.ZERO, 1.0)
+	assert_false(shelter.visible, "dry: no heightfield bakes")
+	p.set_weather(0.5, 0.0, Vector3.ZERO, 1.0)
+	assert_true(shelter.visible, "rain: drops stop at bridges, tunnels and the bus roof")
+	var m := (p.get_node("Rain") as GPUParticles3D).process_material as ParticleProcessMaterial
+	assert_eq(m.collision_mode, ParticleProcessMaterial.COLLISION_HIDE_ON_CONTACT, "drops vanish on contact")

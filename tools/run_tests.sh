@@ -125,6 +125,9 @@ run tree-multimesh env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles
 	timeout 600 tools/tree_multimesh_test.sh
 run tree-multimesh-region env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini-region" \
 	timeout 600 tools/tree_multimesh_test.sh
+# Autopilot over the fixture bridge (deck cut at a tile edge) and through the fixture tunnel.
+run route-drive-structures env OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/structures-region" timeout 600 \
+	"$GODOT" --headless --path game --fixed-fps 120 --script res://tests/route_drive_test.gd
 
 if [ "$LOCAL_GPU" = 1 ]; then
 	gpu() {
