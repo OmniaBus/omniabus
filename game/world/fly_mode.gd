@@ -263,6 +263,7 @@ func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 			var d: float = (to - hit.position).dot(n)
 			if d < CLEARANCE:
 				to += n * (CLEARANCE - d)
+	to.y = minf(to.y, MAX_HEIGHT)  # before the lifts: the ground always wins
 	var below := _ground_ray(to + Vector3.UP * 0.01, to + Vector3.DOWN * CLEARANCE)
 	if not below.is_empty():
 		to.y = below.position.y + CLEARANCE
@@ -271,7 +272,6 @@ func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 		var top := _ground_ray(Vector3(to.x, MAX_HEIGHT + 1000.0, to.z), to)
 		if not top.is_empty():
 			to.y = top.position.y + CLEARANCE
-	to.y = minf(to.y, MAX_HEIGHT)
 	return to
 
 

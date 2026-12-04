@@ -315,6 +315,9 @@ func test_hud_shows_the_fly_status_and_keys() -> void:
 	assert_eq(hud._help.text, hud.FLY_HELP, "flying: the fly keys")
 	hud._process(0.016)
 	assert_true(hud._fly_status.text.begins_with("Flugmodus   15 m/s"), "status: %s" % hud._fly_status.text)
+	fly.speed = FLY.MIN_SPEED
+	hud._process(0.016)
+	assert_true(hud._fly_status.text.begins_with("Flugmodus   1.0 m/s"), "slow speeds with a decimal: %s" % hud._fly_status.text)
 	fly.leave()
 	assert_false(bus.external_control, "the driver has the bus again")
 	assert_true(hud._panel.visible, "back: the bus panel")

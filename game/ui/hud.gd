@@ -147,7 +147,9 @@ func _process(delta: float) -> void:
 
 func _fly_text() -> String:
 	var h: float = _fly.height_above_ground()
-	var text := "Flugmodus   %d m/s   %s" % [roundi(_fly.current_speed()), "%d m über Grund" % roundi(h) if is_finite(h) else "kein Boden"]
+	var v: float = _fly.current_speed()
+	var text := "Flugmodus   %s m/s   %s" % ["%.1f" % v if v < 10.0 else str(roundi(v)),
+		"%d m über Grund" % roundi(h) if is_finite(h) else "kein Boden"]
 	var clock := get_tree().get_first_node_in_group("game_clock")
 	if clock:
 		text += "\n" + clock.local_time_text()
