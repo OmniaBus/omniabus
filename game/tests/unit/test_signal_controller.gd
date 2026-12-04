@@ -157,3 +157,13 @@ func test_traffic_signals_follow_the_controllers_frame_by_frame() -> void:
 				"%s at %.2f s" % [g, day])
 	assert_true(changes.size() > 3 * 4, "groups changed several times")
 	sig.free()
+
+
+func test_next_change_is_bounded_for_groups_that_never_change() -> void:
+	var c := SignalController.from_json({"id": "x", "position": [0, 0, 0], "groups": {
+		"g1": {"kind": "vehicle", "heading": 0.0}, "g2": {"kind": "vehicle", "heading": 0.3}},
+		"programs": [{"id": "day", "offset_s": 0, "phases": [{"green": ["g1"], "duration_s": 30}]}]})
+	assert_eq(c.state("g1", 5.0), S.GREEN, "green all the time")
+	assert_eq(c.state("g2", 5.0), S.RED, "never green")
+	assert_near(c.next_change("g1", 5.0), SignalController.MAX_WAIT_S, 1e-6, "bounded instead of INF")
+	assert_near(c.next_change("g2", 5.0), SignalController.MAX_WAIT_S, 1e-6, "bounded instead of INF")

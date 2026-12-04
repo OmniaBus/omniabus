@@ -243,9 +243,12 @@ game derives one. Traffic lights link to their group with the string param
 `signal_group = "<controller id>.<group id>"`.
 
 The game refuses the whole part (the tile still loads, without objects) on a wrong magic, version
-or size, N > 1 000 000, S > 65 535, `params_bytes` > 32 MiB, `controllers_bytes` > 4 MiB,
-> 10 000 controllers or > 32 groups each, positions beyond 50 km / ±10 km, an index out of range,
-an unknown param type or a malformed controller. Unknown classes, params and links are ignored.
+or size, N > 200 000, S > 65 535, `params_bytes` > 32 MiB, `controllers_bytes` > 4 MiB,
+> 10 000 controllers, > 32 groups each or > 4 000 in total, controller/group ids containing `.` or
+`:`, > 8 programs, > 64 phases, phase durations outside 0–3600 s, > 48 schedule entries, positions
+beyond 50 km / ±10 km, an index out of range, overlapping params entries, an unknown param type
+or a malformed controller. `scale` sizes free-standing furniture only; signs, poles, lights and
+shelters keep their standard sizes (from their params). Unknown classes, params and links are ignored.
 
 Classes (registry v1, built into the game until the `world` repo exists; an unknown class
 resolves by dropping its last name segment):

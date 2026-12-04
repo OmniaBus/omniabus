@@ -99,6 +99,36 @@ func test_refuses_out_of_range_indices_and_values() -> void:
 	_expect_refused(b, "class index")
 
 
+func test_refuses_truncated_tables_and_overlapping_params() -> void:
+	var b := PlacedObjects.encode(_sample())
+	b.encode_u32(12, b.decode_u32(12) + 5)  # more strings than the table holds
+	_expect_refused(b, "string")
+	# Params offset past the blob.
+	b = PlacedObjects.encode([{"class": "bench", "pos": Vector3.ZERO, "params": {"length": 2.0}}])
+	var strings_bytes := b.decode_u32(16)
+	b.encode_u32(32 + strings_bytes + 18, 999)
+	_expect_refused(b, "past the blob")
+	# Many records pointing into one long params entry at every byte: the decode budget stops it.
+	var params := {}
+	for k in 60:
+		params["k%d" % k] = 1.0
+	var recs: Array = [{"class": "bench", "pos": Vector3.ZERO, "params": params}]
+	for k in 300:
+		recs.append({"class": "bench", "pos": Vector3.ZERO})
+	b = PlacedObjects.encode(recs)
+	strings_bytes = b.decode_u32(16)
+	var n := recs.size()
+	for k in range(1, n):  # record k starts its params at byte 0 (the shared count byte)
+		b.encode_u32(32 + strings_bytes + 18 * n + 4 * k, 0)
+	assert_true(PlacedObjects.decode(b) != null, "shared offsets decode once")
+	# Offsets inside the entry list, each starting a different (hostile) parse.
+	b = PlacedObjects.encode(recs)
+	for k in range(1, n):
+		b.encode_u32(32 + strings_bytes + 18 * n + 4 * k, 0)
+	b[32 + strings_bytes + 22 * n] = 255  # the shared entry claims 255 params
+	_expect_refused(b, "params")
+
+
 func test_refuses_unknown_param_type() -> void:
 	var b := PlacedObjects.encode([{"class": "bench", "pos": Vector3.ZERO, "params": {"length": 2.0}}])
 	var strings_bytes := b.decode_u32(16)
@@ -120,6 +150,24 @@ func test_refuses_broken_controllers() -> void:
 	]
 	for c: Array in bad:
 		_expect_refused(PlacedObjects.encode(_sample(), c), "controller")
+	var group := {"g": {"kind": "vehicle", "heading": 0}}
+	var bad_programs := [
+		{"programs": 5},
+		{"programs": [{"id": "day", "phases": 1000000}]},
+		{"programs": [{"id": "day", "phases": [{"green": "g1", "duration_s": 10}]}]},
+		{"programs": [{"id": "day", "phases": [{"green": [], "duration_s": -1}]}]},
+		{"programs": [{"id": "day", "phases": [{"green": [], "duration_s": 1e9}]}]},
+		{"programs": [{"id": "night", "flashing_amber": 3}]},
+		{"schedule": [{"from": 5, "program": "day"}]},
+		{"schedule": 7},
+	]
+	for extra: Dictionary in bad_programs:
+		var c := {"id": "a", "position": [0, 0, 0], "groups": group}
+		c.merge(extra)
+		_expect_refused(PlacedObjects.encode(_sample(), [c]), "controller")
+	_expect_refused(PlacedObjects.encode(_sample(), [{"id": "a.b", "position": [0, 0, 0], "groups": group}]), "controller")
+	_expect_refused(PlacedObjects.encode(_sample(), [{"id": "a", "position": [0, 0, 0],
+		"groups": {"g:1": {"kind": "vehicle", "heading": 0}}}]), "controller")
 	var b := PlacedObjects.encode([], [{"id": "a"}])
 	b.resize(b.size() - 1)  # cut the JSON
 	b.encode_u32(24, b.decode_u32(24) - 1)

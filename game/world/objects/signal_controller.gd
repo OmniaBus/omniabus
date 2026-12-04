@@ -19,6 +19,7 @@ const STAGE_GREEN_S := 24.0
 const PEDESTRIAN_GREEN_S := 12.0
 const AXIS_TOLERANCE := deg_to_rad(30.0)
 const MIN_STAGE_S := 1.0
+const MAX_WAIT_S := 3600.0  # next_change() never returns more (a group that never changes)
 
 var id := ""
 var position := Vector3.ZERO  # junction centre, in the frame the controller was given in
@@ -209,21 +210,24 @@ func next_change(group: String, day_s: float) -> float:
 	var best := _until_schedule_change(day_s)
 	var p: Dictionary = programs.get(program_at(day_s), programs.get("day", {}))
 	if not groups.has(group) or p.is_empty():
-		return best
+		return clampf(best, 0.01, MAX_WAIT_S)
 	var to_blink := 0.5 - fposmod(day_s, 0.5)
 	if p.has("flashing"):
-		return maxf(minf(best, to_blink) if p.flashing.has(group) else best, 0.01)
+		return clampf(minf(best, to_blink) if p.flashing.has(group) else best, 0.01, MAX_WAIT_S)
 	var cycle: float = p.cycle_s
 	var t := fposmod(day_s + (p.offset_s if p.offset_s >= 0.0 else offset_s), cycle)
-	for span: Vector2 in p.spans.get(group, []):
+	var spans: Array = p.spans.get(group, [])
+	if spans.size() == 1 and spans[0].x <= 0.0 and spans[0].y >= cycle:
+		spans = []  # green all the time: nothing changes within the program
+	for span: Vector2 in spans:
 		for shift in [-cycle, 0.0, cycle]:
 			for e: float in [span.x - RED_AMBER_S, span.x, span.y - GREEN_FLASH_S, span.y, span.y + AMBER_S]:
 				var d: float = e + shift - t
-				if d > 1e-6:
+				if d > 0.0:
 					best = minf(best, d)
 	if state(group, day_s) == State.GREEN_FLASH:
 		best = minf(best, to_blink)
-	return maxf(best, 0.01)
+	return clampf(best, 0.01, MAX_WAIT_S)
 
 
 func _until_schedule_change(day_s: float) -> float:

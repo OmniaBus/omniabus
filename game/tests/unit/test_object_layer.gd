@@ -9,11 +9,13 @@ const EAST := "18/141476/90765"
 
 
 func before_each() -> void:
+	ObjectLayer.record_instances = true
 	game().start_place = {}
 	set_env("OMNIABUS_TILE", fixture_tile_dir("mini-region"))
 
 
 func after_each() -> void:
+	ObjectLayer.record_instances = false
 	game().start_place = {}
 	REGION_TEST.new()._remove_tree(ProjectSettings.globalize_path(REGION_TEST.COPY))
 
@@ -154,6 +156,10 @@ func test_traffic_signals_run_and_light_heads() -> void:
 	signals.update(25.0)
 	assert_eq(signals.state_of(WEST + ":c1.g1"), SignalController.State.AMBER)
 	assert_eq(changes.size(), 2, "both vehicle groups changed, pedestrians stayed red")
+	var heads: Dictionary = signals._heads
+	assert_eq(heads.get(WEST + ":c1.g1", []).size(), 1, "the eastbound head shows g1")
+	assert_eq(heads.get(WEST + ":c1.p1", []).size(), 2, "both pedestrian heads show p1")
+	assert_false(heads.has(WEST + ":c9.p1"), "a head linked to a missing controller stays dark")
 	var near := signals.controllers_near(Vector3.ZERO, 100.0)
 	assert_eq(near.size(), 1, "controller near the west origin")
 	if headless():
@@ -204,3 +210,27 @@ func test_unknown_parts_are_ignored() -> void:
 	var copy: String = REGION_TEST.new()._copy(func(m: Dictionary) -> void:
 		m.tiles[WEST].parts["future.bin"] = {"sha256": "00", "raw_size": 1})
 	assert_true(WorldRegion.open(copy) != null, "unknown part does not stop the region")
+
+
+func test_scale_sizes_furniture_only() -> void:
+	var recs := [
+		{"class": "bench", "pos": Vector3(0, 0, 0), "scale": 2.0},
+		{"class": "bollard", "pos": Vector3(5, 0, 0), "scale": 1.5},
+		{"class": "sign.priority.stop", "pos": Vector3(10, 0, 0), "scale": 3.0},
+	]
+	var layer := ObjectLayer.create(PlacedObjects.decode(PlacedObjects.encode(recs)), [], "t", null)
+	add_to_tree(layer)
+	assert_near(_instances(layer, "bench")[0][1].basis.get_scale().y, 2.0, 1e-4, "bench scaled")
+	assert_near(_instances(layer, "bollard")[0][1].basis.get_scale().y, 1.5, 1e-4, "bollard scaled")
+	assert_near(_instances(layer, "sign_plate")[0][1].basis.get_scale().x, 0.67, 1e-3, "sign keeps its standard size")
+
+
+func test_signal_pole_on_a_stop_pole_keeps_collision() -> void:
+	var recs := [
+		{"class": "bus_stop.pole", "pos": Vector3(0, 0, 0)},
+		{"class": "traffic_light.pedestrian", "pos": Vector3(0.01, 0, 0)},
+	]
+	var layer := ObjectLayer.create(PlacedObjects.decode(PlacedObjects.encode(recs)), [], "t", null)
+	assert_eq(_instances(layer, "pole").size(), 1, "one shared pole")
+	assert_eq(layer.shape_count(), 1, "it still collides (the stop pole is solid)")
+	layer.free()

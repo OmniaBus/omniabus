@@ -9,13 +9,20 @@ const MAGIC := "OBOB"
 const VERSION := 1
 const HEADER := 32
 const NO_PARAMS := 0xFFFFFFFF
-const MAX_COUNT := 1000000
+## Decoding and building run on the main thread at load (~27 µs per object): 200 000 objects
+## (~5 s) is far above a real z14 tile (Linz: <= 1 300) and bounds a hostile part.
+const MAX_COUNT := 200000
 const MAX_STRINGS := 65535
 const MAX_STRING_BYTES := 1024
 const MAX_PARAMS_BYTES := 32 * 1024 * 1024
 const MAX_CONTROLLERS_BYTES := 4 * 1024 * 1024
 const MAX_CONTROLLERS := 10000
-const MAX_GROUPS := 32
+const MAX_GROUPS := 32  # per controller
+const MAX_TOTAL_GROUPS := 4000  # per part (Linz: <= 250 per tile)
+const MAX_PROGRAMS := 8
+const MAX_PHASES := 64
+const MAX_SCHEDULE := 48
+const MAX_DURATION_S := 3600.0
 const MAX_EXTENT := 50000.0  # m from the tile origin (horizontal)
 const MAX_HEIGHT := 10000.0  # m
 ## Param value types in the params blob.
@@ -31,6 +38,7 @@ var scales := PackedFloat32Array()
 var param_offsets := PackedInt64Array()  # into the params blob, -1 = none
 var controllers: Array = []  # parsed JSON, checked (see _check_controllers)
 var _params := {}  # params offset -> Dictionary {key: value}; links are ints (record index)
+var _param_entries := 0  # param entries decoded so far (bounds overlapping offsets)
 
 ## Why the last decode() failed ("" if it did not).
 static var last_error := ""
@@ -150,6 +158,12 @@ func _decode_params(blob: PackedByteArray, off: int) -> String:
 	if off >= blob.size():
 		return "params offset %d past the blob (%d B)" % [off, blob.size()]
 	var n := blob[off]
+	# Offsets may overlap (one entry decoded from many offsets): without a budget a hostile part
+	# could make the decoder walk ~N x 255 entries. Valid parts decode each entry at most once
+	# (>= 4 B per entry, shared entries are decoded once per distinct offset).
+	_param_entries += n
+	if _param_entries > blob.size() / 4 + count:
+		return "params entries overlap (more decoded than the blob holds)"
 	var at := off + 1
 	var out := {}
 	for k in n:
@@ -193,9 +207,10 @@ func _check_controllers() -> String:
 	if controllers.size() > MAX_CONTROLLERS:
 		return "%d controllers, at most %d" % [controllers.size(), MAX_CONTROLLERS]
 	var ids := {}
+	var total_groups := 0
 	for c: Variant in controllers:
-		if not c is Dictionary or not c.get("id") is String or str(c.id).is_empty() or ids.has(c.id):
-			return "controller without a unique id: %s" % str(c).left(120)
+		if not c is Dictionary or not _id_ok(c.get("id")) or ids.has(c.id):
+			return "controller without a unique id (no '.' or ':'): %s" % str(c).left(120)
 		ids[c.id] = true
 		var pos: Variant = c.get("position")
 		if not pos is Array or pos.size() != 3 or not _finite3(pos):
@@ -203,14 +218,66 @@ func _check_controllers() -> String:
 		var groups: Variant = c.get("groups")
 		if not groups is Dictionary or groups.is_empty() or groups.size() > MAX_GROUPS:
 			return "controller %s: groups must be an object with 1..%d entries" % [c.id, MAX_GROUPS]
+		total_groups += groups.size()
+		if total_groups > MAX_TOTAL_GROUPS:
+			return "more than %d signal groups" % MAX_TOTAL_GROUPS
 		for g: Variant in groups:
 			var group: Variant = groups[g]
-			if not group is Dictionary or not group.get("kind") in ["vehicle", "pedestrian"] \
+			if not _id_ok(g) or not group is Dictionary or not group.get("kind") in ["vehicle", "pedestrian"] \
 					or not _finite(group.get("heading")):
-				return "controller %s group %s: needs kind vehicle|pedestrian and a heading" % [c.id, g]
+				return "controller %s group %s: needs an id without '.'/':', kind vehicle|pedestrian and a heading" % [c.id, g]
 		if c.has("offset_s") and not _finite(c.offset_s):
 			return "controller %s: offset_s must be a number" % c.id
+		var err := _check_programs(c)
+		if not err.is_empty():
+			return "controller %s: %s" % [c.id, err]
 	return ""
+
+
+## The optional programs and schedule of a controller (ADR 0014 §3 shape): lists of the right
+## types and sizes, durations finite and within 0..MAX_DURATION_S. SignalController relies on it.
+static func _check_programs(c: Dictionary) -> String:
+	var programs: Variant = c.get("programs", [])
+	if not programs is Array or programs.size() > MAX_PROGRAMS:
+		return "programs must be a list of at most %d" % MAX_PROGRAMS
+	for p: Variant in programs:
+		if not p is Dictionary or not p.get("id", "day") is String:
+			return "a program must be an object with a string id"
+		if p.has("offset_s") and not _finite(p.offset_s):
+			return "program offset_s must be a number"
+		if p.has("flashing_amber"):
+			if not _strings_ok(p.flashing_amber, MAX_GROUPS):
+				return "flashing_amber must be a list of group ids"
+			continue
+		var phases: Variant = p.get("phases")
+		if not phases is Array or phases.is_empty() or phases.size() > MAX_PHASES:
+			return "phases must be a list of 1..%d" % MAX_PHASES
+		for ph: Variant in phases:
+			if not ph is Dictionary or not _strings_ok(ph.get("green", []), MAX_GROUPS) \
+					or not _finite(ph.get("duration_s")) or float(ph.duration_s) < 0.0 \
+					or float(ph.duration_s) > MAX_DURATION_S:
+				return "a phase needs green (group ids) and duration_s in 0..%d" % MAX_DURATION_S
+	var schedule: Variant = c.get("schedule", [])
+	if not schedule is Array or schedule.size() > MAX_SCHEDULE:
+		return "schedule must be a list of at most %d" % MAX_SCHEDULE
+	for e: Variant in schedule:
+		if not e is Dictionary or not e.get("from") is String or not e.get("program") is String:
+			return "a schedule entry needs from (HH:MM) and program"
+	return ""
+
+
+static func _strings_ok(v: Variant, limit: int) -> bool:
+	if not v is Array or v.size() > limit:
+		return false
+	for x: Variant in v:
+		if not x is String:
+			return false
+	return true
+
+
+## Controller and group ids: non-empty strings without the separators of group keys.
+static func _id_ok(v: Variant) -> bool:
+	return v is String and not v.is_empty() and not v.contains(".") and not v.contains(":") and v.length() <= 64
 
 
 static func _finite(v: Variant) -> bool:

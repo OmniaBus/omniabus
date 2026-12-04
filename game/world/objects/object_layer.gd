@@ -33,8 +33,16 @@ const ARM_Y := 5.9
 var counts := {}
 ## OSM ids of stops whose pole comes from the objects (tile_world skips its own pole there).
 var linked_stops := {}
-## [model mesh name, Transform3D, custom Color] of every built instance (for tests; transforms in the tile frame).
+## [model mesh name, Transform3D, custom Color] of every built instance (transforms in the tile
+## frame), kept only while `record_instances` is on (tests).
 var instances: Array = []
+static var record_instances := false
+## Per tile: name labels (stop poles, street names) and collision shapes beyond these are dropped
+## (Linz: <= ~300 labels, ~200 shapes per tile); bounds what a hostile part can make the game build.
+const MAX_LABELS := 2000
+const MAX_SHAPES := 20000
+const MAX_REPORTED_CLASSES := 50
+var _labels := 0
 var _parts := {}  # while building: mesh -> [[Transform3D, custom Color], …]
 var _shapes: Array = []  # [Shape3D, Transform3D] collision in the tile frame
 var _body := RID()
@@ -53,7 +61,7 @@ static func create(objects: PlacedObjects, region_keys: Array, tile_id: String, 
 func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: TrafficSignals) -> void:
 	_parts = {}
 	var heads: Array = []  # [mesh, index in parts[mesh], group key]
-	var poles := {}  # pole key -> [kind, foot Vector3, height]
+	var poles := {}  # pole key -> [kind, foot Vector3, height, solid]
 	var sign_stacks := {}  # pole key -> [[stack, cell, heading, foot, base height, params], …]
 	var models := {}  # class -> model id (resolved once per class)
 	for i in o.count:
@@ -62,7 +70,7 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: Traf
 		if not models.has(cls):
 			model = ObjectStyles.resolve(cls, region_keys)
 			models[cls] = model
-			if model.is_empty() and not _unknown.has(cls):
+			if model.is_empty() and not _unknown.has(cls) and _unknown.size() < MAX_REPORTED_CLASSES:
 				_unknown[cls] = true
 				print("placed objects: no model for class '%s' (ignored)" % cls)
 		if model.is_empty():
@@ -72,11 +80,14 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: Traf
 		var foot := o.positions[i]
 		var h := o.headings[i]
 		var basis := Basis(Vector3.UP, h)
+		# `scale` sizes free-standing furniture; poles, signs, lights and shelters keep their
+		# standard dimensions (heights and sizes come from their params).
+		var scaled := basis.scaled_local(Vector3.ONE * clampf(o.scales[i], 0.25, 4.0))
 		match model:
 			"signal_vehicle", "signal_pedestrian":
 				var ped := model == "signal_pedestrian"
 				var head_h := ObjectModels.PEDESTRIAN_HEAD_HEIGHT if ped else ObjectModels.VEHICLE_HEAD_HEIGHT
-				var bottom := _num(p, "height", 2.2 if ped else 3.0)
+				var bottom := clampf(_num(p, "height", 2.2 if ped else 3.0), 0.5, 8.0)
 				var head_at := foot + Vector3(0.0, bottom, 0.0)
 				if str(p.get("mounting", "pole")) == "mast_arm" and not ped:
 					var arm := clampf(_num(p, "arm_length", 4.0), 0.5, 15.0)
@@ -95,7 +106,8 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: Traf
 				var cell := ObjectStyles.sign_cell_name(cls, int(_num(p, "value", 0)))
 				var k := _pole_key(foot)
 				var stack: Array = sign_stacks.get_or_add(k, [])
-				stack.append([int(_num(p, "stack", 0)), cell, h, foot, _num(p, "height", 2.2), p])
+				stack.append([clampi(int(_num(p, "stack", 0)), 0, 16), cell, h, foot,
+					clampf(_num(p, "height", 2.2), 0.3, 8.0), p])
 			"stop_pole", "stop_pole_linz_ag":
 				# The H disc sits on top of the pole across the road direction (seen by approaching
 				# buses), back to back so it shows to both directions; panels face the road.
@@ -118,23 +130,25 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: Traf
 				var length := snappedf(clampf(_num(p, "length", 3.0), 1.5, 12.0), 0.5)
 				var depth := snappedf(clampf(_num(p, "depth", 1.4), 1.0, 4.0), 0.5)
 				_add("shelter:%s:%s" % [length, depth], Transform3D(basis, foot))
-				_shapes.append([_box_shape(Vector3(length, 2.45, depth)), Transform3D(basis, foot + Vector3(0, 1.225, 0))])
+				_add_shape(_box_shape(Vector3(length, 2.45, depth)), Transform3D(basis, foot + Vector3(0, 1.225, 0)))
 			"bench":
 				var s := clampf(_num(p, "length", 1.8), 0.6, 6.0) / 1.8
-				_add("bench", Transform3D(basis.scaled_local(Vector3(s, 1, 1)), foot))
+				_add("bench", Transform3D(scaled.scaled_local(Vector3(s, 1, 1)), foot))
 			"bollard":
-				_add("bollard", Transform3D(basis, foot))
-				_shapes.append([_pole_shape(ObjectModels.POLE_RADIUS.bollard, 0.9), Transform3D(Basis(), foot + Vector3(0, 0.45, 0))])
+				_add("bollard", Transform3D(scaled, foot))
+				var size := scaled.get_scale().y
+				_add_shape(_pole_shape(ObjectModels.POLE_RADIUS.bollard * size, 0.9 * size),
+					Transform3D(Basis(), foot + Vector3(0, 0.45 * size, 0)))
 			_:
-				_add(model, Transform3D(basis, foot))
+				_add(model, Transform3D(scaled, foot))
 	_layout_signs(sign_stacks, poles)
 	for k: Variant in poles:
 		var pole: Array = poles[k]
 		var height: float = pole[2]
 		var r: float = ObjectModels.POLE_RADIUS[pole[0]]
 		_add("pole", Transform3D(Basis().scaled(Vector3(r, height, r)), pole[1]))
-		if pole[0] in SOLID_POLES:
-			_shapes.append([_pole_shape(r + 0.01, height), Transform3D(Basis(), pole[1] + Vector3(0, height * 0.5, 0))])
+		if pole[3]:
+			_add_shape(_pole_shape(r + 0.01, height), Transform3D(Basis(), pole[1] + Vector3(0, height * 0.5, 0)))
 	var built := _instance(_parts)
 	_parts = {}
 	for hd: Array in heads:
@@ -186,17 +200,25 @@ static func _pole_key(p: Vector3) -> Vector3i:
 	return Vector3i(roundi(p.x / SAME_POLE), roundi(p.y / SAME_POLE), roundi(p.z / SAME_POLE))
 
 
-## One pole per position (the highest object on it decides its height; a signal pole, the
-## thickest, wins over a sign pole at the same spot). `kind`: a key of ObjectModels.POLE_RADIUS.
+## One pole per position (the highest object on it decides its height; the thickest kind gives
+## the look; it collides if any object on it is of a SOLID_POLES kind). `kind`: a key of
+## ObjectModels.POLE_RADIUS.
 static func _pole(poles: Dictionary, kind: String, foot: Vector3, height: float) -> void:
 	var k := _pole_key(foot)
+	var solid: bool = kind in SOLID_POLES
 	if poles.has(k):
 		var old: Array = poles[k]
 		old[2] = maxf(old[2], height)
+		old[3] = old[3] or solid
 		if ObjectModels.POLE_RADIUS[kind] > ObjectModels.POLE_RADIUS[old[0]]:
 			old[0] = kind
 		return
-	poles[k] = [kind, foot, height]
+	poles[k] = [kind, foot, height, solid]
+
+
+func _add_shape(shape: Shape3D, xf: Transform3D) -> void:
+	if _shapes.size() < MAX_SHAPES:
+		_shapes.append([shape, xf])
 
 
 static func _num(p: Dictionary, key: String, default: float) -> float:
@@ -205,8 +227,9 @@ static func _num(p: Dictionary, key: String, default: float) -> float:
 
 
 func _label(text: String, pos: Vector3, basis: Basis, size: int, colour: Color) -> void:
-	if text.is_empty():
+	if text.is_empty() or _labels >= MAX_LABELS:
 		return
+	_labels += 1
 	var l := Label3D.new()
 	l.text = text.left(64)
 	l.font_size = size
@@ -254,14 +277,15 @@ func _instance(parts: Dictionary) -> Dictionary:
 			for n in idx.size():
 				var entry: Array = list[idx[n]]
 				var xf: Transform3D = entry[0]
-				instances.append([mesh_name, xf, entry[1]])
+				if record_instances:
+					instances.append([mesh_name, xf, entry[1]])
 				xf.origin -= centre
 				mm.set_instance_transform(n, xf)
 				if spec[2]:
 					mm.set_instance_custom_data(n, entry[1])
 				refs[idx[n]] = [mm, n]
 			var inst := MultiMeshInstance3D.new()
-			inst.name = "%s_%d_%d" % [mesh_name.replace(":", "_"), key.x, key.y]
+			inst.name = ("%s_%d_%d" % [mesh_name, key.x, key.y]).validate_node_name()
 			inst.multimesh = mm
 			inst.position = centre
 			inst.visibility_range_end = spec[0]

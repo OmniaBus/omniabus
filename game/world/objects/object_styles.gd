@@ -133,7 +133,9 @@ static func plate(cell_name: String) -> Array:
 
 static func cell_index(cell_name: String) -> int:
 	if _cells.is_empty():
-		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(CELLS_FILE))
+		# load() (an imported JSON resource) also works in exported builds, unlike FileAccess.
+		var res := load(CELLS_FILE) as JSON
+		var parsed: Variant = res.data if res else null
 		if parsed is Dictionary and parsed.get("cells") is Dictionary:
 			_cells = parsed.cells
 		else:
