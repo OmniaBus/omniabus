@@ -46,6 +46,7 @@ const LAMP_REACH := 40.0  # m around a tile whose lamps light its ground (mesher
 const COLLISION_BUDGET_USEC := 3000  # per physics frame
 var _ms := {}  # load time per step, summed over the tiles
 var structures: StructureLayer  # bridges and tunnels of all tiles
+var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part rail.bin)
 
 
 func _ready() -> void:
@@ -103,6 +104,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	structures = StructureLayer.new()
 	add_child(structures)
 	_surface_look = SurfaceMap.look_parameters()
+	rail = RailLayer.new()
 	for id in ids:
 		var err := _load_tile(id, lamps)
 		if err != OK:
@@ -197,7 +199,9 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	t = _time("collision", t)
 	if meta.has("trees"):
 		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
-	_time("trees", t)
+	t = _time("trees", t)
+	rail.load_tile(region, id, node)
+	_time("rail", t)
 	return OK
 
 

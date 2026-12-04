@@ -63,9 +63,9 @@ it before decompressing, then checks that the frame yields exactly `raw_size` by
   `lamps.bin`, `trees.bin` and `water.bin` (0.8) optional. The manifest's `format_version` and every
   tile's (and its `tile.json`'s) are the same. Each part needs `sha256` (lowercase hex) and `raw_size`;
   `file` is optional and, if present, must be `"<part>.zst"`. The game refuses parts whose
-  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin, water.bin
-  32 MiB; trees.bin 64 MiB; meshes.glb 256 MiB.
-- Feature parts added after 0.7 (`water.bin`, …) carry a `part_version` (integer ≥ 1, missing = 1) in
+  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin, water.bin,
+  rail.bin 32 MiB; trees.bin 64 MiB; meshes.glb 256 MiB.
+- Feature parts added after 0.7 (`water.bin`, `rail.bin` — tracks, crossings, overhead wires, `docs/formats/rail-v1.md` —, …) carry a `part_version` (integer ≥ 1, missing = 1) in
   their parts entry. A game that reads an older version of that part skips it with a warning (the
   tile still loads); parts it does not know at all are ignored.
 - At most 1024 tiles per region (the game loads a region as a whole until tiles stream, ADR 0017).

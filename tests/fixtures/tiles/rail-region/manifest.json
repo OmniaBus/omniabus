@@ -1,0 +1,166 @@
+{
+ "format": "omniabus-tile-manifest",
+ "format_version": "0.7",
+ "id": "rail-region",
+ "name": "Testhausen (Bahn)",
+ "grid": {
+  "scheme": "web-mercator-xyz",
+  "z": 18
+ },
+ "frame": "enu-v1",
+ "attribution": [
+  "Synthetic test data",
+  "No real map data"
+ ],
+ "spawn": {
+  "tile": "18/141475/90765",
+  "position": [
+   -33.2463,
+   295.7698,
+   1.5089
+  ],
+  "heading_deg": -90.0
+ },
+ "lines": [
+  {
+   "osm_relation": 3001,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen West => Testhausen Ost",
+   "stops": [
+    1001,
+    1002
+   ],
+   "tiles": [
+    "18/141475/90765",
+    "18/141476/90765"
+   ]
+  },
+  {
+   "osm_relation": 3002,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen Ost => Testhausen West",
+   "stops": [
+    1002,
+    1001
+   ],
+   "tiles": [
+    "18/141476/90765",
+    "18/141475/90765"
+   ]
+  }
+ ],
+ "tiles": {
+  "18/141475/90765": {
+   "format_version": "0.7",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.287033081054688,
+    "lat": 48.32932175675534
+   },
+   "bounds_lonlat": [
+    14.286346435546875,
+    48.32886523970466,
+    14.2877197265625,
+    48.329778269719306
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "e6e746f660c1245b55ca15281553b590a08df907569638b7d9dd7c406fd57b0f",
+     "size": 3196,
+     "raw_size": 3184
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "f2affd34e5430e828ecbd8e3ce61c0f61ebd7a1292c3d7f6a82298767c36575e",
+     "size": 2190,
+     "raw_size": 2178
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "8de0db2cc6b4afffd87653a7a092e78ec201c01b05f8b5fb7ef4ae85a473cbb8",
+     "size": 853,
+     "raw_size": 841
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "f5afd53bddb8768701e7b558d839e7efa2ceac7e936c6f61480a94795dc64f2e",
+     "size": 2923,
+     "raw_size": 2911
+    },
+    "trees.bin": {
+     "file": "trees.bin.zst",
+     "sha256": "5e963818294d7a159f4ae4f335332f86f860a79a06cb34f8fa2e8ea0c055f38f",
+     "size": 32,
+     "raw_size": 20
+    },
+    "lamps.bin": {
+     "file": "lamps.bin.zst",
+     "sha256": "c8938e5ec257cda5d6603e8bad6cbca53c30bbb15cef0c93491104b103c14b09",
+     "size": 64,
+     "raw_size": 52
+    },
+    "rail.bin": {
+     "file": "rail.bin.zst",
+     "sha256": "c791b7ef97b98cf5ac54be65c96957583f07c2ea716be8a76590829c274a2ba1",
+     "size": 2184,
+     "raw_size": 2172,
+     "part_version": 1
+    }
+   }
+  },
+  "18/141476/90765": {
+   "format_version": "0.7",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.288406372070312,
+    "lat": 48.32932175675534
+   },
+   "bounds_lonlat": [
+    14.2877197265625,
+    48.32886523970466,
+    14.289093017578125,
+    48.329778269719306
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "2c6bcd4f0f17fc9f0478fc22e006f20b478d974843eb04ef603a94dec1513ad1",
+     "size": 3193,
+     "raw_size": 3181
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "1fef4b0d0c4405240ec00c4bd1c914617cdeabcfd6c2e7e5387a4e905ff2a9a5",
+     "size": 2190,
+     "raw_size": 2178
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "3ed083ace719414f4d28aa196bed860c8f96c16c65b53cd50a1c93832f0bda8b",
+     "size": 853,
+     "raw_size": 841
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "372a77952e1e3d01a5c3a1f91291eb94e56715ff416bf87f0df24f20a5d2caef",
+     "size": 5561,
+     "raw_size": 5549
+    },
+    "trees.bin": {
+     "file": "trees.bin.zst",
+     "sha256": "aa239ccbff261acf228fb807ac8dd36b666f9928414a986c11d85ff899c606a0",
+     "size": 32,
+     "raw_size": 20
+    },
+    "rail.bin": {
+     "file": "rail.bin.zst",
+     "sha256": "22d604eee382fec313d89a9be868953aa52a2d696bf7c698927cf12226fa62e9",
+     "size": 1692,
+     "raw_size": 1680,
+     "part_version": 1
+    }
+   }
+  }
+ }
+}
