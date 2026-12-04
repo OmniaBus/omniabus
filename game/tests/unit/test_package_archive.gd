@@ -134,7 +134,8 @@ func test_name_must_be_utf8_with_flag() -> void:
 	var latin := PackedByteArray([0x66, 0xfc, 0x2e, 0x74, 0x78, 0x74])  # "fü.txt" in Latin-1
 	assert_true(_error([_manifest(), { "name": latin, "data": "x" }]).contains("UTF-8"))
 	assert_true(_error([_manifest(), { "name": "f" + char(0xfc) + ".txt", "data": "x", "flags": 0 }]).contains("UTF-8"))
-	assert_eq(_error([_manifest(), { "name": "f" + char(0xfc) + ".txt", "data": "x" }]), "")
+	assert_true(_error([_manifest(), { "name": "f" + char(0xfc) + ".txt", "data": "x" }]).contains("ASCII"),
+			"valid UTF-8, but not a portable name")
 
 
 func test_unicode_path_extra_is_refused() -> void:
@@ -196,8 +197,10 @@ func test_archive_comment_and_zip64_records_are_refused() -> void:
 
 
 func test_names_that_collide_after_folding() -> void:
-	assert_true(_error([_manifest(), { "name": "stra" + char(0xdf) + "e.txt", "data": "x" }, { "name": "STRASSE.txt", "data": "y" }]).contains("case-insensitive"))
-	assert_true(_error([_manifest(), { "name": "a" + char(0x308) + ".txt", "data": "x" }]).contains("combining"))
+	# Non-ASCII names are refused outright: Unicode folding differs between file systems.
+	assert_true(_error([_manifest(), { "name": "stra" + char(0xdf) + "e.txt", "data": "x" }, { "name": "STRASSE.txt", "data": "y" }]).contains("ASCII"))
+	assert_true(_error([_manifest(), { "name": "a" + char(0x308) + ".txt", "data": "x" }]).contains("ASCII"))
+	assert_true(_error([_manifest(), { "name": "scripts/door.lua", "data": "x" }, { "name": char(0x17f) + "cripts/door.lua", "data": "y" }]).contains("ASCII"))
 
 
 func test_remove_tree_unlinks_a_linked_root() -> void:
@@ -263,7 +266,8 @@ func test_shared_vectors() -> void:
 		if c.expect == "ok":
 			assert_eq(problem, "", c.case)
 		else:
-			assert_false(problem.is_empty(), "refused: " + c.case)
+			var re := RegEx.create_from_string("(?i)" + c.error)
+			assert_true(re.search(problem) != null, "%s: %s does not match /%s/" % [c.case, problem, c.error])
 
 
 static func _mutate(path: String, how: String) -> void:
@@ -272,8 +276,16 @@ static func _mutate(path: String, how: String) -> void:
 	var body := bytes.slice(0, bytes.size() - 22)
 	match how:
 		"comment":
-			eocd.encode_u16(20, 22)
-			bytes = body + eocd + bytes.slice(bytes.size() - 22)
+			eocd.encode_u16(20, 4)
+			bytes = body + eocd + "note".to_ascii_buffer()
+		"count":
+			var n := eocd.decode_u16(10) - 1
+			eocd.encode_u16(8, n)
+			eocd.encode_u16(10, n)
+			bytes = body + eocd
+		"disk":
+			eocd.encode_u16(4, 1)
+			bytes = body + eocd
 		"gap":
 			bytes = body + PackedByteArray([0, 0, 0, 0]) + eocd
 		"local_method":

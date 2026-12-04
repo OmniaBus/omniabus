@@ -48,11 +48,14 @@ const _ZIP64_LOCATOR_SIG := 0x07064b50
 const _S_IFMT := 0xf000
 const _S_IFREG := 0x8000
 const _S_IFDIR := 0x4000
-const _WINDOWS_RESERVED := "^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$"
+const _WINDOWS_RESERVED := "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CONIN\\$|CONOUT\\$)$"
+## Allowed characters of one path segment (fetch_official_packages.py PORTABLE_SEGMENT).
+const PORTABLE_SEGMENT := "^[A-Za-z0-9._+-][A-Za-z0-9._+ -]*$"
 
 static var _text_re: RegEx
 static var _reserved_re: RegEx
 static var _licenses_re: RegEx
+static var _portable_re: RegEx
 
 
 ## Checks every entry of the archive at `path` without unpacking anything.
@@ -159,6 +162,9 @@ static func inspect(path: String) -> Dictionary:
 		total += usize
 		out.files.append({ "name": name, "size": usize, "csize": csize, "method": method,
 				"offset": local_offset })
+	if pos != data.size():
+		out.error = "damaged central directory (entry count does not match its size)"
+		return out
 	if total > MAX_UNPACKED:
 		out.error = "unpacks to more than %d bytes" % MAX_UNPACKED
 		return out
@@ -231,6 +237,13 @@ static func path_problem(name: String) -> String:
 			return "no empty, '.' or '..' segments"
 	if ModText.has_control(name):
 		return "no control or format characters"
+	# Portable names only: Unicode case folding and normalisation differ between file systems
+	# (APFS, NTFS), so two names that differ here could be one file there.
+	if _portable_re == null:
+		_portable_re = RegEx.create_from_string(PORTABLE_SEGMENT)
+	for part in parts:
+		if _portable_re.search(part) == null:
+			return "only ASCII letters, digits, space and . _ - + in names"
 	for part in parts:
 		if part.ends_with(" ") or part.ends_with("."):
 			return "no segment may end in a space or '.' (Windows)"
@@ -243,7 +256,8 @@ static func path_problem(name: String) -> String:
 	if _reserved_re == null:
 		_reserved_re = RegEx.create_from_string(_WINDOWS_RESERVED)
 	for part in parts:
-		if _reserved_re.search(part.get_slice(".", 0).to_upper()) != null:
+		# Windows ignores trailing spaces of the stem: "PRN .txt" is the printer too.
+		if _reserved_re.search(part.get_slice(".", 0).strip_edges(false, true).to_upper()) != null:
 			return "reserved Windows file name"
 	return ""
 

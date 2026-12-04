@@ -52,7 +52,9 @@ FORBIDDEN_MAGIC = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", 
 		b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"#!", b"\x1bLua", b"GDPC", b"PK\x03\x04", b"\x1f\x8b",
 		b"7z\xbc\xaf", b"Rar!")
 IMPORTABLE = {".glb", ".png", ".jpg", ".jpeg", ".webp"}
-WINDOWS_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$")
+WINDOWS_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CONIN\$|CONOUT\$)$")
+# Allowed characters of one path segment (the game's PackageArchive.PORTABLE_SEGMENT).
+PORTABLE_SEGMENT = re.compile(r"^[A-Za-z0-9._+-][A-Za-z0-9._+ -]*$")
 ID_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)+$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 TAG_RE = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$")
@@ -134,13 +136,17 @@ def check_entry_name(name: str) -> str | None:
 		return "contains control or format characters"
 	if any(_is_combining(c) for c in name):
 		return "contains combining marks (decomposed characters)"
+	# Portable names only: Unicode case folding and normalisation differ between file systems.
+	if not all(PORTABLE_SEGMENT.match(p) for p in parts):
+		return "only ASCII letters, digits, space and . _ - + are allowed in names"
 	if any(p.endswith((" ", ".")) for p in parts):
 		return "a part ends in a space or '.' (Windows)"
 	if any(re.search(r"~[0-9]", p) for p in parts):
 		return "contains a Windows short-name alias (~1)"
 	if any(ch in name for ch in '<>"|?*'):
 		return "contains characters Windows refuses"
-	if any(WINDOWS_RESERVED.match(p.split(".")[0].upper()) for p in parts):
+	# Windows ignores trailing spaces of the stem: "PRN .txt" is the printer too.
+	if any(WINDOWS_RESERVED.match(p.split(".")[0].rstrip(" ").upper()) for p in parts):
 		return "contains a name Windows refuses"
 	return None
 
@@ -159,7 +165,11 @@ def check_structure(data: bytes, label: str) -> None:
 	closes the file without a comment, no ZIP64 records, the central directory ends right before it."""
 	if len(data) < 22 or data[-22:-18] != b"PK\x05\x06":
 		raise FetchError(f"{label}: not a zip archive (or it has a comment, which packages must not have)")
-	cd_size, cd_offset, comment_len = struct.unpack("<IIH", data[-10:])
+	disk, cd_disk, count_here, count, cd_size, cd_offset, comment_len = struct.unpack("<HHHHIIH", data[-18:])
+	if disk or cd_disk or count_here != count:
+		raise FetchError(f"{label}: multi-part archives are not supported")
+	if count == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+		raise FetchError(f"{label}: ZIP64 archives are not supported")
 	if comment_len:
 		raise FetchError(f"{label}: archive comments are not allowed")
 	if cd_offset + cd_size != len(data) - 22:
@@ -215,7 +225,11 @@ def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]
 		zf = zipfile.ZipFile(io.BytesIO(data))
 	except zipfile.BadZipFile as e:
 		raise FetchError(f"{label}: not a zip archive ({e})") from e
+	except UnicodeDecodeError as e:
+		raise FetchError(f"{label}: an entry name is not valid UTF-8 (general purpose flag 11)") from e
 	infos = zf.infolist()
+	if len(infos) != struct.unpack("<H", data[-12:-10])[0]:
+		raise FetchError(f"{label}: damaged central directory (entry count does not match its size)")
 	if len(infos) > MAX_FILES:
 		raise FetchError(f"{pin['archive']}: more than {MAX_FILES} entries")
 	files, seen, dir_keys, total = [], {}, set(), 0
@@ -224,7 +238,7 @@ def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]
 			raise FetchError(f"{pin['archive']}: {info.filename!r}: the name must be UTF-8 (general purpose flag 11)")
 		if _unicode_path_extra(info.extra):
 			raise FetchError(f"{pin['archive']}: {info.filename!r}: the name differs from its Unicode path record")
-		problem = check_entry_name(info.filename.rstrip("/") if info.is_dir() else info.filename)
+		problem = check_entry_name(info.filename.removesuffix("/") if info.is_dir() else info.filename)
 		if problem:
 			raise FetchError(f"{pin['archive']}: {info.filename!r}: {problem}")
 		if info.is_dir():

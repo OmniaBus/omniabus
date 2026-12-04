@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import struct
 import tomllib
 import zlib
@@ -129,10 +130,6 @@ class FetchTests(unittest.TestCase):
 		self.assertIsInstance(fop.load_pins(fop.PINS), list)
 
 
-if __name__ == "__main__":
-	unittest.main()
-
-
 VECTORS = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "archives" / "vectors.json"
 
 
@@ -161,7 +158,12 @@ def write_vector_zip(entries: list) -> bytes:
 def mutate(data: bytes, how: str) -> bytes:
 	eocd, body = data[-22:], data[:-22]
 	if how == "comment":
-		return body + eocd[:20] + struct.pack("<H", 22) + eocd
+		return body + eocd[:20] + struct.pack("<H", 4) + b"note"
+	if how == "count":
+		n = struct.unpack("<H", eocd[10:12])[0] - 1
+		return body + eocd[:8] + struct.pack("<HH", n, n) + eocd[12:]
+	if how == "disk":
+		return body + eocd[:4] + struct.pack("<H", 1) + eocd[6:]
 	if how == "gap":
 		return body + b"\0\0\0\0" + eocd
 	if how == "local_method":
@@ -179,10 +181,17 @@ class SharedVectorTests(unittest.TestCase):
 			if "mutate" in case:
 				data = mutate(data, case["mutate"])
 			with self.subTest(case=case["case"]), tempfile.TemporaryDirectory() as tmp:
+				problem = ""
 				try:
 					files, _ = fop.check_entries(data, "v.zip")
 					fop.unpack(data, files, "v.zip", Path(tmp) / "out", None)
-					ok = True
-				except (fop.FetchError, zipfile.BadZipFile, tomllib.TOMLDecodeError, UnicodeDecodeError, zlib.error, EOFError):
-					ok = False
-				self.assertEqual(ok, case["expect"] == "ok", case["case"])
+				except fop.FetchError as e:
+					problem = str(e)
+				if case["expect"] == "ok":
+					self.assertEqual(problem, "", case["case"])
+				else:
+					self.assertRegex(problem, re.compile(case["error"], re.IGNORECASE), case["case"])
+
+
+if __name__ == "__main__":
+	unittest.main()

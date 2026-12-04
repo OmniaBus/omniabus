@@ -11,9 +11,10 @@ signal progress(received: int, total: int)
 ## Seconds without any new byte (connecting included) before a transfer is given up. The whole
 ## transfer has no limit: a 256 MiB archive on a slow line takes long but keeps moving.
 const STALL_TIMEOUT := 60.0
+const FRAME_BUDGET_MS := 8  # reading per frame, so the menu stays smooth
 
 var stall_timeout := STALL_TIMEOUT  # tests shorten it
-var _requests: Array[HTTPRequest] = []  # running transfers (cancel())
+var _clients: Array[HTTPClient] = []  # running transfers
 var _cancelled := false
 
 
@@ -49,85 +50,121 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 	_cancelled = false
 	if url.begins_with("file://"):
 		return _fetch_file(url.trim_prefix("file://"), max_bytes, to_file, out)
-	var request := HTTPRequest.new()
-	request.timeout = 0.0  # see STALL_TIMEOUT
-	request.max_redirects = 0
-	request.accept_gzip = false  # the size cap is on the bytes as sent
-	request.body_size_limit = max_bytes
-	# Polled on the main loop: cancel_request() on a threaded request blocked on a stalled
-	# connection. 1 MiB per frame keeps large downloads fast.
-	request.use_threads = false
-	request.download_chunk_size = 1 << 20
-	if not to_file.is_empty():
-		request.download_file = to_file
-	add_child(request)
-	_requests.append(request)
-	var all := PackedStringArray(["User-Agent: " + user_agent(), "Accept: */*"])
-	all.append_array(headers)
-	var done := []
-	request.request_completed.connect(func(result, code, hdrs, body): done.append([result, code, hdrs, body]))
-	var err := request.request(url, all)
-	if err != OK:
-		_finish(request)
-		out.error = "Anfrage nicht möglich (%s)" % error_string(err)
-		return out
-	var last_bytes := -1
-	var last_change := Time.get_ticks_msec()
-	while done.is_empty():
-		await get_tree().process_frame
-		var got := request.get_downloaded_bytes()
-		if got != last_bytes:
-			last_bytes = got
-			last_change = Time.get_ticks_msec()
-		elif Time.get_ticks_msec() - last_change > stall_timeout * 1000.0:
-			request.cancel_request()
-			done.append([HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray()])
-			break
-		progress.emit(got, request.get_body_size())
-	var result: int = done[0][0]
-	_finish(request)
+	var target := _split_url(url)
+	var client := HTTPClient.new()
+	client.blocking_mode_enabled = false
+	client.read_chunk_size = 1 << 16
+	_clients.append(client)
+	var result := await _transfer(client, target, max_bytes, headers, to_file, out)
+	client.close()
+	_clients.erase(client)
 	if _cancelled:
-		out.error = "abgebrochen"
-		return out
-	match result:
-		HTTPRequest.RESULT_SUCCESS:
-			pass
-		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
-			out.error = "die Antwort ist größer als %d Bytes" % max_bytes
-		HTTPRequest.RESULT_TIMEOUT:
-			out.error = "Zeitüberschreitung"
-		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
-			out.error = "sichere Verbindung fehlgeschlagen (Zertifikat?)"
-		HTTPRequest.RESULT_CANT_RESOLVE, HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CONNECTION_ERROR:
-			out.error = "keine Verbindung zum Server"
-		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
-			out.error = "Weiterleitungen werden nicht verfolgt"
-		_:
-			out.error = "Übertragung fehlgeschlagen (Code %d)" % result
-	if not out.error.is_empty():
+		result = "abgebrochen"
+	if not result.is_empty():
+		out.error = result
+		out.body = PackedByteArray()
 		if not to_file.is_empty():
 			DirAccess.remove_absolute(to_file)
-		return out
-	out.code = done[0][1]
-	for h in done[0][2]:
-		var kv: PackedStringArray = h.split(":", true, 1)
-		if kv.size() == 2:
-			out.headers[kv[0].strip_edges().to_lower()] = kv[1].strip_edges()
-	out.body = done[0][3]
 	return out
 
 
-## Stops every running fetch (they return "abgebrochen").
+## Drives a non-blocking HTTPClient from the main loop: reads as much as is available per frame
+## (within FRAME_BUDGET_MS), so HTTPS downloads are not limited to one TLS record per frame, and
+## a stalled server never blocks anything (HTTPRequest's threaded mode blocks in a read; its
+## unthreaded mode reads one chunk per frame). Returns "" or the transport error.
+func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: PackedStringArray,
+		to_file: String, out: Dictionary) -> String:
+	var tls: TLSOptions = TLSOptions.client() if t.tls else null
+	if client.connect_to_host(t.host, t.port, tls) != OK:
+		return "keine Verbindung zum Server"
+	var last_change := Time.get_ticks_msec()
+	var stalled := func() -> bool: return Time.get_ticks_msec() - last_change > stall_timeout * 1000.0
+	# Connect (DNS, TCP, TLS handshake).
+	while client.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+		client.poll()
+		if _cancelled or stalled.call():
+			return "Zeitüberschreitung" if not _cancelled else "abgebrochen"
+		await get_tree().process_frame
+	match client.get_status():
+		HTTPClient.STATUS_CONNECTED:
+			pass
+		HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			return "sichere Verbindung fehlgeschlagen (Zertifikat?)"
+		_:
+			return "keine Verbindung zum Server"
+	var all := PackedStringArray(["User-Agent: " + user_agent(), "Accept: */*", "Connection: close"])
+	all.append_array(headers)
+	if client.request(HTTPClient.METHOD_GET, t.path, all) != OK:
+		return "Anfrage nicht möglich"
+	last_change = Time.get_ticks_msec()
+	while client.get_status() == HTTPClient.STATUS_REQUESTING:
+		client.poll()
+		if _cancelled or stalled.call():
+			return "Zeitüberschreitung" if not _cancelled else "abgebrochen"
+		if client.get_status() == HTTPClient.STATUS_REQUESTING:
+			await get_tree().process_frame
+	if not client.get_status() in [HTTPClient.STATUS_BODY, HTTPClient.STATUS_CONNECTED]:
+		return "keine Verbindung zum Server"
+	out.code = client.get_response_code()
+	var response_headers := client.get_response_headers_as_dictionary()
+	for name in response_headers:
+		out.headers[str(name).to_lower()] = str(response_headers[name])
+	var total := client.get_response_body_length()  # -1 = unknown (chunked)
+	if total > max_bytes:
+		return "die Antwort ist größer als %d Bytes" % max_bytes
+	var file: FileAccess = null
+	if not to_file.is_empty() and out.code == 200:
+		file = FileAccess.open(to_file, FileAccess.WRITE)
+		if file == null:
+			return "kann %s nicht schreiben" % to_file
+	var got := 0
+	last_change = Time.get_ticks_msec()
+	while client.get_status() == HTTPClient.STATUS_BODY:
+		var frame_start := Time.get_ticks_msec()
+		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() - frame_start < FRAME_BUDGET_MS:
+			client.poll()
+			if client.get_status() != HTTPClient.STATUS_BODY:
+				break
+			var chunk := client.read_response_body_chunk()
+			if chunk.is_empty():
+				break
+			got += chunk.size()
+			if got > max_bytes:
+				return "die Antwort ist größer als %d Bytes" % max_bytes
+			if file != null:
+				file.store_buffer(chunk)
+			elif out.code == 200 or out.body.size() < 4096:
+				out.body.append_array(chunk)
+			last_change = Time.get_ticks_msec()
+		progress.emit(got, total)
+		if _cancelled or stalled.call():
+			return "Zeitüberschreitung" if not _cancelled else "abgebrochen"
+		if client.get_status() == HTTPClient.STATUS_BODY:
+			await get_tree().process_frame
+	if file != null:
+		file.close()
+	if total >= 0 and got != total:
+		return "Übertragung abgebrochen (%d von %d Bytes)" % [got, total]
+	return ""
+
+
+static func _split_url(url: String) -> Dictionary:
+	var tls := url.begins_with("https://")
+	var rest := url.substr(8 if tls else 7)
+	var slash := rest.find("/")
+	var authority := rest if slash < 0 else rest.substr(0, slash)
+	var path := "/" if slash < 0 else rest.substr(slash)
+	var host := authority
+	var port := 443 if tls else 80
+	if ":" in authority:
+		host = authority.get_slice(":", 0)
+		port = authority.get_slice(":", 1).to_int()
+	return { "tls": tls, "host": host, "port": port, "path": path }
+
+
+## Stops every running fetch (they return "abgebrochen" on their next frame).
 func cancel() -> void:
 	_cancelled = true
-	for request in _requests.duplicate():
-		request.cancel_request()
-		request.request_completed.emit(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
-
-
-func _finish(request: HTTPRequest) -> void:
-	_requests.erase(request)
-	request.queue_free()
 
 
 func _fetch_file(path: String, max_bytes: int, to_file: String, out: Dictionary) -> Dictionary:
