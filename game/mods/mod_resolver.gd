@@ -22,8 +22,18 @@ static func resolve(index_packages: Dictionary, root_id: String, root_version: S
 	r.game = game_version if not game_version.is_empty() else BusPackage.get_game_version()
 	r.root_id = root_id
 	r.root_version = root_version
+	# Installed packages keep needing what they need: an update must not break them.
+	var reqs := {root_id: [["=" + root_version, ""]]}
+	for other in installed:
+		if other == root_id or installed[other].get("broken", false):
+			continue
+		var deps: Dictionary = installed[other].get("dependencies", {})
+		for dep in deps:
+			if not reqs.has(dep):
+				reqs[dep] = []
+			reqs[dep].append([deps[dep], "%s %s (installiert)" % [other, installed[other].version]])
 	var chosen := {}
-	if not r.solve(chosen, [root_id], {root_id: [["=" + root_version, ""]]}):
+	if not r.solve(chosen, [root_id], reqs):
 		return { "error": r.error if not r.error.is_empty() else "keine passende Kombination gefunden" }
 	var order := _order(chosen, r)
 	if order.has("error"):
@@ -133,7 +143,9 @@ class _Run:
 	func _candidates(id: String, reqs: Array) -> Array:
 		var have: Dictionary = installed.get(id, {})
 		var out := []
-		if not have.is_empty() and _satisfies(have.version, reqs):
+		var withdrawn: bool = not have.get("disabled", "").is_empty() \
+				or index.get(id, {}).get("versions", {}).get(have.get("version", ""), {}).get("withdrawn", false)
+		if not have.is_empty() and not withdrawn and not have.get("broken", false) and _satisfies(have.version, reqs):
 			out.append(have.version)
 		if have.get("bundled", false):
 			return out  # ships with the game: nothing else can be installed

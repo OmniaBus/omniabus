@@ -10,7 +10,7 @@ class_name PackageArchive
 const MAX_ARCHIVE := 256 * 1024 * 1024
 const MAX_UNPACKED := 512 * 1024 * 1024
 const MAX_FILE := 256 * 1024 * 1024
-const MAX_FILES := 2000
+const MAX_FILES := 4096  # policy/limits.toml max_files
 const MAX_RATIO := 200  # uncompressed / compressed per file above 1 MiB (zip bombs)
 const MAX_MANIFEST := 64 * 1024
 const MAX_NAME_BYTES := 256
@@ -19,6 +19,8 @@ const ALLOWED_SUFFIXES: Array[String] = [".toml", ".lua", ".glb", ".png", ".jpg"
 		".md", ".txt"]
 ## Text files without extension (licence, readme, …), as tools/fetch_official_packages.py.
 const TEXT_NAME := "^(?i)(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$"
+## Licence texts in a top-level LICENSES/ directory (ADR 0015: LICENSES/CC0-1.0, LICENSES/MIT.txt).
+const LICENSES_DIR_NAME := "^LICENSES/[A-Za-z0-9.+-]+$"
 ## Executables, nested archives and Lua bytecode (omnia_index.py FORBIDDEN_MAGIC).
 const FORBIDDEN_MAGIC := [
 	[[0x7f, 0x45, 0x4c, 0x46], "ELF executable"],
@@ -40,6 +42,7 @@ const FORBIDDEN_MAGIC := [
 const _EOCD_SIG := 0x06054b50
 const _CDIR_SIG := 0x02014b50
 const _EOCD_SIZE := 22
+const _ZIP64_LOCATOR_SIG := 0x07064b50
 const _S_IFMT := 0xf000
 const _S_IFREG := 0x8000
 const _S_IFDIR := 0x4000
@@ -47,6 +50,7 @@ const _WINDOWS_RESERVED := "^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$"
 
 static var _text_re: RegEx
 static var _reserved_re: RegEx
+static var _licenses_re: RegEx
 
 
 ## Checks every entry of the archive at `path` without unpacking anything.
@@ -108,7 +112,11 @@ static func inspect(path: String) -> Dictionary:
 				out.error = "%s: not a directory" % name
 				return out
 			continue
-		var key := name.to_lower()
+		if _has_combining_mark(name):
+			out.error = "%s: decomposed characters (combining marks) are not allowed in names" % name
+			return out
+		# Case-insensitive file systems (NTFS, APFS) also fold ß to ss.
+		var key := name.to_lower().replace("ß", "ss")
 		if seen.has(key):
 			out.error = "%s: collides with %s on case-insensitive file systems" % [name, seen[key]]
 			return out
@@ -231,6 +239,10 @@ static func path_problem(name: String) -> String:
 
 
 static func allowed_file(name: String) -> bool:
+	if _licenses_re == null:
+		_licenses_re = RegEx.create_from_string(LICENSES_DIR_NAME)
+	if _licenses_re.search(name) != null:
+		return true
 	var base := name.get_file()
 	var ext := base.get_extension().to_lower()
 	if not ext.is_empty() and ("." + ext) in ALLOWED_SUFFIXES:
@@ -240,8 +252,12 @@ static func allowed_file(name: String) -> bool:
 	return _text_re.search(base) != null
 
 
-## Deletes a directory tree. Symbolic links are removed, never followed.
+## Deletes a directory tree. Symbolic links are removed, never followed (also at the root).
 static func remove_tree(path: String) -> Error:
+	path = path.trim_suffix("/")
+	var parent := DirAccess.open(path.get_base_dir())
+	if parent != null and parent.is_link(path.get_file()):
+		return parent.remove(path.get_file())
 	var d := DirAccess.open(path)
 	if d == null:
 		return OK if not DirAccess.dir_exists_absolute(path) else ERR_CANT_OPEN
@@ -260,17 +276,19 @@ static func remove_tree(path: String) -> Error:
 static func _central_directory(f: FileAccess, length: int) -> Dictionary:
 	if length < _EOCD_SIZE:
 		return { "error": "not a zip archive" }
-	var tail_len := mini(length, _EOCD_SIZE + 0xffff)
+	# The end record must close the file with an empty comment: minizip (ZIPReader) takes the last
+	# end signature it finds and prefers ZIP64 records, so a comment or ZIP64 data could make it
+	# read another central directory than the one checked here.
+	var tail_len := mini(length, _EOCD_SIZE + 20)
 	f.seek(length - tail_len)
 	var tail := f.get_buffer(tail_len)
-	# The end record whose comment reaches exactly to the end of the file.
-	var at := -1
-	for i in range(tail_len - _EOCD_SIZE, -1, -1):
-		if tail.decode_u32(i) == _EOCD_SIG and i + _EOCD_SIZE + tail.decode_u16(i + 20) == tail_len:
-			at = i
-			break
-	if at < 0:
-		return { "error": "not a zip archive" }
+	var at := tail_len - _EOCD_SIZE
+	if tail.decode_u32(at) != _EOCD_SIG:
+		return { "error": "not a zip archive (or an archive comment, which packages must not have)" }
+	if tail.decode_u16(at + 20) != 0:
+		return { "error": "archive comments are not allowed" }
+	if at >= 20 and tail.decode_u32(at - 20) == _ZIP64_LOCATOR_SIG:
+		return { "error": "ZIP64 archives are not supported" }
 	var disk := tail.decode_u16(at + 4)
 	var cd_disk := tail.decode_u16(at + 6)
 	var count_here := tail.decode_u16(at + 8)
@@ -296,6 +314,15 @@ static func _unicode_path_extra(extra: PackedByteArray) -> bool:
 		if tag == 0x7075 or tag == 0x6375:
 			return true
 		i += 4 + extra.decode_u16(i + 2)
+	return false
+
+
+static func _has_combining_mark(name: String) -> bool:
+	for i in name.length():
+		var c := name.unicode_at(i)
+		if (c >= 0x300 and c <= 0x36f) or (c >= 0x1ab0 and c <= 0x1aff) or (c >= 0x1dc0 and c <= 0x1dff) \
+				or (c >= 0x20d0 and c <= 0x20ff) or (c >= 0xfe20 and c <= 0xfe2f):
+			return true
 	return false
 
 

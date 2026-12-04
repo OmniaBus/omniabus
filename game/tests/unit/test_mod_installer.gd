@@ -246,3 +246,43 @@ func test_second_install_while_busy_is_refused() -> void:
 	while installer.busy:
 		await tree.process_frame
 	assert_eq(_installed_version("test.app"), "1.0.0")
+
+
+func test_broken_installed_package_is_listed_and_removable() -> void:
+	var dir := ProjectSettings.globalize_path("user://vehicles/test.broken")
+	DirAccess.make_dir_recursive_absolute(dir)
+	FileAccess.open(dir.path_join("package.toml"), FileAccess.WRITE).store_string("not = [ toml")
+	expect_error("not loadable")
+	var info: Dictionary = ModInstaller.installed_packages().get("test.broken", {})
+	assert_true(info.get("broken", false), str(info))
+	assert_eq(ModInstaller.uninstall("test.broken"), "")
+	assert_false(DirAccess.dir_exists_absolute(dir))
+
+
+func test_recover_puts_back_an_interrupted_update() -> void:
+	_pkg("test.app", "1.0.0")
+	assert_true((await installer.install(_index(), _index_url(), "test.app", "1.0.0")).ok)
+	# Simulate a crash after the old copy went to BACKUP and before the new one arrived.
+	DirAccess.make_dir_recursive_absolute(ModInstaller.BACKUP)
+	DirAccess.rename_absolute(ProjectSettings.globalize_path("user://vehicles/test.app"),
+			ProjectSettings.globalize_path(ModInstaller.BACKUP.path_join("test.app")))
+	assert_eq(_installed_version("test.app"), "")
+	ModInstaller.recover()
+	assert_eq(_installed_version("test.app"), "1.0.0")
+	assert_false(DirAccess.dir_exists_absolute(ModInstaller.BACKUP.path_join("test.app")))
+
+
+func test_concurrent_fetches_do_not_cancel_each_other() -> void:
+	server.routes["/a"] = { "code": 200, "body": "aaa" }
+	server.routes["/b"] = { "code": 200, "body": "bbbb" }
+	var results := {}
+	var run := func(path: String) -> void:
+		results[path] = await installer.http.fetch(base + path, 100)
+	run.call("/a")
+	run.call("/b")
+	for i in 300:
+		if results.size() == 2:
+			break
+		await tree.process_frame
+	assert_eq(results.get("/a", {}).get("body", PackedByteArray()).get_string_from_utf8(), "aaa")
+	assert_eq(results.get("/b", {}).get("body", PackedByteArray()).get_string_from_utf8(), "bbbb")

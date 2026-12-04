@@ -46,8 +46,37 @@ static func installed_packages() -> Dictionary:
 		if p.installed and stamp.load(p.dir.path_join(STAMP)) == OK:
 			info.sha256 = str(stamp.get_value("package", "sha256", ""))
 		info.disabled = withdrawn.get("%s@%s" % [p.id, p.version], "")
+		info.broken = false
 		out[p.id] = info
+	# Installed directories that no longer load (game update, damaged files) stay visible, so they
+	# can be removed or replaced.
+	var d := DirAccess.open(VehicleCatalog.USER_ROOT)
+	if d != null:
+		for sub in d.get_directories():
+			if out.has(sub) or not FileAccess.file_exists(VehicleCatalog.USER_ROOT.path_join(sub).path_join("package.toml")):
+				continue
+			var stamp := ConfigFile.new()
+			stamp.load(VehicleCatalog.USER_ROOT.path_join(sub).path_join(STAMP))
+			out[sub] = { "id": sub, "name": sub, "version": str(stamp.get_value("package", "version", "?")),
+					"dir": VehicleCatalog.USER_ROOT.path_join(sub), "installed": true, "bundled": false,
+					"license": "", "authors": [], "description": "", "dependencies": {},
+					"sha256": str(stamp.get_value("package", "sha256", "")), "disabled": "", "broken": true }
 	return out
+
+
+## Puts back old versions an interrupted install left in BACKUP (crash between the renames).
+static func recover() -> void:
+	var d := DirAccess.open(BACKUP)
+	if d == null:
+		return
+	for sub in d.get_directories():
+		var backup := _abs(BACKUP.path_join(sub))
+		var target := _abs(VehicleCatalog.USER_ROOT.path_join(sub))
+		if not sub.ends_with(".removed") and not DirAccess.dir_exists_absolute(target):
+			DirAccess.make_dir_recursive_absolute(_abs(VehicleCatalog.USER_ROOT))
+			DirAccess.rename_absolute(backup, target)
+		else:
+			PackageArchive.remove_tree(backup)
 
 
 ## "<id>@<version>" -> withdrawal reason.
@@ -109,6 +138,7 @@ func install(index: Dictionary, index_url: String, id: String, version: String, 
 
 func _install(index: Dictionary, index_url: String, id: String, version: String, allow_prerelease: bool) -> Dictionary:
 	var fail := func(msg: String) -> Dictionary: return { "ok": false, "error": msg, "changed": [] }
+	recover()
 	var installed := installed_packages()
 	if installed.get(id, {}).get("bundled", false):
 		return fail.call("%s ist im Spiel enthalten und wird mit dem Spiel aktualisiert." % id)
@@ -153,11 +183,11 @@ func _fetch_and_stage(index_url: String, id: String, version: String, e: Diction
 	var size := FileAccess.open(zip, FileAccess.READ).get_length()
 	if size != e.size:
 		return "das Archiv hat %d statt %d Bytes" % [size, e.size]
-	var digest := file_sha256(zip)
+	var digest: String = await _in_thread(file_sha256.bind(zip))
 	if digest != e.sha256:
 		return "Prüfsumme stimmt nicht (sha256 %s statt %s) — das Archiv wird nicht geöffnet" % [digest, e.sha256]
 	var stage := STAGING.path_join(id)
-	var problem := PackageArchive.unpack(zip, stage)
+	var problem: String = await _in_thread(PackageArchive.unpack.bind(zip, stage))
 	DirAccess.remove_absolute(zip)
 	if not problem.is_empty():
 		return "unsicheres oder beschädigtes Archiv: " + problem
@@ -250,6 +280,16 @@ static func uninstall(id: String) -> String:
 		return "kann %s nicht entfernen (%s)" % [id, error_string(err)]
 	PackageArchive.remove_tree(trash)
 	return ""
+
+
+## Runs `job` on a worker thread (hashing and unpacking hundreds of MiB would freeze the menu)
+## and returns its result once done.
+func _in_thread(job: Callable) -> Variant:
+	var thread := Thread.new()
+	thread.start(job)
+	while thread.is_alive():
+		await get_tree().process_frame
+	return thread.wait_to_finish()
 
 
 static func file_sha256(path: String) -> String:

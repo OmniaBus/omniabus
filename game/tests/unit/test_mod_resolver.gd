@@ -127,3 +127,24 @@ func test_compatible() -> void:
 	assert_false(ModResolver.compatible(v({}, { "format_version": "0.3" }), GAME))
 	assert_false(ModResolver.compatible(v({}, { "kind": "tram" }), GAME))
 	assert_false(ModResolver.compatible(v({}, { "game_version": "<0.1" }), GAME))
+
+
+func test_update_respects_installed_dependents() -> void:
+	var index := { "p.lib": { "versions": { "1.0.0": v(), "1.5.0": v(), "2.0.0": v() } } }
+	var installed := {
+		"p.lib": { "version": "1.0.0", "bundled": false, "dependencies": {} },
+		"p.app": { "version": "1.0.0", "bundled": false, "dependencies": { "p.lib": "^1" } },
+	}
+	var r := _resolve(index, "p.lib", "2.0.0", installed)
+	assert_true(r.get("error", "").contains("p.app 1.0.0 (installiert)"), str(r))
+	assert_eq(_plan(_resolve(index, "p.lib", "1.5.0", installed)), ["p.lib@1.5.0:update"])
+
+
+func test_withdrawn_installed_version_is_not_kept() -> void:
+	var index := {
+		"p.app": { "versions": { "1.0.0": v({ "p.lib": "^1" }) } },
+		"p.lib": { "versions": { "1.0.0": { "sha256": "0".repeat(64), "size": 1, "manifest_sha256": "0".repeat(64),
+			"format_version": "0.1", "withdrawn": true, "withdrawn_reason": "x" }, "1.0.1": v() } },
+	}
+	var installed := { "p.lib": { "version": "1.0.0", "bundled": false, "dependencies": {}, "disabled": "x" } }
+	assert_eq(_plan(_resolve(index, "p.app", "1.0.0", installed)), ["p.lib@1.0.1:update", "p.app@1.0.0:install"])

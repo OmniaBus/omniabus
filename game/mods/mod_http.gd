@@ -3,13 +3,16 @@ extends Node
 ## Downloads for the mod browser: HTTPS with certificate validation, a timeout, a hard size cap,
 ## no redirects (phase 1: the index host only, ADR 0016) and nothing personal in the request —
 ## the only identifying header is "User-Agent: OmniaBus/<version>". No cookies, no telemetry.
-## Development (index URL override): file:// URLs and plain http:// to localhost / 127.0.0.1.
+## Development (index URL override, debug builds or OMNIABUS_DEV_MODS=1 only): file:// URLs and
+## plain http:// to localhost / 127.0.0.1.
 
 signal progress(received: int, total: int)
 
-const TIMEOUT := 60.0
+## Seconds without any new byte (connecting included) before a transfer is given up. The whole
+## transfer has no limit: a 256 MiB archive on a slow line takes long but keeps moving.
+const STALL_TIMEOUT := 60.0
 
-var _request: HTTPRequest
+var _requests: Array[HTTPRequest] = []  # running transfers (cancel())
 var _cancelled := false
 
 
@@ -21,12 +24,17 @@ static func user_agent() -> String:
 static func url_problem(url: String) -> String:
 	if url.begins_with("https://") and url.length() > 8:
 		return ""
-	if url.begins_with("file://"):
-		return ""
-	var re := RegEx.create_from_string("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?/")
-	if re.search(url) != null:
+	var local := url.begins_with("file://") \
+			or RegEx.create_from_string("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?/").search(url) != null
+	if local and dev_urls_allowed():
 		return ""
 	return "nur https://-Adressen sind erlaubt (%s)" % ModText.plain(url, 120)
+
+
+## Local index URLs (file://, http://localhost) are for development: debug builds (the editor)
+## or OMNIABUS_DEV_MODS=1.
+static func dev_urls_allowed() -> bool:
+	return OS.is_debug_build() or OS.get_environment("OMNIABUS_DEV_MODS") == "1"
 
 
 ## Fetches `url`. With `to_file` the body goes to that file, else into "body". Returns
@@ -40,35 +48,40 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 	_cancelled = false
 	if url.begins_with("file://"):
 		return _fetch_file(url.trim_prefix("file://"), max_bytes, to_file, out)
-	_request = HTTPRequest.new()
-	_request.timeout = TIMEOUT
-	_request.max_redirects = 0
-	_request.accept_gzip = false  # the size cap is on the bytes as sent
-	_request.body_size_limit = max_bytes
-	_request.use_threads = true
+	var request := HTTPRequest.new()
+	request.timeout = 0.0  # see STALL_TIMEOUT
+	request.max_redirects = 0
+	request.accept_gzip = false  # the size cap is on the bytes as sent
+	request.body_size_limit = max_bytes
+	request.use_threads = true
 	if not to_file.is_empty():
-		_request.download_file = to_file
-	add_child(_request)
+		request.download_file = to_file
+	add_child(request)
+	_requests.append(request)
 	var all := PackedStringArray(["User-Agent: " + user_agent(), "Accept: */*"])
 	all.append_array(headers)
 	var done := []
-	_request.request_completed.connect(func(result, code, hdrs, body): done.append([result, code, hdrs, body]))
-	var err := _request.request(url, all)
+	request.request_completed.connect(func(result, code, hdrs, body): done.append([result, code, hdrs, body]))
+	var err := request.request(url, all)
 	if err != OK:
-		_request.queue_free()
+		_finish(request)
 		out.error = "Anfrage nicht möglich (%s)" % error_string(err)
 		return out
+	var last_bytes := -1
+	var last_change := Time.get_ticks_msec()
 	while done.is_empty():
 		await get_tree().process_frame
-		if _request == null:
+		var got := request.get_downloaded_bytes()
+		if got != last_bytes:
+			last_bytes = got
+			last_change = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - last_change > STALL_TIMEOUT * 1000.0:
+			request.cancel_request()
+			done.append([HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray()])
 			break
-		progress.emit(_request.get_downloaded_bytes(), _request.get_body_size())
-	if done.is_empty():
-		out.error = "abgebrochen"
-		return out
+		progress.emit(got, request.get_body_size())
 	var result: int = done[0][0]
-	_request.queue_free()
-	_request = null
+	_finish(request)
 	if _cancelled:
 		out.error = "abgebrochen"
 		return out
@@ -100,12 +113,17 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 	return out
 
 
-## Stops a running fetch (it returns "abgebrochen").
+## Stops every running fetch (they return "abgebrochen").
 func cancel() -> void:
 	_cancelled = true
-	if _request != null:
-		_request.cancel_request()
-		_request.request_completed.emit(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
+	for request in _requests.duplicate():
+		request.cancel_request()
+		request.request_completed.emit(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
+
+
+func _finish(request: HTTPRequest) -> void:
+	_requests.erase(request)
+	request.queue_free()
 
 
 func _fetch_file(path: String, max_bytes: int, to_file: String, out: Dictionary) -> Dictionary:

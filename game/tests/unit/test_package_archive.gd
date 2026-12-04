@@ -82,7 +82,7 @@ func test_other_compression_is_refused() -> void:
 
 
 func test_forbidden_file_types() -> void:
-	for name in ["evil.gd", "scene.tscn", "res.tres", "pack.pck", "lib.so", "run.exe", "nested.zip", "x.gltf"]:
+	for name in ["evil.gd", "scene.tscn", "res.tres", "pack.pck", "lib.so", "run.exe", "nested.zip", "x.gltf", "LICENSES/sub/x"]:
 		assert_true(_error([_manifest(), { "name": name, "data": "x" }]).contains("not allowed"), name)
 
 
@@ -102,7 +102,6 @@ func test_real_zip_bomb_is_refused() -> void:
 	Zip.pack(path, { "package.toml": "x".to_utf8_buffer(), "bomb.png": zeros })
 	var err: String = PackageArchive.inspect(path).error
 	assert_true(err.contains("compression ratio"), err)
-	assert_false(DirAccess.dir_exists_absolute(DIR.path_join("bomb")))
 	assert_true(PackageArchive.unpack(path, DIR.path_join("bomb")).contains("compression ratio"))
 	assert_false(DirAccess.dir_exists_absolute(DIR.path_join("bomb")), "nothing unpacked")
 
@@ -165,4 +164,49 @@ func test_remove_tree_does_not_follow_links() -> void:
 		return  # no symlinks on this platform
 	assert_eq(PackageArchive.remove_tree(tree_dir), OK)
 	assert_false(DirAccess.dir_exists_absolute(tree_dir))
+	assert_true(FileAccess.file_exists(outside.path_join("keep.txt")), "the link target is untouched")
+
+
+func test_licenses_directory() -> void:
+	assert_eq(_error([_manifest(), { "name": "LICENSES/CC0-1.0", "data": "x" }, { "name": "LICENSES/MIT.txt", "data": "x" }]), "")
+
+
+func test_archive_comment_and_zip64_records_are_refused() -> void:
+	var path := _zip([_manifest()])
+	var bytes := FileAccess.get_file_as_bytes(path)
+	# A comment that hides a second end record: minizip would read that one.
+	bytes.encode_u16(bytes.size() - 2, 22)
+	var fake := bytes.slice(bytes.size() - 22)
+	bytes.append_array(fake)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	assert_true(PackageArchive.inspect(path).error.contains("comment"))
+	var z64 := _zip([_manifest()])
+	bytes = FileAccess.get_file_as_bytes(z64)
+	var locator := PackedByteArray()
+	locator.resize(20)
+	locator.encode_u32(0, 0x07064b50)
+	var eocd := bytes.slice(bytes.size() - 22)
+	bytes = bytes.slice(0, bytes.size() - 22) + locator + eocd
+	f = FileAccess.open(z64, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	assert_true(PackageArchive.inspect(z64).error.contains("ZIP64"))
+
+
+func test_names_that_collide_after_folding() -> void:
+	assert_true(_error([_manifest(), { "name": "stra" + char(0xdf) + "e.txt", "data": "x" }, { "name": "STRASSE.txt", "data": "y" }]).contains("case-insensitive"))
+	assert_true(_error([_manifest(), { "name": "a" + char(0x308) + ".txt", "data": "x" }]).contains("combining"))
+
+
+func test_remove_tree_unlinks_a_linked_root() -> void:
+	var outside := ProjectSettings.globalize_path(DIR.path_join("target"))
+	DirAccess.make_dir_recursive_absolute(outside)
+	FileAccess.open(outside.path_join("keep.txt"), FileAccess.WRITE).store_string("keep")
+	var link := ProjectSettings.globalize_path(DIR.path_join("rootlink"))
+	if DirAccess.open(ProjectSettings.globalize_path(DIR)).create_link(outside, link) != OK:
+		return
+	assert_eq(PackageArchive.remove_tree(link), OK)
+	assert_false(DirAccess.dir_exists_absolute(link))
 	assert_true(FileAccess.file_exists(outside.path_join("keep.txt")), "the link target is untouched")

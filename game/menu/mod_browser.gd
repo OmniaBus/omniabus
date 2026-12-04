@@ -8,6 +8,7 @@ signal closed
 
 var installer: ModInstaller
 var _index = null  # ModIndex index or null
+var _loading := false  # an index refresh is running (no installs meanwhile)
 var _index_url := ""
 var _rows: Array[Dictionary] = []  # shown rows: {id, entry, installed, best}
 var _installed := {}
@@ -147,13 +148,16 @@ func _ready() -> void:
 
 ## Reloads the index (network if allowed, else the cache) and the installed packages.
 func refresh() -> void:
-	if installer.busy:
+	if installer.busy or _loading:
 		return
+	_loading = true
 	_refresh.disabled = true
+	_show_details()
 	_status.text = "Index wird geladen …"
 	_index_url = ModIndex.url_from_settings(Game.settings)
 	var r: Dictionary = await ModIndex.refresh(installer.http, _index_url, Game.settings.mods_allow_network)
 	_index = r.index
+	_loading = false
 	_refresh.disabled = false
 	if _index != null:
 		var withdrawn := ModInstaller.apply_withdrawals(_index)
@@ -162,10 +166,12 @@ func refresh() -> void:
 	var when := ""
 	if r.has("fetched") and r.fetched > 0:
 		when = Time.get_datetime_string_from_unix_time(r.fetched + _utc_offset(), true)
+	var unofficial := "" if _index_url == ModIndex.DEFAULT_URL else " Inoffizieller Index: " + ModText.plain(_index_url, 120)
 	match r.source:
 		"network": _status.text = "Index aktuell (%s)." % when
 		"cache": _status.text = "Offline: gespeicherter Index vom %s. %s" % [when, r.warning]
 		_: _status.text = "Kein Index verfügbar. %s" % r.warning
+	_status.text += unofficial
 	_reload_installed()
 
 
@@ -221,6 +227,8 @@ func _row_text(row: Dictionary) -> String:
 		tag = "  [im Spiel]" if have.bundled else ("  [Update]" if row.update else "  [installiert]")
 		if not have.disabled.is_empty():
 			tag = "  [zurückgezogen]"
+		elif have.get("broken", false):
+			tag = "  [defekt]"
 	return ModText.plain(_name(row), 80) + tag
 
 
@@ -272,16 +280,19 @@ func _show_details() -> void:
 		_detail_labels.deps.text = "Benötigt: " + (", ".join(deps.keys().map(func(d): return "%s %s" % [d, deps[d]])) if not deps.is_empty() else "nichts")
 	if not have.is_empty():
 		var where := "im Spiel enthalten" if have.bundled else ("aus dem Index" if not have.sha256.is_empty() else "manuell installiert, ungeprüft")
+		if have.get("broken", false):
+			where = "lässt sich nicht laden — entfernen oder neu installieren"
 		_detail_labels.installed.text = "Installiert: %s (%s)" % [have.version, where]
 		if not have.disabled.is_empty():
 			_detail_labels.installed.text += "\nZurückgezogen und deaktiviert: " + ModText.plain(have.disabled, 500)
 	_detail_labels.description.text = ModText.plain(e.get("description", have.get("description", "")), 4096, true)
 	var bundled: bool = have.get("bundled", false)
-	_install.visible = not bundled and not row.best.is_empty() and (have.is_empty() or row.update or not have.disabled.is_empty())
+	_install.visible = not bundled and not row.best.is_empty() and (have.is_empty() or row.update
+			or not have.disabled.is_empty() or have.get("broken", false))
 	_install.text = "Aktualisieren auf %s" % row.best if not have.is_empty() else "Installieren"
-	_install.disabled = installer.busy
+	_install.disabled = installer.busy or _loading
 	_remove.visible = not have.is_empty() and not bundled
-	_remove.disabled = installer.busy
+	_remove.disabled = installer.busy or _loading
 	for l in _detail_labels.values():
 		l.visible = not l.text.is_empty()
 
