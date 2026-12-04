@@ -111,6 +111,8 @@ func _physics_process(delta: float) -> void:
 	if in_reverse != _reversing:
 		_reversing = in_reverse
 		reversing_changed.emit(in_reverse)
+	if not scripts:
+		_update_lamp_nodes()
 	_update_doors(delta)
 	if scripts:
 		_run_scripts(delta)
@@ -130,7 +132,12 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if external_control or not (event is InputEventKey and not event.echo):
+	if external_control:
+		return
+	if event is InputEventJoypadButton and event.pressed:
+		_joypad_button(event.button_index)  # d-pad up = D, left = N, down = R (driving is keyboard only so far)
+		return
+	if not (event is InputEventKey and not event.echo):
 		return
 	if _switch_keys.has(event.physical_keycode):
 		press_switch(_switch_keys[event.physical_keycode], event.pressed)
@@ -148,11 +155,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			parking_brake = not parking_brake
 
 
-## Gamepad: d-pad up = D, left = N, down = R (driving itself is keyboard only so far).
-func _input(event: InputEvent) -> void:
-	if external_control or not (event is InputEventJoypadButton and event.pressed):
-		return
-	match (event as InputEventJoypadButton).button_index:
+func _joypad_button(button: JoyButton) -> void:
+	match button:
 		JOY_BUTTON_DPAD_UP:
 			request_selector(GearSelector.DRIVE)
 		JOY_BUTTON_DPAD_LEFT:
@@ -278,13 +282,7 @@ func _apply_script_outputs() -> void:
 		if text is String and text != d.text:
 			d.text = text
 			_show_script_display(d)
-	for lamp_node in _lamp_nodes:
-		var value: Variant = scripts.get_output(lamp_node[0])
-		var lit: bool = (value is float or value is int) and value > 0.5
-		if lit != lamp_node[3]:
-			lamp_node[3] = lit
-			for m in lamp_node[1]:
-				_set_lamp_mesh(m, lamp_node[2], lit)
+	_update_lamp_nodes()
 	if sounds:
 		sounds.update(scripts)
 
@@ -420,7 +418,20 @@ func _build_lamp_nodes() -> void:
 		mat.emission_enabled = true
 		mat.emission = LAMP_COLORS[l.kind]
 		mat.emission_energy_multiplier = 3.0
-		_lamp_nodes.append(["lamp." + l.name, meshes, mat, false])
+		_lamp_nodes.append(["lamp." + l.name, meshes, mat, false, l.kind])
+
+
+## Glows the lamp nodes of the package: by their script output lamp.<name> above 0.5; lamps of
+## kind "reverse" also while the gearbox is in reverse (the game drives them, scripts may too).
+func _update_lamp_nodes() -> void:
+	for lamp_node in _lamp_nodes:
+		var value: Variant = scripts.get_output(lamp_node[0]) if scripts else null
+		var lit: bool = (value is float or value is int) and value > 0.5
+		lit = lit or (lamp_node[4] == "reverse" and _reversing)
+		if lit != lamp_node[3]:
+			lamp_node[3] = lit
+			for m in lamp_node[1]:
+				_set_lamp_mesh(m, lamp_node[2], lit)
 
 
 ## Lights or unlights one lamp on a mesh several lamps may share: the mesh glows while any of

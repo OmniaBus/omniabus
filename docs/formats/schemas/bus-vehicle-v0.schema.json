@@ -378,6 +378,7 @@
       "required": [
         "type",
         "ratios",
+        "reverse_ratio",
         "final_drive",
         "efficiency",
         "output_inertia",
@@ -406,7 +407,7 @@
         },
         "reverse_ratio": {
           "type": "number",
-          "description": "Reverse gear ratio (magnitude). Optional, default 4.0. Unit: 1.",
+          "description": "Reverse gear ratio (magnitude). Unit: 1.",
           "minimum": 0.1,
           "maximum": 20.0
         },

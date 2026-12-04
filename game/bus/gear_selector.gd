@@ -1,8 +1,10 @@
 extends RefCounted
 ## Rules of the D / N / R push-button selector of the automatic transmission (pure logic).
-## Neutral can always be selected. Reverse (and Drive coming out of Reverse) only at standstill
-## with the brake held; Drive out of Neutral only if the bus is not rolling backwards. The
-## gearbox itself also ignores direction changes above ~1 m/s (src/sim/powertrain.cpp).
+## Neutral can always be selected. A direction is refused while the bus rolls against it
+## (R while rolling forward, D while rolling backwards). A change of direction at standstill
+## (R, or D coming out of R) needs the brake held. Neutral -> Drive at standstill needs no
+## brake, so R -> N -> D skips that rule: a deliberate simplification (no creep interlock yet).
+## The gearbox itself also ignores direction changes above ~1 m/s (src/sim/powertrain.cpp).
 
 const DRIVE := 1
 const NEUTRAL := 0
@@ -21,14 +23,15 @@ enum Refusal { NONE, MOVING, NO_BRAKE }
 static func check(target: int, current: int, speed: float, brake: float, parking_brake: bool) -> Refusal:
 	if target == current or target == NEUTRAL:
 		return Refusal.NONE
-	if target == DRIVE and current != REVERSE:
-		return Refusal.NONE if speed > -STANDSTILL_SPEED else Refusal.MOVING
-	# Reverse, or Drive coming out of Reverse: a change of direction.
-	if absf(speed) > STANDSTILL_SPEED:
+	var braked := brake >= MIN_BRAKE or parking_brake
+	var standing := absf(speed) <= STANDSTILL_SPEED
+	if target == DRIVE:
+		if speed < -STANDSTILL_SPEED:
+			return Refusal.MOVING
+		return Refusal.NO_BRAKE if current == REVERSE and standing and not braked else Refusal.NONE
+	if speed > STANDSTILL_SPEED:
 		return Refusal.MOVING
-	if brake < MIN_BRAKE and not parking_brake:
-		return Refusal.NO_BRAKE
-	return Refusal.NONE
+	return Refusal.NO_BRAKE if standing and not braked else Refusal.NONE
 
 
 ## Short HUD text for a refused selection.

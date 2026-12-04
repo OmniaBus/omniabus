@@ -151,7 +151,7 @@ Reserved `[engine.fuel]`: `tank_volume` (m³), `bsfc` (kg/J, brake-specific fuel
 
 ### `[transmission]` (`type = "torque_converter_automatic"`)
 
-`ratios` (forward gears, 1–16), `reverse_ratio` (optional, default 4.0; reverse speed is limited
+`ratios` (forward gears, 1–16), `reverse_ratio` (required; reverse speed is limited
 to 6 m/s by the game, not configurable), `final_drive`, `efficiency` (0..1],
 `output_inertia` (kg·m² at the wheels), `speed_limiter` (m/s).
 `[transmission.converter]`: `capacity` (pump torque = capacity · (ω_pump² − ω_turbine²)),
@@ -185,7 +185,7 @@ the game animates the leaves from the position.
 ### `[[lights]]`
 
 `name`, `kind` (`headlight`, `high_beam`, `tail`, `brake`, `indicator_left`,
-`indicator_right`, `hazard`, `reverse`, `fog`, `interior`, `telltale`, `marker`), `nodes`
+`indicator_right`, `hazard`, `reverse` (also lit by the game while the gearbox is in R), `fog`, `interior`, `telltale`, `marker`), `nodes`
 *opt.* (emissive mesh nodes). Output `lamp.<name>` (number 0..1). Light sources (spot
 lights of headlights) follow in a later version; format 0.1 keeps the built-in ones.
 
@@ -205,6 +205,8 @@ latching, each press flips it and sends the new position), `key` *opt.* (default
 keyboard key, Godot key name such as `"O"`, `"F5"`), `node` *opt.* (switch in the cockpit).
 The scripts receive the event `switch.<name>` and implement the function. Built-in driving controls (pedals,
 selector, parking brake) stay on the game's fixed keys in format 0.1.
+Keys the game reserves (a package switch on one gets the warning "already used"): `W A S D`, the arrow keys,
+`1 2 3` (selector D/N/R), `F` (D), `R` (R), `Space` (parking brake), `C`, `L`, `Esc`, `F2 F3 F4 F6 F7 F8`.
 
 ### `[[sounds]]` — warning sounds (format 0.2)
 

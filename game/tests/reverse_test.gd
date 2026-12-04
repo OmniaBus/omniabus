@@ -1,6 +1,6 @@
 # Scripted reverse drive on the test track: R is refused without the brake and D while rolling
 # backwards; R is accepted at standstill with the brake held and the throttle then drives the bus
-# backwards 10 m (also covers the reverse speed limit via the HUD-free selector API).
+# backwards 10 m (then full throttle until the reverse speed limit holds).
 # Run headless: tools/reverse_test.sh
 extends SceneTree
 
@@ -11,6 +11,7 @@ var _phase := 0
 var _phase_t := 0.0
 var _failures := 0
 var _start := Vector3.ZERO
+var _max_back := 0.0
 
 
 func _initialize() -> void:
@@ -57,10 +58,21 @@ func _physics_process(_delta: float) -> bool:
 				_check(not _bus.request_selector(1), "D refused while still rolling backwards")
 				_check(_bus.get_gear() == -1, "gearbox stays in R")
 				_next()
-		3:  # stop
+		3:  # full throttle: the reverse speed limiter holds the speed at 6 m/s (faded from 4 m/s)
+			_bus.throttle = 1.0
+			_max_back = maxf(_max_back, -_bus.get_speed())
+			if _phase_t > 14.0:
+				print("top reverse speed %.2f m/s" % _max_back)
+				_check(_max_back > 4.0, "reverse speed reaches the fade zone (> 4 m/s)")
+				_check(_max_back < 6.5, "reverse speed stays below the 6 m/s limit (+margin)")
+				_next()
+		4:  # stop
 			_bus.throttle = 0.0
 			_bus.brake = 1.0
-			if _bus.linear_velocity.length() < 0.05:
+			if _phase_t > 20.0:
+				_check(false, "bus stops within 20 s")
+				quit(1)
+			elif _bus.linear_velocity.length() < 0.05:
 				_check(_bus.get_gear() == -1, "stays in R after stopping")
 				print("REVERSE TEST ", "PASSED" if _failures == 0 else "FAILED")
 				quit(1 if _failures > 0 else 0)

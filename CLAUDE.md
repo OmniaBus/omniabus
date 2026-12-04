@@ -44,8 +44,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   <dir>` (`core/package_check.gd`); package repos use `.github/workflows/check-package.yml`.
   Reverse: D/N/R selector rules in `bus/gear_selector.gd` (R and R→D only at standstill with brake or parking
   brake held, else refused with HUD notice; keys 1/F = D, 2 = N, 3/R = R (letters only where no package uses them: bus-linz-ag takes O P K B N), d-pad up/left/down; `Bus.request_selector`,
-  signals `selector_refused`, `reversing_changed` = beeper hook; optional lamps `Light_Reverse_L/R`);
-  `reverse_ratio` is optional in vehicle.toml (default 4.0), reverse speed limit 6 m/s; test `tools/reverse_test.sh`.
+  signals `selector_refused`, `reversing_changed` = beeper hook);
+  `reverse_ratio` stays required in vehicle.toml (built-in default 4.0), reverse speed limit 6 m/s, reverse lamps = `[[lights]] kind="reverse"` (game lights them in R); test `tools/reverse_test.sh`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=

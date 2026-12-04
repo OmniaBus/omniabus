@@ -806,7 +806,7 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		if (!ratios.empty()) {
 			g.ratios = ratios;
 		}
-		g.reverse_ratio = s.number("reverse_ratio", g.reverse_ratio, false, 0.1, 20.0);
+		g.reverse_ratio = s.number("reverse_ratio", g.reverse_ratio, true, 0.1, 20.0);
 		g.final_drive = s.number("final_drive", g.final_drive, true, 0.1, 50.0);
 		g.efficiency = s.number("efficiency", g.efficiency, true, 0.0, 1.0, true);
 		g.output_inertia = s.number("output_inertia", g.output_inertia, true, 0.0, 1000.0);

@@ -38,7 +38,7 @@ struct ConverterParams {
 struct GearboxParams {
 	// 6-speed torque-converter automatic (ZF EcoLife class).
 	std::vector<double> ratios = { 3.36, 1.91, 1.42, 1.00, 0.72, 0.62 };
-	double reverse_ratio = 4.0; // also the default of a package without `reverse_ratio`
+	double reverse_ratio = 4.0; // built-in bus (packages must give `reverse_ratio`)
 	double final_drive = 5.74;
 	double efficiency = 0.94;
 	double output_inertia = 4.0; // kg*m^2 at the wheels (shafts, differential)
