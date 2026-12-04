@@ -149,6 +149,15 @@ func show_error(message: String) -> void:
 	_show()
 
 
+## Offers the way back while the running step can still be abandoned (a region download):
+## the button says `label` and emits back_requested; "" hides it again.
+func set_back_text(label: String) -> void:
+	if _back == null:
+		return
+	_back.text = label if not label.is_empty() else "Zurück zum Hauptmenü"
+	_back.visible = not label.is_empty()
+
+
 ## Fades out and frees itself.
 func close() -> void:
 	var tween := create_tween()

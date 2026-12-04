@@ -52,7 +52,11 @@ func _focus() -> Control:
 func test_home_lists_the_entries_and_has_no_back() -> void:
 	var menu := await _menu()
 	var texts: Array = menu.home.entries.get_children().map(func(b): return b.text)
-	assert_eq(texts, ["Fahren", "Linien", "Welt ansehen", "Mods", "Einstellungen", "Beenden"])
+	var expected := ["Fahren", "Linien", "Welt ansehen", "Mods"]
+	for offer: Dictionary in RegionDownload.offers():  # curated regions not on this computer
+		expected.append("%s herunterladen" % offer.name)
+	expected.append_array(["Einstellungen", "Beenden"])
+	assert_eq(texts, expected)
 	assert_false(menu.home.back_button.visible, "no back on the home screen")
 	assert_true(_focus() == menu.home.entry("Fahren"), "first entry focused")
 	await _esc()
