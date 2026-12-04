@@ -160,6 +160,19 @@ func test_a_fly_start_waits_for_the_background_load() -> void:
 	assert_between(Vector2(d.x, d.z).length(), 24.0, 26.0, "starts behind the placed bus")
 
 
+func test_a_fly_start_stays_put_when_the_load_fails() -> void:
+	expect_error("could not load the map")
+	expect_error("manifest")
+	game().start_place = {"fly": true}
+	set_env("OMNIABUS_TILE", "/nonexistent/omniabus-region")
+	var fly := _scene(-1.0, true)
+	var world := fly.get_node("../TileWorld")
+	var err: Error = await world.load_finished
+	assert_true(err != OK, "the load failed")
+	await tree.process_frame
+	assert_false(fly.active, "no flight over a map that is not there (the loading screen shows the error)")
+
+
 func test_look_and_speed() -> void:
 	var fly := _scene()
 	fly.enter()
