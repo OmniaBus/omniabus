@@ -28,7 +28,7 @@ The GDExtension must be built first (`scons`).
 | `menu-flow` | menu search → start at Gründberg → pause menu (Esc pauses, Esc resumes) | `--local-gpu` | GPU, Linz tile |
 | `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
 
-Manual tools, never automated: `tools/screenshot.sh`, `tools/perf_probe.sh`,
+Manual tools, never automated: `tools/screenshot.sh`, `tools/fly_views.sh` (fly-over in fly mode), `tools/perf_probe.sh`,
 `tools/perf_breakdown.sh` (both follow `OMNIABUS_PRESET` / `OMNIABUS_SETTINGS`, see
 `docs/graphics-settings.md`), view rendering of `drive_test.sh` / `route_drive_test.sh`.
 

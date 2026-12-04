@@ -59,6 +59,13 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (agreed with the mod-index contract). Settings `mods_allow_network`, `mods_prerelease`, `mods_index_url`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
+- Fly mode ("Flugmodus", `world/fly_mode.gd`, node `FlyMode` in `linz.tscn`/`main.tscn`): G (pad Back)
+  toggles a ghost camera; the bus is held (`external_control`, brake 1; an autopilot keeps it), the bus
+  camera keeps its view. WASD/E/Q/Space/Ctrl, right mouse look, wheel speed, Shift/Alt, H to the bus,
+  T next stop. Stays 1.5 m above terrain/roads/decks (ray casts skip `BuildingCollision` and the bus).
+  `TileWorld.focus` = the ghost while flying: ground masks and road/building collision follow it with
+  the same reach — no other loading. `OMNIABUS_FLY=1` (or `start_place.fly`) starts flying;
+  `tools/fly_views.sh <dir>` renders a fly-over along route 0. Test `tests/unit/test_fly_mode.gd`.
 - `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=
   2026-06-21T05:30:00` sets local Austrian time), real sun position (NOAA) at the tile origin,
   sky/light/fog for day, twilight and night. Sky colours update only on noticeable sun movement

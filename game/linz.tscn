@@ -1,9 +1,10 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://main.gd" id="1"]
 [ext_resource type="Script" path="res://world/tile_world.gd" id="2"]
 [ext_resource type="PackedScene" path="res://bus/bus.tscn" id="3"]
 [ext_resource type="Script" path="res://bus/camera_rig.gd" id="4"]
+[ext_resource type="Script" path="res://world/fly_mode.gd" id="fly"]
 [ext_resource type="Script" path="res://ui/hud.gd" id="5"]
 [ext_resource type="Script" path="res://ui/perf_overlay.gd" id="6"]
 [ext_resource type="Script" path="res://ui/attribution.gd" id="7"]
@@ -56,6 +57,13 @@ current = true
 far = 3000.0
 script = ExtResource("4")
 target_path = NodePath("../Bus")
+
+[node name="FlyMode" type="Node" parent="."]
+script = ExtResource("fly")
+bus_path = NodePath("../Bus")
+rig_path = NodePath("../Camera")
+world_path = NodePath("../TileWorld")
+hud_path = NodePath("../HUD")
 
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("5")

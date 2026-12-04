@@ -17,9 +17,13 @@ const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows 
 
 @export var bus_path: NodePath
 ## Road and building collision is built at load for tiles within this distance (m) of the bus,
-## for the others once the bus comes this close (a few ms per physics frame). Terrain collision
+## for the others once the focus comes this close (a few ms per physics frame). Terrain collision
 ## is always built at load.
 @export var collision_reach := 600.0
+## What the near-tile work (ground masks, road/building collision) follows instead of the bus:
+## the ghost camera of the fly mode (world/fly_mode.gd) while flying, else null. Same reach and
+## budgets either way.
+var focus: Node3D
 
 ## Every tile near the bus has its ground mask (each takes a few frames with a GPU read-back;
 ## measure after this).
@@ -623,15 +627,15 @@ static func _scene_rect(meta: Dictionary, xf: Transform3D) -> Rect2:
 
 
 ## Ground masks one after the other (each renders in strips over several frames; at once they
-## would hold many render targets), only for tiles within MASK_REACH of the bus, nearest first;
-## masks the bus left far behind are freed (a z14 mask is ~8 MB). Every masked tile has its own
-## copies of the ground materials, covering the tile plus a margin with the roads of all tiles
-## there; the others use the shared materials (no verges, invisible at that distance).
+## would hold many render targets), only for tiles within MASK_REACH of the focus (bus or ghost),
+## nearest first; masks the focus left far behind are freed (a z14 mask is ~8 MB). Every masked
+## tile has its own copies of the ground materials, covering the tile plus a margin with the roads
+## of all tiles there; the others use the shared materials (no verges, invisible at that distance).
 func _update_ground_masks() -> void:
 	if _mask_running or _mask_tiles.is_empty():
 		return
 	var plan := mask_plan(_mask_tiles.map(func(j: Array) -> Rect2: return j[1]),
-		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _bus_xz(), MASK_REACH)
+		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _focus_xz(), MASK_REACH)
 	for i: int in plan.release:
 		_set_ground_materials(_mask_tiles[i][0], [_terrain_material_of(_mask_tiles[i][0]), _materials.roads])
 		_mask_tiles[i][2] = null
@@ -701,10 +705,17 @@ static func _set_ground_materials(node: Node3D, mats: Array) -> void:
 			(mi as MeshInstance3D).material_override = mats[k]
 
 
-## World x/z of the bus (no bus: the origin, and every tile counts as near).
-func _bus_xz() -> Variant:
-	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
-	return Vector2(bus.global_position.x, bus.global_position.z) if bus else null
+## World x/z of the focus (bus or ghost; neither: null, and every tile counts as near).
+func _focus_xz() -> Variant:
+	var at := focus_node()
+	return Vector2(at.global_position.x, at.global_position.z) if at else null
+
+
+## The node the near-tile work follows: `focus` if set, else the bus (null without either).
+func focus_node() -> Node3D:
+	if is_instance_valid(focus):
+		return focus
+	return get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 
 
 ## Which ground mask to render next and which to free: {start: index of the nearest rect within
@@ -756,7 +767,7 @@ func ground_masks_pending() -> bool:
 	if _mask_tiles.is_empty():
 		return false
 	return mask_plan(_mask_tiles.map(func(j: Array) -> Rect2: return j[1]),
-		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _bus_xz(), MASK_REACH).start >= 0
+		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _focus_xz(), MASK_REACH).start >= 0
 
 
 ## Lamp records (13 floats each, docs/formats/tile-v0.md) moved by `xf`: head and anchors
@@ -940,10 +951,10 @@ func _physics_process(_delta: float) -> void:
 		_build_collision_job()
 
 
-## Queues the road/building meshes of every tile within `collision_reach` of the bus (all tiles
-## if there is no bus).
+## Queues the road/building meshes of every tile within `collision_reach` of the focus (bus or
+## ghost; all tiles if there is neither).
 func _queue_near_collision() -> void:
-	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	var bus := focus_node()
 	var at := Vector2.ZERO
 	if bus:
 		var p := to_local(bus.global_position)
