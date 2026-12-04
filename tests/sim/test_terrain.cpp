@@ -292,6 +292,79 @@ void test_determinism_and_errors() {
 			"a 20 000 km area gets a bounded grid and still finds its lamps");
 }
 
+void test_clip_to_quad() {
+	std::printf("clip to the tile quad (format 0.7)\n");
+	// A slightly trapezoid, slightly turned quad inside a 300 x 200 m plane (like a z14 tile in
+	// its ENU frame, exaggerated): narrower in the north, west edge leaning.
+	ClipQuad q;
+	q.xz = { -80.0, -40.0, 79.0, -41.0, 81.0, 240.0, -79.5, 241.0 };
+	check(q.valid(), "a trapezoid with NW, NE, SE, SW corners is valid");
+	ClipQuad bad = q;
+	std::swap(bad.xz[0], bad.xz[2]);
+	check(!bad.valid(), "corners in the wrong order are refused");
+	bad = q;
+	bad.xz[5] = std::numeric_limits<double>::quiet_NaN();
+	check(!bad.valid(), "a non-finite corner is refused");
+	bad = q;
+	bad.xz[2] = 1e9;
+	check(!bad.valid(), "a corner farther than 10 000 km is refused");
+	bad = q;
+	bad.xz[0] = 0.0;
+	bad.xz[2] = 1e-300; // NW and NE a hair apart
+	check(!bad.valid(), "an edge narrower than a metre is refused (no inf/NaN in clamp)");
+
+	// Edges that cross when extended (a strongly skewed quad): far points still land on the quad.
+	ClipQuad skew;
+	skew.xz = { -10.0, -10.0, 10.0, 10.0, 10.0, 11.0, -10.0, 10.0 };
+	check(skew.valid(), "skewed but ordered corners are valid");
+	double sx = 100.0, sz = 50.0;
+	skew.clamp(sx, sz, 0.0);
+	check(std::isfinite(sx) && std::isfinite(sz) && sx >= -10.0 && sx <= 10.0 && sz >= -10.0 && sz <= 11.0,
+			"a point beyond crossing edges ends inside the quad's bounds");
+
+	double x = 0.0, z = 0.0;
+	q.clamp(x, z, 0.0);
+	check(x == 0.0 && z == 0.0, "a point inside stays where it is");
+	x = -200.0;
+	z = 100.0;
+	q.clamp(x, z, 0.0);
+	const double west = -80.0 + (100.0 + 40.0) * (0.5 / 281.0);
+	check_near(x, west, 1e-9, "a point west of the quad moves onto the west edge");
+	check_near(z, 100.0, 1e-9, "... along x only");
+	x = -200.0;
+	z = 0.0;
+	q.clamp(x, z, 637.1);
+	check_near(x, (-80.0 + 40.0 * (0.5 / 281.0)) * 1.0001, 1e-9, "higher up the edge leans outwards (ellipsoid normal)");
+
+	Heightfield hf = make_plane(161, 151, 2.0, -110.0, -50.0);
+	check(std::isfinite(hf.sample(std::numeric_limits<double>::quiet_NaN(), 0.0)),
+			"sampling at NaN stays inside the grid (no out-of-bounds read)");
+	MeshParams params;
+	params.clip = true;
+	params.quad = q;
+	const std::vector<ChunkMesh> m = mesh_terrain(hf, nullptr, nullptr, params, 2);
+	bool inside = true, heights = true;
+	double max_x = -1e9, min_x = 1e9;
+	for (const ChunkMesh &c : m) {
+		const size_t top = size_t(c.grid_rows) * c.grid_cols;
+		for (size_t k = 0; k < top; ++k) {
+			double vx = c.positions[k * 3] + c.centre_x, vz = c.positions[k * 3 + 2] + c.centre_z;
+			const double y = c.positions[k * 3 + 1];
+			double cx = vx, cz = vz;
+			q.clamp(cx, cz, y);
+			inside = inside && std::abs(cx - vx) < 1e-4 && std::abs(cz - vz) < 1e-4;
+			heights = heights && std::abs(y - plane(vx, vz)) < 1e-4;
+			max_x = std::max(max_x, vx);
+			min_x = std::min(min_x, vx);
+		}
+	}
+	check(inside, "every vertex lies inside or on the quad");
+	check(heights, "moved vertices take the height at their new place");
+	check(max_x > 80.9 && min_x < -79.9, "the mesh reaches the quad's corners");
+	const std::vector<ChunkMesh> open = mesh_terrain(hf, nullptr, nullptr, MeshParams(), 2);
+	check(open.size() == m.size(), "clipping keeps the chunk layout");
+}
+
 } // namespace
 
 void run_terrain_tests() {
@@ -301,4 +374,5 @@ void run_terrain_tests() {
 	test_seams();
 	test_ground_and_glow();
 	test_determinism_and_errors();
+	test_clip_to_quad();
 }

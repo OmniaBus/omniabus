@@ -39,8 +39,8 @@ func _run() -> void:
 	# All LODs of a chunk hold the same number of instances (tile from OMNIABUS_TILE or the dev tile).
 	var dir := OS.get_environment("OMNIABUS_TILE")
 	if dir.is_empty():
-		dir = OS.get_environment("HOME").path_join("OmniaBus/data/tiles/linz38-dev")
-	if FileAccess.file_exists(dir.path_join("tile.json")):
+		dir = tw_script.default_dir()
+	if FileAccess.file_exists(dir.path_join("manifest.json")) or FileAccess.file_exists(dir.path_join("tile.json")):
 		var world: Node3D = tw_script.new()
 		OS.set_environment("OMNIABUS_TILE", dir)
 		root.add_child(world)  # _ready loads the tile
@@ -48,10 +48,10 @@ func _run() -> void:
 		_ok(not world.tile.is_empty(), "tile loads")
 		var counts := {}
 		var total := 0
-		for inst in world.find_children("*", "MultiMeshInstance3D", false, false):
+		for inst in world.find_children("*", "MultiMeshInstance3D", true, false):
 			var mmi := inst as MultiMeshInstance3D
-			if mmi.multimesh.use_colors:  # trees only (lamps have no colours)
-				var key := Vector2i(roundi(mmi.position.x), roundi(mmi.position.z))
+			if mmi.has_meta("tree_lod"):  # trees only, not the lamps
+				var key := "%s %d %d" % [mmi.get_parent().name, roundi(mmi.position.x), roundi(mmi.position.z)]
 				if not counts.has(key):
 					counts[key] = []
 				counts[key].append(mmi.multimesh.instance_count)

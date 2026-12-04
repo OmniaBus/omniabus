@@ -1,7 +1,120 @@
-# Tile format v0 (`format_version` "0.4")
+# Tile format v0 (`format_version` "0.7")
 
-> **Status: experimental.** v0 exists to get the first Linz tile into the game. Breaking
+> **Status: experimental.** v0 exists to get the first Linz map into the game. Breaking
 > changes are allowed until the MVP; every change bumps `format_version`.
+
+Since 0.7 the map comes in **regions**: a set of tiles of the global Web-Mercator grid (ADR 0012,
+base zoom 14 ≈ 1.6 km), each tile in its own East-North-Up frame, listed in one `manifest.json`.
+The per-tile parts (`terrain.bin`, `groundcover.bin`, `lamps.bin`, `trees.bin`, `meshes.glb`) keep
+their 0.4 encodings (described further down); what changed is how they are packaged, the frame and
+which keys `tile.json` has. A 0.4 tile directory still loads for one release (as a one-tile region).
+
+## Regions (since 0.7)
+
+A region is a directory (e.g. `~/OmniaBus/data/tiles/linz38/`):
+
+```
+linz38/manifest.json
+linz38/<z>/<x>/<y>/<part>.zst      <part> in tile.json, terrain.bin, groundcover.bin, meshes.glb,
+                                    lamps.bin, trees.bin
+```
+
+The game finds regions as subdirectories with a `manifest.json` of `~/OmniaBus/data/tiles`,
+`user://tiles` or `OMNIABUS_TILE` (format 0.4 directories with a `tile.json` are found the same way).
+It derives each part's path from the tile id and the part name; the CDN/download cache of ADR
+0016 stores the same files content-addressed and is not described here.
+
+Every part is **one zstd frame** (RFC 8878, the importer writes level 19 with the content size in the
+header). `sha256` lives **only in the manifest** and covers the `.zst` file as stored; the game checks
+it before decompressing, then checks that the frame yields exactly `raw_size` bytes.
+`terrain.bin.zst` decompresses to the raw int16 residuals of the 0.4 encoding (encoding name
+`int16-le-pred2d`: the zstd frame is the part file itself now, not inside it).
+
+### `manifest.json`
+
+```jsonc
+{
+  "format": "omniabus-tile-manifest", "format_version": "0.7",
+  "id": "linz38", "name": "Linz",                      // name: region shown in the place search
+  "importer": { "name": "omniabus-importer", "version": "…" },
+  "grid": { "scheme": "web-mercator-xyz", "z": 14 },
+  "frame": "enu-v1",
+  "sources": [ … ], "attribution": [ "…" ],             // attribution must be shown (ODbL, CC BY)
+  "spawn": { "tile": "14/8841/5671", "position": [x, y, z], "heading_deg": 102.7 },  // in that tile's frame
+  "lines": [ { "osm_relation": 32260, "ref": "38", "name": "Bus 38: Rudolfstraße => Jäger im Tal",
+               "stops": [ 123, 456, … ],                // stop OSM ids in travel order
+               "tiles": [ "14/8841/5671", "14/8841/5672", … ] } ],  // tile of route piece 0, 1, …
+  "tiles": {
+    "14/8841/5671": {
+      "format_version": "0.7", "min_mesher": 1,
+      "origin": { "lon": 14.2932, "lat": 48.3214 }, "bounds_lonlat": [ w, s, e, n ],
+      "dem_covered_fraction": 1.0,
+      "parts": {
+        "tile.json":   { "file": "tile.json.zst", "sha256": "…", "size": 3196, "raw_size": 3184 },
+        "terrain.bin": { … }, "groundcover.bin": { … }, "meshes.glb": { … },
+        "lamps.bin": { … }, "trees.bin": { … } } } }
+}
+```
+
+- Tile ids are `"z/x/y"`. `tile.json`, `terrain.bin`, `groundcover.bin` and `meshes.glb` are required,
+  `lamps.bin` and `trees.bin` optional. Each part needs `sha256` (lowercase hex) and `raw_size`;
+  `file` is optional and, if present, must be `"<part>.zst"`. The game refuses parts whose
+  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin 32 MiB;
+  trees.bin 64 MiB; meshes.glb 256 MiB.
+- At most 1024 tiles per region (the game loads a region as a whole until tiles stream, ADR 0017).
+- `min_mesher`: version of the game's terrain mesher the tile needs; the game (mesher 1) refuses
+  tiles that need a newer one.
+- The game refuses the whole region on any broken entry, a missing or damaged part, a route piece
+  in a tile the region lacks, or a stop id no tile lists.
+
+### `tile.json` (0.7)
+
+As in 0.4 (below) with these differences:
+
+- `"format_version": "0.7"`, `"id"` = the manifest key (`"14/8841/5671"`), `"frame": "enu-v1"`.
+- `origin`: `{ "lon", "lat", "h": 0, "ecef": [X, Y, Z] }` — no `orthometric_height`.
+- `corners`: `[[x, z] NW, NE, SE, SW]`, the four geodetic tile corners in the tile frame. The game
+  refuses `bounds` and `corners` farther than 50 km from the origin, inverted `bounds` and corner
+  quads narrower than 1 m.
+- `terrain`: `encoding: "int16-le-pred2d"`, `width` = `depth` = 1025, `spacing` per tile so the grid
+  covers the tile's bounding box plus at least one sample of overlap, `min_x` = `min_z` =
+  `-512 * spacing` (grid centred on the origin); no `file`/`sha256` (those are in the manifest).
+  The overlap holds the real heights there, so neighbours agree on their shared edge (~1 cm).
+- `groundcover`, `lamps`, `trees`: as 0.4 without `file`/`sha256`.
+- `stops`: only the stops the tile owns; an `osm_id` is unique within the region.
+- `routes`: route **pieces** `{ osm_relation, ref, name, piece, points, lane_offsets }` in the tile
+  frame. Line `k`'s piece `i` is the entry with its `osm_relation` and `piece == i` in tile
+  `lines[k].tiles[i]`; the last point of piece `i` is the first point of piece `i + 1` (the same WGS84
+  vertex). No `stops` indices (the line lists them) and no `spawn` (the manifest has it).
+
+### Frame `enu-v1` and ownership
+
+- Each tile has a true East-North-Up frame (via ECEF) at the geodetic point of its Mercator tile
+  centre, ellipsoidal height 0; Godot axes `x = east`, `y = up`, `z = -north`, metres. All heights
+  are ellipsoidal (geoid applied, ADR 0007), so `y` includes the curvature drop away from the origin.
+- Ownership is decided once per region on half-open geodetic tile bounds: terrain triangles by
+  centroid, buildings by footprint centroid, trees, lamps and stops by position. Nothing appears twice.
+
+### Regions in the game (not part of the format)
+
+- The scene frame is the frame of one **anchor** tile: the tile of the chosen start place, else of
+  the region's spawn. Every other tile is a child node `Tile_<z>_<x>_<y>` placed by the exact rigid
+  transform between the two ECEF frames (computed in doubles, `world/geo.gd`).
+- Terrain is meshed per tile and clipped to the `corners` quad (the edges lean a few mm with the
+  ellipsoid normal, so the clip follows the tile's own frame); skirts hide the remaining cracks.
+  Collision is one square 1025² heightfield per tile (~80 ms to build; the non-square 0.4 grid took
+  ~3.8 s in Jolt). Road and building collision is built at load only for tiles within
+  `collision_reach` (600 m) of the bus, for the others when the bus comes that close (≤ 3 ms per
+  physics frame). Ground masks render one tile at a time, nearest to the bus first
+  (`ground_masks_done` when all are there). Street-light glow on a tile's terrain also uses the
+  lamps of its neighbours.
+- Routes are stitched from their pieces in the scene frame (the duplicate joint point is dropped).
+- Start places are `{tile_dir, tile, position, heading}` in the frame of the stop's tile. A route in
+  both a 0.4 tile and a 0.7 region (same relation and stop) is listed once, from the newer format.
+
+## Parts (encodings since 0.4)
+
+In a 0.4 tile directory the parts are plain files listed in `tile.json`:
 
 A tile is a directory:
 
@@ -59,7 +172,7 @@ The C++ mesher (`src/terrain/`) builds the terrain from `terrain.bin` as the 0.3
 of the nearest sample in the vertex RGB and the street-light glow computed from the `lamps.bin`
 heads (point lights with the cosine law, 30 m reach; LOD 0 and 1 only) in the vertex alpha.
 
-## Coordinate frame (`frame: "flat-enu-v0"`)
+## Coordinate frame of 0.4 (`frame: "flat-enu-v0"`)
 
 - Origin: `origin.lon/lat` (WGS84) at the tile base height `origin.orthometric_height`.
 - Axes follow ADR 0007's Godot mapping: `x = east`, `y = up`, `z = -north`, metres (SI).
@@ -67,7 +180,7 @@ heads (point lights with the cosine law, 30 m reach; LOD 0 and 1 only) in the ve
   minus the base height. Earth curvature is ignored inside a tile (< 0.5 m within 2.5 km).
   A later version moves to ellipsoidal heights (geoid applied) as ADR 0007 requires.
 
-## `tile.json`
+## `tile.json` (0.4)
 
 ```jsonc
 {
@@ -112,6 +225,12 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## Changelog
 
+- 0.7 (ADR 0012, migration steps 0.5 + 0.7; placed objects follow as 0.8): regions of Web-Mercator
+  z14 tiles with a `manifest.json` (sha256, sizes, lines, spawn) and every part zstd-compressed in
+  `<z>/<x>/<y>/<part>.zst`; frame `enu-v1` (true ENU via ECEF, ellipsoidal heights, tile `corners`);
+  square 1025² terrain grid with overlap; route pieces per tile stitched by the game; stops owned by
+  one tile. 0.4 tiles still load for one release.
+
 - 0.4 (ADR 0012, migration step 1): terrain meshed by the game from the heightfield — no
   `terrain_*` meshes in the glb; `terrain.bin` int16 with `offset`/`step`, 2-D predictor, zstd;
   ground cover as its own 4 m `uint8` raster with a palette of class names (was: terrain vertex
@@ -126,5 +245,6 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## v0 limitations
 
-No global tile grid (one ad-hoc tile), no intersection polygons, bridges or tunnels
-(tunnels are skipped), no building multipolygons/parts, no streaming.
+No intersection polygons, bridges or tunnels
+(tunnels are skipped), no building multipolygons/parts, no placed objects (0.8), no streaming
+(a region loads as a whole).

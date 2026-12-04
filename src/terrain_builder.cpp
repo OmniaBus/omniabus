@@ -136,9 +136,31 @@ Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary 
 	const ot::LampLight lamps(std::vector<float>(lamp_heads.ptr(), lamp_heads.ptr() + lamp_heads.size()), min_x, min_z,
 			min_x + (hf.width - 1) * hf.spacing, min_z + (hf.depth - 1) * hf.spacing);
 
+	ot::MeshParams params;
+	if (terrain.has("clip")) {
+		// Format 0.7: the tile's corner quad NW, NE, SE, SW as [[x, z], ...] (tile `corners`).
+		const Variant v = terrain["clip"];
+		const Array corners = v.get_type() == Variant::ARRAY ? Array(v) : Array();
+		bool ok = corners.size() == 4;
+		for (int64_t i = 0; ok && i < 4; ++i) {
+			const Variant c = corners[i];
+			const Array xz = c.get_type() == Variant::ARRAY ? Array(c) : Array();
+			ok = xz.size() == 2 && (xz[0].get_type() == Variant::FLOAT || xz[0].get_type() == Variant::INT) &&
+					(xz[1].get_type() == Variant::FLOAT || xz[1].get_type() == Variant::INT);
+			if (ok) {
+				params.quad.xz[size_t(i * 2)] = double(xz[0]);
+				params.quad.xz[size_t(i * 2 + 1)] = double(xz[1]);
+			}
+		}
+		if (!ok || !params.quad.valid()) {
+			UtilityFunctions::push_error("terrain: invalid tile corners " + v.stringify());
+			return {};
+		}
+		params.clip = true;
+	}
 	const auto start = std::chrono::steady_clock::now();
 	const int threads = int(std::max(1u, std::thread::hardware_concurrency()));
-	const std::vector<ot::ChunkMesh> chunks = ot::mesh_terrain(hf, has_ground ? &gc : nullptr, &lamps, ot::MeshParams(), threads);
+	const std::vector<ot::ChunkMesh> chunks = ot::mesh_terrain(hf, has_ground ? &gc : nullptr, &lamps, params, threads);
 	const double mesh_ms = ms_since(start);
 
 	const auto upload = std::chrono::steady_clock::now();

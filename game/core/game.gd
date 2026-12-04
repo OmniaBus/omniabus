@@ -93,7 +93,8 @@ var _defaults := {}
 var _save_timer: Timer
 var _shadow_level := 0  # last applied shadow atlas level (the server calls are skipped when unchanged)
 
-## Place chosen in the menu: {tile_dir, name, position: Vector3, heading: float} or {}.
+## Place chosen in the menu (PlaceCatalog): {tile_dir (region directory), tile (tile id; position and
+## heading are in its frame), name, position: Vector3, heading: float, line, towards} or {}.
 var start_place := {}
 
 ## True when started with --check-package (core/package_check.gd): check, print, quit.

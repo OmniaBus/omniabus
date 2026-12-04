@@ -33,6 +33,9 @@ func _process(_d: float) -> bool:
 		_place()
 		_apply()
 		return false
+	if _scene.get_node("TileWorld").ground_masks_pending():  # strips and read-backs skew the first variants
+		_frame = 0
+		return false
 	_frame += 1
 	if _frame > 40:
 		_gpu += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())

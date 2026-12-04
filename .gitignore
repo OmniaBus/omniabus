@@ -72,3 +72,7 @@ __pycache__/
 # game/vehicles/official.toml), never committed.
 /game/vehicles/*/
 !/game/vehicles/default/
+
+# Core dumps (a crashing test writes them into the working directory)
+/core
+/core.[0-9]*

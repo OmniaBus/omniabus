@@ -12,6 +12,7 @@ var _bus: Node3D
 var _cam: Camera3D
 var _route: Array
 var _acc := {}
+var _world: Node
 
 
 func _initialize() -> void:
@@ -30,9 +31,13 @@ func _process(_d: float) -> bool:
 		_bus.external_control = true
 		_bus.brake = 1.0
 		_cam = scene.get_node("Camera")
-		_route = scene.get_node("TileWorld").tile.routes[0].points
+		_world = scene.get_node("TileWorld")
+		_route = _world.tile.routes[0].points
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 		_next()
+		return false
+	if _world.ground_masks_pending():  # their strips and read-backs would count in the first spots
+		_frame = 0
 		return false
 	_frame += 1
 	if _frame > 60:
