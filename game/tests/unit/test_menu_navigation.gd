@@ -52,7 +52,7 @@ func _focus() -> Control:
 func test_home_lists_the_entries_and_has_no_back() -> void:
 	var menu := await _menu()
 	var texts: Array = menu.home.entries.get_children().map(func(b): return b.text)
-	assert_eq(texts, ["Fahren", "Linien", "Mods", "Einstellungen", "Beenden"])
+	assert_eq(texts, ["Fahren", "Linien", "Welt ansehen", "Mods", "Einstellungen", "Beenden"])
 	assert_false(menu.home.back_button.visible, "no back on the home screen")
 	assert_true(_focus() == menu.home.entry("Fahren"), "first entry focused")
 	await _esc()
@@ -61,7 +61,7 @@ func test_home_lists_the_entries_and_has_no_back() -> void:
 
 func test_every_entry_opens_a_screen_and_back_returns() -> void:
 	var menu := await _menu()
-	for name in ["Fahren", "Linien", "Mods", "Einstellungen"]:
+	for name in ["Fahren", "Linien", "Welt ansehen", "Mods", "Einstellungen"]:
 		var entry: Button = menu.home.entry(name)
 		entry.grab_focus()
 		entry.pressed.emit()
@@ -109,6 +109,23 @@ func test_start_place_search_and_primary() -> void:
 	s.search.text_changed.emit("")
 	assert_true(s.shown.size() > 0, "fixture tile places listed")
 	assert_true(s.bus.item_count >= 1, "bus choice")
+
+
+func test_welt_ansehen_starts_a_place_in_fly_mode() -> void:
+	var menu := await _menu()
+	var s: MenuScreen = menu.open_fly()
+	await tree.process_frame
+	assert_eq(s.title, "Welt ansehen")
+	assert_eq(s.primary_button.text, "Losfliegen")
+	assert_true(s.chosen_place().is_empty(), "nothing selected: nothing to start")
+	s.list.select(0)
+	var place: Dictionary = s.chosen_place()
+	assert_true(place.get("fly", false), "the place starts in fly mode")
+	assert_false(s.shown[0].has("fly"), "the catalogue's place stays unmarked")
+	var drive: MenuScreen = menu.open_start_place()
+	await tree.process_frame
+	drive.list.select(0)
+	assert_false(drive.chosen_place().has("fly"), "Fahren starts in the bus")
 
 
 func test_settings_categories_and_date_time_screen() -> void:

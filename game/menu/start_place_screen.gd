@@ -1,8 +1,11 @@
 extends MenuScreen
 ## Start place: search over the places of all local tiles (PlaceCatalog), pick the bus, go.
+## With `fly` ("Welt ansehen") the place starts in fly mode (world/fly_mode.gd).
 
 ## PlaceCatalog.places(); set before the screen is pushed (else read on _build).
 var places := []
+## Start in fly mode: the ghost camera instead of the driver's seat.
+var fly := false
 var search: LineEdit
 var list: ItemList
 var bus: OptionButton
@@ -12,7 +15,7 @@ var _vehicles: Array[Dictionary] = []
 
 
 func _build() -> void:
-	title = "Fahren"
+	title = "Welt ansehen" if fly else "Fahren"
 	if places.is_empty():
 		places = PlaceCatalog.places()
 	search = LineEdit.new()
@@ -39,7 +42,7 @@ func _build() -> void:
 	bus.item_selected.connect(func(i): Game.set_setting("vehicle", _vehicles[i].id))
 	bus_row.add_child(bus)
 
-	set_primary("Losfahren", go)
+	set_primary("Losfliegen" if fly else "Losfahren", go)
 	_filter()
 
 
@@ -88,7 +91,18 @@ func _update_primary() -> void:
 
 ## Starts at the selected place.
 func go() -> void:
+	var place := chosen_place()
+	if not place.is_empty():
+		Game.start_at(place)
+
+
+## The selected place as Game.start_at gets it (with `fly`: a copy marked fly), {} if none.
+func chosen_place() -> Dictionary:
 	var sel := list.get_selected_items()
 	if sel.is_empty():
-		return
-	Game.start_at(shown[sel[0]])
+		return {}
+	var place: Dictionary = shown[sel[0]]
+	if fly:
+		place = place.duplicate()
+		place.fly = true
+	return place

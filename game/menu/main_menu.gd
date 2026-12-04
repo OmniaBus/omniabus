@@ -1,6 +1,6 @@
 extends Control
 ## Main menu scene: a MenuStack with the home screen at its root (docs/ui/menu-guidelines.md).
-## Home → start place, lines, mods, settings, quit. Every screen is a MenuScreen; Esc / gamepad B
+## Home → start place, lines, look at the world (fly mode), mods, settings, quit. Every screen is a MenuScreen; Esc / gamepad B
 ## go back one screen everywhere.
 
 const HomeScreen := preload("res://menu/home_screen.gd")
@@ -27,6 +27,7 @@ func _ready() -> void:
 	home = HomeScreen.new()
 	home.add_entry("Fahren", open_start_place, "Startort und Bus wählen")
 	home.add_entry("Linien", open_lines, "Eine Linie suchen und an einer Haltestelle starten")
+	home.add_entry("Welt ansehen", open_fly, "Im Flugmodus frei über die Karte fliegen")
 	home.add_entry("Mods", open_mods, "Busse und Erweiterungen installieren")
 	home.add_entry("Einstellungen", open_settings, "Anzeige, Grafik, Zeit und Wetter")
 	home.add_entry("Beenden", func(): get_tree().quit())
@@ -41,6 +42,14 @@ func _exit_tree() -> void:
 func open_start_place() -> MenuScreen:
 	var s := StartPlaceScreen.new()
 	s.places = places
+	return stack.push(s)
+
+
+## The start place screen for fly mode ("Welt ansehen").
+func open_fly() -> MenuScreen:
+	var s := StartPlaceScreen.new()
+	s.places = places
+	s.fly = true
 	return stack.push(s)
 
 
