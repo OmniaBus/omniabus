@@ -24,10 +24,7 @@ func _browser(dir := DIR) -> Control:
 	b.catalogue = LineCatalogue.new(CatalogueSource.Local.new(dir))
 	b.start_requested.connect(func(place: Dictionary): _started.append(place))
 	add_to_tree(b)
-	for i in 30:  # a local catalogue loads at once; allow a few frames anyway
-		if b.lines_list.item_count > 0 or not b.status.text.ends_with("…"):
-			break
-		await tree.process_frame
+	await _settle(b)
 	return b
 
 
@@ -116,17 +113,14 @@ func _two_countries() -> Control:
 	yy.lines.remove_at(0)
 	Fixture.write(DIR, {"XT": Fixture.testland(), "YY": yy})
 	var b := await _browser()
-	for i in 60:
-		if b.status.text.begins_with("Stand"):
-			break
-		await tree.process_frame
 	assert_eq(b._cc, "", "two countries: none opened")
 	return b
 
 
+## Waits until the browser's catalogue fetches (country files decode on a worker) are done.
 func _settle(b: Control) -> void:
-	for i in 120:
-		if b._loading == 0:
+	for i in 1200:
+		if b._loading == 0 and not b.status.text.ends_with("…"):
 			break
 		await tree.process_frame
 	await tree.process_frame
@@ -197,6 +191,7 @@ func test_main_menu_opens_the_browser() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)
 	menu.open_lines()
+	await _settle(menu._lines)
 	assert_true(menu._lines.visible)
 	assert_false(menu._main.visible)
 	menu._lines.closed.emit()

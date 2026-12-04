@@ -31,6 +31,14 @@ var source: CatalogueSource
 var index := {}
 var last_error := ""
 var _countries := {}  # cc -> parsed country
+var _tasks: Array[int] = []  # decode tasks still running
+
+
+func _notification(what: int) -> void:
+	# Every pool task must be waited for, also when the game quits during a load.
+	if what == NOTIFICATION_PREDELETE:
+		for task in _tasks:
+			WorkerThreadPool.wait_for_task_completion(task)
 
 
 func _init(from: CatalogueSource) -> void:
@@ -83,8 +91,10 @@ func country(cc: String) -> Dictionary:
 	var box := {}
 	var snapshot: String = index.snapshot
 	var task := WorkerThreadPool.add_task(func(): box.result = decode_country(stored, entry, snapshot))
+	_tasks.append(task)
 	while not WorkerThreadPool.is_task_completed(task):
 		await (Engine.get_main_loop() as SceneTree).process_frame
+	_tasks.erase(task)
 	WorkerThreadPool.wait_for_task_completion(task)
 	var parsed: Dictionary = box.result
 	if not parsed.error.is_empty():
