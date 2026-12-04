@@ -161,7 +161,8 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	if err != OK:
 		return err
 	t = _time("terrain meshes", t)
-	_assign_materials(scene)
+	_assign_materials(scene)  # includes the flat building normals
+	t = _time("materials + building normals", t)
 	_add_collision_bodies(node)
 	_collision_tiles.append([_scene_rect(meta, node.transform), scene, node])
 	_apply_visibility_ranges(scene)
@@ -833,11 +834,35 @@ func _assign_materials(root: Node) -> void:
 				if prefix != "terrain" and prefix != "buildings":
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				if prefix == "buildings":
+					_flatten_normals(mi.mesh)
 					# Thin single-sided roofs self-shadow badly (acne) unless both sides
 					# are rendered into the shadow map.
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 				if OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## The building shader takes its wall direction from the vertex normal: it must be the flat face
+## normal, but the tile has none and the glTF import would smooth generated ones across corners.
+static func _flatten_normals(mesh: Mesh) -> void:
+	var array_mesh := mesh as ArrayMesh
+	if array_mesh == null:
+		return
+	var surfaces: Array = []
+	for i in array_mesh.get_surface_count():
+		var arrays := array_mesh.surface_get_arrays(i)
+		if arrays[Mesh.ARRAY_VERTEX] == null:
+			return
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		arrays[Mesh.ARRAY_NORMAL] = TerrainBuilder.flat_normals(arrays[Mesh.ARRAY_VERTEX], indices)
+		arrays[Mesh.ARRAY_TANGENT] = null
+		surfaces.append([array_mesh.surface_get_primitive_type(i), arrays])
+	# Rebuilding the surfaces drops what the glTF import added besides the arrays (generated LODs,
+	# shadow mesh, surface names); building meshes are drawn with visibility ranges and a material
+	# override, and keep vertices, indices, colours and UVs.
+	array_mesh.clear_surfaces()
+	for surface: Array in surfaces:
+		array_mesh.add_surface_from_arrays(surface[0], surface[1])
 
 
 ## Stop poles stand at the right-hand road edge, next to the stop position on the route.

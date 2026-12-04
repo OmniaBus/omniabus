@@ -6,6 +6,8 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 
 namespace godot {
 
@@ -32,6 +34,13 @@ public:
 	// row-major. Empty with an error on a malformed file.
 	static PackedFloat32Array decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
 			double offset, double step);
+
+	// Flat (per-face) normals for a triangle mesh, one per vertex: the tile's building meshes carry
+	// no normals and Godot's glTF import smooths the ones it generates across the corners of a
+	// building. `indices` empty = a plain triangle list. A vertex shared by several triangles
+	// keeps the normal of the last one; degenerate triangles give (0, 1, 0). Front faces are
+	// clockwise (Godot), so the normals point out of them.
+	static PackedVector3Array flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices);
 
 	// Meshes the heightfield. `terrain`: width, depth, spacing, min_x, min_z (tile.json), optional
 	// `clip`: the tile's corners [[x, z] NW, NE, SE, SW] (format 0.7) — the mesh ends on that quad.
