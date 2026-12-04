@@ -46,6 +46,7 @@ Wheel positions and body size match the physics (`src/sim/bus_params.h`), checke
 | `SteeringWheel` | pivot + mesh | Origin at the hub; local +y is the column axis (pointing at the driver). The game turns it about +y with the steering input. |
 | `Body_LOD0/1/2` | mesh | Body shell with roof units (LOD 0/1 also underbody and wheel housings). LOD 2 has no door openings (doors painted on). |
 | `Cab` | mesh | Driver's cab seen through the windscreen and from the driver's seat: inner skin of pillars/roof, floor, partition, console, seat. |
+| `DriverEye` | empty | The seated driver's eye point (-0.75, 1.95, -4.65); the driver camera sits here and looks along −z. |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`): coarse body, mirrors, wheels at nominal height. Body, doors, wheels and details cast no shadow themselves — every shadow-casting instance costs draw calls in each shadow split. |
 
 ### Level of detail and shadows

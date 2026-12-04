@@ -3,7 +3,8 @@ extends CanvasLayer
 
 @export var bus_path: NodePath
 
-const SWITCH_LABELS := { "doors": "Türen", "stop_request": "Halt" }
+const SWITCH_LABELS := { "doors": "Türen", "door_front": "Vordertür", "stop_request": "Halt", "kneel": "Absenken",
+	"destination": "Ziel" }
 
 var _bus: BusVehicle
 var _speed: Label
@@ -102,6 +103,8 @@ func _telltales() -> String:
 		lit.append("TÜR")
 	if _bus.lamp("door_warning") > 0.5:
 		lit.append("⚠")
+	if _bus.lamp("kneel") > 0.5:
+		lit.append("ABGESENKT")
 	return "   ".join(lit)
 
 

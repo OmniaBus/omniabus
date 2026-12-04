@@ -61,12 +61,29 @@ func test_driver_view_and_toggle() -> void:
 	cam._unhandled_input(c)
 	cam._process(0.016)
 	assert_eq(cam.mode, RIG.Mode.DRIVER)
-	# Driver seat (-0.75, 2.3, -4.9) in bus coordinates, rotated by 180°.
-	assert_vec_near(cam.global_position, Vector3(10.75, 2.3, 14.9), 1e-4, "eye position")
+	# Default eye (-0.75, 1.95, -4.65) in bus coordinates, rotated by 180°.
+	assert_vec_near(cam.global_position, Vector3(10.75, 1.95, 14.65), 1e-4, "eye position")
 	assert_true((-cam.global_transform.basis.z).z > 0.95, "looks ahead (south)")
 	assert_near(cam.fov, 75.0, 1e-6, "driver fov")
 	cam._unhandled_input(c)
 	assert_eq(cam.mode, RIG.Mode.CHASE, "C toggles back")
+
+
+func test_driver_eye_comes_from_the_bus() -> void:
+	set_env("OMNIABUS_CAMERA", "driver")
+	var root := Node3D.new()
+	var target := preload("res://tests/unit/fixtures/eyed_target.gd").new()
+	target.name = "Bus"
+	target.driver_eye = Vector3(-0.8, 1.7, -5.2)
+	root.add_child(target)
+	var cam: Camera3D = RIG.new()
+	cam.target_path = NodePath("../Bus")
+	root.add_child(cam)
+	add_to_tree(root)
+	cam._process(0.016)
+	assert_vec_near(cam.global_position, Vector3(-0.8, 1.7, -5.2), 1e-4, "eye from the bus's driver_eye")
+	var look := -cam.global_transform.basis.z
+	assert_true(look.y < 0.0 and look.z < -0.99, "looks ahead and slightly down")
 
 
 func test_env_starts_in_driver_view() -> void:

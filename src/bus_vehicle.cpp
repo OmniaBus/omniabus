@@ -30,6 +30,11 @@ void BusVehicle::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "brake", PROPERTY_HINT_RANGE, "0,1,0.01", PROPERTY_USAGE_NONE), "set_brake", "get_brake");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "steering", PROPERTY_HINT_RANGE, "-1,1,0.01", PROPERTY_USAGE_NONE), "set_steering", "get_steering");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "parking_brake", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_parking_brake", "get_parking_brake");
+	ClassDB::bind_method(D_METHOD("set_kneel", "value"), &BusVehicle::set_kneel);
+	ClassDB::bind_method(D_METHOD("get_kneel"), &BusVehicle::get_kneel);
+	ClassDB::bind_method(D_METHOD("get_kneel_position"), &BusVehicle::get_kneel_position);
+	ClassDB::bind_method(D_METHOD("can_kneel"), &BusVehicle::can_kneel);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "kneel", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_kneel", "get_kneel");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "selector", PROPERTY_HINT_RANGE, "-1,1,1", PROPERTY_USAGE_NONE), "set_selector", "get_selector");
 
 	ClassDB::bind_method(D_METHOD("get_speed"), &BusVehicle::get_speed);
@@ -50,6 +55,7 @@ bool BusVehicle::apply_package(const Ref<BusPackage> &p_package) {
 	ERR_FAIL_COND_V_MSG(p_package.is_null() || !p_package->is_loaded(), false, "apply_package: package not loaded");
 	const omnia::package::VehicleDefinition &d = p_package->definition();
 	sim_ = omnia::sim::BusSim(d.sim);
+	kneeling_ = omnia::sim::Kneeling(d.kneeling);
 	set_mass(d.body.mass);
 	const omnia::package::Vec3 &com = d.body.center_of_mass;
 	set_center_of_mass_mode(CENTER_OF_MASS_MODE_CUSTOM);
@@ -178,6 +184,7 @@ void BusVehicle::_integrate_forces(PhysicsDirectBodyState3D *p_state) {
 	PhysicsDirectSpaceState3D *space = p_state->get_space_state();
 
 	update_steering();
+	kneeling_.step(dt, kneel_request_, get_speed());
 
 	WheelContact contacts[4];
 	Vector3 contact_points[4];
@@ -194,21 +201,24 @@ void BusVehicle::_integrate_forces(PhysicsDirectBodyState3D *p_state) {
 		ray_->set_to(mount - up * max_length);
 		const Dictionary hit = space->intersect_ray(ray_);
 
+		// Kneeling lets air out of the springs: a shorter free length lowers the body there by
+		// the same amount (equal compression on both sides, so the anti-roll bar does not resist).
+		const double rest = std::max(w.rest_length - kneeling_.offset(i), 0.01);
 		w.grounded = false;
 		w.compression = 0.0;
-		w.length = w.rest_length;
+		w.length = rest;
 		if (hit.is_empty()) {
 			continue;
 		}
 		const Vector3 hit_pos = hit["position"];
 		const double dist = mount.distance_to(hit_pos);
 		const double length = dist - wp.radius;
-		if (length >= w.rest_length) {
+		if (length >= rest) {
 			continue;
 		}
 		w.grounded = true;
 		w.length = std::max(length, 0.0);
-		w.compression = w.rest_length - w.length;
+		w.compression = rest - w.length;
 		contact_points[i] = hit_pos;
 
 		const Vector3 normal = Vector3(hit["normal"]).normalized();

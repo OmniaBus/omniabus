@@ -1,6 +1,8 @@
 # ADR 0012: Global tile grid and tile content
 
-- **Status:** Accepted (2026-12-03, all recommendations; see "Decisions" at the end)
+- **Status:** Accepted (2026-12-03, all recommendations; see "Decisions" at the end),
+  **amended by [ADR 0017](0017-on-demand-tiles-and-line-catalogue.md)** (recipes, on-demand
+  tiles; see "Amendment by ADR 0017" at the end)
 - **Date:** 2026-12-03 (extended the same day after maintainer feedback)
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid
   and tile size). Builds on ADR 0004 (overlay linked by OSM ids). Related: ADR 0014
@@ -326,3 +328,16 @@ All recommendations accepted:
 6. Superseded data releases stay on the CDN for **90 days**; signing follows the phases of
    ADR 0016 (phase 1 unsigned, phase 2 signed heads once mirrors or offline heads need it).
 7. Old format majors are kept for **12 months or two game releases** after the MVP.
+
+## Amendment by ADR 0017 (2026-12-04)
+
+- A **data release** is split into a **recipe** (the world-wide inputs: format, importer
+  version, OSM snapshot, DEM set, style rules) and the **releases** that list the tiles built
+  from it so far. Tiles are built on demand; a release may list only part of a region, and
+  region manifests grow with each daily **fold** (same `release` number, higher `fold`).
+- Overlay entries reach tiles through a per-tile **overlay digest**, pinned by a
+  content-addressed overlay index named in the release index (ADR 0017 §2).
+- Region manifests are no longer complete by construction; a missing tile is looked up at its
+  write-once entry path and otherwise built on request (ADR 0017 §2–§4).
+- The ODbL release note names the recipe; OSM inputs are kept once per snapshot (ADR 0017
+  §5, §7).

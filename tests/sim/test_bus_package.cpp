@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "package/bus_package.h"
+#include "package/semver.h"
 #include "sim/bus_sim.h"
+#include "sim/kneeling.h"
 
 #include "check.h"
 #include "suites.h"
@@ -242,6 +244,35 @@ void test_validation() {
 		text.replace(text.find("damping_ratio = 0.3"), 19,
 				"damping_ratio = 0.3\n[suspension.kneeling]\nside = \"right\"\nlowering = 0.07\nlower_time = 2.0\nraise_time = 3.0");
 		check(parse_vehicle(text, "vehicle.toml", k, e) && k.has_kneeling, "kneeling section enables the kneel output");
+		check(k.kneeling.enabled && k.kneeling.right && !k.kneeling.left && k.kneeling.lowering == 0.07 &&
+						k.kneeling.lower_time == 2.0 && k.kneeling.raise_time == 3.0,
+				"kneeling parameters are kept for the suspension");
+		std::string deep = text;
+		deep.replace(deep.find("lowering = 0.07"), 15, "lowering = 0.15");
+		deep.replace(deep.find("nominal_length = 0.35"), 21, "nominal_length = 0.1");
+		VehicleDefinition kd;
+		std::vector<std::string> ke;
+		check(!parse_vehicle(deep, "vehicle.toml", kd, ke) && has_error(ke, "must be less than suspension.nominal_length"),
+				"kneeling must leave spring travel");
+	}
+	{
+		const std::string sounds = "[scripts]";
+		const std::string with_sounds =
+				"[[sounds]]\nname = \"door_buzzer\"\nkind = \"buzzer\"\n[[sounds]]\nname = \"stop_chime\"\nkind = \"chime\"\n"
+				"node = \"Cab\"\n[scripts]";
+		std::string text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
+		text.replace(text.find(sounds), sounds.size(), with_sounds);
+		VehicleDefinition d2;
+		std::vector<std::string> e2;
+		check(parse_vehicle(text, "vehicle.toml", d2, e2, 2) && d2.sounds.size() == 2 && d2.sounds[0].kind == "buzzer" &&
+						d2.sounds[1].node == "Cab",
+				"format 0.2: [[sounds]] with name, kind, node");
+		VehicleDefinition d1;
+		std::vector<std::string> e1;
+		check(!parse_vehicle(text, "vehicle.toml", d1, e1, 1) && has_error(e1, "needs format_version \"0.2\""),
+				"format 0.1 refuses [[sounds]]");
+		check(has_error(errors_with("[scripts]", "[[sounds]]\nname = \"b\"\nkind = \"siren\"\n[scripts]"), "must be one of"),
+				"sound kinds");
 	}
 	check(has_error(errors_with("name = \"middle\"", "name = \"Middle Door\""), "a-z, 0-9 or _"), "signal names");
 	check(has_error(errors_with("files = [\"scripts/doors.lua\"]", "files = [\"../../evil.lua\"]"), "relative path inside"),
@@ -382,6 +413,119 @@ void test_manifest_validation() {
 	check(errors_for("[dependencies]", "[dependencies]\n\"someone.sound-pack\" = \">=1.2\"").empty(), "dependencies");
 	check(has_error(errors_for("[dependencies]", "[dependencies]\n\"someone.sound-pack\" = \"\""), "must not be empty"),
 			"dependency requirements must not be empty");
+	check(has_error(errors_for("[dependencies]", "[dependencies]\n\"someone.sound-pack\" = \"newest\""),
+				  "not a version requirement"),
+			"dependency requirements are checked");
+	check(has_error(errors_for("game_version = \">=0.1\"", "game_version = \">= zero\""), "game_version: is not a version"),
+			"game_version requirements are checked");
+	check(errors_for("format_version = \"0.1\"", "format_version = \"0.2\"").empty(), "format 0.2 is supported");
+	check(has_error(errors_for("version = \"0.1.0\"", "version = \"0.1.0+build.5\""), "semantic version"),
+			"no +build metadata in package versions (mod index, ADR 0015)");
+}
+
+void test_semver() {
+	std::printf("versions and requirements\n");
+	struct Case {
+		const char *req, *version;
+		bool match;
+	};
+	const Case cases[] = {
+		{ ">=0.1", "0.1.0", true }, { ">=0.1", "0.0.9", false }, { ">=0.3", "0.1.0", false },
+		{ "^1.4", "1.9.0", true }, { "^1.4", "2.0.0", false }, { "1.4", "1.4.0", true }, { "1.4", "1.3.9", false },
+		{ "^0.2.3", "0.2.9", true }, { "^0.2.3", "0.3.0", false }, { "^0.0.3", "0.0.4", false }, { "^0", "0.9.9", true },
+		{ "^0.0", "0.0.9", true }, { "^0.0", "0.1.0", false },
+		{ "~1.4.2", "1.4.9", true }, { "~1.4.2", "1.5.0", false }, { "~1", "1.9.0", true },
+		{ "=2.0.0", "2.0.0", true }, { "=2.0.0", "2.0.1", false }, { "=2.0", "2.0.7", true },
+		{ "<=1.2", "1.2.9", true }, { "<=1.2", "1.3.0", false }, { ">1.2", "1.2.9", false }, { ">1.2", "1.3.0", true },
+		{ ">1.2.3", "1.2.4", true }, { "<2", "1.99.0", true }, { "<2", "2.0.0", false },
+		{ ">=1.2, <2", "1.5.0", true }, { ">=1.2, <2", "2.0.0", false }, { " >= 1.2 ,< 2 ", "1.2.0", true },
+		{ "*", "7.0.0", true }, { "1.*", "1.7.0", true }, { "1.*", "2.0.0", false }, { "1.2.x", "1.2.5", true },
+		// Pre-releases only match a requirement naming one of the same MAJOR.MINOR.PATCH.
+		{ ">=0.1", "0.2.0-beta.1", false }, { ">=0.2.0-alpha", "0.2.0-beta.1", true },
+		{ ">=0.2.0-alpha", "0.3.0-beta.1", false }, { ">=0.2.0-alpha", "0.3.0", true }, { "*", "1.0.0-rc.1", false },
+		// Pre-release precedence (SemVer 2.0 example order).
+		{ "<1.0.0-alpha.1", "1.0.0-alpha", true }, { "<1.0.0-alpha.beta", "1.0.0-alpha.1", true },
+		{ "<1.0.0-beta.11", "1.0.0-beta.2", true }, { "<1.0.0-rc.1", "1.0.0-beta.11", true },
+		{ ">1.0.0-rc.1", "1.0.0", true }, { ">=1.0.0-next", "1.0.0-next", true },
+	};
+	bool ok = true;
+	for (const Case &c : cases) {
+		if (version_matches(c.req, c.version) != c.match) {
+			std::printf("         \"%s\" vs %s: expected %s\n", c.req, c.version, c.match ? "match" : "no match");
+			ok = false;
+		}
+	}
+	check(ok, "Cargo requirement semantics (partial versions, caret, tilde, pre-releases)");
+	const char *bad_req[] = { "", "newest", ">=", ">=1.2.3.4", "1.*.3", "*.1", ">=01.2", "1.2-beta", ">=1.2,", "=>1.2", "^^1" };
+	ok = true;
+	for (const char *r : bad_req) {
+		VersionRequirement req;
+		std::string why;
+		if (parse_requirement(r, req, why)) {
+			std::printf("         accepted requirement '%s'\n", r);
+			ok = false;
+		}
+	}
+	check(ok, "malformed requirements are refused");
+	const char *bad_ver[] = { "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3-01", "1.2.*", "1.2.3+", "v1.2.3", "1.2.3 " };
+	ok = true;
+	for (const char *v : bad_ver) {
+		Version x;
+		if (parse_version(v, x)) {
+			std::printf("         accepted version '%s'\n", v);
+			ok = false;
+		}
+	}
+	Version b;
+	check(ok && parse_version("1.2.3-rc.1+build.7", b) && b.pre.size() == 2 && !parse_version("1.2.3+b", b, false),
+			"malformed versions are refused; build metadata only where allowed");
+}
+
+void test_kneeling() {
+	std::printf("kneeling\n");
+	KneelingParams p;
+	p.enabled = true;
+	p.left = false;
+	p.right = true;
+	p.lowering = 0.08;
+	p.lower_time = 2.0;
+	p.raise_time = 4.0;
+	Kneeling k(p);
+	const double dt = 1.0 / 120.0;
+	for (int i = 0; i < 120; ++i) {
+		k.step(dt, true, 0.0);
+	}
+	check_near(k.position(), 0.5, 1e-9, "lowers over lower_time");
+	check_near(k.offset(1), 0.04, 1e-9, "front right spring shortened");
+	check_near(k.offset(3), 0.04, 1e-9, "rear right spring shortened");
+	check(k.offset(0) == 0.0 && k.offset(2) == 0.0, "left side stays up");
+	for (int i = 0; i < 240; ++i) {
+		k.step(dt, true, 0.0);
+	}
+	check_near(k.position(), 1.0, 1e-12, "fully lowered, clamped");
+	for (int i = 0; i < 120; ++i) {
+		k.step(dt, false, 0.0);
+	}
+	check_near(k.position(), 0.75, 1e-9, "rises over raise_time");
+	k.step(dt, true, 2.0);
+	check(k.position() < 0.75, "above walking speed a lowered bus rises");
+	Kneeling up(p);
+	for (int i = 0; i < 120; ++i) {
+		up.step(dt, true, 1.5);
+	}
+	check(up.position() == 0.0, "no kneeling above walking speed (5 km/h)");
+	for (int i = 0; i < 120; ++i) {
+		up.step(dt, true, -1.0);
+	}
+	check(up.position() > 0.0, "kneels at walking speed, also reversing");
+	KneelingParams both = p;
+	both.left = true;
+	Kneeling kb(both);
+	kb.step(10.0, true, 0.0);
+	check(kb.offset(0) == 0.08 && kb.offset(3) == 0.08, "side both lowers all wheels");
+	Kneeling none;
+	none.step(1.0, true, 0.0);
+	check(none.position() == 0.0, "no kneeling without [suspension.kneeling]");
 }
 
 void test_safe_paths() {
@@ -410,4 +554,6 @@ void run_bus_package_tests() {
 	test_validation();
 	test_manifest_validation();
 	test_safe_paths();
+	test_semver();
+	test_kneeling();
 }

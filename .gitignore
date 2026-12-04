@@ -68,6 +68,11 @@ Thumbs.db
 __pycache__/
 *.pyc
 
+# Official vehicle packages fetched by tools/fetch_official_packages.py (pinned in
+# game/vehicles/official.toml), never committed.
+/game/vehicles/*/
+!/game/vehicles/default/
+
 # Core dumps (a crashing test writes them into the working directory)
 core
 core.[0-9]*
