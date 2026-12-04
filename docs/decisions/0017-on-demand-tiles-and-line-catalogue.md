@@ -246,8 +246,8 @@ Base tile at Linz: z14 ≈ **1.63 km**. Time to cross one tile: **50 km/h ≈ 11
   client poll and download (20–40 s) ≈ **200–280 s**. (Measured 2026-12-04: the first real
   0.7 region build — 24 z14 tiles of the line-38 region — took ~6 min locally, ~15 s per
   tile, so the ~120 s build share is conservative; the policy stays as it is.) That holds
-  only if every new tile gets **its own job** (§4) — 5–9 tiles of one z8 region in a single 4-vCPU job would take
-  ~10 min. So on cold land the 5×5 misses the soft deadline at any speed (a tile appears
+  only if every new tile gets **its own job** (§4) — 5–9 tiles of one z8 region in a single
+  4-vCPU job would take ~10 min. So on cold land the 5×5 misses the soft deadline at any speed (a tile appears
   late at the edge of the load set) and the hard deadline from ~50 km/h on. Therefore:
 - **Look-ahead:** the client also requests tiles in a 3-tile-wide cone
   along its heading, as far as it drives in **~300 s** at its current speed (at least the
@@ -410,8 +410,8 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
 - **Shards are cut lazily** (decision 6): only for regions with requests in the last 90 days
   plus curated ones, the rest **from the stored extracts** of the same snapshot when first
   requested (the first request in a new region waits for its shard, ~5–15 min). Shards for
-  all regions every month come once there are players worldwide. The size of a full set is **to be measured**: the planet PBF is ~80
-  GB, and buffers plus complete relations duplicate data along every shard edge — estimate
+  all regions every month come once there are players worldwide. The size of a full set is
+  **to be measured**: the planet PBF is ~80 GB, and buffers plus complete relations duplicate data along every shard edge — estimate
   ~100–150 GB per snapshot.
 - **DEM:** read only the tile window from cloud-optimised GeoTIFFs over `/vsicurl/`, as today
   for BEV: national 1 m DTMs where the recipe lists one (Austria: BEV ALS DTM), else
