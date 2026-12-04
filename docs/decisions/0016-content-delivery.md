@@ -1,7 +1,9 @@
 # ADR 0016: Content delivery — Cloudflare R2, URL layout, publishing, mirrors
 
 - **Status:** Accepted (2026-12-03, by the maintainer: provider — domain `omniabus.org` at
-  Cloudflare, CDN = Cloudflare R2 —, phasing (§0) and the decisions listed at the end)
+  Cloudflare, CDN = Cloudflare R2 —, phasing (§0) and the decisions listed at the end),
+  **amended by [ADR 0017](0017-on-demand-tiles-and-line-catalogue.md)** (on-demand tiles;
+  see "Amendment by ADR 0017" at the end)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN, attribution),
   ADR 0012 (grid, manifests, phased signing — accepted), ADR 0014 (asset packs, tile parts —
@@ -400,3 +402,26 @@ wired into any workflow), `tools/cdn/publish-world-signed.yml` (phase 2), `tools
    and no manual approval step (write access to the release repository is the gate).
 5. **Cache rule and rate limit later,** once traffic grows (1000 requests / 10 s per IP as the
    starting value).
+
+## Amendment by ADR 0017 (2026-12-04)
+
+Details and rationale in ADR 0017; in short:
+
+- **New keys** in `omniabus-cdn`: `tiles/<major>/r/<recipe>/<z>/<x>/<y>/<overlay digest>.json`
+  (write-once tile entries, immutable headers, `404` never cached), `catalogue/<major>/…`,
+  `overlay/<major>/…`, `sources/osm/<snapshot>/…` (extracts, shards, write-once shard
+  pointers), `sources/world/<major>/r/<recipe>/` (sources per recipe instead of per release
+  number) and the mutable marker `warming/<major>.json`.
+- **Release index** fields `recipe`, `catalogue` and `overlay`; **head** field `fold`.
+  No-rollback orders by `(release, fold, generated)`; the +100 bound applies to `release`
+  only. Publish check: a fold needs the live `release` (same recipe) and a higher `fold`; a
+  new recipe needs a higher `release`.
+- **GC roots** also cover the tile entries (and the parts they name) of live, retained and
+  warming recipes, the warming recipe's catalogue, overlay index and sources, and the source
+  snapshots those recipes name; GC re-lists entries right before deleting and never touches
+  `warming/`.
+- The daily **fold** is a scheduled workflow of the release repository (single writer).
+  A second publisher repository, **`tile-builder`**, has its own R2 token. New host
+  **`build.omniabus.org`** (Worker; serves no content).
+- **Phase 2:** a `build` signing role; unfolded tile entries are accepted only with a valid
+  `build` signature whose certificate is valid now.

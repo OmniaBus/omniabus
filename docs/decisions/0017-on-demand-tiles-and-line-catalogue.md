@@ -1,13 +1,15 @@
 # ADR 0017: On-demand tiles and a worldwide line catalogue
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted (2026-12-04, by the maintainer: all ten recommendations; see
+  "Decisions" at the end). Open action for the maintainer: read GitHub's current Actions
+  terms (§4, "GitHub terms").
+- **Date:** 2026-12-03 (accepted 2026-12-04)
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN), ADR 0012 (z14 grid,
   content-addressed parts, region manifests, releases, ODbL), ADR 0014 (regional styles,
   asset packs), ADR 0016 (Cloudflare R2, URL layout, publishing, GC, phases) — all accepted.
-- **Would amend (on acceptance):** ADR 0012 (a data release is split into a *recipe* and the
-  *releases* that list tiles built from it) and ADR 0016 (new key types, a build host, sources
-  stored per recipe). Details in "Relation to other ADRs".
+- **Amends:** ADR 0012 (a data release is split into a *recipe* and the *releases* that list
+  tiles built from it) and ADR 0016 (new key types, a build host, sources stored per recipe).
+  Details in "Relation to other ADRs"; both are marked *amended by 0017*.
 
 ## Context
 
@@ -72,7 +74,7 @@ small disks — worth re-checking if B runs into the limits of §4. **Community 
 (volunteers run the importer) need a way to trust results that someone else built; that is
 possible later by comparing two independent builds (determinism, §6), not now.
 
-## Decision (proposed)
+## Decision
 
 **Option D:** on-demand building (B) as the general mechanism, with curated regions that are
 built eagerly — first in line of the warm set at every recipe change (§2) — instead of only
@@ -241,11 +243,13 @@ Base tile at Linz: z14 ≈ **1.63 km**. Time to cross one tile: **50 km/h ≈ 11
   80 km/h). A cold tile needs: batching (≤ 5 s for start and ring requests) + CI start
   (30–60 s) + job setup (container, shard download from R2: 30–60 s) + build (~120 s, today's
   baked format; compact formats are likely faster — to be measured) + upload, callback,
-  client poll and download (20–40 s) ≈ **200–280 s**. That holds only if every new tile gets
-  **its own job** (§4) — 5–9 tiles of one z8 region in a single 4-vCPU job would take
+  client poll and download (20–40 s) ≈ **200–280 s**. (Measured 2026-12-04: the first real
+  0.7 region build — 24 z14 tiles of the line-38 region — took ~6 min locally, ~15 s per
+  tile, so the ~120 s build share is conservative; the policy stays as it is.) That holds
+  only if every new tile gets **its own job** (§4) — 5–9 tiles of one z8 region in a single 4-vCPU job would take
   ~10 min. So on cold land the 5×5 misses the soft deadline at any speed (a tile appears
   late at the edge of the load set) and the hard deadline from ~50 km/h on. Therefore:
-- **Look-ahead (proposed addition):** the client also requests tiles in a 3-tile-wide cone
+- **Look-ahead:** the client also requests tiles in a 3-tile-wide cone
   along its heading, as far as it drives in **~300 s** at its current speed (at least the
   5×5): 50 km/h → ~4.2 km, the third ring (hard deadline 352 s); 80 km/h → ~6.7 km, rings 3
   and 4 (hard deadline 294 s). Cost: 3–6 more requested tiles per crossing; only cold tiles
@@ -345,8 +349,9 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
 - **GitHub terms (risk):** GitHub's terms for Actions restrict it to producing, testing,
   deploying and publishing the repository's project and name "serverless computing" as not
   allowed. Building and publishing the project's own map data in batches is the former;
-  but a build service triggered by players could be read as the latter. **The maintainer
-  should read the current wording before accepting.** The design keeps an exit: the build
+  but a build service triggered by players could be read as the latter. **Open action:
+  the maintainer reads the current wording** (accepted 2026-12-04 on that condition, before
+  the build service goes live). The design keeps an exit: the build
   workflow is a plain script, so the same jobs can run on a self-hosted runner, a VPS
   (option C) or Cloudflare Containers without changing the client or the Worker API.
 - **Abuse and cost limits** (no accounts):
@@ -528,7 +533,7 @@ On-demand building needs tiles that can be built **one at a time**:
 - Release numbers still rise only with a new recipe (~monthly); folds raise the new `fold`
   serial instead, so ADR 0016's +100 bound keeps working for players who were offline.
 
-## Relation to other ADRs (applied on acceptance)
+## Relation to other ADRs (applied 2026-12-04)
 
 - **ADR 0012:** "data release" is split into the **recipe** (inputs) and **releases** (which
   built tiles are listed); a release may list only part of a region. Region manifests grow
@@ -548,41 +553,39 @@ On-demand building needs tiles that can be built **one at a time**:
 - **ADR 0006:** unchanged in spirit — the importer still builds tiles, on project
   infrastructure; the game still never reads raw sources.
 
-## Decisions for the maintainer
+## Decisions (maintainer, 2026-12-04)
+
+All ten recommendations accepted:
 
 1. **Approach:** on-demand building for the world + curated regions built eagerly, first in
-   the warm set (option D). *Recommendation: yes.* Alternatives: only pre-built countries
-   (A), own VPS (C).
-2. **Build backend:** Cloudflare Worker with one coordinator Durable Object + GitHub
-   Actions (`workflow_dispatch` via a GitHub App with only Actions: write, installed only on
-   a separate `tile-builder` repository), after the maintainer has checked GitHub's Actions
-   terms.
-   *Recommendation: yes, keep the build script portable;* fall back to a VPS or Cloudflare
-   Containers if GitHub objects or throughput is too low.
-3. **Request policy:** load 3×3, request 5×5, **plus a heading cone reaching ~300 s of
-   driving ahead**, one build job per start/ring tile, line pre-build from the catalogue's
-   tile list, start when the 3×3 is ready. *Recommendation: yes* — without the cone, cold
-   areas run into unbuilt land from ~50 km/h on (§3 timing).
+   the warm set (**option D**; not only pre-built countries (A), not an own VPS (C)).
+2. **Build backend:** Cloudflare Worker with one coordinator Durable Object + GitHub Actions
+   (`workflow_dispatch` via a GitHub App with only *Actions: write*, installed only on a
+   separate **`tile-builder`** repository); the build script stays portable, with a VPS or
+   Cloudflare Containers as fallback if GitHub objects or throughput is too low.
+   **Open action:** the maintainer reads GitHub's current Actions terms before the build
+   service goes live.
+3. **Request policy:** load 3×3, request 5×5, plus a **heading cone reaching ~300 s of
+   driving ahead**; one build job per start/ring tile; line pre-build from the catalogue's
+   tile list; start when the 3×3 is ready.
 4. **Versioning:** recipe + per-tile overlay digest + write-once tile entries + daily fold
-   (same release number, new `fold` serial); warm set (90 days) rebuilt before a new recipe
-   goes live, protected from GC while warming; per-session fallback to the previous recipe
-   with a swap once the new one covers the 3×3; switch after at most 7 days of warming.
-   *Recommendation: yes* — with a **warm-set cap** (e.g. 15 000 tiles, curated tiles
-   counted first) once a refresh no longer fits into that week (§4/§10, from ~20 000
-   tiles); tiles beyond it are rebuilt on request. A curated Austria needs more warming
-   capacity than that (§4).
-5. **Recipe cadence:** monthly OSM snapshot (with the catalogue). *Recommendation: monthly;*
-   an importer release may start a new recipe in between.
-6. **Source shards:** extracts are kept in any case (~3.50 USD/month). Shards for all regions
-   every month (+4.50–6.75 USD/month) vs. only demanded + curated regions, the rest cut
-   lazily from the stored extracts (first request in a new region waits ~5–15 min).
-   *Recommendation: lazily at first;* switch to all when there are players worldwide.
-7. **Line catalogue** per country with stops and tile lists, linked from the release index,
-   region path country → state → municipality. *Recommendation: yes.*
+   (same release number, new `fold` serial); warm set (90 days, curated tiles first) handed
+   to the coordinator, protected from GC while warming, switch after completion or at most
+   7 days; per-session fallback to the previous recipe with a swap once the new one covers
+   the 3×3; a **warm-set cap** (e.g. 15 000 tiles) once a refresh no longer fits into that
+   week (from ~20 000 tiles). A curated Austria needs more warming capacity than GitHub's
+   hosted runners give (§4).
+5. **Recipe cadence:** **monthly** OSM snapshot (with the catalogue); an importer release may
+   start a new recipe in between.
+6. **Source data:** extracts kept per snapshot (~3.50 USD/month); z8 shards cut **lazily**
+   from them for demanded + curated regions (first request in a new region waits
+   ~5–15 min); shards for all regions once there are players worldwide.
+7. **Line catalogue** per country with stops and tile lists (+ per-line tile-list objects),
+   linked from the release index, region path country → state → municipality.
 8. **Failed or late tiles:** soft barrier + message, no flat placeholder; terrain-only
-   fallback later. *Recommendation: yes.*
-9. **Abuse limits:** server-computed tile sets, per-IP and global budgets (5 000 tiles/day),
-   200-tile cap per line, Workers Free plan as a hard cost cap; no Turnstile in the game,
-   proof-of-work only if needed. *Recommendation: yes.*
-10. **Privacy:** no accounts or ids, hashed IPs ≤ 24 h, no tile ids in public runs or
-    issues, setting to turn on-demand building off. *Recommendation: yes.*
+   fallback later.
+9. **Abuse limits:** server-computed tile sets, per-IP and global budgets (5 000 cold
+   tiles/day), 200-tile cap per line, Workers Free plan as a hard cost cap; no Turnstile in
+   the game, proof-of-work only if needed.
+10. **Privacy:** no accounts or ids, hashed IPs ≤ 24 h, no tile ids in public runs or issues,
+    setting to turn on-demand building off.
