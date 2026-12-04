@@ -16,6 +16,7 @@ const MARGIN := UiStyle.MARGIN * 2  # left and right edge of the title and the p
 
 var fraction := 0.0  # shown progress 0..1, never decreasing
 var text := ""
+var failed := false  # show_error ran: the back button leaves a failed load (not a cancelled download)
 var _bar: ProgressBar
 var _step: Label
 var _percent: Label
@@ -141,12 +142,34 @@ func set_world_progress(f: float, what: String) -> void:
 
 
 func show_error(message: String) -> void:
+	failed = true
 	text = message
 	if _step:
 		_step.theme_type_variation = "WarnLabel"
 		_back.visible = true
 		_back.grab_focus()
 	_show()
+
+
+## Offers the way back while the running step can still be abandoned (a region download):
+## the button says `label` and emits back_requested; "" hides it again.
+func set_back_text(label: String) -> void:
+	if _back == null:
+		return
+	_back.text = label if not label.is_empty() else "Zurück zum Hauptmenü"
+	_back.visible = not label.is_empty()
+	if _back.visible:
+		_back.grab_focus()
+
+
+## Esc / gamepad B (ui_cancel) never reach the menu hidden below the screen; they press the
+## back button while it is shown (download running, load failed).
+func _input(event: InputEvent) -> void:
+	if event.is_echo() or not event.is_pressed() or not event.is_action("ui_cancel", true):
+		return
+	get_viewport().set_input_as_handled()
+	if _back != null and _back.visible:
+		back_requested.emit()
 
 
 ## Fades out and frees itself.

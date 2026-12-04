@@ -14,6 +14,7 @@ const STALL_TIMEOUT := 60.0
 const FRAME_BUDGET_MS := 8  # reading per frame, so the menu stays smooth
 
 var stall_timeout := STALL_TIMEOUT  # tests shorten it
+var frame_budget_ms := FRAME_BUDGET_MS  # several parallel instances share the frame (RegionDownload)
 var _clients: Array[HTTPClient] = []  # running transfers
 var _cancelled := false
 
@@ -71,7 +72,7 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 
 
 ## Drives a non-blocking HTTPClient from the main loop: reads as much as is available per frame
-## (within FRAME_BUDGET_MS), so HTTPS downloads are not limited to one TLS record per frame, and
+## (within frame_budget_ms), so HTTPS downloads are not limited to one TLS record per frame, and
 ## a stalled server never blocks anything (HTTPRequest's threaded mode blocks in a read; its
 ## unthreaded mode reads one chunk per frame). Returns "" or the transport error.
 func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: PackedStringArray,
@@ -126,7 +127,7 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 	last_change = Time.get_ticks_msec()
 	while client.get_status() == HTTPClient.STATUS_BODY:
 		var frame_start := Time.get_ticks_msec()
-		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() - frame_start < FRAME_BUDGET_MS:
+		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() - frame_start < frame_budget_ms:
 			client.poll()
 			if client.get_status() != HTTPClient.STATUS_BODY:
 				break

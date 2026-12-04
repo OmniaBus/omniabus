@@ -465,6 +465,11 @@ func start_at(place: Dictionary) -> void:
 	_loading_screen = screen
 	screen.set_progress(0.0, "Lade Szene …")
 	await get_tree().process_frame  # the screen is up before anything heavy starts
+	if place.has("download_region"):  # a curated region not on this computer yet
+		place = await _download_region(screen, place)
+		if place.is_empty():
+			return
+		start_place = place
 	var packed: PackedScene = null
 	if ResourceLoader.load_threaded_request(path) == OK:
 		var progress := []
@@ -511,6 +516,35 @@ func start_at(place: Dictionary) -> void:
 		screen.close()
 
 
+## Downloads the region of offer `place` (RegionDownload.offers) with its progress on the
+## loading screen. Returns the start place in the installed region, or {} (error shown).
+func _download_region(screen: LoadingScreen, place: Dictionary) -> Dictionary:
+	var download := RegionDownload.new()
+	add_child(download)
+	download.progress.connect(func(text: String, f: float):
+		if is_instance_valid(screen):  # gone once "Abbrechen" went back to the menu
+			screen.set_progress(f, text))
+	# "Abbrechen" goes back to the menu (start_at's back_requested handler: to_menu) and stops
+	# the download; it leaves nothing behind.
+	screen.back_requested.connect(download.cancel)
+	screen.set_back_text("Abbrechen")
+	var r: Dictionary = await download.install(place.download_region)
+	download.queue_free()
+	if not is_instance_valid(screen) or not loading:  # left meanwhile (to_menu)
+		return {}
+	screen.back_requested.disconnect(download.cancel)
+	screen.set_back_text("")
+	if not r.ok:
+		_loading_failed(screen, "Die Region konnte nicht heruntergeladen werden. " + r.error)
+		return {}
+	var start := RegionDownload.start_place_in(r.dir, place.get("line", ""))
+	if start.is_empty():
+		_loading_failed(screen, "Die heruntergeladene Region hat keinen Startort.")
+		return {}
+	screen.fraction = 0.0  # the bar starts again for loading the world
+	return start
+
+
 ## Whether the loading screen is up: loading, or showing why the world failed to load.
 func loading_screen_shown() -> bool:
 	return loading or (is_instance_valid(_loading_screen) and not _loading_screen.is_queued_for_deletion())
@@ -526,6 +560,8 @@ func take_menu_notice() -> Dictionary:
 ## "Zurück zum Hauptmenü" on the loading screen after a failed load: the failure (the screen's
 ## text) is shown again in the menu.
 func remember_load_failure(screen: CanvasLayer) -> void:
+	if not screen.get("failed"):
+		return  # "Abbrechen" during a region download: nothing failed
 	menu_notice = {"text": str(screen.text), "tone": "error"}
 
 

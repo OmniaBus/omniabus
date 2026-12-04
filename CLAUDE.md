@@ -155,6 +155,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   options live in its "Mods" category, main menu only). Navigation test `tests/unit/test_menu_navigation.gd`.
   Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
   Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+- World CDN download (contract cdn-world, ADR 0016 §2 / 0017): `world/region_download.gd` (`RegionDownload`)
+  fetches a curated region when no local copy exists: `latest/world-1.json` (head, unhashed) → release index →
+  region manifest → every part, each checked by size + sha256 before use, via `ModHttp` (HTTPS only, UA only);
+  4 parallel requests, retries with backoff (not on 404), into `user://tiles/<id>.new`, swapped in atomically
+  (`.prev` restored by `recover()`); highest seen release in `user://world_cdn.cfg` (refuses lower or > +100).
+  Missing curated regions (`RegionDownload.CURATED`, linz38) appear as start places (`offers()`, key
+  `download_region`): `Game.start_at` downloads them behind the loading screen, then starts at `start_place_in()`
+  (first stop of the line). `menu/region_download_screen.gd` = MenuScreen for an explicit download entry. `OMNIABUS_CDN_URL` overrides the base URL (http://localhost only in
+  debug builds). Test `tests/unit/test_region_download.gd` (fixture CDN from `mini-region`).
 - Line browser (menu "Linien", `menu/line_browser.gd`, ADR 0017 §1): country → state → municipality
   → line, search, directions/stops, OSM "route incomplete" warning. Catalogue format
   `docs/formats/line-catalogue-v0.md`, parser `catalogue/line_catalogue.gd` (strict; sources in
