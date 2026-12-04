@@ -231,7 +231,7 @@ func test_snow_builds_up_and_melts() -> void:
 		t1 += 300.0
 		w.update(t1, 300.0, 0.0)
 	assert_true(w.snow_cover < 0.95, "melting (%.2f)" % w.snow_cover)
-	assert_true(w.wetness > 0.3, "melt water keeps the ground wet")
+	assert_true(w.wetness > 0.3, "melt water keeps the ground wet (%.2f, cover %.3f)" % [w.wetness, w.snow_cover])
 	for i in 48:
 		t1 += 900.0
 		w.update(t1, 900.0, 0.0)
@@ -321,6 +321,13 @@ func test_snow_builds_up_frame_by_frame() -> void:
 			t += dt
 		assert_between(w.snow_depth, 0.015, 0.025, "~2 cm after an hour at dt %.3f s (%.4f m)" % [dt, w.snow_depth])
 		assert_between(w.road_snow, 0.3, 0.5, "road layer at dt %.3f s (%.3f)" % [dt, w.road_snow])
+
+
+func test_melting_specks_do_not_soak_the_ground() -> void:
+	var w := Weather.new(ScriptedSource.new())
+	w.snow_depth = 0.001
+	w._accumulate({"rain": 0.0, "snow": 0.0, "temperature": 3.0, "gloom": 0.7, "fog": 0.0}, 60.0)
+	assert_true(w.wetness < 0.2, "a few specks melting leave the ground almost dry (%.2f)" % w.wetness)
 
 
 func test_light_snow_leaves_the_roads_black() -> void:

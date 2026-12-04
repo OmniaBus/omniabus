@@ -292,10 +292,10 @@ func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 	# Melting: degree-hours above freezing, rain on snow, and the sun (a little even below 0 °C);
 	# a pack of 10 cm lasts ~1 day at 3 °C, a few hours in mild rain, weeks in frost.
 	var melt := MELT_PER_DEGREE * maxf(temp, 0.0) + MELT_RAIN * rain
-	if not is_nan(unix_utc):
+	if snow_depth > 0.0 and not is_nan(unix_utc):
 		var sun := SunPosition.compute(unix_utc, source.lat, source.lon).x
 		melt += MELT_SUN * maxf(sin(deg_to_rad(sun)), 0.0) * (1.0 - c.gloom) * smoothstep(-8.0, 0.0, temp)
-	var melting := snow_depth > 0.0 and temp > 0.5
+	var melted := minf(hours * melt, snow_depth) if temp > 0.5 else 0.0  # m of snow turned to water
 	snow_depth = maxf(snow_depth - hours * (melt + SNOW_COMPACT * snow_depth), 0.0)
 	if snow_depth < 0.0005 and snow <= 0.01 and melt > 0.0:
 		snow_depth = 0.0  # the last specks melt away (never while it snows: frames add ~1e-7 m)
@@ -316,8 +316,9 @@ func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 	else:
 		var rate: float = (0.3 + 0.7 * (1.0 - c.gloom)) * clampf(1.0 + temp / 20.0, 0.3, 2.0) * (1.0 - 0.8 * c.fog)
 		wetness = move_toward(wetness, 0.0, dt * rate / 5400.0)
-	if melting:
-		wetness = maxf(wetness, 0.6)  # melt water
+	# Melt water wets the ground by the amount melted (1 cm of snow -> 0.6): a thaw leaves it wet
+	# for a while, a few melting specks hardly.
+	wetness = maxf(wetness, minf(wetness + melted * 60.0, 0.6))
 	# Salt keeps the roads wet with slush and melt water while there is snow around (down to
 	# about -8 °C, where salt stops working and the roads dry out white-grey).
 	var slush := maxf(snow_cover, smoothstep(0.05, 0.4, snow)) * smoothstep(-10.0, -6.0, temp)
