@@ -24,6 +24,8 @@ const WARN := Color("ff8a4c")  # incomplete data, errors
 ## Type scale (px at the default 1152×648 window).
 const FONT_WORDMARK := 64
 const FONT_TITLE := 28
+const FONT_ENTRY := 24  # home and pause entries
+const FONT_HEADING := 22  # detail headings (line, package)
 const FONT_SECTION := 20
 const FONT_BODY := 17
 const FONT_SMALL := 14
@@ -31,6 +33,7 @@ const FONT_SMALL := 14
 ## Spacing (px).
 const GAP := 12  # between controls
 const MARGIN := 32  # screen edge to content
+const CONTENT_VMARGIN := 20  # header / footer to content
 const ROW_HEIGHT := 40  # buttons, option rows
 const RADIUS := 4
 

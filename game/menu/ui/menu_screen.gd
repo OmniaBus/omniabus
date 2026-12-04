@@ -123,6 +123,8 @@ func set_status(text: String, tone := "normal") -> void:
 
 ## What the back button and Esc do: ask the stack to pop this screen.
 func go_back() -> void:
+	if stack != null and stack.top_screen() != self:
+		return  # covered: only the top screen may go back
 	if back_button.visible and not back_button.disabled and can_go_back():
 		back_requested.emit()
 
@@ -173,7 +175,7 @@ func _build_scaffold() -> void:
 	for side in ["left", "right"]:
 		body.add_theme_constant_override("margin_" + side, UiStyle.MARGIN)
 	for side in ["top", "bottom"]:
-		body.add_theme_constant_override("margin_" + side, 20)
+		body.add_theme_constant_override("margin_" + side, UiStyle.CONTENT_VMARGIN)
 	column.add_child(body)
 	content = VBoxContainer.new()
 	content.add_theme_constant_override("separation", UiStyle.GAP)

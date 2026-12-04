@@ -212,3 +212,35 @@ func test_disabled_back_blocks_esc_and_labels_update_live() -> void:
 	b.show_back = true
 	await _press(_esc())
 	assert_eq(s.depth(), 1)
+
+
+func test_push_before_the_stack_is_in_the_tree() -> void:
+	var s := MenuStack.new()
+	var a := _screen("A")
+	s.push(a)
+	assert_eq(a.shows, 0, "not shown before it is built")
+	add_to_tree(s)
+	assert_eq(a.shows, 1, "shown once the stack is in the tree")
+	assert_true(a.field != null, "built before on_shown")
+	await tree.process_frame
+	assert_true(tree.root.gui_get_focus_owner() == a.field, "focused")
+
+
+func test_focus_when_the_stack_becomes_visible() -> void:
+	var s := _stack()
+	var a := s.push(_screen("A")) as Probe
+	await tree.process_frame
+	s.visible = false
+	a.field.release_focus()
+	s.visible = true
+	await tree.process_frame
+	assert_true(tree.root.gui_get_focus_owner() == a.field)
+
+
+func test_covered_screen_cannot_go_back() -> void:
+	var s := _stack()
+	var a := s.push(_screen("A")) as Probe
+	s.push(_screen("B"))
+	s.push(_screen("C"))
+	a.go_back()
+	assert_eq(s.depth(), 3, "covered screen's go_back ignored")
