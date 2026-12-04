@@ -189,6 +189,7 @@ struct Builder {
 	const MeshParams &params;
 	std::map<std::tuple<bool, int, int>, WaterChunk> chunks;
 	size_t vertices = 0;
+	size_t refine_left = MAX_REFINE_VERTICES_TILE; // refinement vertices left for this tile
 	bool over_budget = false;
 
 	WaterChunk &chunk(bool strip, double x, double z) {
@@ -391,7 +392,10 @@ void mesh_area(const Area &area, const FlowField &flow, Builder &b, MeshStats *s
 	// Only flowing water needs the finer mesh (flow direction per vertex); standing water keeps
 	// earcut's triangles (its waves are in world space).
 	if (speed > 0.0f) {
-		refine(verts, tris, b.params.cell, b.params.clip ? &b.params.quad : nullptr, verts.size() + MAX_REFINE_VERTICES);
+		const size_t before = verts.size();
+		refine(verts, tris, b.params.cell, b.params.clip ? &b.params.quad : nullptr,
+				before + std::min(MAX_REFINE_VERTICES, b.refine_left));
+		b.refine_left -= std::min(b.refine_left, verts.size() - before);
 	}
 	const float freeze = area.kind == AREA_POND ? 1.0f : 0.0f;
 	std::vector<std::array<float, 4>> colours(verts.size());
@@ -695,7 +699,7 @@ std::vector<WaterChunk> mesh_water(const WaterData &data, const MeshParams &para
 		return {};
 	}
 	const FlowField flow(data);
-	Builder b{ params, {}, 0, false };
+	Builder b{ params };
 	for (const Area &a : data.areas) {
 		if (b.over_budget) {
 			break;

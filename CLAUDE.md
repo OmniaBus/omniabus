@@ -151,8 +151,9 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   the tile edge: the neighbour has the same vertices there), flow from in-area centrelines, streams as strips
   lifted onto the LOD 0 terrain (`terrain::mesh_height`). GDExtension `WaterBuilder`, Godot side
   `world/water.gd` (chunks `water_*`/`stream_*` under `Tile_*/Water`, no collision, no shadows).
-  Shaders `shaders/water.gdshaderinc`: `water.gdshader` (screen-space reflections + refraction,
-  `water_quality` 2-3) and `water_simple.gdshader` (sky reflection, 0-1); waves from `wind`, rain
+  Shaders `shaders/water.gdshaderinc`: `water_opaque.gdshader` (`water_quality` 0, free),
+  `water.gdshader` (screen-space reflections + refraction, 1-2; +5-21 ms on the UHD 630,
+  `tools/water_perf.sh`) and `water_simple.gdshader` (stream strips); waves from `wind`, rain
   ripples from the global `weather_rain`, ponds freeze with `water_ice` (`Weather.ice`).
   `WorldRegion` loads 0.7 and 0.8 regions, ignores unknown parts and skips parts whose
   `part_version` is newer (`has_part`). Fixture `tests/fixtures/tiles/mini-water` (same generator).

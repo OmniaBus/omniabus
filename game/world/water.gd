@@ -55,7 +55,7 @@ static func build(id: String, meta: Dictionary, bytes: PackedByteArray, heights:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats.strip if c.strip else mats.area
 		mi.visibility_range_end = STRIP_RANGE if c.strip else AREA_RANGE
-		mi.visibility_range_end_margin = 20.0
+		mi.visibility_range_end_margin = 10.0  # = the terrain LOD margin (strips end with LOD 0)
 		mi.set_meta("water_strip", c.strip)
 		mi.add_to_group(GROUP)
 		root.add_child(mi)

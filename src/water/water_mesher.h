@@ -110,6 +110,9 @@ constexpr size_t MAX_OUTPUT_VERTICES = 4000000; // per tile, all chunks
 // Refinement of one flowing area adds at most this many vertices (a 1.6 km river piece needs a
 // few thousand); beyond, it stops and keeps the coarser mesh.
 constexpr size_t MAX_REFINE_VERTICES = 65536;
+// ... and all flowing areas of a tile together at most this many (keeps hostile tiles with many
+// large rivers to well under a second of refinement on the loading thread).
+constexpr size_t MAX_REFINE_VERTICES_TILE = 131072;
 
 // Meshes every area and strip (empty if over budget). Deterministic; chunks ordered by kind
 // (areas first), row, column.

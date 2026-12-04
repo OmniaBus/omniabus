@@ -497,6 +497,20 @@ void test_budget() {
 	check(!s1.over_budget && !capped.empty() && totals(capped, false).vertices <= 4 * (MAX_REFINE_VERTICES + 4),
 			"a 98 km river piece: refinement stops at its cap, the tile still loads");
 	check(ms < 5000.0, "both within seconds (" + std::to_string(int(ms)) + " ms)");
+	// Many large rivers: refinement shares one budget per tile.
+	WaterData many;
+	for (int i = 0; i < 40; ++i) {
+		const double x0 = -40000.0 + i * 2000.0;
+		many.areas.push_back(area(AREA_RIVER, { rect(x0, -40000, x0 + 1500, 40000, 0.0) }));
+	}
+	MeshStats s4;
+	const auto t2 = std::chrono::steady_clock::now();
+	const std::vector<WaterChunk> shared = mesh_water(many, MeshParams(), &s4);
+	const double ms2 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count();
+	check(!s4.over_budget && totals(shared, false).vertices <= 4 * (MAX_REFINE_VERTICES_TILE + 40 * 4),
+			"40 large rivers: refinement stops at the tile budget (" + std::to_string(totals(shared, false).vertices) +
+					" vertices)");
+	check(ms2 < 3000.0, "... within " + std::to_string(int(ms2)) + " ms");
 	// A long hostile stream (200 k points 50 m apart = 10 000 km of 2 m strip rows) is refused
 	// before the rows are allocated.
 	WaterData stream;
