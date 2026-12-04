@@ -3,7 +3,8 @@ extends CanvasLayer
 ## Loading screen between the menu and the world (Game.start_at): a large image area on top (a
 ## picture of the region once there is one; until then a calm gradient with the line and the
 ## start place), below it what is being loaded and a progress bar. Stays on top of everything
-## and keeps processing while the tree is paused.
+## and keeps processing while the tree is paused. Looks come from the shared menu theme
+## (menu/ui: UiStyle, type variations LineBadge, LineBadgeLabel, LoadingTitle; docs/ui/menu-guidelines.md).
 
 signal back_requested  # "Zurück zum Hauptmenü" after a failed load
 
@@ -11,8 +12,7 @@ const SCENE_SHARE := 0.05  # progress share of loading the scene (the rest: the 
 const WORLD_TO := 0.98  # progress when the region is complete (1.0: the world is drawn)
 const SHOW_FRAMES := 3  # frames the world is drawn behind the screen before it goes
 const IMAGE_DIR := "res://assets/loading/"  # <region id>.jpg / .png, else the placeholder
-const ACCENT := Color(0.91, 0.64, 0.24)
-const BACKGROUND := Color(0.035, 0.05, 0.07)
+const MARGIN := UiStyle.MARGIN * 2  # left and right edge of the title and the progress
 
 var fraction := 0.0  # shown progress 0..1, never decreasing
 var text := ""
@@ -30,10 +30,12 @@ func _init() -> void:
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP  # nothing below takes clicks while loading
+	_root.theme = UiStyle.theme()
 	add_child(_root)
-	var bg := ColorRect.new()
-	bg.color = BACKGROUND
+	var bg := Panel.new()
+	bg.theme_type_variation = "ScreenBackground"
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(bg)
 
 
@@ -64,39 +66,35 @@ func setup(place: Dictionary) -> void:
 	bottom.anchor_right = 1.0
 	bottom.anchor_bottom = 1.0
 	for side in ["left", "right"]:
-		bottom.add_theme_constant_override("margin_" + side, 64)
-	bottom.add_theme_constant_override("margin_top", 28)
-	bottom.add_theme_constant_override("margin_bottom", 36)
+		bottom.add_theme_constant_override("margin_" + side, MARGIN)
+	bottom.add_theme_constant_override("margin_top", UiStyle.MARGIN)
+	bottom.add_theme_constant_override("margin_bottom", UiStyle.MARGIN)
 	_root.add_child(bottom)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
 	bottom.add_child(box)
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_step = Label.new()
+	_step.name = "Step"
 	_step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_step.add_theme_font_size_override("font_size", 20)
-	_step.add_theme_color_override("font_color", Color(0.86, 0.89, 0.92))
 	_step.clip_text = true
 	row.add_child(_step)
 	_percent = Label.new()
-	_percent.add_theme_font_size_override("font_size", 20)
-	_percent.add_theme_color_override("font_color", ACCENT)
+	_percent.theme_type_variation = "SectionLabel"
 	row.add_child(_percent)
 	_bar = ProgressBar.new()
 	_bar.show_percentage = false
 	_bar.min_value = 0.0
 	_bar.max_value = 1.0
 	_bar.step = 0.0
-	_bar.custom_minimum_size = Vector2(0, 8)
-	_bar.add_theme_stylebox_override("background", _box(Color(1, 1, 1, 0.08)))
-	_bar.add_theme_stylebox_override("fill", _box(ACCENT))
+	_bar.custom_minimum_size = Vector2(0, 10)
 	box.add_child(_bar)
 	_back = Button.new()
 	_back.text = "Zurück zum Hauptmenü"
+	_back.theme_type_variation = "PrimaryButton"  # the screen's one action, bottom right
 	_back.visible = false
-	_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_back.custom_minimum_size = Vector2(240, 40)
+	_back.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_back.custom_minimum_size = Vector2(0, UiStyle.ROW_HEIGHT)
 	_back.pressed.connect(func() -> void: back_requested.emit())
 	box.add_child(_back)
 	_show()
@@ -145,7 +143,7 @@ func set_world_progress(f: float, what: String) -> void:
 func show_error(message: String) -> void:
 	text = message
 	if _step:
-		_step.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
+		_step.theme_type_variation = "WarnLabel"
 		_back.visible = true
 		_back.grab_focus()
 	_show()
@@ -166,12 +164,12 @@ func _show() -> void:
 	_bar.value = fraction
 
 
-## Gradient sky over a dark band: a quiet stand-in until there are pictures.
+## Night sky over the amber glow of a town: a quiet stand-in until there are pictures.
 func _placeholder() -> Control:
 	var g := Gradient.new()
 	g.offsets = PackedFloat32Array([0.0, 0.55, 0.85, 1.0])
-	g.colors = PackedColorArray([Color(0.07, 0.13, 0.22), Color(0.16, 0.27, 0.36), Color(0.42, 0.42, 0.38),
-		Color(0.62, 0.48, 0.30)])
+	g.colors = PackedColorArray([UiStyle.ASPHALT, UiStyle.SHELTER_HI, UiStyle.RULE.lerp(UiStyle.AMBER_DIM, 0.4),
+		UiStyle.AMBER_DIM])
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
 	gt.fill_from = Vector2(0.5, 0.0)
@@ -191,7 +189,7 @@ func _placeholder() -> Control:
 func _fade() -> Control:
 	var g := Gradient.new()
 	g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
-	g.colors = PackedColorArray([Color(BACKGROUND, 0.0), Color(BACKGROUND, 0.25), Color(BACKGROUND, 1.0)])
+	g.colors = PackedColorArray([Color(UiStyle.ASPHALT, 0.0), Color(UiStyle.ASPHALT, 0.25), Color(UiStyle.ASPHALT, 1.0)])
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
 	gt.fill_from = Vector2(0.5, 0.0)
@@ -216,51 +214,33 @@ func _title(place: Dictionary) -> Control:
 	margin.anchor_right = 1.0
 	margin.anchor_bottom = 1.0
 	margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	margin.add_theme_constant_override("margin_left", 64)
-	margin.add_theme_constant_override("margin_right", 64)
-	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.add_theme_constant_override("margin_left", MARGIN)
+	margin.add_theme_constant_override("margin_right", MARGIN)
+	margin.add_theme_constant_override("margin_bottom", UiStyle.GAP)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 24)
 	margin.add_child(row)
 	if not str(t[0]).is_empty():
 		var badge := PanelContainer.new()
-		var style := _box(ACCENT, 10)
-		style.content_margin_left = 22
-		style.content_margin_right = 22
-		style.content_margin_top = 4
-		style.content_margin_bottom = 4
-		badge.add_theme_stylebox_override("panel", style)
+		badge.theme_type_variation = "LineBadge"
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var number := Label.new()
 		number.name = "Line"
 		number.text = t[0]
-		number.add_theme_font_size_override("font_size", 56)
-		number.add_theme_color_override("font_color", BACKGROUND)
+		number.theme_type_variation = "LineBadgeLabel"
 		badge.add_child(number)
 		row.add_child(badge)
 	var lines := VBoxContainer.new()
-	lines.add_theme_constant_override("separation", 2)
 	lines.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(lines)
 	var title := Label.new()
 	title.name = "Title"
 	title.text = t[1]
-	title.add_theme_font_size_override("font_size", 44)
-	title.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
-	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
+	title.theme_type_variation = "LoadingTitle"
 	lines.add_child(title)
 	if not str(t[2]).is_empty():
 		var sub := Label.new()
 		sub.name = "Subtitle"
 		sub.text = t[2]
-		sub.add_theme_font_size_override("font_size", 22)
-		sub.add_theme_color_override("font_color", Color(0.78, 0.82, 0.86))
+		sub.theme_type_variation = "MutedLabel"
 		lines.add_child(sub)
 	return margin
-
-
-static func _box(colour: Color, radius := 4) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = colour
-	s.set_corner_radius_all(radius)
-	return s

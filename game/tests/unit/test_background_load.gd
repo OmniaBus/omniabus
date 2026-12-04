@@ -213,7 +213,19 @@ func test_loading_screen_progress_and_error() -> void:
 	screen.setup({"name": "Rudolfstraße", "region": "Linz", "line": "38", "towards": "Jäger im Tal"})
 	add_to_tree(screen)
 	assert_true(screen.find_child("Placeholder", true, false) != null, "placeholder image")
-	assert_eq((screen.find_child("Line", true, false) as Label).text, "38")
+	var line := screen.find_child("Line", true, false) as Label
+	assert_eq(line.text, "38")
+	# The shared menu theme, no colours or font sizes of its own (docs/ui/menu-guidelines.md).
+	assert_eq(line.theme_type_variation, &"LineBadgeLabel")
+	assert_eq((screen.find_child("Title", true, false) as Label).theme_type_variation, &"LoadingTitle")
+	assert_eq((screen.find_child("Subtitle", true, false) as Label).theme_type_variation, &"MutedLabel")
+	for c: Control in screen.find_children("*", "Control", true, false):
+		for kind in ["font_color", "font_size"]:
+			assert_false(c.has_theme_color_override(kind) or c.has_theme_font_size_override(kind),
+				"%s overrides %s" % [c.name, kind])
+	var theme: Theme = UiStyle.theme()
+	for v in ["LineBadge", "LineBadgeLabel", "LoadingTitle"]:
+		assert_true(theme.get_type_variation_base(v) != &"", "theme has %s" % v)
 	screen.set_progress(0.3, "Lade Szene …")
 	screen.set_progress(0.2, "Bus wird vorbereitet …")
 	assert_eq(screen.fraction, 0.3, "never goes back")
@@ -226,5 +238,14 @@ func test_loading_screen_progress_and_error() -> void:
 	screen.back_requested.connect(func() -> void: asked.append(true))
 	screen.show_error("Die Karte konnte nicht geladen werden.")
 	assert_true(back.visible, "a way back after an error")
+	assert_eq(back.theme_type_variation, &"PrimaryButton", "the screen's one action")
+	assert_eq((screen.find_child("Step", true, false) as Label).theme_type_variation, &"WarnLabel")
 	back.pressed.emit()
 	assert_eq(asked.size(), 1)
+
+
+func test_menu_notice_is_shown_once() -> void:
+	game().menu_notice = {"text": "Die Karte konnte nicht geladen werden (File not found).", "tone": "error"}
+	assert_eq(game().take_menu_notice(), {"text": "Die Karte konnte nicht geladen werden (File not found).",
+		"tone": "error"})
+	assert_eq(game().take_menu_notice(), {}, "taken once")

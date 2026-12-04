@@ -115,6 +115,9 @@ var loading := false
 ## Read by TileWorld._ready: load the region in the background (set while start_at changes scene).
 var async_world_load := false
 var _loading_screen: CanvasLayer
+## A message for the main menu's status line, taken once (take_menu_notice): {text, tone}
+## (tones of MenuScreen.set_status). Set when the player goes back after a failed load.
+var menu_notice := {}
 const LOADING_FPS := 90  # frame cap while loading (no busy spinning between loading frames)
 
 
@@ -455,7 +458,9 @@ func start_at(place: Dictionary) -> void:
 	var screen := LoadingScreen.new()
 	screen.name = "LoadingScreen"
 	screen.setup(place)
-	screen.back_requested.connect(to_menu)
+	screen.back_requested.connect(func() -> void:
+		menu_notice = {"text": screen.text, "tone": "error"}  # the failure, shown again in the menu
+		to_menu())
 	get_tree().root.add_child(screen)
 	_loading_screen = screen
 	screen.set_progress(0.0, "Lade Szene …")
@@ -512,6 +517,13 @@ func loading_screen_shown() -> bool:
 
 
 ## The loading screen shows `message` with a way back to the menu.
+## The menu notice (menu_notice), cleared: the main menu shows it once.
+func take_menu_notice() -> Dictionary:
+	var notice := menu_notice
+	menu_notice = {}
+	return notice
+
+
 func _loading_failed(screen: CanvasLayer, message: String) -> void:
 	push_error(message)
 	loading = false

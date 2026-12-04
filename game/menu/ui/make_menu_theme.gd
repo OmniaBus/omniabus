@@ -237,4 +237,17 @@ static func build() -> Theme:
 	t.set_constant("separation", "HBoxContainer", S.GAP)
 	t.set_constant("h_separation", "GridContainer", S.GAP)
 	t.set_constant("v_separation", "GridContainer", 8)
+
+	# Loading screen: the line number on an amber badge (like the destination display) and the
+	# destination in large type over the region picture.
+	t.set_type_variation("LineBadge", "PanelContainer")
+	t.set_stylebox("panel", "LineBadge", box(S.AMBER, Color(0, 0, 0, 0), 0, Vector2(22, 4)))
+	t.set_type_variation("LineBadgeLabel", "Label")
+	t.set_font_size("font_size", "LineBadgeLabel", S.FONT_WORDMARK)
+	t.set_color("font_color", "LineBadgeLabel", S.ASPHALT)
+	t.set_type_variation("LoadingTitle", "Label")
+	t.set_font_size("font_size", "LoadingTitle", S.FONT_DISPLAY)
+	t.set_color("font_color", "LoadingTitle", S.TEXT)
+	t.set_color("font_shadow_color", "LoadingTitle", Color(0, 0, 0, 0.5))
+
 	return t

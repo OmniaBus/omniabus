@@ -24,6 +24,7 @@ const WARN := Color("ff8a4c")  # incomplete data, errors
 ## Type scale (px at the default 1152×648 window).
 const FONT_WORDMARK := 64
 const FONT_TITLE := 28
+const FONT_DISPLAY := 44  # loading screen: destination of the line
 const FONT_ENTRY := 24  # home and pause entries
 const FONT_HEADING := 22  # detail headings (line, package)
 const FONT_SECTION := 20
