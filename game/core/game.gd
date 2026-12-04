@@ -459,7 +459,7 @@ func start_at(place: Dictionary) -> void:
 	screen.name = "LoadingScreen"
 	screen.setup(place)
 	screen.back_requested.connect(func() -> void:
-		menu_notice = {"text": screen.text, "tone": "error"}  # the failure, shown again in the menu
+		remember_load_failure(screen)
 		to_menu())
 	get_tree().root.add_child(screen)
 	_loading_screen = screen
@@ -516,7 +516,6 @@ func loading_screen_shown() -> bool:
 	return loading or (is_instance_valid(_loading_screen) and not _loading_screen.is_queued_for_deletion())
 
 
-## The loading screen shows `message` with a way back to the menu.
 ## The menu notice (menu_notice), cleared: the main menu shows it once.
 func take_menu_notice() -> Dictionary:
 	var notice := menu_notice
@@ -524,6 +523,13 @@ func take_menu_notice() -> Dictionary:
 	return notice
 
 
+## "Zurück zum Hauptmenü" on the loading screen after a failed load: the failure (the screen's
+## text) is shown again in the menu.
+func remember_load_failure(screen: CanvasLayer) -> void:
+	menu_notice = {"text": str(screen.text), "tone": "error"}
+
+
+## The loading screen shows `message` with a way back to the menu.
 func _loading_failed(screen: CanvasLayer, message: String) -> void:
 	push_error(message)
 	loading = false
