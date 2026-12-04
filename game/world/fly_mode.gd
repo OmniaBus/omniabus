@@ -253,8 +253,8 @@ func fly(input: Vector3, distance: float) -> void:
 
 ## The point `to` (coming from `from`) moved so that the ghost stays CLEARANCE above terrain,
 ## roads and decks: it slides along a surface it would pass through, and is lifted if it is
-## closer than CLEARANCE above one, and at most MAX_HEIGHT above the ground (outside the region:
-## above the scene origin). A ghost that comes back in below the terrain there is lifted onto it.
+## closer than CLEARANCE above one, and climbs no higher than MAX_HEIGHT above the ground (outside
+## the region: above the scene origin); the cap never pulls it down (region edge, cliffs). A ghost that comes back in below the terrain there is lifted onto it.
 func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 	var motion := to - from
 	if motion.length() > 1e-6:
@@ -270,14 +270,14 @@ func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 		return to
 	var ground := _ground_ray(to, to + Vector3.DOWN * 2.0 * RAY_TOP)
 	if not ground.is_empty():
-		to.y = minf(to.y, ground.position.y + MAX_HEIGHT)
+		to.y = minf(to.y, maxf(from.y, ground.position.y + MAX_HEIGHT))
 		return to
 	# Nothing below: outside the region, or under its terrain (no ray hits it from below).
 	var top := _ground_ray(Vector3(to.x, RAY_TOP, to.z), to)
 	if not top.is_empty():
 		to.y = top.position.y + CLEARANCE
 	else:
-		to.y = minf(to.y, MAX_HEIGHT)
+		to.y = minf(to.y, maxf(from.y, MAX_HEIGHT))
 	return to
 
 
