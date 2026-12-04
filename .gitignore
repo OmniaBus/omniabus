@@ -67,3 +67,7 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# Core dumps (a crashing test writes them into the working directory)
+core
+core.[0-9]*
