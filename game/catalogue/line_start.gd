@@ -39,12 +39,14 @@ static func _resolve(country: Dictionary, variant: Dictionary, pos: int, on_rout
 	if found.is_empty():
 		return {}
 	# A loop route can serve a stop twice: take the same occurrence, counted the way it matched.
+	# PlaceCatalog lists a stop only once per route relation, so a later visit falls back to
+	# the last place found for that stop (same platform, same direction of travel).
 	var occurrence := 0
 	for k in pos:
 		var other: Dictionary = country.stops[variant.stops[k]]
 		if (absi(other.osm_id) == absi(stop.osm_id)) if by_id else (LineQuery.fold(other.name) == name):
 			occurrence += 1
-	return found[occurrence] if occurrence < found.size() else {}
+	return found[mini(occurrence, found.size() - 1)]
 
 
 static func _places_on_route(variant: Dictionary, places: Array) -> Array:

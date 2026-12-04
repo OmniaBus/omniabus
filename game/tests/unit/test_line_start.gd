@@ -76,9 +76,19 @@ func test_loop_route_takes_the_same_occurrence() -> void:
 	assert_eq(LineStart.resolve(xt, loop, 0, places).position, Vector3(0, 0, 1))
 	assert_eq(LineStart.resolve(xt, loop, 2, places).position, Vector3(0, 0, 2))
 	assert_eq(LineStart.available(xt, loop, places), [true, true, true] as Array[bool])
-	places.pop_back()
-	assert_eq(LineStart.resolve(xt, loop, 2, places), {}, "second visit not in the tile")
-	assert_eq(LineStart.available(xt, loop, places), [true, true, false] as Array[bool], "same answer as resolve")
+	places.pop_back()  # what PlaceCatalog does: one place per relation and stop
+	assert_eq(LineStart.resolve(xt, loop, 2, places).position, Vector3(0, 0, 1), "second visit: the stop's place")
+	assert_eq(LineStart.available(xt, loop, places), [true, true, true] as Array[bool], "same answer as resolve")
+
+
+func test_loop_route_on_placecatalog_places() -> void:
+	# The fixture tile's relation 3001 serves Süd then Nord; a catalogue loop back to Süd must
+	# still start there although PlaceCatalog lists Süd once for the relation.
+	var xt := Fixture.parsed_testland()
+	var loop: Dictionary = xt.lines[0].variants[0].duplicate(true)
+	loop.stops = PackedInt32Array([0, 1, 0])
+	assert_eq(LineStart.available(xt, loop, _places()), [true, true, true] as Array[bool])
+	assert_eq(LineStart.resolve(xt, loop, 2, _places()).get("name"), "Testhausen Süd")
 
 
 func test_loop_route_by_name_counts_same_named_platforms() -> void:
