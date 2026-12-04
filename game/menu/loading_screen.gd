@@ -16,6 +16,7 @@ const MARGIN := UiStyle.MARGIN * 2  # left and right edge of the title and the p
 
 var fraction := 0.0  # shown progress 0..1, never decreasing
 var text := ""
+var failed := false  # show_error ran: the back button leaves a failed load (not a cancelled download)
 var _bar: ProgressBar
 var _step: Label
 var _percent: Label
@@ -141,6 +142,7 @@ func set_world_progress(f: float, what: String) -> void:
 
 
 func show_error(message: String) -> void:
+	failed = true
 	text = message
 	if _step:
 		_step.theme_type_variation = "WarnLabel"

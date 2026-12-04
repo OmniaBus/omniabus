@@ -384,6 +384,13 @@ func test_loading_screen_download_can_be_cancelled() -> void:
 	assert_true(out.place.is_empty(), "no start after cancelling")
 	assert_true(Time.get_ticks_msec() - t0 < 1000, "the stalled transfer stops at once")
 	assert_eq(menu.depth(), 2, "Esc did not pop the hidden menu")
+	# What start_at's back handler does next: a cancelled download is no failure for the menu.
+	game().menu_notice = {}
+	game().remember_load_failure(screen)
+	assert_true(game().menu_notice.is_empty(), "no error notice after Abbrechen")
+	screen.show_error("kaputt")
+	game().remember_load_failure(screen)
+	assert_eq(game().take_menu_notice().get("text", ""), "kaputt", "a real failure is still remembered")
 	_nothing_left("cancelled behind the loading screen")
 	game().apply_frame_pacing()
 

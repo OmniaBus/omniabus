@@ -560,6 +560,8 @@ func take_menu_notice() -> Dictionary:
 ## "Zurück zum Hauptmenü" on the loading screen after a failed load: the failure (the screen's
 ## text) is shown again in the menu.
 func remember_load_failure(screen: CanvasLayer) -> void:
+	if not screen.get("failed"):
+		return  # "Abbrechen" during a region download: nothing failed
 	menu_notice = {"text": str(screen.text), "tone": "error"}
 
 
