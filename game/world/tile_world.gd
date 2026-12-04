@@ -382,16 +382,37 @@ func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32A
 	var chunks := builder.build(heights, grid, classes, g, GroundCover.palette_colours(g.palette), heads)
 	if chunks.is_empty():
 		return ERR_FILE_CORRUPT
+	var union := chunk_aabbs(chunks)
 	for c: Dictionary in chunks:
 		var mi := MeshInstance3D.new()
 		mi.name = c.name
 		mi.mesh = c.mesh
 		mi.position = c.position
+		mi.custom_aabb = union[chunk_key(c.name)]
 		parent.add_child(mi)
 	var st := builder.get_last_stats()
 	_ms["meshing (C++)"] = _ms.get("meshing (C++)", 0.0) + float(st.mesh_ms)
 	_ms["mesh upload"] = _ms.get("mesh upload", 0.0) + float(st.upload_ms)
 	return OK
+
+
+## `terrain_<row>_<col>` of a chunk name `terrain_<row>_<col>_lod<lod>`.
+static func chunk_key(chunk_name: String) -> String:
+	return chunk_name.substr(0, chunk_name.rfind("_"))
+
+
+## Union of the mesh AABBs (in the node frame) of all LODs per chunk key. Godot measures a visibility
+## range from the centre of the instance's AABB, which differs per LOD (skirt depth, clipped edges)
+## and lies ~700 m above the node origin: with a per-LOD AABB a chunk flipped between LODs at a
+## slightly different distance for each of them, leaving the whole chunk empty (or doubled) in
+## the band between. One shared AABB makes all LODs of a chunk switch at the same distance.
+static func chunk_aabbs(chunks: Array) -> Dictionary:
+	var union := {}
+	for c: Dictionary in chunks:
+		var key := chunk_key(c.name)
+		var box: AABB = (c.mesh as Mesh).get_aabb()
+		union[key] = union[key].merge(box) if union.has(key) else box
+	return union
 
 
 ## Road surfaces get their own collision so wheels ride on them, not on the terrain below.
@@ -474,8 +495,6 @@ func _apply_visibility_ranges(root: Node) -> void:
 				mi.set_meta("terrain_lod", int(n.get_slice("_", 3).trim_prefix("lod")))  # see Game.apply_terrain_quality
 			mi.visibility_range_begin = r.x
 			mi.visibility_range_end = r.y
-			mi.visibility_range_begin_margin = 10.0
-			mi.visibility_range_end_margin = 10.0
 		else:
 			for prefix in DETAIL_RANGES:
 				if n.begins_with(prefix):
