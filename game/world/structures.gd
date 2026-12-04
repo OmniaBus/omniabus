@@ -77,6 +77,14 @@ func _init() -> void:
 ## `heights` + `terrain` (tile.json grid): the tile's ground, portal facades reach up to it.
 func add_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D, heights := PackedFloat32Array(),
 		terrain := {}) -> void:
+	build_meshes(tile_node, builder, heights, terrain)
+	register_tile(tile_node, builder, xf)
+
+
+## The render meshes of add_tile() below `tile_node` (node "Structures"). Safe on a worker
+## thread while `tile_node` is outside the tree: it only reads the shared materials.
+func build_meshes(tile_node: Node3D, builder: StructureBuilder, heights := PackedFloat32Array(),
+		terrain := {}) -> void:
 	var root := Node3D.new()
 	root.name = "Structures"
 	tile_node.add_child(root)
@@ -91,6 +99,11 @@ func add_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D, hei
 		if part.detail or OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
+
+
+## The rest of add_tile() after build_meshes(), on the main thread: collision below `tile_node`,
+## stats, cover quads and tunnel lamps (placed by `xf` in the scene).
+func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D) -> void:
 	var body := StaticBody3D.new()
 	body.name = "StructureCollision"
 	tile_node.add_child(body)

@@ -492,22 +492,56 @@ func test_terrain_chunks_are_built_from_the_heightfield() -> void:
 	assert_eq(lod1.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "terrain casts shadows")
 
 
-func test_flatten_normals_keeps_the_arrays_and_sets_flat_normals() -> void:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0),
-		Vector3(1, 1, 0)])
-	arrays[Mesh.ARRAY_COLOR] = PackedColorArray([Color.RED, Color.GREEN, Color.BLUE, Color.WHITE])
-	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1)])
-	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 2, 1, 3])
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	TILE_WORLD._flatten_normals(mesh)
-	assert_eq(mesh.get_surface_count(), 1, "surface kept")
-	var out := mesh.surface_get_arrays(0)
-	for n: Vector3 in out[Mesh.ARRAY_NORMAL]:
-		assert_true(n.distance_to(Vector3(0, 0, 1)) < 1e-3, "flat +Z normal (compressed), got %s" % n)
-	assert_eq(out[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_VERTEX], "vertices kept")
-	assert_eq(out[Mesh.ARRAY_INDEX], arrays[Mesh.ARRAY_INDEX], "indices kept")
-	assert_eq(out[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_TEX_UV], "UVs kept")
-	assert_eq((out[Mesh.ARRAY_COLOR] as PackedColorArray).size(), 4, "colours kept")
+## A folded quad (two faces at 90 degrees, 4 indexed vertices, one per face corner) with smooth
+## normals, under `node_name`, written to glTF and parsed again.
+func _gltf_state(node_names: Array) -> GLTFState:
+	var root := Node3D.new()
+	for node_name: String in node_names:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0),
+			Vector3(0, 0, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)])
+		var smooth := Vector3(0, 1, 1).normalized()
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([smooth, smooth, smooth, smooth, smooth, smooth])
+		arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1),
+			Vector2(0, 0), Vector2(0, 1), Vector2(1, 0)])
+		arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5])
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mi := MeshInstance3D.new()
+		mi.name = node_name
+		mi.mesh = mesh
+		root.add_child(mi)
+	var out := GLTFState.new()
+	assert_eq(GLTFDocument.new().append_from_scene(root, out), OK, "export")
+	var bytes := GLTFDocument.new().generate_buffer(out)
+	root.free()
+	var state := GLTFState.new()
+	assert_eq(GLTFDocument.new().append_from_buffer(bytes, "", state), OK, "parse")
+	return state
+
+
+## Normals of the ImporterMesh behind glTF node `node_name`.
+func _gltf_normals(state: GLTFState, node_name: String) -> PackedVector3Array:
+	for gn: GLTFNode in state.get_nodes():
+		if gn.resource_name == node_name and gn.mesh >= 0:
+			var im: ImporterMesh = state.get_meshes()[gn.mesh].mesh
+			return im.get_surface_arrays(0)[Mesh.ARRAY_NORMAL]
+	return PackedVector3Array()
+
+
+func test_building_normals_are_flattened_before_the_meshes_exist() -> void:
+	var state := _gltf_state(["buildings_0_0", "roads_0_0"])
+	TILE_WORLD._flatten_building_normals(state)
+	var flat := _gltf_normals(state, "buildings_0_0")
+	assert_eq(flat.size(), 6, "vertices kept")
+	for i in 6:
+		# Face normals: the first face lies in z = 0, the second in y = 0.
+		var axis := Vector3(0, 0, 1) if i < 3 else Vector3(0, 1, 0)
+		assert_near(absf(flat[i].dot(axis)), 1.0, 1e-3, "vertex %d has its face's normal, got %s" % [i, flat[i]])
+	var smooth := Vector3(0, 1, 1).normalized()
+	for n: Vector3 in _gltf_normals(state, "roads_0_0"):
+		assert_true(n.distance_to(smooth) < 1e-2, "roads keep their normals, got %s" % n)
+	var scene := GLTFDocument.new().generate_scene(state)
+	assert_true(scene.find_child("buildings_0_0", true, false) != null, "the scene is generated from it")
+	scene.free()
