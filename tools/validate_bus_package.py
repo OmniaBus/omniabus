@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validates bus packages (format 0.1) against the JSON Schemas in docs/formats/schemas/.
+"""Validates bus packages (format 0.1 and 0.2) against the JSON Schemas in docs/formats/schemas/.
 
 Usage: tools/validate_bus_package.py [--self-test] <package_dir> [...]
 
@@ -37,8 +37,9 @@ except ImportError:
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO / "docs" / "formats" / "schemas"
 DEFAULT_PACKAGE = REPO / "game" / "vehicles" / "default"
-SUPPORTED_FORMATS = ("0.0", "0.1")
-LISTS = {"doors": "door", "lights": "lamp", "displays": "display", "switches": "switch", "instruments": "instrument"}
+SUPPORTED_FORMATS = ("0.0", "0.1", "0.2")
+LISTS = {"doors": "door", "lights": "lamp", "displays": "display", "switches": "switch", "sounds": "sound",
+		"instruments": "instrument"}
 
 
 # ---------------------------------------------------------------------------- schema validation
@@ -310,6 +311,11 @@ def vehicle_rules(d: dict) -> list[tuple[list, str]]:
 			out.append((["tyres"], f"no [tyres.{ref}] for the axles"))
 		if isinstance(ref, str) and isinstance(other, str) and other != ref:
 			out.append((["axles", 1, "tyre"], "format 0.1 uses one tyre model for all axles"))
+	susp = d.get("suspension")
+	if isinstance(susp, dict) and isinstance(susp.get("kneeling"), dict):
+		low, nominal = susp["kneeling"].get("lowering"), susp.get("nominal_length")
+		if _is_number(low) and _is_number(nominal) and low >= nominal:
+			out.append((["suspension", "kneeling", "lowering"], f"must be less than suspension.nominal_length ({nominal} m)"))
 	for key in LISTS:
 		items = d.get(key)
 		if not isinstance(items, list):
@@ -435,6 +441,8 @@ def check_package(root: Path) -> list[str]:
 		return errors
 	schema_errs = schema_errors("bus-vehicle-v0.schema.json", d)
 	rule_errs = vehicle_rules(d)
+	if "sounds" in d and fv in ("0.0", "0.1"):
+		rule_errs.append((["sounds"], 'needs format_version "0.2" in package.toml'))
 	scripts = d.get("scripts")
 	if isinstance(scripts, dict) and isinstance(scripts.get("files"), list):
 		for i in range(len(scripts["files"])):
@@ -512,6 +520,22 @@ SELF_TEST_CASES = [
 	("bare date 2", "vehicle.toml", "[body]", 'x = 07:32:00\n[body]', "dates and times are not supported"),
 	("repository url", "package.toml", 'repository = "https://github.com/OmniaBus/omniabus"', 'repository = "git@github.com:x/y"', "repository"),
 	("dependency", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = ">=1.2"', None),
+	("bad dependency requirement", "package.toml", "[dependencies]", '[dependencies]\n"someone.sound-pack" = "newest"',
+			"not a version requirement"),
+	("requirement pre-release leading zero", "package.toml", 'game_version = ">=0.1"', 'game_version = ">=0.1.0-beta.01"',
+			"not a version requirement"),
+	("requirement trailing newline", "package.toml", 'game_version = ">=0.1"', 'game_version = ">=0.1\\n"',
+			"not a version requirement"),
+	("bad game_version", "package.toml", 'game_version = ">=0.1"', 'game_version = ">= zero"', "not a version requirement"),
+	("game_version range", "package.toml", 'game_version = ">=0.1"', 'game_version = ">=0.1, <0.3"', None),
+	("no +build", "package.toml", 'version = "0.1.0"', 'version = "0.1.0+build.5"', "semantic version"),
+	("format 0.2", "package.toml", 'format_version = "0.1"', 'format_version = "0.2"', None),
+	("sounds need 0.2", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "buzzer"\nkind = "buzzer"\n[scripts]',
+			'needs format_version "0.2"'),
+	("kneeling travel", "vehicle.toml", "nominal_length = 0.35",
+			'nominal_length = 0.1\n[suspension.kneeling]\nside = "right"\nlowering = 0.15\nlower_time = 1.0\nraise_time = 1.0',
+			"must be less than suspension.nominal_length"),
+	("sound kind", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "b"\nkind = "siren"\n[scripts]', "kind"),
 ]
 
 SAFE_PATHS = ["vehicle.toml", "scripts/doors.lua", "a/b/c.lua", "..x/y.lua"]
@@ -578,7 +602,7 @@ def self_test() -> bool:
 
 
 def main(argv: list[str]) -> int:
-	parser = argparse.ArgumentParser(description="Validate OmniaBus bus packages (format 0.1).")
+	parser = argparse.ArgumentParser(description="Validate OmniaBus bus packages (format 0.1 and 0.2).")
 	parser.add_argument("--self-test", action="store_true", help="run the built-in negative cases first")
 	parser.add_argument("packages", nargs="*", type=Path, help="package directories")
 	args = parser.parse_args(argv)

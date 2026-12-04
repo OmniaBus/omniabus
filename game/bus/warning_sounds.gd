@@ -1,0 +1,101 @@
+extends Node3D
+## Warning sounds of a vehicle package ([[sounds]], format 0.2): output "sound.<name>" (bool).
+## A buzzer sounds while its output is true, a chime rings once when it turns true. The tones
+## are synthesized (no sound files yet); each plays from its model node or the driver's seat.
+
+const MIX_RATE := 22050
+const BUZZER_HZ := 1150.0  # door buzzer: harsh square-ish tone
+const CHIME_HZ := [1318.5, 1046.5]  # stop request "ding-dong" (E6, C6)
+
+static var _buzzer: AudioStreamWAV
+static var _chime: AudioStreamWAV
+
+# name -> {kind, player: AudioStreamPlayer3D, on: bool}
+var _sounds := {}
+
+
+## `bus` provides model + driver_eye; `defs` = BusPackage.get_sounds().
+func setup(bus: Node3D, defs: Array) -> void:
+	for d in defs:
+		var player := AudioStreamPlayer3D.new()
+		player.name = "Sound_" + d.name
+		player.stream = buzzer_stream() if d.kind == "buzzer" else chime_stream()
+		player.unit_size = 4.0
+		player.volume_db = -6.0
+		var node: Node3D = bus.model.find_child(d.node) as Node3D if not d.node.is_empty() and bus.model else null
+		if not d.node.is_empty() and node == null:
+			push_warning("Bus package: sound %s: model has no node %s" % [d.name, d.node])
+		player.position = bus.to_local(node.global_position) if node and bus.is_inside_tree() else bus.driver_eye
+		add_child(player)
+		_sounds[d.name] = { "kind": d.kind, "player": player, "on": false, "output": "sound." + d.name }
+
+
+## Follows the outputs of the scripts (VehicleScriptHost).
+func update(scripts: VehicleScriptHost) -> void:
+	for sound_name in _sounds:
+		var s: Dictionary = _sounds[sound_name]
+		var on := bool(scripts.get_output(s.output))
+		if on == s.on:
+			continue
+		s.on = on
+		if s.kind == "buzzer":
+			if on:
+				s.player.play()
+			else:
+				s.player.stop()
+		elif on:
+			s.player.play()  # chime: rings out by itself
+
+
+## Whether the sound `sound_name` is playing (tests).
+func is_playing(sound_name: String) -> bool:
+	return _sounds.has(sound_name) and _sounds[sound_name].player.playing
+
+
+## Seamless loop of a buzzer tone (odd harmonics, slightly rounded).
+static func buzzer_stream() -> AudioStreamWAV:
+	if _buzzer:
+		return _buzzer
+	var periods := 115  # whole periods: the loop has no click (0.1 s)
+	var frames := int(round(periods * MIX_RATE / BUZZER_HZ))
+	var data := PackedByteArray()
+	data.resize(frames * 2)
+	for i in frames:
+		var x := TAU * periods * i / frames
+		var v := sin(x) + sin(3.0 * x) / 3.0 + sin(5.0 * x) / 5.0
+		data.encode_s16(i * 2, int(clampf(v * 0.45, -1.0, 1.0) * 32767.0))
+	_buzzer = _wav(data, frames, true)
+	return _buzzer
+
+
+## Two decaying bell tones.
+static func chime_stream() -> AudioStreamWAV:
+	if _chime:
+		return _chime
+	var frames := int(1.4 * MIX_RATE)
+	var data := PackedByteArray()
+	data.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var v := 0.0
+		for k in CHIME_HZ.size():
+			var start := 0.45 * k
+			if t >= start:
+				var u := t - start
+				v += sin(TAU * CHIME_HZ[k] * u) * exp(-3.5 * u) * minf(u * 200.0, 1.0)
+		data.encode_s16(i * 2, int(clampf(v * 0.5, -1.0, 1.0) * 32767.0))
+	_chime = _wav(data, frames, false)
+	return _chime
+
+
+static func _wav(data: PackedByteArray, frames: int, loop: bool) -> AudioStreamWAV:
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = MIX_RATE
+	w.stereo = false
+	w.data = data
+	if loop:
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = frames
+	return w

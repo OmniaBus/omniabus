@@ -1,5 +1,5 @@
 extends "res://tests/framework/test_case.gd"
-## TileWorld (world/tile_world.gd) loading the synthetic fixture tile (format v0.3).
+## TileWorld (world/tile_world.gd) loading the synthetic fixture tile (format v0.4).
 
 const TILE_WORLD := preload("res://world/tile_world.gd")
 
@@ -218,22 +218,25 @@ func test_route_name_without_arrow_shows_the_line_only() -> void:
 	assert_eq(bus.destination, ["T1", ""], "line without destination")
 
 
-## Copies the fixture to user://test_tile, applying `edit` to tile.json and `terrain` bytes.
-func _broken_copy(edit: Callable, terrain_bytes := -1) -> String:
+## Copies the fixture to user://test_tile, applying `edit` to tile.json and cutting `terrain.bin`
+## to `terrain_bytes` (then its sha256 in tile.json is updated unless `keep_sha`).
+func _broken_copy(edit: Callable, terrain_bytes := -1, keep_sha := false) -> String:
 	var dst := "user://test_tile"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dst))
 	for f in DirAccess.get_files_at(fixture_tile_dir()):
 		DirAccess.copy_absolute(fixture_tile_dir().path_join(f), ProjectSettings.globalize_path(dst.path_join(f)))
 	var tile: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dst.path_join("tile.json")))
-	edit.call(tile)
-	var out := FileAccess.open(dst.path_join("tile.json"), FileAccess.WRITE)
-	out.store_string(JSON.stringify(tile))
-	out.close()
 	if terrain_bytes >= 0:
 		var bytes := FileAccess.get_file_as_bytes(dst.path_join("terrain.bin")).slice(0, terrain_bytes)
 		var t := FileAccess.open(dst.path_join("terrain.bin"), FileAccess.WRITE)
 		t.store_buffer(bytes)
 		t.close()
+		if not keep_sha:
+			tile.terrain.sha256 = FileAccess.get_sha256(dst.path_join("terrain.bin"))
+	edit.call(tile)
+	var out := FileAccess.open(dst.path_join("tile.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(tile))
+	out.close()
 	return dst
 
 
@@ -253,9 +256,180 @@ func test_wrong_format_is_unrecognized() -> void:
 
 
 func test_other_format_version_is_rejected() -> void:
-	expect_error("tile format 0.2, expected 0.3")
-	assert_eq(_load_detached(_broken_copy(func(t): t.format_version = "0.2")), ERR_FILE_UNRECOGNIZED)
+	expect_error("tile format 0.3, expected 0.4")
+	assert_eq(_load_detached(_broken_copy(func(t): t.format_version = "0.3")), ERR_FILE_UNRECOGNIZED)
+
+
+func test_non_object_tile_json_is_unrecognized() -> void:
+	var dir := _broken_copy(func(_t): pass)
+	var out := FileAccess.open(dir.path_join("tile.json"), FileAccess.WRITE)
+	out.store_string("[1, 2, 3]")
+	out.close()
+	assert_eq(_load_detached(dir), ERR_FILE_UNRECOGNIZED)
+
+
+func test_damaged_part_fails_the_sha256_check() -> void:
+	expect_error("tile part 'terrain': sha256 mismatch")
+	assert_eq(_load_detached(_broken_copy(func(_t): pass, 100, true)), ERR_FILE_CORRUPT)
+
+
+func test_every_part_is_checked() -> void:
+	for key in ["terrain", "groundcover", "meshes", "lamps", "trees"]:
+		expect_error("tile part '%s': sha256 mismatch" % key)
+		var edit := func(t: Dictionary) -> void: t[key].sha256 = "0".repeat(64)
+		assert_eq(_load_detached(_broken_copy(edit)), ERR_FILE_CORRUPT, "%s with a wrong sha256" % key)
+
+
+func test_missing_sha256_fails() -> void:
+	expect_error("tile part 'meshes': sha256 mismatch for")
+	expect_error("(tile.json <none>")
+	assert_eq(_load_detached(_broken_copy(func(t): t.meshes.erase("sha256"))), ERR_FILE_CORRUPT)
+
+
+## Loads a copy in the tree (a detached successful load would read global transforms).
+func _loads_in_tree(dir: String) -> bool:
+	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(dir))
+	return _world().has_node("Meshes")
+
+
+func test_sha256_is_case_insensitive() -> void:
+	assert_true(_loads_in_tree(_broken_copy(func(t): t.terrain.sha256 = t.terrain.sha256.to_upper())))
+
+
+func test_part_outside_the_tile_directory_is_refused() -> void:
+	for bad in ["../tile.json", "sub/terrain.bin", ".hidden", "", "/etc/passwd"]:
+		expect_error("tile part 'terrain': invalid file name")
+		var edit := func(t: Dictionary) -> void: t.terrain.file = bad
+		assert_eq(_load_detached(_broken_copy(edit)), ERR_FILE_CORRUPT, "file name '%s'" % bad)
+
+
+func test_missing_required_part_fails() -> void:
+	expect_error("tile part 'groundcover' missing in tile.json")
+	assert_eq(_load_detached(_broken_copy(func(t): t.erase("groundcover"))), ERR_FILE_CORRUPT)
+
+
+func test_missing_part_file_is_not_found() -> void:
+	expect_error("tile part 'groundcover':")
+	expect_error("not found")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.file = "nothing.bin")), ERR_FILE_NOT_FOUND)
+
+
+func test_optional_parts_may_be_missing() -> void:
+	assert_true(_loads_in_tree(_broken_copy(func(t): t.erase("lamps"); t.erase("trees"))), "no lamps, no trees")
 
 
 func test_truncated_terrain_is_corrupt() -> void:
+	expect_error("terrain.bin: zstd data decodes to")
 	assert_eq(_load_detached(_broken_copy(func(_t): pass, 100)), ERR_FILE_CORRUPT)
+
+
+func test_unknown_terrain_encoding_is_unrecognized() -> void:
+	expect_error("terrain encoding float32-le, expected int16-le-pred2d-zstd")
+	assert_eq(_load_detached(_broken_copy(func(t): t.terrain.encoding = "float32-le")), ERR_FILE_UNRECOGNIZED)
+
+
+func test_ground_cover_without_palette_is_unrecognized() -> void:
+	expect_error("ground cover without palette")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.erase("palette"))), ERR_FILE_UNRECOGNIZED)
+
+
+func test_unknown_ground_cover_encoding_is_unrecognized() -> void:
+	expect_error("ground cover encoding uint4, expected uint8")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.encoding = "uint4")), ERR_FILE_UNRECOGNIZED)
+
+
+func test_ground_cover_grid_must_match_the_terrain() -> void:
+	expect_error("does not match the terrain")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.width = 34)), ERR_FILE_CORRUPT, "width")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.min_z = -60.0)), ERR_FILE_CORRUPT, "origin")
+	assert_eq(_load_detached(_broken_copy(func(t): t.groundcover.spacing = 8.0)), ERR_FILE_CORRUPT, "spacing")
+
+
+func test_terrain_without_offset_fails() -> void:
+	expect_error("terrain: offset and step are required")
+	assert_eq(_load_detached(_broken_copy(func(t): t.terrain.erase("offset"))), ERR_FILE_CORRUPT)
+
+
+func test_gltf_with_external_buffer_is_refused() -> void:
+	var dir := _broken_copy(func(_t): pass)
+	var path := dir.path_join("meshes.gltf")
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	doc.buffers[0].uri = "../elsewhere.bin"
+	var out := FileAccess.open(path, FileAccess.WRITE)
+	out.store_string(JSON.stringify(doc))
+	out.close()
+	var tile: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("tile.json")))
+	tile.meshes.sha256 = FileAccess.get_sha256(path)
+	out = FileAccess.open(dir.path_join("tile.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(tile))
+	out.close()
+	expect_error("refers to external files")
+	assert_eq(_load_detached(dir), ERR_FILE_CORRUPT)
+	assert_true(TILE_WORLD.gltf_self_contained(fixture_tile_dir().path_join("meshes.gltf")), "fixture embeds its buffer")
+
+
+## Writes a GLB with `json` as its JSON chunk (and a 4-byte BIN chunk) to user://.
+func _glb(json: Dictionary) -> String:
+	var text := JSON.stringify(json).to_utf8_buffer()
+	while text.size() % 4:
+		text.append(0x20)
+	var body := PackedByteArray()
+	for v in [0x46546C67, 2, 12 + 8 + text.size() + 8 + 4, text.size(), 0x4E4F534A]:
+		var w := PackedByteArray()
+		w.resize(4)
+		w.encode_u32(0, v)
+		body.append_array(w)
+	body.append_array(text)
+	for v in [4, 0x004E4942, 0]:
+		var w := PackedByteArray()
+		w.resize(4)
+		w.encode_u32(0, v)
+		body.append_array(w)
+	var path := "user://test_mesh.glb"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(body)
+	f.close()
+	return path
+
+
+func test_external_uris_are_found_in_glb_and_renamed_gltf() -> void:
+	var asset := {"version": "2.0"}
+	assert_true(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}]})),
+		"GLB with only its BIN chunk")
+	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}],
+		"images": [{"uri": "../x.png"}]})), "GLB with an external image")
+	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4},
+		{"uri": "other.bin", "byteLength": 4}]})), "GLB with a second, external buffer")
+	# A text glTF named .glb is parsed as text.
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(fixture_tile_dir().path_join("meshes.gltf")))
+	doc.buffers[0].uri = "../elsewhere.bin"
+	var f := FileAccess.open("user://renamed.glb", FileAccess.WRITE)
+	f.store_string(JSON.stringify(doc))
+	f.close()
+	assert_false(TILE_WORLD.gltf_self_contained("user://renamed.glb"), "text glTF renamed to .glb")
+	assert_false(TILE_WORLD.gltf_self_contained("user://no_such_file.glb"), "missing file")
+	for p in ["user://test_mesh.glb", "user://renamed.glb"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func test_oversized_terrain_is_refused_before_decoding() -> void:
+	expect_error("vertices (limit")
+	var dir := _broken_copy(func(t): t.terrain.width = 4097; t.terrain.depth = 4097)
+	var world: Node3D = TILE_WORLD.new()
+	assert_eq(world.load_tile(dir), ERR_FILE_CORRUPT)
+	assert_false(world.has_node("TerrainCollision"), "no collision built for a refused grid")
+	world.free()
+
+
+func test_terrain_chunks_are_built_from_the_heightfield() -> void:
+	var world := _world()
+	var meshes := world.get_node("Meshes")
+	# 128 m at 4 m spacing: one 256 m chunk, three LODs (4 / 16 / 64 m between vertices).
+	var names := meshes.find_children("terrain*", "MeshInstance3D", true, false).map(func(n): return String(n.name))
+	names.sort()
+	assert_eq(names, ["terrain_0_0_lod0", "terrain_0_0_lod1", "terrain_0_0_lod2"], "chunk nodes")
+	var lod1 := meshes.find_child("terrain_0_0_lod1", true, false) as MeshInstance3D
+	assert_vec_near(lod1.position, Vector3(0, 0, 0), 1e-6, "chunk centre")
+	assert_eq(lod1.visibility_range_begin, 220.0, "lod1 range begins where lod0 ends")
+	assert_eq(lod1.get_meta("terrain_lod"), 1)
+	assert_eq(lod1.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "terrain casts shadows")

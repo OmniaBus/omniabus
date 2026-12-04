@@ -8,6 +8,7 @@
 #include "bus_vehicle.h"
 #include "omnia_core.h"
 #include "vehicle_script_host.h"
+#include "terrain_builder.h"
 
 using namespace godot;
 
@@ -19,6 +20,7 @@ void initialize_omniabus_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(BusVehicle);
 	GDREGISTER_CLASS(BusPackage);
 	GDREGISTER_CLASS(VehicleScriptHost);
+	GDREGISTER_CLASS(TerrainBuilder);
 }
 
 void uninitialize_omniabus_module(ModuleInitializationLevel p_level) {

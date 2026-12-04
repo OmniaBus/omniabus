@@ -26,7 +26,8 @@ public:
 
 	void set_limits(int64_t p_memory_bytes, int64_t p_instructions_per_tick, double p_time_per_tick_ms,
 			double p_time_per_second_ms = 100.0);
-	// Declares the outputs the package defines (lamp.*, door.*, display.*) and loads its scripts.
+	// Declares the outputs the package defines (lamp.*, door.*, display.*, sound.*, kneel) and
+	// loads its scripts.
 	bool load_package(const Ref<BusPackage> &p_package);
 	void declare_output(const String &p_name, const Variant &p_default);
 	bool add_script(const String &p_name, const String &p_source);

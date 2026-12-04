@@ -6,6 +6,8 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
+#include "package/semver.h"
+
 using namespace godot;
 using omnia::package::Vec3;
 
@@ -41,7 +43,15 @@ void BusPackage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_displays"), &BusPackage::get_displays);
 	ClassDB::bind_method(D_METHOD("get_switches"), &BusPackage::get_switches);
 	ClassDB::bind_method(D_METHOD("get_instruments"), &BusPackage::get_instruments);
+	ClassDB::bind_method(D_METHOD("get_sounds"), &BusPackage::get_sounds);
+	ClassDB::bind_method(D_METHOD("get_kneeling"), &BusPackage::get_kneeling);
+	ClassDB::bind_method(D_METHOD("get_node_bindings"), &BusPackage::get_node_bindings);
 	ClassDB::bind_method(D_METHOD("get_script_paths"), &BusPackage::get_script_paths);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("get_game_version"), &BusPackage::get_game_version);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("version_matches", "requirement", "version"),
+			&BusPackage::version_matches);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("read_file", "root", "relative", "max_bytes"),
+			&BusPackage::read_file);
 }
 
 namespace {
@@ -70,9 +80,14 @@ bool inside_package(const String &p_root, const String &p_path, String &r_error)
 }
 } // namespace
 
-bool BusPackage::read_text(const String &p_root, const String &p_relative, int64_t p_max_bytes, std::string &r_text,
+namespace {
+bool read_bytes(const String &p_root, const String &p_relative, int64_t p_max_bytes, PackedByteArray &r_bytes,
 		String &r_error) {
 	const String p_path = p_root.path_join(p_relative);
+	if (!omnia::package::is_safe_relative_path(p_relative.utf8().get_data())) {
+		r_error = p_relative + String(": not a relative path inside the package");
+		return false;
+	}
 	if (!inside_package(p_root, p_path, r_error)) {
 		return false;
 	}
@@ -86,9 +101,39 @@ bool BusPackage::read_text(const String &p_root, const String &p_relative, int64
 		r_error = p_path + String(": larger than ") + String::num_int64(p_max_bytes) + String(" bytes");
 		return false;
 	}
-	const PackedByteArray bytes = f->get_buffer(len);
+	r_bytes = f->get_buffer(len);
+	return true;
+}
+} // namespace
+
+bool BusPackage::read_text(const String &p_root, const String &p_relative, int64_t p_max_bytes, std::string &r_text,
+		String &r_error) {
+	PackedByteArray bytes;
+	if (!read_bytes(p_root, p_relative, p_max_bytes, bytes, r_error)) {
+		return false;
+	}
 	r_text.assign(reinterpret_cast<const char *>(bytes.ptr()), static_cast<size_t>(bytes.size()));
 	return true;
+}
+
+Dictionary BusPackage::read_file(const String &p_root, const String &p_relative, int64_t p_max_bytes) {
+	Dictionary d;
+	PackedByteArray bytes;
+	String err;
+	if (read_bytes(p_root, p_relative, p_max_bytes, bytes, err)) {
+		d["data"] = bytes;
+	} else {
+		d["error"] = err;
+	}
+	return d;
+}
+
+String BusPackage::get_game_version() {
+	return ProjectSettings::get_singleton()->get_setting("application/config/version", "0.0.0");
+}
+
+bool BusPackage::version_matches(const String &p_requirement, const String &p_version) {
+	return omnia::package::version_matches(p_requirement.utf8().get_data(), p_version.utf8().get_data());
 }
 
 Error BusPackage::load(const String &p_dir) {
@@ -109,11 +154,17 @@ Error BusPackage::load(const String &p_dir) {
 		errors_ = strings(errors);
 		return ERR_PARSE_ERROR;
 	}
+	const String game = get_game_version();
+	if (!manifest_.game_version.empty() && !version_matches(str(manifest_.game_version), game)) {
+		errors_.push_back("package.toml: game_version: the package needs game version " + str(manifest_.game_version) +
+				", this game is " + game);
+		return ERR_UNAVAILABLE;
+	}
 	if (!read_text(p_dir, str(manifest_.definition), MAX_TOML_BYTES, text, err)) {
 		errors_.push_back(err);
 		return ERR_FILE_NOT_FOUND;
 	}
-	if (!omnia::package::parse_vehicle(text, manifest_.definition, definition_, errors)) {
+	if (!omnia::package::parse_vehicle(text, manifest_.definition, definition_, errors, manifest_.format_minor)) {
 		errors_ = strings(errors);
 		return ERR_PARSE_ERROR;
 	}
@@ -243,6 +294,73 @@ Array BusPackage::get_instruments() const {
 		out.push_back(d);
 	}
 	return out;
+}
+
+Array BusPackage::get_sounds() const {
+	Array out;
+	for (const omnia::package::Sound &x : definition_.sounds) {
+		Dictionary d;
+		d["name"] = str(x.name);
+		d["kind"] = str(x.kind);
+		d["node"] = str(x.node);
+		out.push_back(d);
+	}
+	return out;
+}
+
+Array BusPackage::get_node_bindings() const {
+	Array out;
+	auto add = [&](const std::string &key, const std::string &node) {
+		if (!node.empty()) {
+			Dictionary d;
+			d["key"] = str(key);
+			d["node"] = str(node);
+			out.push_back(d);
+		}
+	};
+	auto list = [&](const std::string &key, const std::vector<std::string> &nodes) {
+		for (std::size_t j = 0; j < nodes.size(); ++j) {
+			add(key + "[" + std::to_string(j) + "]", nodes[j]);
+		}
+	};
+	const omnia::package::VehicleDefinition &d = definition_;
+	for (std::size_t i = 0; i < d.axles.size(); ++i) {
+		list("axles[" + std::to_string(i) + "].wheel_nodes", d.axles[i].wheel_nodes);
+	}
+	add("steering.wheel_node", d.steering_wheel_node);
+	for (std::size_t i = 0; i < d.doors.size(); ++i) {
+		list("doors[" + std::to_string(i) + "].nodes", d.doors[i].nodes);
+	}
+	for (std::size_t i = 0; i < d.lights.size(); ++i) {
+		list("lights[" + std::to_string(i) + "].nodes", d.lights[i].nodes);
+	}
+	for (std::size_t i = 0; i < d.displays.size(); ++i) {
+		add("displays[" + std::to_string(i) + "].node", d.displays[i].node);
+	}
+	for (std::size_t i = 0; i < d.switches.size(); ++i) {
+		add("switches[" + std::to_string(i) + "].node", d.switches[i].node);
+	}
+	for (std::size_t i = 0; i < d.sounds.size(); ++i) {
+		add("sounds[" + std::to_string(i) + "].node", d.sounds[i].node);
+	}
+	for (std::size_t i = 0; i < d.instruments.size(); ++i) {
+		add("instruments[" + std::to_string(i) + "].node", d.instruments[i].node);
+	}
+	return out;
+}
+
+Dictionary BusPackage::get_kneeling() const {
+	Dictionary d;
+	const omnia::sim::KneelingParams &k = definition_.kneeling;
+	if (!definition_.has_kneeling) {
+		return d;
+	}
+	d["side"] = k.left && k.right ? "both" : (k.left ? "left" : "right");
+	d["lowering"] = k.lowering;
+	d["lower_time"] = k.lower_time;
+	d["raise_time"] = k.raise_time;
+	d["max_speed"] = k.max_speed;
+	return d;
 }
 
 PackedStringArray BusPackage::get_script_paths() const {

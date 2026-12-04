@@ -1,0 +1,52 @@
+#pragma once
+
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+
+namespace godot {
+
+// Tile terrain (format 0.4): decodes `terrain.bin` and meshes the heightfield into chunked LOD
+// meshes with skirts, ground-cover colours and street-light glow (src/terrain/terrain_mesher.h).
+class TerrainBuilder : public RefCounted {
+	GDCLASS(TerrainBuilder, RefCounted)
+
+protected:
+	static void _bind_methods();
+
+public:
+	// Largest accepted heightfield (samples per side); bounds the zstd output buffer.
+	static constexpr int64_t MAX_SIDE = 4097; // ADR 0012: 1025² per z14 tile
+	// Vertex budget of one tile's terrain (all LODs; Linz line 38: 0.54 M); refuses absurd grids
+	// such as 4097² samples at 4 m (~17 M) before allocating gigabytes.
+	static constexpr int64_t MAX_VERTICES = 8 * 1000 * 1000;
+
+	// Whether the terrain grid (tile.json `terrain`) is valid and within MAX_SIDE / MAX_VERTICES.
+	// Call before decoding: refuses absurd grids before anything large is allocated.
+	static bool check_grid(const Dictionary &terrain);
+
+	// `terrain.bin` (encoding int16-le-pred2d-zstd) -> heights in metres (offset + q * step),
+	// row-major. Empty with an error on a malformed file.
+	static PackedFloat32Array decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
+			double offset, double step);
+
+	// Meshes the heightfield. `terrain`: width, depth, spacing, min_x, min_z (tile.json).
+	// `ground`: width, depth, spacing, min_x, min_z of the ground-cover raster `classes`
+	// (empty dictionary: default colour); `palette` the colour per class.
+	// `lamp_heads`: x, y, z per lamp. Returns one Dictionary per chunk and LOD:
+	// name ("terrain_<row>_<col>_lod<lod>"), lod, position (chunk centre), mesh (ArrayMesh).
+	Array build(const PackedFloat32Array &heights, const Dictionary &terrain, const PackedByteArray &classes,
+			const Dictionary &ground, const PackedColorArray &palette, const PackedFloat32Array &lamp_heads);
+
+	// Timing and size of the last build: mesh_ms (C++ meshing on worker threads), upload_ms
+	// (ArrayMesh creation), chunks, vertices, triangles.
+	Dictionary get_last_stats() const { return last_stats; }
+
+private:
+	Dictionary last_stats;
+};
+
+} // namespace godot
