@@ -54,7 +54,10 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 	request.max_redirects = 0
 	request.accept_gzip = false  # the size cap is on the bytes as sent
 	request.body_size_limit = max_bytes
-	request.use_threads = true
+	# Polled on the main loop: cancel_request() on a threaded request blocked on a stalled
+	# connection. 1 MiB per frame keeps large downloads fast.
+	request.use_threads = false
+	request.download_chunk_size = 1 << 20
 	if not to_file.is_empty():
 		request.download_file = to_file
 	add_child(request)

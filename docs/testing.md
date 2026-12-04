@@ -76,7 +76,9 @@ ETag/304) for the mod index and archive downloads; `zip_fixture.gd` writes zips 
 traversal, symlinks, encryption flags, wrong sizes — what normal tools refuse to produce) and builds
 real packages from `game/vehicles/default`. Tests: `test_package_archive.gd`, `test_mod_index.gd`,
 `test_mod_resolver.gd`, `test_mod_installer.gd`, `test_mod_browser.gd` (UI, also on the GPU in
-`unit-gpu`). No network access: everything runs against the fixture server or `file://`.
+`unit-gpu`). `tests/fixtures/archives/vectors.json` holds the archive safety cases both
+the game installer and `tools/fetch_official_packages.py` must agree on (written by the same
+minimal zip writer on both sides). No network access: everything runs against the fixture server or `file://`.
 
 ## Fixture tile
 

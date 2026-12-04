@@ -309,3 +309,10 @@ func test_recover_drops_stale_backups() -> void:
 	assert_false(DirAccess.dir_exists_absolute(ModInstaller.BACKUP.path_join("test.kept")), "the installed copy wins")
 	assert_true(DirAccess.dir_exists_absolute("user://vehicles/test.kept"))
 
+
+
+func test_stalled_download_times_out() -> void:
+	server.routes["/hang"] = { "hang": true }
+	installer.http.stall_timeout = 0.5
+	var r: Dictionary = await installer.http.fetch(base + "/hang", 100)
+	assert_eq(r.error, "Zeitüberschreitung")

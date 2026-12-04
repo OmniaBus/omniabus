@@ -1,0 +1,838 @@
+{
+ "comment": "Archive safety vectors shared by game/mods/package_archive.gd (game/tests/unit/test_package_archive.gd) and tools/fetch_official_packages.py (tools/test_fetch_official_packages.py), ADR 0015 section 1. Each case is a zip of stored entries written by the same minimal writer on both sides (local headers, central directory, end record; CRC-32 of data; defaults: flags 0x800 = UTF-8, method 0, made_by 0x031e = Unix, attr 0x81a40000 = regular file 0644; usize/csize override the declared sizes). Entry data: `data` (UTF-8 text) or `data_hex`; `name_hex` gives raw name bytes; `extra_hex` an extra field. `mutate`: comment = append a 22-byte comment holding a copy of the end record; gap = insert 4 bytes before the end record; local_method = set the method of the first local header to 8. expect: ok = checked and unpacked, refused = either step fails.",
+ "cases": [
+  {
+   "case": "valid package",
+   "expect": "ok",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "scripts/doors.lua",
+     "data": "-- hi\n"
+    },
+    {
+     "name": "scripts/",
+     "data": "",
+     "attr": 1106051072
+    },
+    {
+     "name": "LICENSE",
+     "data": "CC0"
+    }
+   ]
+  },
+  {
+   "case": "licence and readme names",
+   "expect": "ok",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "LICENSE-CC-BY-SA-4.0",
+     "data": "x"
+    },
+    {
+     "name": "README",
+     "data": "x"
+    },
+    {
+     "name": "CREDITS.md",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "LICENSES directory",
+   "expect": "ok",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "LICENSES/CC0-1.0",
+     "data": "x"
+    },
+    {
+     "name": "LICENSES/MIT.txt",
+     "data": "x"
+    },
+    {
+     "name": "LICENSES/Apache-2.0.md",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "UTF-8 name with flag",
+   "expect": "ok",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "f\u00fc.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "windows zip without unix mode",
+   "expect": "ok",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x",
+     "made_by": 20,
+     "attr": 32
+    }
+   ]
+  },
+  {
+   "case": "unsafe name '../evil.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "../evil.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a/../../evil.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a/../../evil.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name '/etc/evil.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "/etc/evil.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a\\\\b.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a\\b.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'c:evil.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "c:evil.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a/./b.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a/./b.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a//b.toml'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a//b.toml",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'CON.txt'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "CON.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'lpt1.md'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "lpt1.md",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'x.toml '",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.toml ",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'x.'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a|b.txt'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a|b.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'a?.txt'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a?.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'bad\\x01.txt'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "bad\u0001.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'bidi\\u202egnp.lua'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "bidi\u202egnp.lua",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'scripts/DOORS~1.LUA'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "scripts/DOORS~1.LUA",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "unsafe name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type evil.gd",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "evil.gd",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type scene.tscn",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "scene.tscn",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type res.tres",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "res.tres",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type pack.pck",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "pack.pck",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type lib.so",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "lib.so",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type run.exe",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "run.exe",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type nested.zip",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "nested.zip",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type x.gltf",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.gltf",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type LICENSES/sub/x",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "LICENSES/sub/x",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type LICENSES/x.tscn",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "LICENSES/x.tscn",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file type LICENSES/x.so",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "LICENSES/x.so",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "symlink",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "link.txt",
+     "data": "/etc/passwd",
+     "attr": 2717843456
+    }
+   ]
+  },
+  {
+   "case": "symlink bits on a DOS host",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "link.txt",
+     "data": "/etc",
+     "attr": 2717843456,
+     "made_by": 20
+    }
+   ]
+  },
+  {
+   "case": "encrypted",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x",
+     "flags": 2049
+    }
+   ]
+  },
+  {
+   "case": "bzip2 method",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x",
+     "method": 12
+    }
+   ]
+  },
+  {
+   "case": "declared compression ratio",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "big.png",
+     "data": "x",
+     "usize": 2097152,
+     "csize": 100
+    }
+   ]
+  },
+  {
+   "case": "file over 256 MiB",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "big.png",
+     "data": "x",
+     "usize": 268435457,
+     "csize": 268435456
+    }
+   ]
+  },
+  {
+   "case": "case collision",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x"
+    },
+    {
+     "name": "A.TXT",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "sharp s collision",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "stra\u00dfe.txt",
+     "data": "x"
+    },
+    {
+     "name": "STRASSE.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "file and directory with one name",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x"
+    },
+    {
+     "name": "A.txt/b.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "combining mark",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a\u0308.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "UTF-8 name without flag",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "f\u00fc.txt",
+     "data": "x",
+     "flags": 0
+    }
+   ]
+  },
+  {
+   "case": "Latin-1 name",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "",
+     "data": "x",
+     "name_hex": "66fc2e747874"
+    }
+   ]
+  },
+  {
+   "case": "unicode path extra field",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x",
+     "extra_hex": "7570010001"
+    }
+   ]
+  },
+  {
+   "case": "archive comment hiding an end record",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x"
+    }
+   ],
+   "mutate": "comment"
+  },
+  {
+   "case": "ZIP64 locator signature near the end",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data_hex": "00504b060700000000"
+    }
+   ]
+  },
+  {
+   "case": "gap before the end record",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "x"
+    }
+   ],
+   "mutate": "gap"
+  },
+  {
+   "case": "local header method differs",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "a.txt",
+     "data": "hello"
+    }
+   ],
+   "mutate": "local_method"
+  },
+  {
+   "case": "ELF executable in a model",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "model.glb",
+     "data": "x",
+     "data_hex": "7f454c4602010100"
+    }
+   ]
+  },
+  {
+   "case": "Lua bytecode",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.lua",
+     "data": "x",
+     "data_hex": "1b4c756154000000"
+    }
+   ]
+  },
+  {
+   "case": "nested zip in a png",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.png",
+     "data": "x",
+     "data_hex": "504b030400000000"
+    }
+   ]
+  },
+  {
+   "case": "interpreter line",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "package.toml",
+     "data": "id = \"a.b\"\n"
+    },
+    {
+     "name": "x.lua",
+     "data": "#!/bin/sh\n"
+    }
+   ]
+  },
+  {
+   "case": "no package.toml",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "x.txt",
+     "data": "x"
+    }
+   ]
+  },
+  {
+   "case": "package.toml not at the root",
+   "expect": "refused",
+   "entries": [
+    {
+     "name": "sub/package.toml",
+     "data": "x"
+    }
+   ]
+  }
+ ]
+}

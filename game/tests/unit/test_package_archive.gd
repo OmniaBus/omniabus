@@ -233,3 +233,51 @@ func test_local_header_must_match_the_directory() -> void:
 	f.close()
 	assert_eq(PackageArchive.inspect(path).error, "")
 	assert_true(PackageArchive.unpack(path, DIR.path_join("lh")).contains("local header"))
+
+
+## The shared vectors (tests/fixtures/archives/vectors.json): tools/fetch_official_packages.py
+## runs the same cases, so the two implementations cannot drift apart.
+func test_shared_vectors() -> void:
+	var path := ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/archives/vectors.json").simplify_path()
+	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	assert_true(doc.cases.size() > 40, "vectors loaded")
+	for c in doc.cases:
+		var entries := []
+		for v in c.entries:
+			var entry: Dictionary = v.duplicate()
+			if v.has("name_hex"):
+				entry.name = v.name_hex.hex_decode()
+			entry.data = v.data_hex.hex_decode() if v.has("data_hex") else v.get("data", "").to_utf8_buffer()
+			if v.has("extra_hex"):
+				entry.extra = v.extra_hex.hex_decode()
+			for key in ["flags", "method", "attr", "made_by", "usize", "csize"]:
+				if v.has(key):
+					entry[key] = int(v[key])
+			entries.append(entry)
+		_n += 1
+		var zip := DIR.path_join("v%d.zip" % _n)
+		Zip.write(zip, entries)
+		if c.has("mutate"):
+			_mutate(zip, c.mutate)
+		var problem := PackageArchive.unpack(zip, DIR.path_join("v%d" % _n))
+		if c.expect == "ok":
+			assert_eq(problem, "", c.case)
+		else:
+			assert_false(problem.is_empty(), "refused: " + c.case)
+
+
+static func _mutate(path: String, how: String) -> void:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var eocd := bytes.slice(bytes.size() - 22)
+	var body := bytes.slice(0, bytes.size() - 22)
+	match how:
+		"comment":
+			eocd.encode_u16(20, 22)
+			bytes = body + eocd + bytes.slice(bytes.size() - 22)
+		"gap":
+			bytes = body + PackedByteArray([0, 0, 0, 0]) + eocd
+		"local_method":
+			bytes.encode_u16(8, 8)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()

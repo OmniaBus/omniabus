@@ -50,8 +50,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   validation, cache `user://mods/index.json` + ETag, offline = cache, no rollback to a lower `release`),
   `mods/mod_http.gd` (HTTPS only, no redirects, size cap, only header "User-Agent: OmniaBus/<version>";
   file:// and http://localhost only via the dev setting `mods_index_url`), `mods/package_archive.gd`
-  (zip safety rules of `fetch_official_packages.py`/the index, own central-directory parser — keep the
-  three in step), `mods/mod_resolver.gd` (one version per id, backtracking, cycles refused),
+  (zip safety rules shared with `fetch_official_packages.py` through the test vectors
+  `tests/fixtures/archives/vectors.json` — every new rule gets a vector; the index CI mirrors them), `mods/mod_resolver.gd` (one version per id, backtracking, cycles refused),
   `mods/mod_installer.gd` (sha256 before opening → unpack to `user://mods/staging` → manifest hash +
   `PackageCheck` → atomic rename into `user://vehicles/<id>/`, rollback; stamp `.omniabus-index.cfg`;
   withdrawn versions listed in `user://mods/withdrawn.cfg` are skipped by `VehicleCatalog`). Installs go
