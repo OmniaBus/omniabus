@@ -360,8 +360,8 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
     route order up to that cap; the rest follows by the ring rule).
   - Per client IP (hashed, §9) and globally, counted in the coordinator: request rate limits,
     at most ~3 line requests per IP and hour, a **per-IP daily cap of cold tiles per kind**
-    (proposed: 300 ring/start, 400 line), and a **global build budget** for cold tiles
-    (proposed: 5 000 per day, of which line pre-builds may use at most half, so a few long
+    (initial values: 300 ring/start, 400 line), and a **global build budget** for cold tiles
+    (initial value: 5 000 per day, of which line pre-builds may use at most half, so a few long
     lines cannot starve players who drive). Beyond it requests queue and the client shows
     the queue position.
   - Tiles without land or OSM data in the shard are answered `refused` (sea) or built as
@@ -373,7 +373,7 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
     Worker's App keeps only *Actions: write*; the Worker itself alerts by e-mail.
   - **Turnstile** needs a browser widget that Godot does not have; it fits only a website
     form ("pre-build my region"). For the game, a small proof-of-work token per request can be
-    added if floods appear (proposed: not at first).
+    added if floods appear (not at first).
   - Cloudflare **Workers Free** (100 000 requests/day, SQLite-backed Durable Objects) fails
     *closed* when exceeded — requests are refused, nothing is billed. Workers Paid
     (5 USD/month) only if the game outgrows it.
@@ -407,10 +407,10 @@ game ──GET tiles──▶ cdn.omniabus.org ◀── rclone --immutable ─�
   only its shard (tens to a few hundred MB instead of a 4 GB country). The shards are also
   the **ODbL input** of the recipe (§7) — stored once per snapshot instead of once per
   release.
-- Option: shards for **all** regions every month, or only for regions with requests in the
-  last 90 days plus curated ones, the rest cut **lazily from the stored extracts** of the
-  same snapshot when first requested (cheaper; the first request in a new region waits for
-  its shard, ~5–15 min). The size of a full set is **to be measured**: the planet PBF is ~80
+- **Shards are cut lazily** (decision 6): only for regions with requests in the last 90 days
+  plus curated ones, the rest **from the stored extracts** of the same snapshot when first
+  requested (the first request in a new region waits for its shard, ~5–15 min). Shards for
+  all regions every month come once there are players worldwide. The size of a full set is **to be measured**: the planet PBF is ~80
   GB, and buffers plus complete relations duplicate data along every shard edge — estimate
   ~100–150 GB per snapshot.
 - **DEM:** read only the tile window from cloud-optimised GeoTIFFs over `/vsicurl/`, as today
