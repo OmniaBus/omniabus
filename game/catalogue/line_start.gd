@@ -36,6 +36,8 @@ static func _resolve(country: Dictionary, variant: Dictionary, pos: int, on_rout
 		by_id = false
 		found = on_route.filter(func(p: Dictionary) -> bool:
 			return not name.is_empty() and LineQuery.fold(str(p.get("name", ""))) == name)
+	if found.is_empty():
+		return {}
 	# A loop route can serve a stop twice: take the same occurrence, counted the way it matched.
 	var occurrence := 0
 	for k in pos:

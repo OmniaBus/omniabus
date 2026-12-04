@@ -32,6 +32,9 @@ var _line := {}
 var _variant := {}
 var _available: Array[bool] = []
 var _local_relations := {}
+const SEARCH_DELAY := 0.15  # s after the last keystroke
+
+var _search_timer: Timer
 var _loading := 0  # catalogue fetches in flight
 
 
@@ -54,7 +57,13 @@ func _ready() -> void:
 	search.placeholder_text = "Linie, Ziel, Haltestelle oder Betreiber suchen …"
 	search.clear_button_enabled = true
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search.text_changed.connect(func(_t): _refresh_lines())
+	# Austria has ~2500 lines: refresh once typing pauses, not on every keystroke.
+	_search_timer = Timer.new()
+	_search_timer.one_shot = true
+	_search_timer.wait_time = SEARCH_DELAY
+	_search_timer.timeout.connect(_refresh_lines)
+	add_child(_search_timer)
+	search.text_changed.connect(func(_t): _search_timer.start())
 	head.add_child(search)
 
 	var body := HBoxContainer.new()
@@ -214,7 +223,7 @@ func _open_country(item: TreeItem) -> void:
 		item.remove_child(child)
 		child.free()
 	if country.is_empty():
-		_add_placeholder(item)
+		_add_placeholder(item, "nicht verfügbar – erneut öffnen")
 		status.text = "Linien nicht verfügbar: " + catalogue.last_error
 		return
 	item.set_meta("opened", true)
@@ -226,9 +235,9 @@ func _open_country(item: TreeItem) -> void:
 
 
 ## The unselectable child of a country not loaded yet (makes the tree show it as expandable).
-func _add_placeholder(country_item: TreeItem) -> void:
+func _add_placeholder(country_item: TreeItem, text := "wird geladen …") -> void:
 	var placeholder := tree.create_item(country_item)
-	placeholder.set_text(0, "wird geladen …")
+	placeholder.set_text(0, text)
 	placeholder.set_selectable(0, false)
 
 
@@ -250,6 +259,7 @@ func _refresh_lines() -> void:
 	var country := _country()
 	if country.is_empty():
 		_shown_lines = []
+		_show_line({})  # e.g. the country failed to load: no line of another country stays
 		return
 	_shown_lines = LineQuery.search(country, search.text, _region)
 	for line: Dictionary in _shown_lines:
@@ -336,7 +346,7 @@ func _update_start() -> void:
 ## Starts at the selected stop if the map there is available locally; else explains why not.
 func start() -> void:
 	var sel := stops_list.get_selected_items()
-	if sel.is_empty() or _variant.is_empty():
+	if sel.is_empty() or _variant.is_empty() or _country().is_empty():
 		return
 	var place := LineStart.resolve(_country(), _variant, sel[0], places)
 	if place.is_empty():

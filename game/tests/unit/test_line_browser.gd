@@ -54,10 +54,10 @@ func test_single_country_opens_with_its_regions_and_lines() -> void:
 func test_search_and_region_filter() -> void:
 	var b := await _browser()
 	b.search.text = "grundberg"
-	b.search.text_changed.emit(b.search.text)
+	b._refresh_lines()  # what the search timer does
 	assert_eq(b._shown_lines.map(func(l): return l.ref), ["7"])
 	b.search.text = ""
-	b.search.text_changed.emit("")
+	b._refresh_lines()  # what the search timer does
 	await b.select_region("XT", 1)
 	assert_eq(b._shown_lines.map(func(l): return l.ref), ["17", "T1"], "Testhausen")
 
@@ -173,6 +173,31 @@ func test_large_region_tree_is_fast() -> void:
 	assert_true(Time.get_ticks_msec() - t < 500, "2000 regions grouped in %d ms" % (Time.get_ticks_msec() - t))
 
 
+func test_failed_country_clears_the_details() -> void:
+	var b := await _two_countries()
+	await b.select_region("XT")
+	_pick_line(b, "T1")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(DIR.path_join(b.catalogue.countries()[1].file)))
+	await b.select_region("YY")
+	await _settle(b)
+	assert_eq(b._cc, "YY")
+	assert_eq(b.title.text, "Wähle links ein Gebiet und eine Linie.", "T1 of XT no longer shown")
+	assert_true(b.start_button.disabled)
+	b.start()
+	assert_eq(_started, [])
+	var yy: TreeItem = b.tree.get_root().get_child(1)
+	assert_eq(yy.get_child(0).get_text(0), "nicht verfügbar – erneut öffnen")
+
+
+func test_search_waits_for_typing_to_pause() -> void:
+	var b := await _browser()
+	b.search.text = "grundberg"
+	b.search.text_changed.emit(b.search.text)
+	assert_eq(b._shown_lines.size(), 3, "not yet filtered")
+	await tree.create_timer(0.3).timeout
+	assert_eq(b._shown_lines.map(func(l): return l.ref), ["7"])
+
+
 func test_broken_catalogue_shows_the_error() -> void:
 	var b := await _browser("user://no_catalogue_here")
 	assert_true(b.status.text.begins_with("Linienkatalog nicht verfügbar"))
@@ -183,7 +208,7 @@ func test_bundled_catalogue_lists_linz() -> void:
 	var b := await _browser(LineCatalogue.BUNDLED_DIR)
 	assert_true(b._shown_lines.size() > 50, "all Linz lines")
 	b.search.text = "jäger im tal"
-	b.search.text_changed.emit(b.search.text)
+	b._refresh_lines()  # what the search timer does
 	assert_eq(b._shown_lines[0].ref, "38", "terminus search")
 
 

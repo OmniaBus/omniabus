@@ -173,6 +173,9 @@ func test_country_validation() -> void:
 		"issues": func(d): d.lines[0].variants[0].issues = [1],
 		"length": func(d): d.lines[0].variants[0].length_m = -3,
 		"lines type": func(d): d.lines = {},
+		"region depth": func(d):
+			for k in 10:
+				d.regions.append({"name": "Tief %d" % k, "level": 10, "parent": d.regions.size() - 1, "osm": 0}),
 	}
 	for what: String in bad:
 		assert_false(_country_error(bad[what]).is_empty(), what + " rejected")

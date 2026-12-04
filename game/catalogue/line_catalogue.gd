@@ -18,6 +18,7 @@ const BUNDLED_DIR := "res://catalogue/bundled"
 const INDEX_FILE := "index.json"
 const MAX_RAW_SIZE := 256 * 1024 * 1024  # bytes of one decompressed country file
 const MAX_E6 := {"lat": 90000000, "lon": 180000000}
+const MAX_REGION_DEPTH := 8  # state → municipality needs 1; the browser builds the tree recursively
 const GRID := 1 << 14  # tiles per axis at z14
 ## Issue that marks a route as incomplete in OpenStreetMap (gaps or missing members).
 const INCOMPLETE_ISSUE := "gap"
@@ -231,6 +232,8 @@ static func parse_country(raw: PackedByteArray, cc: String, snapshot: String, co
 		if not _is_int(level) or not _is_int(osm):
 			return _err("region %d: level and osm must be integers" % i)
 		var depth: int = 0 if parent == -1 else regions[int(parent)].depth + 1
+		if depth > MAX_REGION_DEPTH:
+			return _err("region %d: nested deeper than %d levels" % [i, MAX_REGION_DEPTH])
 		regions.append({"name": r.name, "level": int(level), "parent": int(parent), "osm": int(osm), "depth": depth})
 
 	var stops := []
