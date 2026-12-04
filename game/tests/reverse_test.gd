@@ -1,6 +1,7 @@
 # Scripted reverse drive on the test track: R is refused without the brake and D while rolling
 # backwards; R is accepted at standstill with the brake held and the throttle then drives the bus
-# backwards 10 m (then full throttle until the reverse speed limit holds).
+# backwards 10 m (then full throttle: top speed in reverse is bounded; the 6 m/s limiter itself is
+# covered by tests/sim/test_powertrain.cpp, the default bus is governor-limited to ~5 m/s).
 # Run headless: tools/reverse_test.sh
 extends SceneTree
 
@@ -58,13 +59,13 @@ func _physics_process(_delta: float) -> bool:
 				_check(not _bus.request_selector(1), "D refused while still rolling backwards")
 				_check(_bus.get_gear() == -1, "gearbox stays in R")
 				_next()
-		3:  # full throttle: the reverse speed limiter holds the speed at 6 m/s (faded from 4 m/s)
+		3:  # full throttle: reverse speed levels off (engine governor), never above the 6 m/s limiter
 			_bus.throttle = 1.0
 			_max_back = maxf(_max_back, -_bus.get_speed())
 			if _phase_t > 14.0:
 				print("top reverse speed %.2f m/s" % _max_back)
 				_check(_max_back > 4.0, "reverse speed reaches the fade zone (> 4 m/s)")
-				_check(_max_back < 6.5, "reverse speed stays below the 6 m/s limit (+margin)")
+				_check(_max_back < 6.5, "reverse speed levels off below the 6 m/s limit (+margin)")
 				_next()
 		4:  # stop
 			_bus.throttle = 0.0

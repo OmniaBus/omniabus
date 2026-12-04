@@ -72,7 +72,7 @@ var _display_labels: Array[Label3D] = []
 var _destination := ["", ""]
 # Displays the scripts write (package displays bound to a node): name, panel, kind, label, text.
 var _script_displays: Array[Dictionary] = []
-# Lamps on model nodes: [output name, [mesh state, …], lit material, lit?]. Mesh state (shared
+# Lamps on model nodes: [output name, [mesh state, …], lit material, lit?, kind]. Kind "reverse" also lights in R. Mesh state (shared
 # by all lamps on that mesh): {mesh, original: material before any lamp lit it, lit: {material: true}}
 var _lamp_nodes: Array = []
 # Doors: name, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
