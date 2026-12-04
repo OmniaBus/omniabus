@@ -206,7 +206,7 @@ keyboard key, Godot key name such as `"O"`, `"F5"`), `node` *opt.* (switch in th
 The scripts receive the event `switch.<name>` and implement the function. Built-in driving controls (pedals,
 selector, parking brake) stay on the game's fixed keys in format 0.1.
 Keys the game reserves (a package switch on one gets the warning "already used"): `W A S D`, the arrow keys,
-`1 2 3` (selector D/N/R), `F` (D), `R` (R), `Space` (parking brake), `C`, `L`, `Esc`, `F2 F3 F4 F6 F7 F8`.
+`1 2 3` (selector D/N/R), `F` (D), `R` (R), `Space` (parking brake), `C`, `G` (fly mode), `L`, `Esc`, `F2 F3 F4 F6 F7 F8`.
 
 ### `[[sounds]]` — warning sounds (format 0.2)
 

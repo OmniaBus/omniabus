@@ -5,7 +5,7 @@
 # User args (after "--"): --out=<dir> [--shots=12] [--step=300] [--height=80]
 extends SceneTree
 
-const SETTLE := 45  # frames per shot (masks and collision near the ghost catch up meanwhile)
+const SETTLE := 45  # frames per shot (the ground masks near the ghost catch up meanwhile)
 const LOOK_AHEAD := 250.0  # m along the route
 
 var _out := ""
