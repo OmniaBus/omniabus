@@ -154,7 +154,7 @@ line     20 B   u8 kind, u8 flags, u8 osm_type, u8 0, u32 point_count (>= 2), u6
   (no terrain pokes through; the carved ground is what wheels touch — water has no collision).
 - Limits (the game refuses the tile above them): 16 384 vertices per area (all its rings; split
   bigger areas — triangulation cost grows about quadratically), 262 144 area vertices and 262 144
-  line points per tile, line points at most 50 m apart, 65 535 rings per area, coordinates finite
+  line points per tile, line points at most 50 m apart, 1024 rings per area and 4096 per tile, coordinates finite
   and within 50 km of the origin, heights within ±10 km.
 
 ### Water in the game (not part of the format)

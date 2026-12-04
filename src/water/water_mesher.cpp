@@ -576,7 +576,7 @@ std::string parse(const uint8_t *data, size_t size, WaterData &out) {
 	if (n_areas > r.left() / 56 || n_lines > r.left() / 44) {
 		return "more areas/lines than the part can hold";
 	}
-	size_t area_vertices = 0, line_points = 0;
+	size_t area_vertices = 0, line_points = 0, ring_count = 0;
 	out.areas.resize(n_areas);
 	for (size_t i = 0; i < n_areas; ++i) {
 		Area &a = out.areas[i];
@@ -591,6 +591,10 @@ std::string parse(const uint8_t *data, size_t size, WaterData &out) {
 		}
 		if (a.kind >= AREA_KINDS) {
 			return at("area", i) + "unknown kind " + std::to_string(a.kind);
+		}
+		ring_count += rings;
+		if (ring_count > MAX_RINGS_TILE) {
+			return "more than " + std::to_string(MAX_RINGS_TILE) + " rings";
 		}
 		if (rings < 1 || rings > MAX_RINGS || rings > r.left() / 40) {
 			return at("area", i) + "invalid ring count " + std::to_string(rings);

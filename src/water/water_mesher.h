@@ -25,7 +25,9 @@ constexpr uint8_t FLAG_IN_AREA = 2; // lines: centreline inside an area, only fo
 // and per tile. Real tiles are far below (Linz: at most 153 vertices per area).
 constexpr size_t MAX_AREA_VERTICES = 262144; // all rings of all areas
 constexpr size_t MAX_VERTICES_PER_AREA = 16384; // all rings of one area
-constexpr size_t MAX_RINGS = 65535; // per area
+// earcut bridges every hole into the outline (cost ~ holes x vertices): islands are bounded too.
+constexpr size_t MAX_RINGS = 1024; // per area (outline + holes)
+constexpr size_t MAX_RINGS_TILE = 4096; // all areas of a tile
 constexpr size_t MAX_LINE_POINTS = 262144; // all lines
 constexpr double MAX_LINE_SEGMENT = 50.0; // m between line points (the importer writes <= 10 m)
 constexpr double MAX_EXTENT = 50000.0; // m from the tile origin (x, z)

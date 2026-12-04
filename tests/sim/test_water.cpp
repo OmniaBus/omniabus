@@ -168,7 +168,7 @@ void test_parse_rejects() {
 	broken("an absurd line count", [&](std::vector<uint8_t> &b) { set_u32(b, 12, 0x10000000u); });
 	broken("an unknown area kind", [&](std::vector<uint8_t> &b) { b[area0] = AREA_KINDS; });
 	broken("an area without rings", [&](std::vector<uint8_t> &b) { set_u32(b, area0 + 4, 0); });
-	broken("too many rings", [&](std::vector<uint8_t> &b) { set_u32(b, area0 + 4, 70000); });
+	broken("too many rings", [&](std::vector<uint8_t> &b) { set_u32(b, area0 + 4, uint32_t(MAX_RINGS + 1)); });
 	broken("a ring of 2 vertices", [&](std::vector<uint8_t> &b) { set_u32(b, ring0, 2); });
 	broken("a huge ring", [&](std::vector<uint8_t> &b) { set_u32(b, ring0, 0x7FFFFFFFu); });
 	broken("a NaN vertex", [&](std::vector<uint8_t> &b) { set_f32(b, ring0 + 4, std::nanf("")); });
@@ -192,12 +192,35 @@ void test_parse_rejects() {
 	}
 	big.areas.push_back(area(AREA_LAKE, { r }));
 	std::string why;
-	check(!parses(serialize(big), &why), "refuses an area above MAX_VERTICES_PER_AREA (" + why + ")");
+	const bool big_refused = !parses(serialize(big), &why);
+	check(big_refused, "refuses an area above MAX_VERTICES_PER_AREA (" + why + ")");
 	big.areas[0].rings[0].resize(MAX_VERTICES_PER_AREA * 3);
 	check(parses(serialize(big)), "accepts an area of exactly MAX_VERTICES_PER_AREA");
+	// Islands: earcut bridges each hole into the outline. The worst allowed tile (4 areas of 1023
+	// small holes each) must mesh quickly; one more ring in the tile is refused.
+	WaterData holes;
+	for (int k = 0; k < 4; ++k) {
+		Area a = area(AREA_LAKE, { rect(k * 2000.0, 0, k * 2000.0 + 1600, 1600, 0.0) });
+		for (int i = 0; i < 1023; ++i) {
+			const double x = k * 2000.0 + 20 + (i % 32) * 48, z = 20 + (i / 32) * 48;
+			a.rings.push_back(ring({ { x, 0, z }, { x + 10, 0, z }, { x, 0, z + 10 } }));
+		}
+		holes.areas.push_back(a);
+	}
+	const bool holes_ok = parses(serialize(holes), &why);
+	check(holes_ok, "accepts 4 areas of 1023 islands " + why);
+	const auto th = std::chrono::steady_clock::now();
+	MeshStats hs;
+	const auto holed = mesh_water(holes, MeshParams(), &hs);
+	const double hms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - th).count();
+	check(!holed.empty() && hs.areas_failed == 0 && hms < 2000.0, "... meshed in " + std::to_string(int(hms)) + " ms");
+	holes.areas.push_back(area(AREA_POND, { rect(-100, -100, -50, -50, 0.0) }));
+	const bool too_many = !parses(serialize(holes), &why);
+	check(too_many, "refuses a tile above MAX_RINGS_TILE (" + why + ")");
 	WaterData gap;
 	gap.lines.push_back(line(LINE_STREAM, 0, 2.0f, ring({ { 0, 0, 0 }, { 30, 0, 40 }, { 30, 0, 90.5 } })));
-	check(!parses(serialize(gap), &why), "refuses line points more than 50 m apart (" + why + ")");
+	const bool gap_refused = !parses(serialize(gap), &why);
+	check(gap_refused, "refuses line points more than 50 m apart (" + why + ")");
 	gap.lines[0].points[7] = 1.0f;  // 50 m exactly, height changed
 	gap.lines[0].points[8] = 90.0f;
 	check(parses(serialize(gap)), "accepts 50 m");

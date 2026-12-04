@@ -5,7 +5,7 @@ extends RefCounted
 ## Water has no collision: the importer carves the terrain below it, that is the ground.
 
 const ENCODING := "omniabus-water-v1"
-const GROUP := "water_mesh"  # every water MeshInstance3D (Game.apply_water_quality)
+const GROUP := "water_mesh"  # every water MeshInstance3D (apply_quality, Game.apply_terrain_quality)
 ## Per water_quality setting: screen-space reflection steps of lakes and rivers; 0 = the opaque
 ## variant with the sky reflection only (free on the UHD 630; the transparent SSR variant costs
 ## 13-20 ms there with MSAA 4x, 5-8 ms on the low preset: docs/graphics-settings.md).
