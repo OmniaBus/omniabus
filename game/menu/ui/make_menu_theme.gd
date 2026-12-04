@@ -179,10 +179,11 @@ static func build() -> Theme:
 	t.set_color("selection_color", "LineEdit", Color(S.AMBER, 0.35))
 
 	# Lists and trees: one look for every list (rows, selection = amber edge).
+	# The amber edge sits left of the row (expand margin), not under the first letter.
 	var sel := box(S.SHELTER_HI, S.AMBER, 0, Vector2(8, 4))
 	sel.border_width_left = 3
-	var sel_focus := box(S.SHELTER_HI, S.AMBER, 0, Vector2(8, 4))
-	sel_focus.border_width_left = 3
+	sel.expand_margin_left = 5
+	var sel_focus := sel.duplicate()
 	for type in ["ItemList", "Tree"]:
 		t.set_stylebox("panel", type, box(S.ASPHALT, S.RULE, 1, Vector2(6, 6)))
 		t.set_stylebox("focus", type, focus_ring())

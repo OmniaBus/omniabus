@@ -1,10 +1,11 @@
-extends PanelContainer
+extends MenuScreen
 ## Mod browser (ADR 0015, section 8): lists the packages of the mod index and the installed ones,
 ## installs, updates and removes them (ModInstaller). Only in the main menu — never during a
 ## drive. Texts from the index are plain text (Labels, no BBCode). The index is fetched only
-## when the browser opens or on "Aktualisieren", and only if the player allows network access.
-
-signal closed
+## when the browser opens or on "Index aktualisieren", and only if the player allows network
+## access (Settings → Mods, with the pre-release and index URL options).
+## Layout: search + filter on top, package list | details; footer: index state, "Entfernen",
+## "Index aktualisieren", primary "Installieren" / "Aktualisieren auf …".
 
 var installer: ModInstaller
 var _index = null  # ModIndex index or null
@@ -15,54 +16,27 @@ var _installed := {}
 var _list: ItemList
 var _search: LineEdit
 var _filter: OptionButton
-var _status: Label
+var _status: Label  # = status_label
 var _details: VBoxContainer
 var _detail_labels := {}
-var _install: Button
+var _install: Button  # = primary_button
 var _remove: Button
 var _refresh: Button
-var _back: Button
+var _back: Button  # = back_button
 var _progress: ProgressBar
 var _message: Label
-var _network: CheckBox
-var _prerelease: CheckBox
-var _url: LineEdit
 
 
-func _ready() -> void:
-	custom_minimum_size = Vector2(980, 0)
+func _build() -> void:
+	title = "Mods"
 	installer = ModInstaller.new()
 	add_child(installer)
 	installer.progress.connect(_on_progress)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	add_child(box)
-
-	var head := HBoxContainer.new()
-	box.add_child(head)
-	var title := Label.new()
-	title.text = "Mods"
-	title.add_theme_font_size_override("font_size", 32)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	_refresh = Button.new()
-	_refresh.text = "Aktualisieren"
-	_refresh.pressed.connect(refresh)
-	head.add_child(_refresh)
-	var back := Button.new()
-	_back = back
-	back.text = "Zurück"
-	back.pressed.connect(func(): closed.emit())
-	head.add_child(back)
-
-	_status = Label.new()
-	_status.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_status)
+	_status = status_label
+	_back = back_button
 
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 8)
-	box.add_child(bar)
+	content.add_child(bar)
 	_search = LineEdit.new()
 	_search.placeholder_text = "Name, Autor oder Lizenz suchen …"
 	_search.clear_button_enabled = true
@@ -70,82 +44,61 @@ func _ready() -> void:
 	_search.text_changed.connect(func(_t): _fill_list())
 	bar.add_child(_search)
 	_filter = OptionButton.new()
+	_filter.custom_minimum_size = Vector2(180, 0)
 	for f in ["Alle", "Installiert", "Updates"]:
 		_filter.add_item(f)
 	_filter.item_selected.connect(func(_i): _fill_list())
 	bar.add_child(_filter)
 
 	var split := HBoxContainer.new()
-	split.add_theme_constant_override("separation", 12)
-	box.add_child(split)
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(split)
 	_list = ItemList.new()
-	_list.custom_minimum_size = Vector2(420, 420)
+	_list.custom_minimum_size = Vector2(360, 0)
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.item_selected.connect(func(_i): _show_details())
 	split.add_child(_list)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_stretch_ratio = 1.3
+	split.add_child(scroll)
 	_details = VBoxContainer.new()
 	_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_details.add_theme_constant_override("separation", 6)
-	split.add_child(_details)
+	scroll.add_child(_details)
 	for key in ["name", "id", "authors", "license", "version", "installed", "size", "compat", "deps", "description"]:
 		var l := Label.new()
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(500, 0)
+		l.custom_minimum_size = Vector2(200, 0)
 		if key == "name":
-			l.add_theme_font_size_override("font_size", 22)
+			l.theme_type_variation = "HeadingLabel"
+		elif key in ["id", "size", "compat"]:
+			l.theme_type_variation = "MutedLabel"
 		_details.add_child(l)
 		_detail_labels[key] = l
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 8)
-	_details.add_child(actions)
-	_install = Button.new()
-	_install.text = "Installieren"
-	_install.pressed.connect(_on_install)
-	actions.add_child(_install)
-	_remove = Button.new()
-	_remove.text = "Entfernen"
-	_remove.pressed.connect(_on_remove)
-	actions.add_child(_remove)
 	_progress = ProgressBar.new()
 	_progress.max_value = 1.0
 	_progress.visible = false
 	_details.add_child(_progress)
 	_message = Label.new()
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_message.custom_minimum_size = Vector2(500, 0)
+	_message.custom_minimum_size = Vector2(200, 0)
 	_details.add_child(_message)
 
-	var opts := HBoxContainer.new()
-	opts.add_theme_constant_override("separation", 12)
-	box.add_child(opts)
-	_network = CheckBox.new()
-	_network.text = "Netzwerkzugriff erlauben"
-	_network.button_pressed = Game.settings.mods_allow_network
-	_network.toggled.connect(func(on): Game.set_setting("mods_allow_network", on))
-	opts.add_child(_network)
-	_prerelease = CheckBox.new()
-	_prerelease.text = "Vorabversionen anbieten"
-	_prerelease.button_pressed = Game.settings.mods_prerelease
-	_prerelease.toggled.connect(func(on):
-		Game.set_setting("mods_prerelease", on)
-		_fill_list())
-	opts.add_child(_prerelease)
-	var url_label := Label.new()
-	url_label.text = "Index-URL (Entwicklung)"
-	opts.add_child(url_label)
-	_url = LineEdit.new()
-	_url.placeholder_text = ModIndex.DEFAULT_URL
-	_url.text = Game.settings.mods_index_url
-	_url.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_url.text_submitted.connect(func(t):
-		Game.set_setting("mods_index_url", t.strip_edges())
-		refresh())
-	opts.add_child(_url)
+	_remove = add_action("Entfernen", _on_remove)
+	_refresh = add_action("Index aktualisieren", refresh)
+	_install = set_primary("Installieren", _on_install)
+	refresh.call_deferred()
 
-	visibility_changed.connect(func():
-		if visible:
-			refresh())
-	if visible:
-		refresh.call_deferred()
+
+func default_focus() -> Control:
+	return _search
+
+
+## No leaving mid-install: it would cut the worker off.
+func can_go_back() -> bool:
+	return installer == null or not installer.busy
 
 
 ## Reloads the index (network if allowed, else the cache) and the installed packages.
@@ -164,7 +117,7 @@ func refresh() -> void:
 	if _index != null:
 		var withdrawn := ModInstaller.apply_withdrawals(_index)
 		if not withdrawn.is_empty():
-			_message.text = "Vom Index zurückgezogen und deaktiviert: " + ", ".join(withdrawn)
+			_say("Vom Index zurückgezogen und deaktiviert: " + ", ".join(withdrawn))
 	var when := ""
 	if r.has("fetched") and r.fetched > 0:
 		when = Time.get_datetime_string_from_unix_time(r.fetched + _utc_offset(), true)
@@ -173,6 +126,8 @@ func refresh() -> void:
 		"network": _status.text = "Index aktuell (%s)." % when
 		"cache": _status.text = "Offline: gespeicherter Index vom %s. %s" % [when, r.warning]
 		_: _status.text = "Kein Index verfügbar. %s" % r.warning
+	if r.source != "network" and not Game.settings.mods_allow_network:
+		_status.text += " Netzwerkzugriff ist aus (Einstellungen → Mods)."
 	_status.text += unofficial
 	_reload_installed()
 
@@ -304,13 +259,13 @@ func _on_install() -> void:
 	if row.is_empty() or _index == null:
 		return
 	_set_busy(true)
-	_message.text = ""
+	_say("")
 	var r: Dictionary = await installer.install(_index, _index_url, row.id, row.best, Game.settings.mods_prerelease)
 	_set_busy(false)
 	if r.ok:
-		_message.text = "Installiert: %s %s" % [ModText.plain(_name(row), 80), row.best]
+		_say("Installiert: %s %s" % [ModText.plain(_name(row), 80), row.best])
 	else:
-		_message.text = "Fehler: " + r.error
+		_say("Fehler: " + r.error, true)
 	_reload_installed()
 
 
@@ -322,9 +277,9 @@ func _on_remove() -> void:
 	if problem.is_empty():
 		if Game.settings.vehicle == row.id:
 			Game.set_setting("vehicle", "")
-		_message.text = "Entfernt: " + ModText.plain(_name(row), 80)
+		_say("Entfernt: " + ModText.plain(_name(row), 80))
 	else:
-		_message.text = "Fehler: " + problem
+		_say("Fehler: " + problem, true)
 	_reload_installed()
 
 
@@ -332,10 +287,16 @@ func _set_busy(on: bool) -> void:
 	_progress.visible = on
 	_progress.value = 0.0
 	_refresh.disabled = on
-	_back.disabled = on  # leaving the menu mid-install would cut the worker off
+	set_back_enabled(not on)  # leaving the menu mid-install would cut the worker off
 	_show_details()
 
 
 func _on_progress(text: String, fraction: float) -> void:
 	_message.text = text
 	_progress.value = fraction
+
+
+## Result line below the details; errors in the warning colour.
+func _say(text: String, error := false) -> void:
+	_message.text = text
+	_message.theme_type_variation = "WarnLabel" if error else ""

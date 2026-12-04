@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Mod browser UI (menu/mod_browser.gd) against a local fixture index: list, search, details,
-## install, filter, remove; and the "Mods" button of the main menu.
+## install, filter, remove, no leaving mid-install; and the "Mods" entry of the main menu.
 
 const Http := preload("res://tests/framework/http_fixture.gd")
 const Zip := preload("res://tests/framework/zip_fixture.gd")
@@ -114,8 +114,9 @@ func test_main_menu_opens_the_browser() -> void:
 			mods_button = b
 	assert_true(mods_button != null, "Mods button in the main menu")
 	mods_button.pressed.emit()
-	assert_true(menu._mods.visible)
-	assert_false(menu._main.visible)
-	await _wait_loaded(menu._mods)
-	menu._mods.closed.emit()
-	assert_true(menu._main.visible)
+	var mods: Node = menu.stack.top_screen()
+	assert_true(mods.get_script() == BROWSER, "mod browser on top")
+	assert_false(menu.home.visible)
+	await _wait_loaded(mods)
+	mods.back_button.pressed.emit()
+	assert_true(menu.home.visible, "back returns to the home screen")

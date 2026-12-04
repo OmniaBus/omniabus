@@ -24,6 +24,22 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 - Screens that are slow to build (line browser: catalogue loading) set `free_on_pop = false` and
   are kept by their owner.
 
+## Screen map
+
+```
+Main menu (menu/main_menu.gd)               Pause menu (menu/pause_menu.gd, Esc / Start)
+Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
+├─ Fahren (start_place_screen.gd)           ├─ Einstellungen (settings_screen.gd, no "Mods")
+├─ Linien (line_browser.gd, kept)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
+├─ Mods (mod_browser.gd)                    ├─ Hauptmenü
+├─ Einstellungen (settings_screen.gd)       └─ Beenden
+│  └─ Datum und Uhrzeit (date_time_screen.gd)
+└─ Beenden
+```
+
+New features add a home entry in `main_menu.gd` (`home.add_entry(text, action, hint)`), not a
+second button row somewhere else.
+
 ## Scaffold
 
 ```
@@ -39,7 +55,8 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 ```
 
 - **Back**: top left, label "Zurück" (the pause root says "Weiterfahren"). Never elsewhere.
-- **Title**: right of the back button, amber, sentence case.
+- **Title**: right of the back button, amber, sentence case. The home screen alone hides the header
+  band (`show_header = false`): its destination-display sign is the title.
 - **Primary action**: bottom right, amber (`PrimaryButton`), one per screen, named by what it
   does ("Losfahren", "Hier starten", "Installieren", "Übernehmen"). Disabled when it can't act,
   hidden when the screen has no primary action.
@@ -90,7 +107,7 @@ regenerate: `godot --headless --path game --script res://menu/ui/make_menu_theme
 
 - Mouse, keyboard and gamepad must all reach every control. Keyboard: arrows / Tab move the
   focus, Enter confirms, Esc goes back. Gamepad: d-pad or left stick move, A confirms, B goes
-  back; Start for the pause menu follows with the menu rework. (`MenuStack.ensure_gamepad_actions()` adds A and
+  back, Start opens and closes the pause menu. (`MenuStack.ensure_gamepad_actions()` adds A and
   B to `ui_accept` / `ui_cancel`; Godot doesn't map them by default.)
 - Every interactive control keeps the default `FOCUS_ALL`; the focus ring (amber outline) must
   always be visible.

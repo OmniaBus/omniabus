@@ -1,7 +1,7 @@
 # Graphics settings
 
 All options live in `Game.settings` (`game/core/game.gd`), are saved in `user://settings.cfg` and
-apply live (menu and pause menu share `menu/settings_panel.gd`), except the renderer.
+apply live (menu and pause menu share `menu/settings_screen.gd`), except the renderer.
 
 | Setting | Values | Applied by |
 |---------|--------|------------|

@@ -1,0 +1,256 @@
+extends MenuScreen
+## Settings: display, graphics quality and details, time of day and weather, audio, mods. Changes
+## apply immediately and are saved by the Game service (no "save" button). Categories are toggle
+## buttons in a left column; the rows of the chosen one scroll on the right. A needed restart
+## (renderer) shows in the footer with "Jetzt neu starten" as the primary action.
+
+const DateTimeScreen := preload("res://menu/date_time_screen.gd")
+const DateTimePicker := preload("res://menu/date_time_picker.gd")
+
+## Categories: [key, caption]. "mods" only in the main menu (the mod browser lives there).
+const CATEGORIES := [["display", "Anzeige"], ["graphics", "Grafik"], ["time", "Zeit und Wetter"],
+	["audio", "Audio"], ["mods", "Mods"]]
+
+## False hides the "Mods" category (pause menu).
+var show_mods := true
+
+var _rows := {}
+var _pages := {}  # category key -> VBoxContainer
+var _tabs := {}  # category key -> Button
+var _scroll: ScrollContainer
+var _category := ""
+
+
+func _build() -> void:
+	title = "Einstellungen"
+	var split := HBoxContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 24)
+	content.add_child(split)
+	var tabs := VBoxContainer.new()
+	tabs.custom_minimum_size = Vector2(220, 0)
+	tabs.add_theme_constant_override("separation", 4)
+	split.add_child(tabs)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.follow_focus = true
+	split.add_child(_scroll)
+	var pages := VBoxContainer.new()
+	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(pages)
+
+	var group := ButtonGroup.new()
+	for spec in CATEGORIES:
+		if spec[0] == "mods" and not show_mods:
+			continue
+		var tab := Button.new()
+		tab.text = spec[1]
+		tab.theme_type_variation = "CategoryButton"
+		tab.toggle_mode = true
+		tab.button_group = group
+		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		tab.custom_minimum_size = Vector2(0, UiStyle.ROW_HEIGHT)
+		tab.pressed.connect(show_category.bind(spec[0]))
+		# Gamepad / keyboard: moving onto a category shows it, like a tab bar.
+		tab.focus_entered.connect(show_category.bind(spec[0]))
+		tabs.add_child(tab)
+		_tabs[spec[0]] = tab
+		var page := VBoxContainer.new()
+		page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		page.add_theme_constant_override("separation", 6)
+		pages.add_child(page)
+		_pages[spec[0]] = page
+
+	_build_display(_pages.display)
+	_build_graphics(_pages.graphics)
+	_build_time(_pages.time)
+	_slider(_pages.audio, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+	if _pages.has("mods"):
+		_build_mods(_pages.mods)
+
+	var restart := set_primary("Jetzt neu starten", Game.restart)
+	restart.visible = false
+	_rows["restart_row"] = restart
+	show_category("display")
+	Game.settings_changed.connect(_refresh)
+	_refresh()
+
+
+func default_focus() -> Control:
+	return _tabs.get(_category)
+
+
+## Shows the rows of one category.
+func show_category(key: String) -> void:
+	if not _pages.has(key):
+		return
+	_category = key
+	for k in _pages:
+		_pages[k].visible = k == key
+	for k in _tabs:
+		_tabs[k].set_pressed_no_signal(k == key)  # no_signal skips the ButtonGroup
+	_scroll.scroll_vertical = 0
+
+
+func _build_display(box: VBoxContainer) -> void:
+	_option(box, "window_mode", "Anzeigemodus", [["windowed", "Fenster"], ["fullscreen", "Vollbild"], ["borderless", "Randloses Vollbild"]])
+	_check(box, "vsync", "VSync")
+	_option(box, "fps_limit", "Bildrate begrenzen", [[0, "Unbegrenzt"], [30, "30 fps"], [60, "60 fps"], [90, "90 fps"], [120, "120 fps"], [144, "144 fps"], [240, "240 fps"]])
+	_option(box, "renderer", "Renderer", [["forward_plus", "Forward+ (Standard)"], ["mobile", "Mobile (schneller)"]])
+
+
+func _build_graphics(box: VBoxContainer) -> void:
+	var preset := _option(box, "", "Qualitätsstufe", [["low", "Niedrig"], ["medium", "Mittel"], ["high", "Hoch"], ["ultra", "Ultra"], ["custom", "Benutzerdefiniert"]])
+	preset.item_selected.connect(func(i):
+		var key: String = preset.get_item_metadata(i)
+		if key != "custom":
+			Game.apply_preset(key)
+			_refresh())
+	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+	_option(box, "upscaler", "Hochskalierung", [["bilinear", "Bilinear"], ["fsr1", "FSR 1"], ["fsr2", "FSR 2 (nur Forward+)"]])
+	_option(box, "msaa", "Kantenglättung (MSAA)", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])
+	_option(box, "aa_post", "Nachglättung", [["off", "Aus"], ["fxaa", "FXAA"], ["taa", "TAA (nur Forward+)"]])
+	_option(box, "shadows", "Schatten", [[0, "Aus"], [1, "Niedrig"], [2, "Hoch"]])
+	_slider(box, "shadow_distance", "Schattenweite", 30.0, 300.0, 10.0, func(v): return "%d m" % roundi(v))
+	_check(box, "ssao", "Umgebungsverdeckung (SSAO, nur Forward+)")
+	_slider(box, "view_distance", "Sichtweite", 800.0, 5000.0, 100.0, func(v): return "%d m" % roundi(v))
+	_option(box, "tree_quality", "Baumqualität", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
+	_option(box, "terrain_quality", "Geländedetail", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
+	_option(box, "water_quality", "Wasser", [[0, "Einfach"], [1, "Spiegelungen"], [2, "Spiegelungen, weit"]])
+
+
+func _build_time(box: VBoxContainer) -> void:
+	box.add_child(_section("Zeit"))
+	_option(box, "time_mode", "Startzeit", [["real", "Aktuelle Uhrzeit"], ["fixed", "Fest"]])
+	# The calendar and clock open as their own screen.
+	var when := Button.new()
+	when.custom_minimum_size = Vector2(260, 0)
+	when.text = DateTimePicker.format_when(Game.settings.fixed_time)
+	when.pressed.connect(open_date_time)
+	_row(box, "Datum und Uhrzeit (fest)").add_child(when)
+	_rows["fixed_time_button"] = when
+	box.add_child(_section("Wetter"))
+	var weather_items := [["random", "Zufällig (passend zur Jahreszeit)"]]
+	for i in Weather.NAMES.size():
+		weather_items.append([Weather.NAMES[i], Weather.LABELS[i]])
+	_option(box, "weather_mode", "Wetter", weather_items)
+	_check(box, "lightning", "Blitze bei Gewitter")
+
+
+func _build_mods(box: VBoxContainer) -> void:
+	_check(box, "mods_allow_network", "Netzwerkzugriff für Mods erlauben")
+	_check(box, "mods_prerelease", "Vorabversionen anbieten")
+	var url := LineEdit.new()
+	url.placeholder_text = ModIndex.DEFAULT_URL
+	url.text = Game.settings.mods_index_url
+	url.custom_minimum_size = Vector2(260, 0)
+	url.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	url.text_submitted.connect(func(t): Game.set_setting("mods_index_url", t.strip_edges()))
+	url.focus_exited.connect(func(): Game.set_setting("mods_index_url", url.text.strip_edges()))
+	_row(box, "Index-URL (Entwicklung)").add_child(url)
+	_rows["mods_index_url"] = url
+
+
+## Opens the date and time screen; "Übernehmen" there sets a fixed start time.
+func open_date_time() -> MenuScreen:
+	var s := DateTimeScreen.new()
+	s.value = Game.settings.fixed_time
+	s.accepted.connect(func(iso: String):
+		Game.set_setting("fixed_time", iso)
+		Game.set_setting("time_mode", "fixed")
+		_refresh())
+	return stack.push(s)
+
+
+func _refresh() -> void:
+	for key in _rows:
+		if not Game.settings.has(key) and key != "preset":
+			continue
+		var ctl: Control = _rows[key]
+		var value = Game.current_preset() if key == "preset" else Game.settings[key]
+		if ctl is OptionButton:
+			for i in ctl.item_count:
+				if ctl.get_item_metadata(i) == value:
+					ctl.select(i)
+		elif ctl is CheckButton:
+			ctl.set_pressed_no_signal(value)
+		elif ctl is HSlider:
+			ctl.set_value_no_signal(value)
+		elif ctl is LineEdit and not ctl.has_focus():
+			ctl.text = value
+	(_rows["fixed_time_button"] as Button).text = DateTimePicker.format_when(Game.settings.fixed_time)
+	# Options the running renderer lacks are greyed out; a changed renderer needs a restart.
+	var advanced := Game.supports_advanced_effects()
+	(_rows["ssao"] as CheckButton).disabled = not advanced
+	for key in ["aa_post", "upscaler"]:
+		var ob: OptionButton = _rows[key]
+		for i in ob.item_count:
+			ob.set_item_disabled(i, not advanced and ob.get_item_metadata(i) in ["taa", "fsr2"])
+	var restart := Game.needs_restart()
+	(_rows["restart_row"] as Control).visible = restart
+	set_status("Der neue Renderer gilt nach einem Neustart." if restart else "Änderungen gelten sofort und werden gespeichert.",
+		"warn" if restart else "normal")
+
+
+func _section(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.theme_type_variation = "SectionLabel"
+	return l
+
+
+func _row(parent: Control, caption: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size = Vector2(0, UiStyle.ROW_HEIGHT)
+	var l := Label.new()
+	l.text = caption
+	l.custom_minimum_size = Vector2(320, 0)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	parent.add_child(row)
+	return row
+
+
+func _option(parent: Control, key: String, caption: String, items: Array) -> OptionButton:
+	var ob := OptionButton.new()
+	ob.custom_minimum_size = Vector2(260, 0)
+	for it in items:
+		ob.add_item(it[1])
+		ob.set_item_metadata(ob.item_count - 1, it[0])
+		var current = Game.settings[key] if key != "" else Game.current_preset()
+		if current == it[0]:
+			ob.select(ob.item_count - 1)
+	if key != "":
+		ob.item_selected.connect(func(i): Game.set_setting(key, ob.get_item_metadata(i)))
+	_row(parent, caption).add_child(ob)
+	_rows[key if key != "" else "preset"] = ob
+	return ob
+
+
+func _check(parent: Control, key: String, caption: String) -> void:
+	var cb := CheckButton.new()
+	cb.button_pressed = Game.settings[key]
+	cb.toggled.connect(func(on): Game.set_setting(key, on))
+	_row(parent, caption).add_child(cb)
+	_rows[key] = cb
+
+
+func _slider(parent: Control, key: String, caption: String, lo: float, hi: float, step: float, fmt: Callable) -> void:
+	var row := _row(parent, caption)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = Game.settings[key]
+	s.custom_minimum_size = Vector2(200, 0)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var v := Label.new()
+	v.text = fmt.call(s.value)
+	v.custom_minimum_size = Vector2(70, 0)
+	s.value_changed.connect(func(x):
+		v.text = fmt.call(x)
+		Game.set_setting(key, x, false))
+	row.add_child(s)
+	row.add_child(v)
+	_rows[key] = s

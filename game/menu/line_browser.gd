@@ -1,12 +1,13 @@
-extends VBoxContainer
+extends MenuScreen
 ## Line browser of the main menu (ADR 0017 §1): country → state → municipality on the left,
 ## the lines of the selection in the middle (free-text search over ref, name, from, to,
 ## operator, network, stops), details of the chosen line on the right (directions, stops,
 ## length, "route incomplete in OpenStreetMap" warning), then a start stop. Starting works where
 ## the map is available locally (LineStart against PlaceCatalog); elsewhere it says so —
 ## on-demand building comes later.
+## Layout (docs/ui/menu-guidelines.md): search on top, area tree | lines | line details, status
+## and "Hier starten" in the footer.
 
-signal closed
 signal start_requested(place: Dictionary)
 
 ## Start places of the local tiles (PlaceCatalog.places()); set before the browser is shown.
@@ -16,14 +17,13 @@ var catalogue: LineCatalogue
 var tree: Tree
 var search: LineEdit
 var lines_list: ItemList
-var title: Label
+var line_title: Label
 var info: Label
 var direction: OptionButton
 var warning: VBoxContainer
 var warning_link: LinkButton
 var stops_list: ItemList
-var start_button: Button
-var status: Label
+var start_button: Button  # = primary_button
 
 var _cc := ""  # selected country ("" = none)
 var _region := -1  # selected region of _cc (-1 = the whole country)
@@ -33,30 +33,17 @@ var _variant := {}
 var _available: Array[bool] = []
 var _local_relations := {}
 const SEARCH_DELAY := 0.15  # s after the last keystroke
+const NOT_AVAILABLE := "Dieses Gebiet ist noch nicht verfügbar (das Bauen auf Anfrage kommt später)."
 
 var _search_timer: Timer
 var _loading := 0  # catalogue fetches in flight
 
 
-func _ready() -> void:
-	add_theme_constant_override("separation", 10)
-	custom_minimum_size = Vector2(1100, 600)  # fits the default 1152×648 window
-
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 12)
-	add_child(head)
-	var back := Button.new()
-	back.text = "← Zurück"
-	back.pressed.connect(func(): closed.emit())
-	head.add_child(back)
-	var heading := Label.new()
-	heading.text = "Linien"
-	heading.add_theme_font_size_override("font_size", 28)
-	head.add_child(heading)
+func _build() -> void:
+	title = "Linien"
 	search = LineEdit.new()
 	search.placeholder_text = "Linie, Ziel, Haltestelle oder Betreiber suchen …"
 	search.clear_button_enabled = true
-	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Austria has ~2500 lines: refresh once typing pauses, not on every keystroke.
 	_search_timer = Timer.new()
 	_search_timer.one_shot = true
@@ -64,36 +51,39 @@ func _ready() -> void:
 	_search_timer.timeout.connect(_refresh_lines)
 	add_child(_search_timer)
 	search.text_changed.connect(func(_t): _search_timer.start())
-	head.add_child(search)
+	content.add_child(search)
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	add_child(body)
+	content.add_child(body)
 
 	tree = Tree.new()
-	tree.custom_minimum_size = Vector2(260, 0)
+	tree.custom_minimum_size = Vector2(240, 0)
+	tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tree.size_flags_stretch_ratio = 0.8
 	tree.hide_root = true
 	tree.item_selected.connect(_on_region_selected)
 	tree.item_collapsed.connect(_on_item_collapsed)
 	body.add_child(tree)
 
 	lines_list = ItemList.new()
-	lines_list.custom_minimum_size = Vector2(360, 0)
+	lines_list.custom_minimum_size = Vector2(320, 0)
+	lines_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lines_list.item_selected.connect(func(i): _show_line(_shown_lines[i]))
 	body.add_child(lines_list)
 
 	var detail := VBoxContainer.new()
+	detail.custom_minimum_size = Vector2(320, 0)
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail.add_theme_constant_override("separation", 8)
 	body.add_child(detail)
-	title = Label.new()
-	title.add_theme_font_size_override("font_size", 22)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail.add_child(title)
+	line_title = Label.new()
+	line_title.theme_type_variation = "HeadingLabel"
+	line_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail.add_child(line_title)
 	info = Label.new()
+	info.theme_type_variation = "MutedLabel"
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
 	detail.add_child(info)
 	direction = OptionButton.new()
 	# Long direction labels must not widen the browser beyond the window.
@@ -103,10 +93,11 @@ func _ready() -> void:
 	direction.item_selected.connect(func(i): _show_variant(i))
 	detail.add_child(direction)
 	warning = VBoxContainer.new()
+	warning.add_theme_constant_override("separation", 2)
 	var warning_text := Label.new()
 	warning_text.text = "⚠ Route in OpenStreetMap unvollständig — die Linie kann Lücken haben."
+	warning_text.theme_type_variation = "WarnLabel"
 	warning_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	warning_text.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
 	warning.add_child(warning_text)
 	warning_link = LinkButton.new()
 	warning.add_child(warning_link)
@@ -116,21 +107,16 @@ func _ready() -> void:
 	stops_list.item_selected.connect(func(_i): _update_start())
 	stops_list.item_activated.connect(func(_i): start())
 	detail.add_child(stops_list)
-	start_button = Button.new()
-	start_button.text = "Hier starten"
-	start_button.custom_minimum_size = Vector2(0, 44)
-	start_button.pressed.connect(start)
-	detail.add_child(start_button)
-
-	status = Label.new()
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
-	add_child(status)
+	start_button = set_primary("Hier starten", start)
 
 	_show_line({})
 	if catalogue == null:
 		catalogue = LineCatalogue.new(LineCatalogue.default_source())
 	load_catalogue()
+
+
+func default_focus() -> Control:
+	return search
 
 
 ## (Re)loads the catalogue index and lists its countries; opens the only country right away.
@@ -142,13 +128,13 @@ func load_catalogue() -> void:
 			_local_relations[int(p.osm_relation)] = true
 	tree.clear()
 	tree.create_item()
-	status.text = "Linienkatalog wird geladen …"
+	set_status("Linienkatalog wird geladen …")
 	var err: String = await catalogue.load_index()
 	_loading -= 1
 	if not err.is_empty():
-		status.text = "Linienkatalog nicht verfügbar: " + err
+		set_status("Linienkatalog nicht verfügbar: " + err, "error")
 		return
-	status.text = "Stand der Daten: %s · © OpenStreetMap-Mitwirkende (ODbL)" % catalogue.index.snapshot
+	set_status("Stand der Daten: %s · © OpenStreetMap-Mitwirkende (ODbL)" % catalogue.index.snapshot)
 	for c: Dictionary in catalogue.countries():
 		var item := tree.create_item(tree.get_root())
 		item.set_text(0, "%s  (%d)" % [c.name if c.cc != "ZZ" else "Ohne Land", c.lines])
@@ -174,7 +160,13 @@ func select_region(cc: String, region := -1) -> void:
 		item.select(0)  # emits item_selected -> _on_region_selected
 		tree.scroll_to_item(item)
 	while _loading > 0:
-		await get_tree().process_frame
+		await _frame()
+
+
+## Waits one frame. Not via get_tree(): the browser is kept off the tree while another screen is
+## shown, and a catalogue load may still be running then.
+func _frame() -> void:
+	await (Engine.get_main_loop() as SceneTree).process_frame
 
 
 func _find_item(item: TreeItem, cc: String, region: int) -> TreeItem:
@@ -214,12 +206,12 @@ func _on_region_selected() -> void:
 func _open_country(item: TreeItem) -> void:
 	var meta: Dictionary = item.get_metadata(0)
 	while item.has_meta("loading"):
-		await get_tree().process_frame
+		await _frame()
 	if item.has_meta("opened"):
 		return
 	item.set_meta("loading", true)
 	_loading += 1
-	status.text = "Linien werden geladen …"
+	set_status("Linien werden geladen …")
 	var country: Dictionary = await catalogue.country(meta.cc)
 	_loading -= 1
 	item.remove_meta("loading")
@@ -228,10 +220,10 @@ func _open_country(item: TreeItem) -> void:
 		child.free()
 	if country.is_empty():
 		_add_placeholder(item, "nicht verfügbar – erneut öffnen")
-		status.text = "Linien nicht verfügbar: " + catalogue.last_error
+		set_status("Linien nicht verfügbar: " + catalogue.last_error, "error")
 		return
 	item.set_meta("opened", true)
-	status.text = "Stand der Daten: %s · © OpenStreetMap-Mitwirkende (ODbL)" % country.snapshot
+	set_status("Stand der Daten: %s · © OpenStreetMap-Mitwirkende (ODbL)" % country.snapshot)
 	_add_regions(item, country, -1)
 	item.collapsed = false
 	if _cc == meta.cc:
@@ -300,14 +292,14 @@ func _show_line(line: Dictionary) -> void:
 	direction.visible = not empty
 	info.visible = not empty
 	if empty:
-		title.text = "Wähle links ein Gebiet und eine Linie." if not _cc.is_empty() or _loading > 0 else "Wähle links ein Land."
+		line_title.text = "Wähle links ein Gebiet und eine Linie." if not _cc.is_empty() or _loading > 0 else "Wähle links ein Land."
 		warning.visible = false
 		stops_list.clear()
 		_variant = {}
 		_update_start()
 		return
 	var country := _country()
-	title.text = "Linie %s — %s" % [line.ref, line.name] if not line.ref.is_empty() else line.name
+	line_title.text = "Linie %s — %s" % [line.ref, line.name] if not line.ref.is_empty() else line.name
 	var who := PackedStringArray()
 	for s: String in [line.operator, line.network]:
 		if not s.is_empty() and not who.has(s):
@@ -338,8 +330,10 @@ func _show_variant(i: int) -> void:
 		var first := _available.find(true)
 		stops_list.select(first)
 		stops_list.ensure_current_is_visible()
-	status.text = ("%s · %s" % [_km(_variant.length_m), "Start an markierten Haltestellen möglich"]) \
-		if _available.has(true) else "Dieses Gebiet ist noch nicht verfügbar (das Bauen auf Anfrage kommt später)."
+	if _available.has(true):
+		set_status("%s · Start an markierten Haltestellen möglich" % _km(_variant.length_m))
+	else:
+		set_status(NOT_AVAILABLE, "warn")
 	_update_start()
 
 
@@ -354,7 +348,7 @@ func start() -> void:
 		return
 	var place := LineStart.resolve(_country(), _variant, sel[0], places)
 	if place.is_empty():
-		status.text = "Dieses Gebiet ist noch nicht verfügbar (das Bauen auf Anfrage kommt später)."
+		set_status(NOT_AVAILABLE, "warn")
 		return
 	start_requested.emit(place)
 

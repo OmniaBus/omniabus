@@ -1,0 +1,107 @@
+extends MenuScreen
+## Root screen of the main menu: the destination-display sign and the menu entries. Other
+## features add their entry with add_entry() before the screen is pushed (main_menu.gd).
+
+## LED matrix look over the sign: dark gaps between the "dots".
+const SIGN_SHADER := """
+shader_type canvas_item;
+uniform float pitch = 4.0;
+void fragment() {
+	vec2 cell = fract(FRAGCOORD.xy / pitch);
+	float gap = step(0.7, max(cell.x, cell.y));
+	COLOR = vec4(0.0, 0.0, 0.0, 0.8 * gap);
+}
+"""
+
+var entries: VBoxContainer
+var _pending: Array = []  # [text, action, hint] added before _build()
+var _hint := ""
+
+
+func _init() -> void:
+	show_back = false
+	show_header = false
+
+
+## Adds a menu entry (large button). hint = status line text while the entry has the focus.
+func add_entry(text: String, action: Callable, hint := "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = "MenuEntry"
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, 52)
+	b.pressed.connect(action)
+	b.focus_entered.connect(func(): set_status(hint if not hint.is_empty() else _hint))
+	b.mouse_entered.connect(func(): set_status(hint if not hint.is_empty() else _hint))
+	if entries == null:
+		_pending.append(b)
+	else:
+		entries.add_child(b)
+	return b
+
+
+func entry(text: String) -> Button:
+	for b in entries.get_children():
+		if b is Button and b.text == text:
+			return b
+	return null
+
+
+func _build() -> void:
+	title = "OmniaBus"
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(row)
+	var column := VBoxContainer.new()
+	column.custom_minimum_size = Vector2(420, 0)
+	column.add_theme_constant_override("separation", 6)
+	row.add_child(column)
+
+	var top := Control.new()
+	top.custom_minimum_size = Vector2(0, 12)
+	column.add_child(top)
+	column.add_child(_sign())
+	var tagline := Label.new()
+	tagline.text = "Open-Source-Bussimulator"
+	tagline.theme_type_variation = "MutedLabel"
+	column.add_child(tagline)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 20)
+	column.add_child(gap)
+	entries = VBoxContainer.new()
+	entries.add_theme_constant_override("separation", 4)
+	column.add_child(entries)
+	for b in _pending:
+		entries.add_child(b)
+	_pending.clear()
+
+	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")
+	set_status(_hint)
+
+
+## "OmniaBus" on a bus destination display: amber text on black behind an LED dot mask.
+func _sign() -> Control:
+	var sign := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.03, 0.03)
+	sb.border_color = UiStyle.RULE
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	sign.add_theme_stylebox_override("panel", sb)
+	var label := Label.new()
+	label.text = "OmniaBus"
+	label.theme_type_variation = "WordmarkLabel"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sign.add_child(label)
+	var dots := ColorRect.new()
+	dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = SIGN_SHADER
+	dots.material = mat
+	sign.add_child(dots)
+	return sign
