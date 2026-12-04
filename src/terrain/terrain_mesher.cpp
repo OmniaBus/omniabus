@@ -169,6 +169,10 @@ ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const Lam
 } // namespace
 
 double Heightfield::sample(double x, double z) const {
+	if (!std::isfinite(x) || !std::isfinite(z)) { // std::clamp keeps NaN: int(NaN) would index anywhere
+		x = min_x;
+		z = min_z;
+	}
 	const double fx = std::clamp((x - min_x) / spacing, 0.0, double(width - 1));
 	const double fz = std::clamp((z - min_z) / spacing, 0.0, double(depth - 1));
 	const int c = std::min(int(fx), width - 2), r = std::min(int(fz), depth - 2);

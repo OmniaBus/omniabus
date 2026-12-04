@@ -337,6 +337,8 @@ void test_clip_to_quad() {
 	check_near(x, (-80.0 + 40.0 * (0.5 / 281.0)) * 1.0001, 1e-9, "higher up the edge leans outwards (ellipsoid normal)");
 
 	Heightfield hf = make_plane(161, 151, 2.0, -110.0, -50.0);
+	check(std::isfinite(hf.sample(std::numeric_limits<double>::quiet_NaN(), 0.0)),
+			"sampling at NaN stays inside the grid (no out-of-bounds read)");
 	MeshParams params;
 	params.clip = true;
 	params.quad = q;
