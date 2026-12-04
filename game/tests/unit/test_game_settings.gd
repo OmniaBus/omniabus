@@ -390,8 +390,8 @@ func test_tree_quality_out_of_range_is_clamped() -> void:
 
 # --- settings panel ---
 
-func _panel() -> PanelContainer:
-	return add_to_tree(preload("res://menu/settings_panel.gd").new()) as PanelContainer
+func _panel() -> MenuScreen:
+	return add_to_tree(preload("res://menu/settings_screen.gd").new()) as MenuScreen
 
 
 func _select(ob: OptionButton, value) -> void:

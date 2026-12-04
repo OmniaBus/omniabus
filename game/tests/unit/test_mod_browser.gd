@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Mod browser UI (menu/mod_browser.gd) against a local fixture index: list, search, details,
-## install, filter, remove; and the "Mods" button of the main menu.
+## install, filter, remove, no leaving mid-install; and the "Mods" entry of the main menu.
 
 const Http := preload("res://tests/framework/http_fixture.gd")
 const Zip := preload("res://tests/framework/zip_fixture.gd")
@@ -74,8 +74,23 @@ func test_browse_install_and_remove() -> void:
 	assert_true(b._detail_labels.description.text.contains("[b]plain[/b]"), "plain text, no BBCode")
 	assert_true(b._install.visible and b._install.text == "Installieren")
 	assert_false(b._remove.visible)
-	await b._on_install()
+	b._install.grab_focus()
+	var backs := [0]
+	b.back_requested.connect(func(): backs[0] += 1)
+	b._install.pressed.emit()  # runs until the download awaits
+	assert_false(b.can_go_back(), "no leaving mid-install")
+	assert_true(b.back_button.disabled, "back button disabled mid-install")
+	b.go_back()  # what Esc / B do
+	assert_eq(backs[0], 0, "back refused mid-install")
+	for i in 600:
+		if not b.installer.busy:
+			break
+		await tree.process_frame
+	await tree.process_frame
+	assert_true(b.can_go_back() and not b.back_button.disabled, "back allowed again")
 	assert_true(b._message.text.begins_with("Installiert"), b._message.text)
+	var f: Control = tree.root.gui_get_focus_owner()
+	assert_true(f != null and f.is_visible_in_tree(), "focus kept after the install hid its button")
 	assert_eq(ModInstaller.installed_packages().get("test.app", {}).get("version"), "1.0.0")
 	b._filter.select(1)
 	b._fill_list()
@@ -88,8 +103,10 @@ func test_browse_install_and_remove() -> void:
 	assert_true(b._remove.visible)
 	assert_false(b._install.visible, "nothing newer to install")
 	game().set_setting("vehicle", "test.app")
+	b._remove.grab_focus()
 	b._on_remove()
 	assert_true(b._message.text.begins_with("Entfernt"), b._message.text)
+	assert_true(tree.root.gui_get_focus_owner() == b._list, "focus on the list after removing")
 	assert_eq(game().settings.vehicle, "", "the removed bus is no longer the chosen one")
 	assert_false(ModInstaller.installed_packages().has("test.app"))
 
@@ -114,8 +131,33 @@ func test_main_menu_opens_the_browser() -> void:
 			mods_button = b
 	assert_true(mods_button != null, "Mods button in the main menu")
 	mods_button.pressed.emit()
-	assert_true(menu._mods.visible)
-	assert_false(menu._main.visible)
-	await _wait_loaded(menu._mods)
-	menu._mods.closed.emit()
-	assert_true(menu._main.visible)
+	var mods: Node = menu.stack.top_screen()
+	assert_true(mods.get_script() == BROWSER, "mod browser on top")
+	assert_false(menu.home.visible)
+	await _wait_loaded(mods)
+	mods.back_button.pressed.emit()
+	assert_true(menu.home.visible, "back returns to the home screen")
+
+
+func test_back_while_the_index_loads_cancels_and_leaves() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start()
+	server.routes["/v0/index.json"] = { "hang": true }
+	game().set_setting("mods_index_url", base + "/v0/index.json")
+	game().set_setting("mods_allow_network", true)
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var b: Node = menu.open_mods()
+	for i in 30:
+		await tree.process_frame
+	assert_true(b._loading, "index still loading (server hangs)")
+	b.back_button.pressed.emit()  # what Esc / B do
+	assert_true(menu.stack.top_screen() == b, "not freed under the running fetch")
+	for i in 120:
+		if menu.stack.top_screen() != b:
+			break
+		await tree.process_frame
+	assert_true(menu.stack.top_screen() == menu.home, "left once the cancelled fetch returned")
+	for i in 3:
+		await tree.process_frame  # the freed browser's coroutines must not resume (runner fails on errors)

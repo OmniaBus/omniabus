@@ -31,6 +31,13 @@ var show_back := true:
 	set(value):
 		show_back = value
 		_apply_flags()
+## False hides the whole header band (only the home screen: its sign is the title).
+var show_header := true:
+	set(value):
+		show_header = value
+		_apply_flags()
+## Background alpha: 1 = opaque asphalt; the pause screen lets the paused world show through.
+var background_alpha := 1.0
 ## False keeps the screen alive when it is popped (e.g. a browser whose data is slow to load);
 ## the owner frees it.
 var free_on_pop := true
@@ -137,7 +144,9 @@ func set_back_enabled(on: bool) -> void:
 func _build_scaffold() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := Panel.new()
+	bg.name = "Background"
 	bg.theme_type_variation = "ScreenBackground"
+	bg.self_modulate = Color(1, 1, 1, background_alpha)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
@@ -204,13 +213,14 @@ func _build_scaffold() -> void:
 	foot.add_child(primary_button)
 
 
-## Applies back_text / show_back (also when they change after the build). The footer band always
-## shows (even when empty), so the content ends at the same height on every screen.
+## Applies back_text / show_back / show_header (also when they change after the build). The footer
+## band always shows (even when empty), so the content ends at the same height on every screen.
 func _apply_flags() -> void:
 	if back_button == null:
 		return
 	back_button.text = "‹  " + back_text
 	back_button.visible = show_back
+	header.visible = show_header
 
 
 static func _first_focusable(node: Node) -> Control:

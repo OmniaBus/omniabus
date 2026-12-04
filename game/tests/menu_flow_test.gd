@@ -22,13 +22,14 @@ func _process(_d: float) -> bool:
 				var menu := current_scene
 				var places := PlaceCatalog.places()
 				_ok(places.size() >= 20, "catalog has the Linz stops and the test track (%d places)" % places.size())
-				var search: LineEdit = menu._search
+				var screen: Control = menu.open_start_place()
+				var search: LineEdit = screen.search
 				search.text = "Gründberg"
 				search.text_changed.emit(search.text)
-				_ok(menu._shown.size() == 2, "search 'Gründberg' finds both directions")
-				_target = menu._shown[0]
+				_ok(screen.shown.size() == 2, "search 'Gründberg' finds both directions")
+				_target = screen.shown[0]
 				_shot("1_menu")
-				menu._go()
+				screen.go()
 				_go_msec = Time.get_ticks_msec()
 				_next()
 		1:
@@ -61,6 +62,13 @@ func _process(_d: float) -> bool:
 			if _t == 20:
 				_ok(paused, "Esc pauses the game")
 				_shot("3_pause")
+				var esc := InputEventKey.new()
+				esc.physical_keycode = KEY_ESCAPE
+				esc.keycode = KEY_ESCAPE
+				esc.pressed = true
+				root.push_input(esc)
+			if _t == 30:
+				_ok(not paused, "Esc again resumes")
 				print("MENU FLOW TEST ", "PASSED" if _fail == 0 else "FAILED")
 				quit(_fail)
 	return false

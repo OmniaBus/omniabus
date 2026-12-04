@@ -25,7 +25,7 @@ The GDExtension must be built first (`scons`).
 | `tree-multimesh` | tree MultiMesh buffer layout + per-LOD counts, no engine errors (`tools/tree_multimesh_test.sh` on the fixture tile) | yes | headless Godot |
 | `tree-multimesh-linz` | the same on the Linz tile | `--local-gpu` | Linz tile |
 | `unit-gpu` | the unit tests again on the real renderer | `--local-gpu` | GPU, display `:0` |
-| `menu-flow` | menu search → start at Gründberg → pause menu | `--local-gpu` | GPU, Linz tile |
+| `menu-flow` | menu search → start at Gründberg → pause menu (Esc pauses, Esc resumes) | `--local-gpu` | GPU, Linz tile |
 | `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
 
 Manual tools, never automated: `tools/screenshot.sh`, `tools/perf_probe.sh`,

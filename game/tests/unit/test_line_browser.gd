@@ -48,7 +48,7 @@ func test_single_country_opens_with_its_regions_and_lines() -> void:
 	var country: TreeItem = b.tree.get_root().get_child(0)
 	assert_eq(country.get_text(0), "XT-Land  (3)")
 	assert_eq(country.get_children().map(func(c): return c.get_text(0)), ["Nordmark  (3)", "Südgau  (1)"])
-	assert_true(b.status.text.contains(Fixture.SNAPSHOT), "data snapshot shown")
+	assert_true(b.status_label.text.contains(Fixture.SNAPSHOT), "data snapshot shown")
 
 
 func test_search_and_region_filter() -> void:
@@ -65,7 +65,7 @@ func test_search_and_region_filter() -> void:
 func test_start_at_a_local_stop() -> void:
 	var b := await _browser()
 	_pick_line(b, "T1")
-	assert_eq(b.title.text, "Linie T1 — Bus T1")
+	assert_eq(b.line_title.text, "Linie T1 — Bus T1")
 	assert_true(b.info.text.contains("Testbus GmbH · Testverbund"))
 	assert_true(b.info.text.contains("0,1 km · 2 Haltestellen · Nordmark › Testhausen"))
 	assert_eq(_items(b.stops_list), ["1. Testhausen Süd   ✓ verfügbar", "2. Testhausen Nord   ✓ verfügbar"])
@@ -85,12 +85,12 @@ func test_unavailable_line_explains_and_warns() -> void:
 	assert_true(b.warning.visible, "route incomplete in OSM")
 	assert_eq(b.warning_link.uri, "https://www.openstreetmap.org/relation/4001")
 	assert_true(b.start_button.disabled, "nothing preselected")
-	assert_true(b.status.text.contains("noch nicht verfügbar"))
+	assert_true(b.status_label.text.contains("noch nicht verfügbar"))
 	b.stops_list.select(0)
 	b.stops_list.item_selected.emit(0)
 	b.start()
 	assert_eq(_started, [], "no start outside local tiles")
-	assert_true(b.status.text.contains("noch nicht verfügbar"))
+	assert_true(b.status_label.text.contains("noch nicht verfügbar"))
 	b.direction.select(1)
 	b.direction.item_selected.emit(1)
 	assert_false(b.warning.visible, "the other direction is complete")
@@ -120,7 +120,7 @@ func _two_countries() -> Control:
 ## Waits until the browser's catalogue fetches (country files decode on a worker) are done.
 func _settle(b: Control) -> void:
 	for i in 1200:
-		if b._loading == 0 and not b.status.text.ends_with("…"):
+		if b._loading == 0 and not b.status_label.text.ends_with("…"):
 			break
 		await tree.process_frame
 	await tree.process_frame
@@ -181,7 +181,7 @@ func test_failed_country_clears_the_details() -> void:
 	await b.select_region("YY")
 	await _settle(b)
 	assert_eq(b._cc, "YY")
-	assert_eq(b.title.text, "Wähle links ein Gebiet und eine Linie.", "T1 of XT no longer shown")
+	assert_eq(b.line_title.text, "Wähle links ein Gebiet und eine Linie.", "T1 of XT no longer shown")
 	assert_true(b.start_button.disabled)
 	b.start()
 	assert_eq(_started, [])
@@ -200,7 +200,7 @@ func test_search_waits_for_typing_to_pause() -> void:
 
 func test_broken_catalogue_shows_the_error() -> void:
 	var b := await _browser("user://no_catalogue_here")
-	assert_true(b.status.text.begins_with("Linienkatalog nicht verfügbar"))
+	assert_true(b.status_label.text.begins_with("Linienkatalog nicht verfügbar"))
 	assert_eq(b.lines_list.item_count, 0)
 
 
@@ -234,11 +234,33 @@ func test_main_menu_opens_the_browser() -> void:
 			need = b.get_combined_minimum_size()
 			if need.x > w or need.y > h:
 				var parts := []
-				for c in [b.title, b.info, b.direction, b.warning, b.stops_list, b.status]:
+				for c in [b.line_title, b.info, b.direction, b.warning, b.stops_list, b.status_label]:
 					parts.append("%s %s" % [c.name, c.get_combined_minimum_size()])
 				widest = "line %s variant %d: %s %s" % [line.ref, i, need, parts]
 	assert_eq(widest, "", "every bundled line fits the %dx%d window" % [w, h])
-	assert_false(menu._main.visible)
-	menu._lines.closed.emit()
-	assert_true(menu._main.visible)
-	assert_false(menu._lines.visible)
+	assert_false(menu.home.visible)
+	menu._lines.back_button.pressed.emit()
+	assert_true(menu.home.visible, "back returns to the home screen")
+	assert_true(menu._lines.get_parent() == null, "browser kept, not freed")
+	menu.open_lines()
+	assert_true(menu._lines.visible, "opens again with its loaded catalogue")
+
+
+func test_leaving_while_the_catalogue_loads() -> void:
+	set_env("OMNIABUS_CATALOGUE", ProjectSettings.globalize_path(DIR))
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var b: Control = menu.open_lines()
+	assert_true(b._loading > 0, "still loading when left")
+	b.back_button.pressed.emit()
+	assert_true(b.get_parent() == null, "off the tree while loading")
+	for i in 600:
+		if b._loading == 0:
+			break
+		await tree.process_frame
+	assert_eq(b._loading, 0, "the load finished off the tree")
+	menu.open_lines()
+	await _settle(b)
+	assert_eq(b.tree.get_root().get_child(0).get_text(0), "XT-Land  (3)", "countries listed after re-opening")
+	assert_true(b.lines_list.item_count > 0, "lines listed")

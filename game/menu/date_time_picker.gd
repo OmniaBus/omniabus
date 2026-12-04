@@ -111,7 +111,7 @@ func _rebuild() -> void:
 		l.text = w
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.custom_minimum_size = Vector2(44, 0)
-		l.add_theme_color_override("font_color", Color(0.7, 0.75, 0.8))
+		l.theme_type_variation = "MutedLabel"
 		_grid.add_child(l)
 	var first := Time.get_unix_time_from_datetime_dict({"year": year, "month": month, "day": 1})
 	var weekday: int = Time.get_datetime_dict_from_unix_time(int(first)).weekday  # 0 = Sunday
@@ -127,11 +127,33 @@ func _rebuild() -> void:
 		b.custom_minimum_size = Vector2(44, 30)
 		b.pressed.connect(func():
 			day = d
-			_rebuild()
+			_mark_day()  # no rebuild: the pressed button keeps the (gamepad) focus
 			changed.emit(get_iso()))
 		_grid.add_child(b)
 	_hour.select(hour)
 	_minute.select(mini(minute / 5, 11))
+
+
+func _mark_day() -> void:
+	for c in _grid.get_children():
+		if c is Button:
+			c.set_pressed_no_signal(c.text == str(day))
+
+
+## The button of the selected day (initial focus of the date and time screen).
+func day_button() -> Button:
+	for c in _grid.get_children():
+		if c is Button and c.text == str(day):
+			return c
+	return null
+
+
+## "Fr, 04.12.2026 · 21:40" for a local ISO time.
+static func format_when(iso: String) -> String:
+	var unix := Time.get_unix_time_from_datetime_string(iso)
+	var d := Time.get_datetime_dict_from_unix_time(int(unix))
+	var days := ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]
+	return "%s, %02d.%02d.%d · %02d:%02d" % [days[d.weekday], d.day, d.month, d.year, d.hour, d.minute]
 
 
 func _nav_button(text: String, months: int) -> Button:
