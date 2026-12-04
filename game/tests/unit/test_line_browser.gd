@@ -244,3 +244,23 @@ func test_main_menu_opens_the_browser() -> void:
 	assert_true(menu._lines.get_parent() == null, "browser kept, not freed")
 	menu.open_lines()
 	assert_true(menu._lines.visible, "opens again with its loaded catalogue")
+
+
+func test_leaving_while_the_catalogue_loads() -> void:
+	set_env("OMNIABUS_CATALOGUE", ProjectSettings.globalize_path(DIR))
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var b: Control = menu.open_lines()
+	assert_true(b._loading > 0, "still loading when left")
+	b.back_button.pressed.emit()
+	assert_true(b.get_parent() == null, "off the tree while loading")
+	for i in 600:
+		if b._loading == 0:
+			break
+		await tree.process_frame
+	assert_eq(b._loading, 0, "the load finished off the tree")
+	menu.open_lines()
+	await _settle(b)
+	assert_eq(b.tree.get_root().get_child(0).get_text(0), "XT-Land  (3)", "countries listed after re-opening")
+	assert_true(b.lines_list.item_count > 0, "lines listed")

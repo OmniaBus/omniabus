@@ -267,6 +267,7 @@ func _on_install() -> void:
 	else:
 		_say("Fehler: " + r.error, true)
 	_reload_installed()
+	_keep_focus()
 
 
 func _on_remove() -> void:
@@ -281,6 +282,7 @@ func _on_remove() -> void:
 	else:
 		_say("Fehler: " + problem, true)
 	_reload_installed()
+	_keep_focus()
 
 
 func _set_busy(on: bool) -> void:
@@ -300,3 +302,13 @@ func _on_progress(text: String, fraction: float) -> void:
 func _say(text: String, error := false) -> void:
 	_message.text = text
 	_message.theme_type_variation = "WarnLabel" if error else ""
+
+
+## After an install or removal the pressed button may be hidden (nothing left to install / remove),
+## which drops the focus: give it to the list, else keyboard and gamepad have nothing to move.
+func _keep_focus() -> void:
+	if not is_inside_tree():
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	if f == null or not f.is_visible_in_tree():
+		_list.grab_focus()

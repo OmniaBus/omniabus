@@ -74,8 +74,23 @@ func test_browse_install_and_remove() -> void:
 	assert_true(b._detail_labels.description.text.contains("[b]plain[/b]"), "plain text, no BBCode")
 	assert_true(b._install.visible and b._install.text == "Installieren")
 	assert_false(b._remove.visible)
-	await b._on_install()
+	b._install.grab_focus()
+	var backs := [0]
+	b.back_requested.connect(func(): backs[0] += 1)
+	b._install.pressed.emit()  # runs until the download awaits
+	assert_false(b.can_go_back(), "no leaving mid-install")
+	assert_true(b.back_button.disabled, "back button disabled mid-install")
+	b.go_back()  # what Esc / B do
+	assert_eq(backs[0], 0, "back refused mid-install")
+	for i in 600:
+		if not b.installer.busy:
+			break
+		await tree.process_frame
+	await tree.process_frame
+	assert_true(b.can_go_back() and not b.back_button.disabled, "back allowed again")
 	assert_true(b._message.text.begins_with("Installiert"), b._message.text)
+	var f: Control = tree.root.gui_get_focus_owner()
+	assert_true(f != null and f.is_visible_in_tree(), "focus kept after the install hid its button")
 	assert_eq(ModInstaller.installed_packages().get("test.app", {}).get("version"), "1.0.0")
 	b._filter.select(1)
 	b._fill_list()
@@ -88,8 +103,10 @@ func test_browse_install_and_remove() -> void:
 	assert_true(b._remove.visible)
 	assert_false(b._install.visible, "nothing newer to install")
 	game().set_setting("vehicle", "test.app")
+	b._remove.grab_focus()
 	b._on_remove()
 	assert_true(b._message.text.begins_with("Entfernt"), b._message.text)
+	assert_true(tree.root.gui_get_focus_owner() == b._list, "focus on the list after removing")
 	assert_eq(game().settings.vehicle, "", "the removed bus is no longer the chosen one")
 	assert_false(ModInstaller.installed_packages().has("test.app"))
 

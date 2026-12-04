@@ -146,8 +146,12 @@ func _build_mods(box: VBoxContainer) -> void:
 	url.text = Game.settings.mods_index_url
 	url.custom_minimum_size = Vector2(260, 0)
 	url.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	url.text_submitted.connect(func(t): Game.set_setting("mods_index_url", t.strip_edges()))
-	url.focus_exited.connect(func(): Game.set_setting("mods_index_url", url.text.strip_edges()))
+	# Only on a real change: set_setting re-applies the display and saves the file.
+	var commit := func(t: String):
+		if t.strip_edges() != Game.settings.mods_index_url:
+			Game.set_setting("mods_index_url", t.strip_edges())
+	url.text_submitted.connect(commit)
+	url.focus_exited.connect(func(): commit.call(url.text))
 	_row(box, "Index-URL (Entwicklung)").add_child(url)
 	_rows["mods_index_url"] = url
 
