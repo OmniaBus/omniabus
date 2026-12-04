@@ -82,7 +82,7 @@ func test_other_compression_is_refused() -> void:
 
 
 func test_forbidden_file_types() -> void:
-	for name in ["evil.gd", "scene.tscn", "res.tres", "pack.pck", "lib.so", "run.exe", "nested.zip", "x.gltf", "LICENSES/sub/x"]:
+	for name in ["evil.gd", "scene.tscn", "res.tres", "pack.pck", "lib.so", "run.exe", "nested.zip", "x.gltf", "LICENSES/sub/x", "LICENSES/x.tscn", "LICENSES/x.so", "LICENSES/x.gd"]:
 		assert_true(_error([_manifest(), { "name": name, "data": "x" }]).contains("not allowed"), name)
 
 
@@ -210,3 +210,26 @@ func test_remove_tree_unlinks_a_linked_root() -> void:
 	assert_eq(PackageArchive.remove_tree(link), OK)
 	assert_false(DirAccess.dir_exists_absolute(link))
 	assert_true(FileAccess.file_exists(outside.path_join("keep.txt")), "the link target is untouched")
+
+
+func test_gap_before_the_end_record_is_refused() -> void:
+	var path := _zip([_manifest()])
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var eocd := bytes.slice(bytes.size() - 22)
+	bytes = bytes.slice(0, bytes.size() - 22) + PackedByteArray([0, 0, 0, 0]) + eocd
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	assert_true(PackageArchive.inspect(path).error.contains("gap"))
+
+
+func test_local_header_must_match_the_directory() -> void:
+	var path := _zip([_manifest(), { "name": "a.txt", "data": "hello" }])
+	var bytes := FileAccess.get_file_as_bytes(path)
+	# Change the method in the first local header only (central directory says stored).
+	bytes.encode_u16(8, 8)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	assert_eq(PackageArchive.inspect(path).error, "")
+	assert_true(PackageArchive.unpack(path, DIR.path_join("lh")).contains("local header"))

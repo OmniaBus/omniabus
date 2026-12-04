@@ -25,10 +25,12 @@ const _STRING_KEYS := ["name", "type", "kind", "license", "description", "homepa
 static var _re := {}
 
 
-## The index URL in use: the settings override (development) or the official one.
+## The index URL in use: the settings override (debug builds / OMNIABUS_DEV_MODS=1) or the
+## official one.
 static func url_from_settings(settings: Dictionary) -> String:
 	var override := String(settings.get("mods_index_url", "")).strip_edges()
-	return override if not override.is_empty() else DEFAULT_URL
+	# Another index bypasses the mod-index review: development only.
+	return override if not override.is_empty() and ModHttp.dev_urls_allowed() else DEFAULT_URL
 
 
 ## Where the archive with this sha256 lives: next to the index, in packages/ (content-addressed).

@@ -21,6 +21,7 @@ var _detail_labels := {}
 var _install: Button
 var _remove: Button
 var _refresh: Button
+var _back: Button
 var _progress: ProgressBar
 var _message: Label
 var _network: CheckBox
@@ -49,6 +50,7 @@ func _ready() -> void:
 	_refresh.pressed.connect(refresh)
 	head.add_child(_refresh)
 	var back := Button.new()
+	_back = back
 	back.text = "Zurück"
 	back.pressed.connect(func(): closed.emit())
 	head.add_child(back)
@@ -330,6 +332,7 @@ func _set_busy(on: bool) -> void:
 	_progress.visible = on
 	_progress.value = 0.0
 	_refresh.disabled = on
+	_back.disabled = on  # leaving the menu mid-install would cut the worker off
 	_show_details()
 
 

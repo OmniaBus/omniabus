@@ -286,3 +286,26 @@ func test_concurrent_fetches_do_not_cancel_each_other() -> void:
 		await tree.process_frame
 	assert_eq(results.get("/a", {}).get("body", PackedByteArray()).get_string_from_utf8(), "aaa")
 	assert_eq(results.get("/b", {}).get("body", PackedByteArray()).get_string_from_utf8(), "bbbb")
+
+
+func test_reinstalling_a_broken_package_replaces_it() -> void:
+	_pkg("test.app", "1.0.0")
+	assert_true((await installer.install(_index(), _index_url(), "test.app", "1.0.0")).ok)
+	FileAccess.open("user://vehicles/test.app/vehicle.toml", FileAccess.WRITE).store_string("broken = [")
+	expect_error("not loadable")
+	assert_true(ModInstaller.installed_packages()["test.app"].broken)
+	var r: Dictionary = await installer.install(_index(), _index_url(), "test.app", "1.0.0")
+	assert_true(r.ok, r.error)
+	assert_eq(r.changed, ["test.app"], "a broken copy is replaced, not kept")
+	assert_false(ModInstaller.installed_packages()["test.app"].get("broken", false))
+
+
+func test_recover_drops_stale_backups() -> void:
+	DirAccess.make_dir_recursive_absolute(ModInstaller.BACKUP.path_join("x.y.removed"))
+	DirAccess.make_dir_recursive_absolute(ModInstaller.BACKUP.path_join("test.kept"))
+	DirAccess.make_dir_recursive_absolute("user://vehicles/test.kept")
+	ModInstaller.recover()
+	assert_false(DirAccess.dir_exists_absolute(ModInstaller.BACKUP.path_join("x.y.removed")))
+	assert_false(DirAccess.dir_exists_absolute(ModInstaller.BACKUP.path_join("test.kept")), "the installed copy wins")
+	assert_true(DirAccess.dir_exists_absolute("user://vehicles/test.kept"))
+

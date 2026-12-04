@@ -12,6 +12,7 @@ signal progress(received: int, total: int)
 ## transfer has no limit: a 256 MiB archive on a slow line takes long but keeps moving.
 const STALL_TIMEOUT := 60.0
 
+var stall_timeout := STALL_TIMEOUT  # tests shorten it
 var _requests: Array[HTTPRequest] = []  # running transfers (cancel())
 var _cancelled := false
 
@@ -75,7 +76,7 @@ func fetch(url: String, max_bytes: int, headers := PackedStringArray(), to_file 
 		if got != last_bytes:
 			last_bytes = got
 			last_change = Time.get_ticks_msec()
-		elif Time.get_ticks_msec() - last_change > STALL_TIMEOUT * 1000.0:
+		elif Time.get_ticks_msec() - last_change > stall_timeout * 1000.0:
 			request.cancel_request()
 			done.append([HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray()])
 			break

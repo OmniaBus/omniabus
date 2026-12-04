@@ -19,6 +19,7 @@ var _vehicles: Array[Dictionary] = []
 func _ready() -> void:
 	if Game.check_mode:
 		return  # headless --check-package run: no menu
+	ModInstaller.recover()  # an install interrupted by a crash
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = Color(0.07, 0.09, 0.12)

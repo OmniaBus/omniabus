@@ -43,7 +43,7 @@ static func resolve(index_packages: Dictionary, root_id: String, root_version: S
 		var have: Dictionary = installed.get(id, {})
 		var action := "install"
 		if not have.is_empty():
-			action = "keep" if have.version == chosen[id] else "update"
+			action = "keep" if have.version == chosen[id] and not have.get("broken", false) else "update"
 		plan.append({ "id": id, "version": chosen[id], "action": action })
 	return { "plan": plan }
 

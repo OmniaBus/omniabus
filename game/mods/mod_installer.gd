@@ -22,6 +22,7 @@ const WITHDRAWN := "user://mods/withdrawn.cfg"
 var http: ModHttp
 var busy := false
 var _current := ""  # text of the running step (progress)
+var _thread: Thread  # running worker (hashing / unpacking)
 
 
 func _ready() -> void:
@@ -191,6 +192,10 @@ func _fetch_and_stage(index_url: String, id: String, version: String, e: Diction
 	DirAccess.remove_absolute(zip)
 	if not problem.is_empty():
 		return "unsicheres oder beschädigtes Archiv: " + problem
+	# The model load and the Lua drive need the scene tree: main thread. Show the step first.
+	_current = "%s %s wird geprüft …" % [id, version]
+	progress.emit(_current, 1.0)
+	await get_tree().process_frame
 	problem = validate_staged(stage, id, version, e)
 	if not problem.is_empty():
 		return problem
@@ -285,11 +290,20 @@ static func uninstall(id: String) -> String:
 ## Runs `job` on a worker thread (hashing and unpacking hundreds of MiB would freeze the menu)
 ## and returns its result once done.
 func _in_thread(job: Callable) -> Variant:
-	var thread := Thread.new()
-	thread.start(job)
-	while thread.is_alive():
+	_thread = Thread.new()
+	_thread.start(job)
+	while _thread.is_alive():
 		await get_tree().process_frame
-	return thread.wait_to_finish()
+	var result = _thread.wait_to_finish()
+	_thread = null
+	return result
+
+
+func _exit_tree() -> void:
+	# Never leave a worker thread writing into user:// behind.
+	if _thread != null:
+		_thread.wait_to_finish()
+		_thread = null
 
 
 static func file_sha256(path: String) -> String:

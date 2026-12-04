@@ -10,7 +10,7 @@ class_name PackageArchive
 const MAX_ARCHIVE := 256 * 1024 * 1024
 const MAX_UNPACKED := 512 * 1024 * 1024
 const MAX_FILE := 256 * 1024 * 1024
-const MAX_FILES := 4096  # policy/limits.toml max_files
+const MAX_FILES := 2000  # = fetch_official_packages.py and the index policy (contract/mod-index v1.2)
 const MAX_RATIO := 200  # uncompressed / compressed per file above 1 MiB (zip bombs)
 const MAX_MANIFEST := 64 * 1024
 const MAX_NAME_BYTES := 256
@@ -20,7 +20,9 @@ const ALLOWED_SUFFIXES: Array[String] = [".toml", ".lua", ".glb", ".png", ".jpg"
 ## Text files without extension (licence, readme, …), as tools/fetch_official_packages.py.
 const TEXT_NAME := "^(?i)(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$"
 ## Licence texts in a top-level LICENSES/ directory (ADR 0015: LICENSES/CC0-1.0, LICENSES/MIT.txt).
-const LICENSES_DIR_NAME := "^LICENSES/[A-Za-z0-9.+-]+$"
+const LICENSES_DIR_NAME := "^LICENSES/[A-Za-z0-9+-]+(\\.[A-Za-z0-9+-]+)*$"
+## Allowed suffixes of LICENSES/ texts besides none: .txt, .md or an SPDX version (".0").
+const LICENSES_SUFFIX := "^(txt|md|[0-9]+)$"
 ## Executables, nested archives and Lua bytecode (omnia_index.py FORBIDDEN_MAGIC).
 const FORBIDDEN_MAGIC := [
 	[[0x7f, 0x45, 0x4c, 0x46], "ELF executable"],
@@ -87,6 +89,7 @@ static func inspect(path: String) -> Dictionary:
 		var xlen := data.decode_u16(pos + 30)
 		var clen := data.decode_u16(pos + 32)
 		var attr := data.decode_u32(pos + 38)
+		var local_offset := data.decode_u32(pos + 42)
 		var end := pos + 46 + nlen + xlen + clen
 		if end > data.size():
 			out.error = "damaged central directory"
@@ -154,7 +157,8 @@ static func inspect(path: String) -> Dictionary:
 			out.error = "%s: file type not allowed in packages" % name
 			return out
 		total += usize
-		out.files.append({ "name": name, "size": usize })
+		out.files.append({ "name": name, "size": usize, "csize": csize, "method": method,
+				"offset": local_offset })
 	if total > MAX_UNPACKED:
 		out.error = "unpacks to more than %d bytes" % MAX_UNPACKED
 		return out
@@ -185,6 +189,9 @@ static func unpack(path: String, target: String) -> String:
 
 
 static func _extract(path: String, files: Array, target: String) -> String:
+	var problem := _check_local_headers(path, files)
+	if not problem.is_empty():
+		return problem
 	var zip := ZIPReader.new()
 	if zip.open(path) != OK:
 		return "cannot open the archive"
@@ -227,6 +234,9 @@ static func path_problem(name: String) -> String:
 	for part in parts:
 		if part.ends_with(" ") or part.ends_with("."):
 			return "no segment may end in a space or '.' (Windows)"
+	for part in parts:
+		if RegEx.create_from_string("~[0-9]").search(part) != null:
+			return "no Windows short-name aliases (~1)"
 	for ch in "<>\"|?*":
 		if ch in name:
 			return "no characters Windows refuses (< > \" | ? *)"
@@ -242,7 +252,9 @@ static func allowed_file(name: String) -> bool:
 	if _licenses_re == null:
 		_licenses_re = RegEx.create_from_string(LICENSES_DIR_NAME)
 	if _licenses_re.search(name) != null:
-		return true
+		var ext := name.get_file().get_extension().to_lower()
+		if ext.is_empty() or RegEx.create_from_string(LICENSES_SUFFIX).search(ext) != null:
+			return true
 	var base := name.get_file()
 	var ext := base.get_extension().to_lower()
 	if not ext.is_empty() and ("." + ext) in ALLOWED_SUFFIXES:
@@ -301,8 +313,16 @@ static func _central_directory(f: FileAccess, length: int) -> Dictionary:
 		return { "error": "ZIP64 archives are not supported" }
 	if count > MAX_FILES:
 		return { "error": "%d entries, limit %d" % [count, MAX_FILES] }
-	if cd_offset + cd_size > length - tail_len + at:
-		return { "error": "damaged central directory" }
+	var eocd_pos := length - _EOCD_SIZE
+	if cd_offset + cd_size != eocd_pos:
+		return { "error": "damaged central directory (gap before the end record)" }
+	# minizip looks for ZIP64 records in the last 64 KiB; none may exist anywhere there.
+	var scan := mini(length, 0x10000)
+	f.seek(length - scan)
+	var window := f.get_buffer(scan)
+	for i in range(0, scan - 3):
+		if window[i] == 0x50 and window[i + 1] == 0x4b and window[i + 2] == 0x06 and window[i + 3] in [0x06, 0x07]:
+			return { "error": "ZIP64 records are not supported" }
 	f.seek(cd_offset)
 	return { "data": f.get_buffer(cd_size), "count": count }
 
@@ -315,6 +335,25 @@ static func _unicode_path_extra(extra: PackedByteArray) -> bool:
 			return true
 		i += 4 + extra.decode_u16(i + 2)
 	return false
+
+
+## Every local header must agree with the checked central directory entry (name, method,
+## sizes unless a data descriptor follows), so the reader cannot be pointed at other data.
+static func _check_local_headers(path: String, files: Array) -> String:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return "cannot open the archive"
+	for e in files:
+		f.seek(e.offset)
+		var h := f.get_buffer(30)
+		if h.size() < 30 or h.decode_u32(0) != 0x04034b50:
+			return "%s: damaged local header" % e.name
+		var name := f.get_buffer(h.decode_u16(26))
+		if name != e.name.to_utf8_buffer() or h.decode_u16(8) != e.method:
+			return "%s: local header differs from the central directory" % e.name
+		if h.decode_u16(6) & 0x8 == 0 and (h.decode_u32(18) != e.csize or h.decode_u32(22) != e.size):
+			return "%s: local header sizes differ from the central directory" % e.name
+	return ""
 
 
 static func _has_combining_mark(name: String) -> bool:

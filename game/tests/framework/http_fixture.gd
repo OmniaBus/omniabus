@@ -1,7 +1,7 @@
 extends Node
 ## A tiny HTTP/1.1 server on 127.0.0.1 for the mod browser tests (runs in the main loop; add it
 ## to the tree). Routes: path -> {"code", "body" (PackedByteArray or String), "etag"}; requests
-## with a matching If-None-Match get 304. Every request is recorded in `requests`
+## with a matching If-None-Match get 304; {"hang": true} accepts the connection and never answers. Every request is recorded in `requests`
 ## ({"path", "headers": {lowercase name: value}}).
 
 var routes := {}
@@ -46,6 +46,8 @@ func _process(_delta: float) -> void:
 			var text: String = c[1].get_string_from_ascii()
 			if "\r\n\r\n" in text:
 				c[2] = _answer(text)
+		if c[2] is String:
+			continue  # a "hang" route: accepted, never answered
 		if c[2] != null:
 			# Non-blocking: the client may stop reading (size cap) and this runs on the main loop.
 			var sent: Array = peer.put_partial_data(c[2])
@@ -58,7 +60,7 @@ func _process(_delta: float) -> void:
 				_conns.erase(c)
 
 
-func _answer(text: String) -> PackedByteArray:
+func _answer(text: String) -> Variant:
 	var lines := text.split("\r\n")
 	var path := lines[0].get_slice(" ", 1)
 	var headers := {}
@@ -67,6 +69,8 @@ func _answer(text: String) -> PackedByteArray:
 		if kv.size() == 2:
 			headers[kv[0].strip_edges().to_lower()] = kv[1].strip_edges()
 	requests.append({ "path": path, "headers": headers })
+	if routes.get(path, {}).get("hang", false):
+		return "hang"
 	var route: Dictionary = routes.get(path, { "code": 404, "body": "not found" })
 	var body: PackedByteArray = route.body.to_utf8_buffer() if route.body is String else route.body
 	var code: int = route.code
