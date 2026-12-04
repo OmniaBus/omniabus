@@ -272,13 +272,21 @@ func test_height_is_capped_above_the_ground() -> void:
 	await tree.physics_frame
 	await tree.physics_frame
 	fly.enter()
-	fly._set_view(Vector3(20, 3000, 30), Vector3.FORWARD)  # the fixture terrain: _h
+	fly._set_view(Vector3(20, 100, 30), Vector3.FORWARD)  # the fixture terrain: _h
 	fly.fly(Vector3(0, 1, 0), 5000.0)
 	var p: Vector3 = fly.camera.global_position
-	assert_near(p.y, _h(p.x, p.z) + FLY.MAX_HEIGHT, 0.05, "at most MAX_HEIGHT above the ground")
-	fly._set_view(Vector3(300, 3000, 0), Vector3.FORWARD)  # outside the fixture: no ground
+	assert_near(p.y, _h(p.x, p.z) + FLY.MAX_HEIGHT, 0.05, "climbs at most MAX_HEIGHT above the ground")
+	fly._set_view(Vector3(300, 100, 0), Vector3.FORWARD)  # outside the fixture: no ground
 	fly.fly(Vector3(0, 1, 0), 5000.0)
 	assert_near(fly.camera.global_position.y, FLY.MAX_HEIGHT, 0.01, "outside the region: above the origin")
+	# Above the cap (here: in from outside, where the origin counts) it is never pulled down.
+	fly._set_view(Vector3(300, 2500, 0), Vector3.LEFT)
+	fly.fly(Vector3(0, 0, -1), 300.0)  # into the region at 2500 m
+	assert_near(fly.camera.global_position.y, 2500.0, 0.01, "no drop at the region edge")
+	fly.fly(Vector3(0, 1, 0), 100.0)
+	assert_near(fly.camera.global_position.y, 2500.0, 0.01, "but no further climb either")
+	fly.fly(Vector3(0, -1, 0), 100.0)
+	assert_near(fly.camera.global_position.y, 2400.0, 0.01, "down works")
 
 
 func test_masks_follow_the_ghost_collision_stays_with_the_bus() -> void:

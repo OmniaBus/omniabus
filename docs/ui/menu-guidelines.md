@@ -31,8 +31,10 @@ Main menu (menu/main_menu.gd)               Pause menu (menu/pause_menu.gd, Esc 
 Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
 ├─ Fahren (start_place_screen.gd)           ├─ Einstellungen (settings_screen.gd, no "Mods")
 ├─ Linien (line_browser.gd, kept)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
-├─ Mods (mod_browser.gd)                    ├─ Hauptmenü
-├─ Einstellungen (settings_screen.gd)       └─ Beenden
+├─ Welt ansehen (start_place_screen.gd,     ├─ Hauptmenü
+│  fly = true: starts in fly mode)          └─ Beenden
+├─ Mods (mod_browser.gd)
+├─ Einstellungen (settings_screen.gd)
 │  └─ Datum und Uhrzeit (date_time_screen.gd)
 └─ Beenden
 ```
