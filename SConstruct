@@ -14,7 +14,7 @@ LUA_SOURCES = ["extern/lua/src/" + f + ".c" for f in [
 ]]
 EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/", "extern/earcut/include/"]
 OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp", "src/terrain/*.cpp", "src/water/*.cpp",
-               "src/structures/*.cpp"]
+               "src/structures/*.cpp", "src/rail/*.cpp"]
 
 # "scons tests" builds and runs the pure C++ simulation tests without Godot.
 if "tests" in COMMAND_LINE_TARGETS:

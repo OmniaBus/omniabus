@@ -229,6 +229,7 @@ int main() {
 		{ "terrain", run_terrain_tests },
 		{ "water", run_water_tests },
 		{ "structures", run_structures_tests },
+		{ "rail", run_rail_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {

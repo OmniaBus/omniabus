@@ -196,6 +196,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   a camera-following `GPUParticlesCollisionHeightField3D`. Fixture `tests/fixtures/tiles/
   structures-region` (`make_structures_region.py`: bridge across a tile edge + tunnel), test
   `game/tests/unit/test_structures.gd`, CI autopilot `route-drive-structures`.
+- Rail (optional tile part `rail.bin`, `docs/formats/rail-v1.md`, `part_version` 1): `src/rail/` (pure C++ parser +
+  mesher, tests `tests/sim/test_rail.cpp`) behind `RailBuilder`; `world/rail_layer.gd` adds node `Rail` per tile
+  (no collision). Thin wires: `shaders/rail_wire.gdshader` widens ribbons to >= ~1.4 px via projected px/m (the
+  `PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE` formula gave sub-pixel dashes). Flush rails/crossing panels:
+  `shaders/rail_inset.gdshader` (view-ray depth bias). Fixture `tests/fixtures/tiles/rail-region`
+  (`make_rail_region.py`, run after `make_mini_region.py`); views: `tools/rail_views.sh <dir> "name:x:z:h:yaw:pitch[:fov]"`.
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in

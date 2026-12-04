@@ -18,17 +18,17 @@ const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 *
 	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
 	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024, "water.bin": 32 * 1024 * 1024,
 	"structures.bin": 32 * 1024 * 1024,
-	"surface.bin": 16 * 1024 * 1024}
+	"surface.bin": 16 * 1024 * 1024, "rail.bin": 32 * 1024 * 1024}
 ## Tiles per region: the game loads a whole region at once (Linz: 24) until tiles stream
 ## (ADR 0017); also bounds what a hostile manifest makes the game validate and load.
 const MAX_TILES := 1024
 const MAX_EXTENT := 50000.0  # m from a tile's origin: bounds and corners beyond that are no tile
 const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin", "water.bin",
-	"structures.bin", "surface.bin"]
-const OPTIONAL_PARTS := ["lamps.bin", "trees.bin", "water.bin", "structures.bin", "surface.bin"]
+	"structures.bin", "surface.bin", "rail.bin"]
+const OPTIONAL_PARTS := ["lamps.bin", "trees.bin", "water.bin", "structures.bin", "surface.bin", "rail.bin"]
 ## Newest `part_version` this game reads per optional feature part (manifest parts entry; missing
 ## = 1). A tile with a newer one still loads, without that part (has_part() is false).
-const PART_VERSIONS := {"water.bin": 1, "structures.bin": 1, "surface.bin": 1}
+const PART_VERSIONS := {"water.bin": 1, "structures.bin": 1, "surface.bin": 1, "rail.bin": 1}
 ## 0.4: tile.json keys of the parts, by part name.
 const LEGACY_KEYS := {"terrain.bin": "terrain", "groundcover.bin": "groundcover", "meshes.glb": "meshes",
 	"lamps.bin": "lamps", "trees.bin": "trees", "surface.bin": "surface"}
@@ -138,6 +138,12 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 		if p.has("part_version") and not (_is_count(p.part_version) and int(p.part_version) >= 1):
 			push_error("region %s: tile %s part '%s' has an invalid part_version" % [id, key, part])
 			return ERR_FILE_CORRUPT
+		# Only feature parts with their own version may be newer (has_part() then skips them); a
+		# newer core part would be read wrongly, so the region is refused.
+		if not PART_VERSIONS.has(part) and int(p.get("part_version", 1)) > 1:
+			push_error("region %s: tile %s part '%s' has part_version %s, this game reads 1"
+				% [id, key, part, p.part_version])
+			return ERR_FILE_UNRECOGNIZED
 		if int(p.get("part_version", 1)) > int(PART_VERSIONS.get(part, 1)):
 			continue  # newer than this game reads: has_part() skips it, so its limits do not apply
 		if float(p.raw_size) > MAX_RAW_SIZE[part]:

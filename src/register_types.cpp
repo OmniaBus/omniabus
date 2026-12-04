@@ -9,6 +9,7 @@
 #include "omnia_core.h"
 #include "vehicle_script_host.h"
 #include "structure_builder.h"
+#include "rail_builder.h"
 #include "terrain_builder.h"
 #include "water_builder.h"
 
@@ -25,6 +26,7 @@ void initialize_omniabus_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(TerrainBuilder);
 	GDREGISTER_CLASS(WaterBuilder);
 	GDREGISTER_CLASS(StructureBuilder);
+	GDREGISTER_CLASS(RailBuilder);
 }
 
 void uninitialize_omniabus_module(ModuleInitializationLevel p_level) {
