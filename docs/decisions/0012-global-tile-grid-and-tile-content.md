@@ -2,7 +2,9 @@
 
 - **Status:** Accepted (2026-12-03, all recommendations; see "Decisions" at the end),
   **amended by [ADR 0017](0017-on-demand-tiles-and-line-catalogue.md)** (recipes, on-demand
-  tiles; see "Amendment by ADR 0017" at the end)
+  tiles; see "Amendment by ADR 0017" at the end) and **by
+  [ADR 0018](0018-unified-ground-surface.md)** (the "roads" migration step becomes a constrained
+  ground part)
 - **Date:** 2026-12-03 (extended the same day after maintainer feedback)
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid
   and tile size). Builds on ADR 0004 (overlay linked by OSM ids). Related: ADR 0014

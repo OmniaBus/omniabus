@@ -73,7 +73,7 @@ for rel, rows in prof.items():
             key = tags[0].split(" (")[0].split(" 1")[0].split(" 2")[0]
             key = "junction" if key.startswith("junction") else key
             cnt[key] = cnt.get(key, 0) + 1
-            print(f"    s={s[k]:6.0f} {arr[k] * (100 if 'grade' in name else 100):+6.1f} "
+            print(f"    s={s[k]:6.0f} {arr[k] * 100:+6.1f} "
                   f"pos ({x[k]:.0f},{z[k]:.0f}) y {y[k]:.1f}: {'; '.join(tags)}")
         print("   by cause:", cnt)
         summary[(rel, name)] = cnt

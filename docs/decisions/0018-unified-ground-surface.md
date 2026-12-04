@@ -7,6 +7,9 @@
   ADR 0007 (ENU frames, SI), ADR 0012 (z14 tiles, 1025² heightfield, migration steps),
   ADR 0014 (placed objects), and the running tile-part work (water, structures, rail,
   objects, ground surface; project memory `contract/tile-parts`).
+- **Amends:** ADR 0012's migration step "roads" (0.8 in its list; 0.8 is now WATER): roads,
+  sidewalks and junction surfaces move into the constrained ground part (an optional part with
+  its own `part_version`, `contract/tile-parts`) instead of a road mesher on top of the terrain.
 
 ## Context
 
@@ -40,10 +43,10 @@ Scripts: `tools/prototypes/unified_ground/` (offline, on the decompressed region
 | | outbound | inbound |
 |---|---:|---:|
 | route metres with a grade change > 2 % per 5 m | 123 (2.8 %) | 122 (2.7 %) |
-| … > 4 % per 5 m (events) | 26 m (8) | 37 m (9) |
+| … > 4 % per 5 m (events) | 26 m (8) | 49 m (9) |
 | … > 6 % per 5 m (events) | 6 m (5) | 23 m (8) |
 | largest grade change per 5 m | 12.6 % | 11.7 % |
-| largest 1 m second difference (a step) | 24 cm | 19 cm |
+| largest 1 m second difference (a step) | 24 cm | 29 cm (the passage hole) |
 | 1 m steps > 3 cm | 40 | 39 |
 
 The three worst "ramps" (profile plots and screenshots in the PR / report):
@@ -53,12 +56,13 @@ The three worst "ramps" (profile plots and screenshots in the PR / report):
 3. Outbound s = 1 517 m, a junction + way join: a **23 cm vertical step** within 1 m
    (junction polygon/cap and ribbon at different heights).
 
-**Where they come from** (events > 4 % per 5 m, both directions, by the nearest cause):
+**Where they come from** (events > 4 % per 5 m, both directions; each event counts under the first
+matching cause in the order tile seam, bridge/tunnel end, junction, way join, else profile only):
 
 | Cause | Events | Note |
 |---|---:|---|
 | Junctions (within 15 m of a drivable junction node) | **15 of 17** | Only 37 % of the route is that close to a junction. Side streets pull the node height (equal-weight smoothing); junction polygons/caps don't share the ribbon heights exactly. |
-| `building_passage` driveway mouth | 1 | Inbound s ≈ 3 651 m: the passage way is skipped; 6 m of route without road mesh, an 18 cm pit onto the terrain. |
+| `building_passage` driveway mouth | 1 | Inbound s ≈ 3 651 m: the passage way is skipped; 6 m of route without road mesh, a ~30 cm pit onto the terrain (+11.4 % grade change per 5 m). |
 | Profile only (DTM + 10 m linear supports) | 1 | Small: the 10 m kinks show up as 3–7 cm 1 m steps. |
 | Tile seams | 0 | Only three 3 cm steps (neighbours agree to ~1 cm). |
 | Bridges / tunnels | 0 | One bridge end with a 4 cm step; line 38 has no tunnels. |
@@ -66,7 +70,8 @@ The three worst "ramps" (profile plots and screenshots in the PR / report):
 **Offline check of the quick win:** low-passing the felt profile with a 10 m Gaussian removes
 **every** event > 2 % per 5 m in both directions (max grade change 1.0 % per 5 m) and moves
 the road by at most 32 cm (p99 11–12 cm) — well within what the terrain carve can absorb.
-(5 m: max 2.0–2.5 %, ≤ 25 cm.) The real fix must be done on the network, not per route
+(5 m: max 2.0–2.5 %, ≤ 25 cm; `lowpass.py`, which also gives the 37 % junction share.)
+The real fix must be done on the network, not per route
 (below), but this shows the size of the change.
 
 **Terrain vs. surfaces** (all 24 tiles; 1.82 M heightfield samples lie under a road or
@@ -74,14 +79,14 @@ sidewalk):
 
 | | samples | share |
 |---|---:|---:|
-| Collision heightfield above the surface under the line-38 bus lane | 0 (outbound), 6 (inbound, the passage hole) | — |
-| Render LOD 0 (4.8 m) above the topmost surface by > 5 cm | 43 652 | 2.4 % |
-| … by > 30 cm | 7 382 | 0.4 % |
-| Render LOD 1 (16 m, 220–1 200 m away) above the surface by > 5 cm | 255 921 | 14 % |
-| … by > 30 cm | 125 577 | 6.9 % |
+| Collision heightfield above the surface under the line-38 bus lane by > 2 cm | 0 (outbound), 6 (inbound s ≈ 1 428–1 433 m, a junction, up to 12 cm) | — |
+| Render LOD 0 (4.8 m) above the topmost surface by > 5 cm | 43 741 | 2.4 % |
+| … by > 30 cm | 7 347 | 0.4 % |
+| Render LOD 1 (16 m, 220–1 200 m away) above the surface by > 5 cm | 257 438 | 14 % |
+| … by > 30 cm | 126 470 | 7.0 % |
 
 LOD 0 poke-through depends on the slope of the ground: 0.3 % of samples on flat ground
-(< 5 %), 5.7 % at 5–15 %, 13.9 % above 15 %. 73 % are on carriageways (overlapping roads,
+(< 5 %), 5.7 % at 5–15 %, 13.8 % above 15 %. 73 % are on carriageways (overlapping roads,
 junctions, uphill road edges), 27 % on sidewalks and paths (paths are draped, not carved).
 LOD 1 cannot represent a 2 m carved band at all: at 16 m spacing the far terrain swallows the
 roads wherever the ground is not flat (also seen by the terrain-holes child, TH).
@@ -169,7 +174,7 @@ ground, from GS's 2 m surface-class raster.
   GPL-3.0) — licence and robustness to be checked in the pilot.
 - **Cost (estimate, to be measured in a pilot):** LOD 0 per tile ≈ 117 k grid points (4.8 m)
   + an estimated 30–60 k breakline vertices in dense tiles → ~150–170 k points; CDT libraries do roughly
-  0.5–1 M points/s per thread, so ~0.2–0.3 s per tile spread over ~40 chunk jobs on worker
+  0.5–1 M points/s per thread, so ~0.2–0.3 s per tile spread over ~49 chunk jobs (7 × 7 chunks) on worker
   threads (today: 15–30 ms meshing + 60 ms `ArrayMesh` per tile). Acceptable for streaming,
   must be measured on the UHD 630 before committing.
 - **LOD and seams:** far LODs simplify the CDT with breaklines kept as long as they are larger
@@ -291,7 +296,9 @@ All tiles get the part; road/sidewalk/junction triangles leave `meshes.glb` (thi
 ADR 0012's "roads" migration step: centrelines, cross-sections, junction polygons, lane graph).
 Far LODs simplify the constrained mesh with breaklines kept down to the LOD step, so roads stay
 visible at distance. Then **retire**: the carve-below-road (terrain set 0.25 m under roads), the
-floating ribbon edges, and the chunk skirts (chunk and tile edges are shared breaklines).
+floating ribbon edges, and the skirts along chunk and tile edges that are shared breaklines
+(neighbours meet exactly there). Skirts between chunks of *different* LODs stay until the LOD
+transitions are crack-free (e.g. by stitching the coarser border to the finer one).
 `ROAD_LIFT` is dropped when roads are part of the ground.
 
 ### Impact on running work
@@ -325,7 +332,8 @@ floating ribbon edges, and the chunk skirts (chunk and tile edges are shared bre
    `building_passage` meshed — importer only, no format change.
 3. Stage 2 from 2026-12-05 (after the running tile-part work merges): pilot on the Rudolfstraße
    tile; new optional game-owned part; C++ mesher; same mesh for collision; heightfield fallback.
-4. Stage 3: roll out if the pilot convinces; retire carve-below-road, floating edges, skirts.
+4. Stage 3: roll out if the pilot convinces; retire carve-below-road, floating edges and the
+   skirts that shared breaklines make unnecessary.
 
 ## Open questions
 

@@ -105,14 +105,14 @@ for key in TILES:
     is_road = np.array([rdk.get(int(k), -1e9) >= t_ for k, t_ in zip(keys, top)])
     gz_, gx_ = np.gradient(g.h, g.s)
     slope = np.hypot(gx_, gz_).ravel()[keys]
-    dl0 = lod_sample(g, xs, zs, 3) - top
+    dl0 = lod_sample(g, xs, zs, 0) - top
     pk = (dl0 > 0.05) & (dl0 < 5)
     r["lod0_poke_on_road"] = int((pk & is_road).sum()); r["lod0_poke_on_sidewalk_or_path"] = int((pk & ~is_road).sum())
     for lo_, hi_ in ((0, .05), (.05, .15), (.15, 9)):
         sel = (slope >= lo_) & (slope < hi_)
         r[f"slope{lo_}-{hi_}_samples"] = int(sel.sum()); r[f"slope{lo_}-{hi_}_lod0poke"] = int((sel & pk).sum())
-    for lod, st in ((0, 3), (1, 10)):
-        dl = lod_sample(g, xs, zs, st) - top
+    for lod in (0, 1):
+        dl = lod_sample(g, xs, zs, lod) - top
         for th in (0.05, 0.30):
             r[f"lod{lod}_poke>{th}"] = int(((dl > th) & (dl < 5)).sum())
     r["float>1m(bridge?)"] = int((d < -1.0).sum())

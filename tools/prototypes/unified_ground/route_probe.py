@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from probe_common import MAN, OUT, Ground, TriIndex, apply, gathered, tile_json, xform  # noqa: E402
+from probe_common import MAN, OUT, Ground, apply, tile_json, tri_index, xform  # noqa: E402
 
 STEP = 1.0
 out = {}
@@ -21,8 +21,7 @@ for line in MAN["lines"]:
         p = np.array(r["points"])
         lo = np.array(r["lane_offsets"])
         g = Ground(key)
-        v, f = gathered(key)
-        idx = TriIndex(v, f)
+        idx = tri_index(key)
         to_a = xform(key, anchor)
         seg = np.diff(p[:, [0, 2]], axis=0)
         segl = np.linalg.norm(seg, axis=1)
@@ -47,7 +46,7 @@ for line in MAN["lines"]:
                 if len(near):  # wheel rays hit the topmost surface (decks far above are skipped)
                     y, hit = float(near.max()), True
             if not hit:
-                y = ty + 0.10  # no road mesh: drive on terrain (+ lift for comparability)
+                y = ty  # no road mesh: the wheels ride on the collision heightfield
             poke = ty - y
             felt = max(y, ty) if -0.5 < poke < 0.5 else y
             prev = y

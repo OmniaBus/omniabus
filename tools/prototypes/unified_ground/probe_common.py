@@ -145,10 +145,21 @@ def gathered(key, kinds=("roads", "sidewalks")):
     return np.vstack(vs), np.vstack(fs)
 
 
-def lod_sample(g, x, z, step, chunk=160):
-    """Height of the game's terrain render mesh at LOD with `step` samples between vertices
-    (LOD 0: 3, LOD 1: 10 at 1.6 m spacing): per 160-sample chunk, lines every `step` samples
-    plus the chunk end, two triangles per cell with the (r, c+1)-(r+1, c) diagonal."""
+LOD_SPACING = (4.0, 16.0, 64.0)  # m, MeshParams::lod_spacing in src/terrain/terrain_mesher.h
+CHUNK_SIZE = 256.0  # m, MeshParams::chunk_size
+
+
+def samples_for(metres, g):
+    """terrain_mesher.cpp samples_for(): metres as a whole number of samples (>= 1)."""
+    return int(min(max(round(metres / g.s), 1), g.n))
+
+
+def lod_sample(g, x, z, lod):
+    """Height of the game's terrain render mesh at `lod` (0..2): per chunk of
+    samples_for(256 m) samples, vertex lines every samples_for(lod spacing) samples plus the
+    chunk end, two triangles per cell with the (r, c+1)-(r+1, c) diagonal."""
+    step = samples_for(LOD_SPACING[lod], g)
+    chunk = samples_for(CHUNK_SIZE, g)
     def axis(f):
         f = np.clip(f, 0, g.n - 1 - 1e-9)
         i0 = np.minimum((np.floor(f) // chunk) * chunk, g.n - 1 - 1).astype(int)
@@ -167,3 +178,9 @@ def lod_sample(g, x, z, step, chunk=160):
     a, b, cc, d = h[r0, c0], h[r0, c1], h[r1, c0], h[r1, c1]
     upper = tx + tz <= 1.0
     return np.where(upper, a + (b - a) * tx + (cc - a) * tz, d + (cc - d) * (1 - tx) + (b - d) * (1 - tz))
+
+
+@lru_cache(None)
+def tri_index(key):
+    """TriIndex over the road and sidewalk surfaces of the tile and its neighbours (cached)."""
+    return TriIndex(*gathered(key))

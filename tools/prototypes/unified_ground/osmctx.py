@@ -1,5 +1,5 @@
-"""OSM context near line 38: drivable junction nodes, way ends, bridges, tunnels (anchor frames)."""
-"""Usage: osmctx.py <extract.osm.pbf>"""
+"""OSM context near the manifest lines: drivable junction nodes, way ends, bridges, tunnels
+(in each line's anchor frame). Usage: osmctx.py <extract.osm.pbf>"""
 import json, os, sys, numpy as np, osmium
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from probe_common import MAN, OUT, frame

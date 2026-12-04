@@ -33,5 +33,6 @@ then set `UG_REGION=<region>`, `UG_RAW=$RAW`, `UG_IMPORTER_SRC=<importer>/src` (
 | `route_probe.py` | The "felt" profile of every manifest line: topmost road/sidewalk surface under the bus lane (lane offset applied) every 1 m, and the collision heightfield there → `route_profile.json`. |
 | `grade.py` | Grade change per 5 m and 1 m steps along that profile; the largest events. |
 | `osmctx.py <extract.osm.pbf>` | Drivable junction nodes, way joins, bridges, tunnels, `building_passage` near the lines → `osmctx.json`. |
+| `lowpass.py` | The quick-win check: the felt profile low-passed with a Gaussian (σ 0/5/10/20 m) — remaining grade changes and how far the road moves; share of each line within 15 m of a junction node (needs scipy). |
 | `classify.py` | Assigns each grade-change event and 1 m step a likely cause (junction, way join, tile seam, bridge/tunnel end, profile only). |
 | `surface_probe.py` | Per tile: terrain above the topmost road/sidewalk (collision grid and the game's render LOD 0/1 triangulation), by slope and surface kind; gap between surface edges and terrain (floating edges); sidewalks under carriageways → `surface_probe.json`. |
