@@ -88,6 +88,9 @@ var settings := {
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
 	"master_volume": 0.8,
 	"vehicle": "",  # package id of the bus (VehicleCatalog), "" = automatic
+	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages
+	"mods_prerelease": false,  # offer pre-release versions of mods (ADR 0015 decision 11)
+	"mods_index_url": "",  # development: another mod index URL ("" = the official one)
 }
 
 ## Tests: pretend this renderer is running.

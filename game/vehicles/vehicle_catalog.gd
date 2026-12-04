@@ -14,11 +14,14 @@ const PREFERRED_IDS: Array[String] = ["omniabus.bus-linz-ag", DEFAULT_ID]
 static var _warned := {}  # directories already reported (once per run)
 
 
-## Every loadable package: [{id, name, version, dir, installed}], built-in ones first, sorted by
-## name within each group. A package id appears once (built-in wins over an installed copy).
-static func packages() -> Array[Dictionary]:
+## Every loadable package: [{id, name, version, dir, installed, license, authors, description,
+## dependencies}], built-in ones first, sorted by name within each group. A package id appears
+## once (built-in wins over an installed copy). Versions the mod index withdrew are left out
+## (ModInstaller.apply_withdrawals) unless `include_withdrawn`.
+static func packages(include_withdrawn := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var seen := {}
+	var withdrawn := {} if include_withdrawn else ModInstaller.withdrawn_versions()
 	for root in [BUILTIN_ROOT, USER_ROOT]:
 		var group: Array[Dictionary] = []
 		for dir in _package_dirs(root):
@@ -32,9 +35,14 @@ static func packages() -> Array[Dictionary]:
 				continue
 			if seen.has(m.id):
 				continue
+			if withdrawn.has("%s@%s" % [m.id, m.version]):
+				_warn_once(dir, "Vehicle package %s %s was withdrawn from the mod index: %s"
+						% [m.id, m.version, withdrawn["%s@%s" % [m.id, m.version]]])
+				continue
 			seen[m.id] = true
 			group.append({ "id": m.id, "name": m.name, "version": m.version, "dir": dir,
-					"installed": root == USER_ROOT })
+					"installed": root == USER_ROOT, "license": m.license, "authors": m.authors,
+					"description": m.description, "dependencies": m.dependencies })
 		group.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.name.naturalnocasecmp_to(b.name) < 0)
 		out.append_array(group)
 	return out

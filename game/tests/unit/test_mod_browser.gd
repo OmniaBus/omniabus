@@ -1,0 +1,121 @@
+extends "res://tests/framework/test_case.gd"
+## Mod browser UI (menu/mod_browser.gd) against a local fixture index: list, search, details,
+## install, filter, remove; and the "Mods" button of the main menu.
+
+const Http := preload("res://tests/framework/http_fixture.gd")
+const Zip := preload("res://tests/framework/zip_fixture.gd")
+const BROWSER := preload("res://menu/mod_browser.gd")
+const WORK := "user://browser-test"
+
+var _saved := {}
+
+
+func before_each() -> void:
+	_saved = game().settings.duplicate()
+	for dir in [VehicleCatalog.USER_ROOT, "user://mods", WORK]:
+		PackageArchive.remove_tree(ProjectSettings.globalize_path(dir))
+	DirAccess.make_dir_recursive_absolute(WORK)
+
+
+func after_each() -> void:
+	for key in ["mods_index_url", "mods_allow_network", "mods_prerelease", "vehicle"]:
+		game().set_setting(key, _saved[key])
+	for dir in [VehicleCatalog.USER_ROOT, "user://mods", WORK]:
+		PackageArchive.remove_tree(ProjectSettings.globalize_path(dir))
+
+
+func _serve_index(server: Node) -> void:
+	var path := WORK.path_join("app.zip")
+	var files := Zip.package_files("test.app", "1.0.0")
+	var d := Zip.pack(path, files)
+	var e := { "sha256": d.sha256, "size": d.size, "manifest_sha256": d.manifest_sha256, "format_version": "0.1",
+			"name": "Fixture Bus", "type": "vehicle", "kind": "bus", "license": "CC0-1.0",
+			"authors": ["Ann Author"], "dependencies": {}, "description": "A [b]plain[/b] text\nwith two lines." }
+	var index := { "index_version": "0.1", "release": 10, "generated": "2026-12-04T05:00:00Z",
+			"packages": { "test.app": { "versions": { "1.0.0": e } } } }
+	server.routes["/v0/index.json"] = { "code": 200, "body": JSON.stringify(index) }
+	server.routes["/v0/packages/%s.zip" % d.sha256] = { "code": 200, "body": FileAccess.get_file_as_bytes(path) }
+
+
+func _wait_loaded(b: Node) -> void:
+	for i in 300:
+		if not b._status.text.is_empty() and not b._status.text.contains("geladen"):
+			return
+		await tree.process_frame
+	fail("the index never finished loading")
+
+
+func _row_names(b: Node) -> Array:
+	var out := []
+	for i in b._list.item_count:
+		out.append(b._list.get_item_text(i))
+	return out
+
+
+func test_browse_install_and_remove() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start()
+	_serve_index(server)
+	game().set_setting("mods_index_url", base + "/v0/index.json")
+	game().set_setting("mods_allow_network", true)
+	var b: Node = BROWSER.new()
+	add_to_tree(b)
+	await _wait_loaded(b)
+	assert_true(b._status.text.begins_with("Index aktuell"), b._status.text)
+	var names := _row_names(b)
+	assert_true(names.has("Fixture Bus"), str(names))
+	assert_true(names.any(func(n): return n.contains("[im Spiel]")), "bundled default bus listed")
+	b._search.text = "ann author"
+	b._fill_list()
+	assert_eq(_row_names(b), ["Fixture Bus"], "search finds authors")
+	b._list.select(0)
+	b._show_details()
+	assert_eq(b._detail_labels.license.text, "Lizenz: CC0-1.0")
+	assert_true(b._detail_labels.description.text.contains("[b]plain[/b]"), "plain text, no BBCode")
+	assert_true(b._install.visible and b._install.text == "Installieren")
+	assert_false(b._remove.visible)
+	await b._on_install()
+	assert_true(b._message.text.begins_with("Installiert"), b._message.text)
+	assert_eq(ModInstaller.installed_packages().get("test.app", {}).get("version"), "1.0.0")
+	b._filter.select(1)
+	b._fill_list()
+	assert_true(_row_names(b).has("Fixture Bus  [installiert]"), str(_row_names(b)))
+	b._search.text = ""
+	b._fill_list()
+	var i := _row_names(b).find("Fixture Bus  [installiert]")
+	b._list.select(i)
+	b._show_details()
+	assert_true(b._remove.visible)
+	assert_false(b._install.visible, "nothing newer to install")
+	game().set_setting("vehicle", "test.app")
+	b._on_remove()
+	assert_true(b._message.text.begins_with("Entfernt"), b._message.text)
+	assert_eq(game().settings.vehicle, "", "the removed bus is no longer the chosen one")
+	assert_false(ModInstaller.installed_packages().has("test.app"))
+
+
+func test_offline_without_cache() -> void:
+	game().set_setting("mods_allow_network", false)
+	var b: Node = BROWSER.new()
+	add_to_tree(b)
+	await _wait_loaded(b)
+	assert_true(b._status.text.begins_with("Kein Index"), b._status.text)
+	assert_true(_row_names(b).any(func(n): return n.contains("[im Spiel]")), "installed packages still shown")
+
+
+func test_main_menu_opens_the_browser() -> void:
+	game().set_setting("mods_allow_network", false)
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var mods_button: Button = null
+	for b in menu.find_children("*", "Button", true, false):
+		if b.text == "Mods":
+			mods_button = b
+	assert_true(mods_button != null, "Mods button in the main menu")
+	mods_button.pressed.emit()
+	assert_true(menu._mods.visible)
+	assert_false(menu._main.visible)
+	await _wait_loaded(menu._mods)
+	menu._mods.closed.emit()
+	assert_true(menu._main.visible)

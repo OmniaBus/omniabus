@@ -264,3 +264,22 @@ func test_vehicle_cpu_budget_spares_healthy_scripts() -> void:
 		host.tick(0.01)
 	assert_true(host.is_script_enabled(1), "the dead script's CPU history does not get the light one disabled: "
 			+ host.get_script_error(1))
+
+
+func test_semver_helpers_for_the_mod_index() -> void:
+	assert_true(BusPackage.is_version("1.2.3"))
+	assert_true(BusPackage.is_version("1.2.3-beta.1"))
+	assert_false(BusPackage.is_version("1.2.3+build"), "the index refuses build metadata")
+	assert_false(BusPackage.is_version("1.2"))
+	assert_true(BusPackage.is_requirement(">=1.2, <2"))
+	assert_true(BusPackage.is_requirement("*"))
+	assert_false(BusPackage.is_requirement("soon"))
+	assert_eq(BusPackage.compare_versions("1.10.0", "1.9.0"), 1)
+	assert_eq(BusPackage.compare_versions("1.0.0-beta", "1.0.0"), -1)
+	assert_eq(BusPackage.compare_versions("1.0.0", "1.0.0"), 0)
+	assert_eq(BusPackage.compare_versions("junk", "0.0.1"), -1, "malformed sorts first")
+	assert_true(BusPackage.is_format_supported("0.1"))
+	assert_true(BusPackage.is_format_supported("0.2"))
+	assert_false(BusPackage.is_format_supported("0.3"))
+	assert_false(BusPackage.is_format_supported("1.0"))
+	assert_false(BusPackage.is_format_supported("0.x"))
