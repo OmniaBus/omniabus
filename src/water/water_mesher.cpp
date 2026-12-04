@@ -80,10 +80,21 @@ public:
 			if (!(l.flags & FLAG_IN_AREA) || l.points.size() < 6) {
 				continue;
 			}
-			const size_t n = l.points.size() / 3;
+			// Resampled to points >= RESAMPLE apart: the importer writes <= 10 m, flow directions
+			// need far less, and fewer segments keep the lookups cheap.
+			std::vector<float> pts(l.points.begin(), l.points.begin() + 3);
+			double run = 0.0;
+			for (size_t i = 3; i < l.points.size(); i += 3) {
+				run += std::hypot(double(l.points[i]) - l.points[i - 3], double(l.points[i + 2]) - l.points[i - 1]);
+				if (run >= RESAMPLE || i + 3 == l.points.size()) {
+					pts.insert(pts.end(), l.points.begin() + std::ptrdiff_t(i), l.points.begin() + std::ptrdiff_t(i) + 3);
+					run = 0.0;
+				}
+			}
+			const size_t n = pts.size() / 3;
 			std::vector<std::array<double, 2>> dirs(n, { 0.0, 0.0 }); // per point, mean of adjacent segments
 			for (size_t i = 0; i + 1 < n; ++i) {
-				double dx = double(l.points[i * 3 + 3]) - l.points[i * 3], dz = double(l.points[i * 3 + 5]) - l.points[i * 3 + 2];
+				double dx = double(pts[i * 3 + 3]) - pts[i * 3], dz = double(pts[i * 3 + 5]) - pts[i * 3 + 2];
 				const double len = std::hypot(dx, dz);
 				if (len < 1e-6) {
 					continue;
@@ -104,16 +115,17 @@ public:
 			}
 			for (size_t i = 0; i + 1 < n; ++i) {
 				Seg s;
-				s.ax = l.points[i * 3];
-				s.az = l.points[i * 3 + 2];
-				s.bx = l.points[i * 3 + 3];
-				s.bz = l.points[i * 3 + 5];
+				s.ax = pts[i * 3];
+				s.az = pts[i * 3 + 2];
+				s.bx = pts[i * 3 + 3];
+				s.bz = pts[i * 3 + 5];
 				s.da = dirs[i];
 				s.db = dirs[i + 1];
-				// Segments of parsed parts are at most MAX_LINE_SEGMENT (< CELL) long, so each covers
-				// at most 2 x 2 grid cells; longer ones (unparsed data) are left out.
+				// Parsed points are at most MAX_LINE_SEGMENT apart, so resampled segments are shorter
+				// than RESAMPLE + MAX_LINE_SEGMENT < CELL and cover at most 2 x 2 grid cells; longer
+				// ones (unparsed data) are left out.
 				const double seg_len = std::hypot(s.bx - s.ax, s.bz - s.az);
-				if (seg_len < 1e-6 || seg_len > MAX_LINE_SEGMENT) {
+				if (seg_len < 1e-6 || seg_len > CELL) {
 					continue;
 				}
 				segs_.push_back(s);
@@ -125,7 +137,10 @@ public:
 			const int64_t r0 = cell_of(std::min(s.az, s.bz)), r1 = cell_of(std::max(s.az, s.bz));
 			for (int64_t r = r0; r <= r1; ++r) {
 				for (int64_t c = c0; c <= c1; ++c) {
-					grid_[key(r, c)].push_back(i);
+					std::vector<size_t> &cell = grid_[key(r, c)];
+					if (cell.size() < MAX_PER_CELL) { // a lookup scans at most (2 rings + 1)² cells of these
+						cell.push_back(i);
+					}
 				}
 			}
 		}
@@ -173,6 +188,10 @@ public:
 
 private:
 	static constexpr double CELL = 100.0;
+	static constexpr double RESAMPLE = 25.0; // m, shortest centreline segment kept
+	// Segments per grid cell: a straight centreline crosses a cell in ~4-6; hostile data piling
+	// thousands into one cell must not make every vertex lookup scan them all.
+	static constexpr size_t MAX_PER_CELL = 16;
 	struct Seg {
 		double ax, az, bx, bz;
 		std::array<double, 2> da, db;

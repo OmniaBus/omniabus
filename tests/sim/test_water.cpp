@@ -534,6 +534,28 @@ void test_budget() {
 			"40 large rivers: refinement stops at the tile budget (" + std::to_string(totals(shared, false).vertices) +
 					" vertices)");
 	check(ms2 < 3000.0, "... within " + std::to_string(int(ms2)) + " ms");
+	// A centreline zigzagging 262 k times inside one 100 m cell next to a big river: the flow
+	// lookups must not scan every segment for every vertex (took 185 s before the per-cell cap).
+	WaterData dense;
+	std::vector<float> outline;
+	for (int i = 0; i < 16384; ++i) {
+		const double a = 6.283185307 * i / 16384;
+		outline.insert(outline.end(), { float(50 + 2000 * std::cos(a)), 0.0f, float(50 + 2000 * std::sin(a)) });
+	}
+	dense.areas.push_back(area(AREA_RIVER, { outline }));
+	std::vector<float> zig;
+	for (int i = 0; i < 262143; ++i) {
+		zig.insert(zig.end(), { float(10 + (i % 2) * 40), 0.0f, float(10 + 80 * std::fabs((i % 2000) / 1000.0 - 1.0)) });
+	}
+	dense.lines.push_back(line(LINE_RIVER, FLAG_IN_AREA, 10.0f, zig));
+	std::string dense_why;
+	const bool dense_ok = parses(serialize(dense), &dense_why);
+	check(dense_ok, "the dense centreline is a valid part " + dense_why);
+	const auto td = std::chrono::steady_clock::now();
+	MeshStats ds;
+	const bool dense_meshed = !mesh_water(dense, MeshParams(), &ds).empty();
+	const double dms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td).count();
+	check(dense_meshed && dms < 3000.0, "a centreline piled into one grid cell meshes in " + std::to_string(int(dms)) + " ms");
 	// A long hostile stream (200 k points 50 m apart = 10 000 km of 2 m strip rows) is refused
 	// before the rows are allocated.
 	WaterData stream;
