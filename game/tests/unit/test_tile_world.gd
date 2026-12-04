@@ -108,6 +108,56 @@ func test_meshes_get_materials_and_visibility_ranges() -> void:
 	assert_eq(buildings.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED, "buildings")
 
 
+## Godot measures visibility ranges from the centre of the instance's AABB, one distance for a whole
+## chunk. A chunk shows exactly one LOD at every distance only if its LODs share that centre and
+## the ranges abut without hysteresis margins (margins left whole chunks empty, see tile_world.gd).
+## Checked at every terrain_quality: Low (iGPU default) switched LODs at 100 m and showed pits there.
+func test_terrain_lods_cover_every_distance_exactly_once() -> void:
+	var world := _world()
+	var original: int = game().settings.terrain_quality  # Game is shared between tests
+	for quality in game().TERRAIN_QUALITY.size():
+		game().settings.terrain_quality = quality
+		game().apply_terrain_quality(world)
+		_check_terrain_lods(world, quality)
+	game().settings.terrain_quality = original
+
+
+func _check_terrain_lods(world: Node3D, quality: int) -> void:
+	var chunks := {}
+	for mi in world.find_children("terrain_*", "MeshInstance3D", true, false):
+		var key := String(mi.get_parent().get_path()) + "/" + TILE_WORLD.chunk_key(String(mi.name))
+		chunks[key] = chunks.get(key, [])
+		chunks[key].append(mi)
+	assert_true(chunks.size() > 0, "terrain chunks built")
+	for key in chunks:
+		var lods: Array = chunks[key]
+		lods.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool: return a.get_meta("terrain_lod") < b.get_meta("terrain_lod"))
+		assert_eq(lods.size(), 3, "%s has three LODs" % key)
+		var begin := 0.0
+		for mi: MeshInstance3D in lods:
+			var what := "%s at terrain_quality %d" % [mi.name, quality]
+			assert_eq(mi.visibility_range_begin_margin, 0.0, "%s: no hysteresis (gap band)" % what)
+			assert_eq(mi.visibility_range_end_margin, 0.0, "%s: no hysteresis (gap band)" % what)
+			assert_eq(mi.visibility_range_begin, begin, "%s starts where the finer LOD ends" % what)
+			assert_eq(mi.custom_aabb, lods[0].custom_aabb, "%s shares the chunk AABB" % what)
+			assert_eq(mi.custom_aabb.merge(mi.mesh.get_aabb()), mi.custom_aabb, "%s: AABB encloses the mesh" % what)
+			begin = mi.visibility_range_end
+		assert_eq(begin, 0.0, "%s: the coarsest LOD has no upper limit" % key)
+
+
+func test_chunk_aabbs_merge_the_lods_of_a_chunk() -> void:
+	var lod0 := QuadMesh.new()  # 1 x 1 in XY
+	var lod1 := BoxMesh.new()
+	lod1.size = Vector3(1.0, 1.0, 20.0)  # a deeper skirt: other centre
+	var other := BoxMesh.new()
+	var union: Dictionary = TILE_WORLD.chunk_aabbs([
+		{"name": "terrain_1_2_lod0", "mesh": lod0}, {"name": "terrain_1_2_lod1", "mesh": lod1},
+		{"name": "terrain_1_3_lod0", "mesh": other}])
+	assert_eq(union.size(), 2, "one box per chunk")
+	assert_eq(union["terrain_1_2"], lod0.get_aabb().merge(lod1.get_aabb()))
+	assert_eq(union["terrain_1_3"], other.get_aabb())
+
+
 func test_street_lights_and_trees() -> void:
 	var world := _world()
 	var lights := world.get_node_or_null("StreetLights")
