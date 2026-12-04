@@ -15,6 +15,7 @@ signal root_back
 var _screens: Array[MenuScreen] = []
 var _focus: Array = []  # per covered screen: the control that had the focus (or null)
 var _show_pending := false  # the top screen changed while the stack was out of the tree
+var _active: MenuScreen  # the screen that got on_shown() and not yet on_hidden()
 
 
 func _init() -> void:
@@ -30,8 +31,8 @@ func push(screen: MenuScreen) -> MenuScreen:
 		var owner_ := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 		_focus.append(owner_ if owner_ != null and top.is_ancestor_of(owner_) else null)
 		top.visible = false
-		if is_inside_tree():
-			top.on_hidden()  # out of the tree it was never shown (nor built)
+		if top == _active:
+			_hide_active()
 	screen.stack = self
 	if not screen.back_requested.is_connected(_on_back_requested):
 		screen.back_requested.connect(_on_back_requested)
@@ -49,8 +50,8 @@ func pop() -> void:
 		return
 	var screen: MenuScreen = _screens.pop_back()
 	screen.visible = false
-	if is_inside_tree():
-		screen.on_hidden()
+	if screen == _active:
+		_hide_active()
 	remove_child(screen)
 	screen.back_requested.disconnect(_on_back_requested)
 	if screen.free_on_pop:
@@ -116,13 +117,26 @@ func _on_back_requested() -> void:
 		pop()
 
 
+## on_shown() pairs with on_hidden(): only a screen that was shown gets hidden, whether the stack
+## is in the tree or not. Out of the tree the show waits for NOTIFICATION_ENTER_TREE.
 func _shown(screen: MenuScreen, focus: Variant) -> void:
 	if not is_inside_tree():
-		_show_pending = true  # shown when the stack enters the tree
+		_show_pending = true
 		return
-	screen.on_shown()
-	screen_changed.emit(screen)
+	_show_pending = false
+	if _active != screen:
+		if _active != null:
+			_hide_active()
+		_active = screen
+		screen.on_shown()
+		screen_changed.emit(screen)
 	_focus_later.call_deferred(screen, focus)
+
+
+func _hide_active() -> void:
+	var screen := _active
+	_active = null
+	screen.on_hidden()
 
 
 ## Deferred: the screen's controls are laid out and visible only after this frame's changes.

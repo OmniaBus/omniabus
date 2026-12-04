@@ -258,11 +258,43 @@ func test_two_pushes_out_of_the_tree_and_re_entering() -> void:
 	await tree.process_frame
 	assert_eq(a.shows, 0, "covered A not shown")
 	assert_eq(b.shows, 1)
+	assert_eq(b.hides, 0)
 	assert_true(b.field != null, "B built before on_shown")
 	tree.root.remove_child(s)
 	var c := _screen("C")
 	s.push(c)
+	assert_eq(b.hides, 1, "shown B is hidden even out of the tree")
 	tree.root.add_child(s)
 	await tree.process_frame
 	assert_eq(c.shows, 1, "shown after re-entering the tree")
 	assert_true(tree.root.gui_get_focus_owner() == c.field, "and focused")
+
+
+func test_push_right_after_entering_the_tree_shows_once() -> void:
+	var s := MenuStack.new()
+	var a := _screen("A")
+	s.push(a)
+	add_to_tree(s)
+	var b := _screen("B")
+	s.push(b)  # same frame: the deferred show of A must not run any more
+	var changes := [0]
+	s.screen_changed.connect(func(_x): changes[0] += 1)
+	await tree.process_frame
+	assert_eq(a.shows, 0)
+	assert_eq(a.hides, 0, "never shown, never hidden")
+	assert_eq(b.shows, 1, "B shown once")
+	assert_eq(changes[0], 0, "no second screen_changed")
+
+
+func test_pop_out_of_the_tree_hides_the_shown_screen() -> void:
+	var s := _stack()
+	var a := s.push(_screen("A")) as Probe
+	var b := s.push(_screen("B")) as Probe
+	tree.root.remove_child(s)
+	s.pop()
+	assert_eq(b.hides, 1, "popped B hidden")
+	assert_eq(a.shows, 1, "A waits for the tree")
+	tree.root.add_child(s)
+	await tree.process_frame
+	assert_eq(a.shows, 2, "A shown again after re-entering")
+	assert_eq(a.hides, 1)
