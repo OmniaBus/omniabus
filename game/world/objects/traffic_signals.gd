@@ -1,0 +1,119 @@
+class_name TrafficSignals
+extends Node
+## All traffic-light controllers of the loaded world (world/objects/signal_controller.gd) and
+## the heads that show their groups. Runs the fixed-time programs on the game clock's local time,
+## lights the heads (MultiMesh custom data, see shaders/signal_lamp.gdshader) and reports every
+## change of a group's state — for the driver's view now, for AI traffic later.
+## Group keys: "<tile id>:<controller id>.<group id>", e.g. "14/8841/5671:c12.g1".
+
+signal group_changed(group_key: String, state: SignalController.State)
+
+var controllers := {}  # controller key "<tile>:<id>" -> SignalController (position in the scene frame)
+var _groups := {}  # group key -> [SignalController, group id]
+var _heads := {}  # group key -> [[MultiMesh, instance index], …]
+var _states := {}  # group key -> SignalController.State
+var _lamps := {}  # group key -> Vector3 lit lamps last written to the heads
+const SLOTS_PER_S := 10
+const MAX_CATCH_UP := 36000  # slots (1 h): a bigger jump recomputes every group
+const NO_SLOT := -2147483648
+var _slots := {}  # slot (local time x SLOTS_PER_S, rounded up) -> group keys to recompute then
+var _slot_done := NO_SLOT  # last slot processed
+var _own_time := 0.0  # without a game clock (tests, test track): seconds since start
+## >= 0: use this local time of day instead of the clock (tests, screenshots).
+var fixed_day_s := -1.0
+
+
+func _ready() -> void:
+	add_to_group("traffic_signals")
+
+
+## Adds the controllers of a tile; `xf` = tile frame -> scene frame.
+func add_controllers(tile_id: String, list: Array, xf: Transform3D) -> void:
+	for c: Dictionary in list:
+		var sc := SignalController.from_json(c, tile_id + ":")
+		sc.position = xf * sc.position
+		controllers[sc.id] = sc
+		for g: String in sc.groups:
+			_groups[sc.id + "." + g] = [sc, g]
+	_slot_done = NO_SLOT  # new groups: recompute everything on the next update
+
+
+## Whether `group_key` names a group of a loaded controller.
+func has_group(group_key: String) -> bool:
+	return _groups.has(group_key)
+
+
+## Lets instance `index` of `mm` (custom data on) show group `group_key`.
+func register_head(group_key: String, mm: MultiMesh, index: int) -> void:
+	var list: Array = _heads.get_or_add(group_key, [])
+	list.append([mm, index])
+	if _lamps.has(group_key):
+		var l: Vector3 = _lamps[group_key]
+		mm.set_instance_custom_data(index, Color(l.x, l.y, l.z, 0.0))
+
+
+## Current state of a group (DARK if unknown).
+func state_of(group_key: String) -> SignalController.State:
+	return _states.get(group_key, SignalController.State.DARK)
+
+
+## Controllers whose junction centre lies within `radius` m of `pos` (scene frame, horizontally).
+func controllers_near(pos: Vector3, radius: float) -> Array[SignalController]:
+	var out: Array[SignalController] = []
+	for c: SignalController in controllers.values():
+		if Vector2(c.position.x - pos.x, c.position.z - pos.z).length() <= radius:
+			out.append(c)
+	return out
+
+
+## Local time of day in seconds (the game clock's, Austrian local time).
+func day_seconds() -> float:
+	if fixed_day_s >= 0.0:
+		return fixed_day_s
+	var clock := get_tree().get_first_node_in_group("game_clock") if is_inside_tree() else null
+	if clock and "unix_utc" in clock:
+		var local: float = clock.unix_utc + 3600.0 * SunPosition.vienna_utc_offset(clock.unix_utc)
+		return fposmod(local, 86400.0)
+	return _own_time
+
+
+func _process(delta: float) -> void:
+	_own_time += delta
+	update(day_seconds())
+
+
+## Recomputes the groups whose state can have changed by local time `day_s`: emits
+## group_changed and relights heads. Groups wait in 0.1 s slots of a timing wheel for their next
+## possible change, so a frame only touches groups that switch (900 groups: ~0.75 ms per frame
+## when scanned, ~0.1 ms with the wheel). A jump back in time (midnight, clock set) or far ahead
+## recomputes everything.
+func update(day_s: float) -> void:
+	var now := ceili(day_s * SLOTS_PER_S)
+	if _slot_done == NO_SLOT or now < _slot_done or now - _slot_done > MAX_CATCH_UP:
+		_slots.clear()
+		_slot_done = now
+		for key: String in _groups:
+			_refresh(key, day_s, now)
+		return
+	for slot in range(_slot_done + 1, now + 1):
+		var due: Array = _slots.get(slot, [])
+		_slots.erase(slot)
+		for key: String in due:
+			_refresh(key, day_s, now)
+	_slot_done = now
+
+
+func _refresh(key: String, day_s: float, now: int) -> void:
+	var entry: Array = _groups[key]
+	var sc: SignalController = entry[0]
+	var s := sc.state(entry[1], day_s)
+	var slot := maxi(ceili((day_s + sc.next_change(entry[1], day_s)) * SLOTS_PER_S), now + 1)
+	(_slots.get_or_add(slot, []) as Array).append(key)
+	if _states.get(key, -1) != s:
+		_states[key] = s
+		group_changed.emit(key, s)
+	var l := SignalController.lamps(s, day_s)
+	if _lamps.get(key, Vector3(-1, -1, -1)) != l:
+		_lamps[key] = l
+		for h: Array in _heads.get(key, []):
+			(h[0] as MultiMesh).set_instance_custom_data(h[1], Color(l.x, l.y, l.z, 0.0))
