@@ -16,6 +16,9 @@ const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a 
 const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 * 1024,
 	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
 	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024}
+## Tiles per region: the game loads a whole region at once (Linz: 24) until tiles stream
+## (ADR 0017); also bounds what a hostile manifest makes the game validate and load.
+const MAX_TILES := 1024
 const MAX_EXTENT := 50000.0  # m from a tile's origin: bounds and corners beyond that are no tile
 const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin"]
 const OPTIONAL_PARTS := ["lamps.bin", "trees.bin"]
@@ -86,6 +89,9 @@ func _open_manifest(path: String) -> Error:
 	name = str(manifest.get("name", id))
 	if manifest.get("frame") != "enu-v1" or not manifest.get("tiles") is Dictionary or manifest.tiles.is_empty():
 		push_error("%s: frame must be enu-v1 and tiles a non-empty object" % path)
+		return ERR_FILE_CORRUPT
+	if manifest.tiles.size() > MAX_TILES:
+		push_error("%s: more than %d tiles (%d)" % [path, MAX_TILES, manifest.tiles.size()])
 		return ERR_FILE_CORRUPT
 	for key: Variant in manifest.tiles:
 		var err := _check_tile_entry(str(key), manifest.tiles[key])

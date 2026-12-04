@@ -61,6 +61,7 @@ it before decompressing, then checks that the frame yields exactly `raw_size` by
   `file` is optional and, if present, must be `"<part>.zst"`. The game refuses parts whose
   `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin 32 MiB;
   trees.bin 64 MiB; meshes.glb 256 MiB.
+- At most 1024 tiles per region (the game loads a region as a whole until tiles stream, ADR 0017).
 - `min_mesher`: version of the game's terrain mesher the tile needs; the game (mesher 1) refuses
   tiles that need a newer one.
 - The game refuses the whole region on any broken entry, a missing or damaged part, a route piece
