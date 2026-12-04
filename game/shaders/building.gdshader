@@ -27,6 +27,7 @@ const vec3 ROOF_MEAN = vec3(0.182, 0.061, 0.028);
 
 varying vec3 local_pos;  // chunk-local position (meshes are chunk-centred): small numbers, no jitter
 varying vec2 facade;
+varying flat vec3 face_normal;  // flat: no interpolation noise within a face
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -64,17 +65,20 @@ vec3 tangent_normal(vec3 nm, vec3 t, vec3 b, vec3 n, float strength) {
 void vertex() {
 	local_pos = VERTEX;
 	facade = vec2(UV.x, 1.0 - UV.y);
+	face_normal = NORMAL;
 }
 
 void fragment() {
 	vec3 base_colour = srgb_to_linear(COLOR.rgb);
-	// Face normal from screen-space derivatives of the view-space position. Its relative float
-	// noise is ~1e-4 rad at any distance; chunk-local coordinates (up to ~180 m) were ~10x
-	// noisier near and mid distance (only slightly better beyond ~200 m), and that noise
-	// flipped the snapped wall angle per 2x2 pixel quad, shifting the window grid (speckle,
-	// flicker at grazing angles). Fully robust would be a per-wall attribute from the importer.
-	// Chunk meshes are only translated, so world directions are chunk-local directions.
-	vec3 n = normalize(mat3(INV_VIEW_MATRIX) * cross(dFdy(VERTEX), dFdx(VERTEX)));
+	// Face normal from the mesh: the game gives the building meshes flat normals at load
+	// (tile_world._flatten_normals), so it is exact on every pixel of a face. It used to come
+	// from screen-space derivatives of the position; those carry per-pixel noise on some GPUs
+	// (black speckle on facades and shop fronts on an AMD Vega iGPU): the noise flipped the
+	// snapped wall angle, and with it u = dot(local_pos, wt) up to 180 m from the chunk origin,
+	// so the window grid jumped by decimetres from pixel to pixel. Grid and normals live in
+	// object space like local_pos; only the lighting normal goes to view space through
+	// MODEL_MATRIX (tiles are rotated against each other, so object space is not world space).
+	vec3 n = normalize(face_normal);
 	float storeys = max(floor(facade.x / 1000.0), 1.0);
 	float ground = mod(facade.x, 1000.0) - 500.0;
 	float eave = facade.y;
@@ -206,5 +210,5 @@ void fragment() {
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	EMISSION = emission;
-	NORMAL = normalize((VIEW_MATRIX * vec4(n_ws, 0.0)).xyz);
+	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(n_ws, 0.0)).xyz);  // n_ws is in object space
 }
