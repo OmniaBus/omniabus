@@ -45,7 +45,8 @@ static func tile_dirs() -> PackedStringArray:
 
 
 ## Start places: one per stop and direction of every route, in the frame of the tile holding
-## the stop ({name, region, detail, tile_dir, tile, position, heading, line, towards}), then the
+## the stop ({name, region, detail, tile_dir, tile, position, heading, line, towards, and
+## osm_relation + osm_stop where the data has them}), then the
 ## test track. A stop of a route offered by several regions (a 0.4 tile next to the 0.7 region
 ## that replaces it, or two regions covering the same line) is listed once: from the newest
 ## format, and among equal formats from the first region in scan order (OMNIABUS_TILE first).
@@ -122,12 +123,16 @@ static func _region_places(r: WorldRegion, seen: Dictionary) -> Array:
 			var xf: Transform3D = to_tile[tile_id]
 			pos = xf * pos
 			fwd = xf.basis * fwd
-			out.append({
+			var place := {
 				"name": stop.name, "region": region_name, "detail": "Haltestelle, Richtung " + towards,
 				"tile_dir": r.dir, "tile": tile_id, "position": pos, "heading": atan2(-fwd.x, -fwd.z),
 				"line": line_of(route),
 				"towards": towards if str(route.name).contains("=>") else "",
-			})
+			}
+			if route.has("osm_relation") and stop.has("osm_id"):  # the line browser matches by these
+				place.osm_relation = int(route.osm_relation)
+				place.osm_stop = int(stop.osm_id)
+			out.append(place)
 	return out
 
 

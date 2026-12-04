@@ -234,6 +234,8 @@ func test_region_places_stand_in_the_frame_of_their_stop_tile() -> void:
 		"Testhausen West | 18/141475/90765", "Testhausen Ost | 18/141476/90765",
 		"Testhausen Ost | 18/141476/90765", "Testhausen West | 18/141475/90765",
 	], "2 lines x 2 stops, each in its own tile")
+	assert_eq(places.map(func(p): return [p.osm_relation, p.osm_stop]),
+		[[3001, 1001], [3001, 1002], [3002, 1002], [3002, 1001]], "OSM ids of route and stop (line browser)")
 	for p in places:
 		assert_eq(p.region, "Testhausen")
 		assert_true(absf(p.position.x) < 52.0 and absf(p.position.z) < 52.0, "%s inside its tile" % p.name)
