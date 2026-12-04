@@ -267,6 +267,20 @@ func test_back_from_outside_the_region_lands_on_the_terrain() -> void:
 	assert_near(p.y - _h(p.x, p.z), FLY.CLEARANCE, 0.1, "lifted onto the terrain (road at x 0: +5 cm), not stuck under it")
 
 
+func test_height_is_capped_above_the_ground() -> void:
+	var fly := _scene()
+	await tree.physics_frame
+	await tree.physics_frame
+	fly.enter()
+	fly._set_view(Vector3(20, 3000, 30), Vector3.FORWARD)  # the fixture terrain: _h
+	fly.fly(Vector3(0, 1, 0), 5000.0)
+	var p: Vector3 = fly.camera.global_position
+	assert_near(p.y, _h(p.x, p.z) + FLY.MAX_HEIGHT, 0.05, "at most MAX_HEIGHT above the ground")
+	fly._set_view(Vector3(300, 3000, 0), Vector3.FORWARD)  # outside the fixture: no ground
+	fly.fly(Vector3(0, 1, 0), 5000.0)
+	assert_near(fly.camera.global_position.y, FLY.MAX_HEIGHT, 0.01, "outside the region: above the origin")
+
+
 func test_masks_follow_the_ghost_collision_stays_with_the_bus() -> void:
 	set_env("OMNIABUS_TILE", fixture_tile_dir("mini-region"))
 	var fly := _scene(20.0)  # spawn at x -33: the east tile (x > 51) is out of reach

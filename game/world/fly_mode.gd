@@ -19,7 +19,8 @@ const TOGGLE_KEY := KEY_G
 const BUS_KEY := KEY_H
 const STOP_KEY := KEY_T
 const CLEARANCE := 1.5  # m above terrain, roads and decks
-const MAX_HEIGHT := 2000.0  # m scene y: the camera sees 3 km, higher shows only the region's edge
+const MAX_HEIGHT := 2000.0  # m above the ground below: the camera sees 3 km, higher shows only the region's edge
+const RAY_TOP := 10000.0  # m scene y where top-down ground rays start (above any terrain)
 const BASE_SPEED := 15.0  # m/s
 const MIN_SPEED := 1.0
 const MAX_SPEED := 400.0
@@ -252,8 +253,8 @@ func fly(input: Vector3, distance: float) -> void:
 
 ## The point `to` (coming from `from`) moved so that the ghost stays CLEARANCE above terrain,
 ## roads and decks: it slides along a surface it would pass through, and is lifted if it is
-## closer than CLEARANCE above one. Outside the region nothing holds it but MAX_HEIGHT; a ghost
-## that comes back in below the terrain there is lifted onto it.
+## closer than CLEARANCE above one, and at most MAX_HEIGHT above the ground (outside the region:
+## above the scene origin). A ghost that comes back in below the terrain there is lifted onto it.
 func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 	var motion := to - from
 	if motion.length() > 1e-6:
@@ -263,15 +264,20 @@ func clamped_move(from: Vector3, to: Vector3) -> Vector3:
 			var d: float = (to - hit.position).dot(n)
 			if d < CLEARANCE:
 				to += n * (CLEARANCE - d)
-	to.y = minf(to.y, MAX_HEIGHT)  # before the lifts: the ground always wins
 	var below := _ground_ray(to + Vector3.UP * 0.01, to + Vector3.DOWN * CLEARANCE)
 	if not below.is_empty():
 		to.y = below.position.y + CLEARANCE
-	elif _ground_ray(to, to + Vector3.DOWN * 10000.0).is_empty():
-		# Nothing below: outside the region, or under its terrain (no ray hits it from below).
-		var top := _ground_ray(Vector3(to.x, MAX_HEIGHT + 1000.0, to.z), to)
-		if not top.is_empty():
-			to.y = top.position.y + CLEARANCE
+		return to
+	var ground := _ground_ray(to, to + Vector3.DOWN * 2.0 * RAY_TOP)
+	if not ground.is_empty():
+		to.y = minf(to.y, ground.position.y + MAX_HEIGHT)
+		return to
+	# Nothing below: outside the region, or under its terrain (no ray hits it from below).
+	var top := _ground_ray(Vector3(to.x, RAY_TOP, to.z), to)
+	if not top.is_empty():
+		to.y = top.position.y + CLEARANCE
+	else:
+		to.y = minf(to.y, MAX_HEIGHT)
 	return to
 
 
@@ -288,7 +294,7 @@ func _toggle_bus_lights() -> void:
 
 func _look_from(eye: Vector3, at: Vector3) -> void:
 	# Lift the eye above whatever is there (a bridge, a hill); from high above, not from the old place.
-	var top := _ground_ray(Vector3(eye.x, MAX_HEIGHT + 1000.0, eye.z), Vector3(eye.x, -10000.0, eye.z))
+	var top := _ground_ray(Vector3(eye.x, RAY_TOP, eye.z), Vector3(eye.x, -RAY_TOP, eye.z))
 	if not top.is_empty():
 		eye.y = maxf(eye.y, top.position.y + CLEARANCE)
 	_set_view(eye, at - eye)
