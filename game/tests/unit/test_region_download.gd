@@ -355,6 +355,12 @@ func test_loading_screen_download_hook() -> void:
 
 func test_loading_screen_download_can_be_cancelled() -> void:
 	server.routes[routes_by_part["18/141476/90765/terrain.bin.zst"]] = { "hang": true }
+	# The menu stays in the tree below the loading screen: Esc must not reach it.
+	var menu: MenuStack = add_to_tree(MenuStack.new())
+	menu.push(MenuScreen.new())
+	menu.push(MenuScreen.new())
+	for i in 3:
+		await tree.process_frame  # the stack's deferred focus is done, as in the real menu
 	var screen: LoadingScreen = add_to_tree(LoadingScreen.new())
 	var offer := { "name": "Mini", "region": "Herunterladen", "line": "", "download_region": ID }
 	screen.setup(offer)
@@ -367,12 +373,17 @@ func test_loading_screen_download_can_be_cancelled() -> void:
 		await tree.process_frame
 	assert_true(screen._back.visible, "Abbrechen offered while downloading")
 	assert_eq(screen._back.text, "Abbrechen")
+	assert_true(screen._back.has_focus(), "Abbrechen focused (keyboard / gamepad)")
 	var t0 := Time.get_ticks_msec()
-	screen._back.pressed.emit()
+	var esc := InputEventAction.new()
+	esc.action = "ui_cancel"
+	esc.pressed = true
+	tree.root.push_input(esc)  # Esc / gamepad B, not only the mouse
 	while not out.has("place"):
 		await tree.process_frame
 	assert_true(out.place.is_empty(), "no start after cancelling")
 	assert_true(Time.get_ticks_msec() - t0 < 1000, "the stalled transfer stops at once")
+	assert_eq(menu.depth(), 2, "Esc did not pop the hidden menu")
 	_nothing_left("cancelled behind the loading screen")
 	game().apply_frame_pacing()
 

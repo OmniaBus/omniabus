@@ -288,6 +288,8 @@ func _worker(i: int, jobs: Array, tmp: String, state: Dictionary) -> void:
 				cancel()  # the other workers stop too
 			break
 		state.done += job.size
+		if _cancelled:
+			break  # no progress after cancel(): the listener may be gone
 		var running := 0
 		for got: int in state.running.values():
 			running += got

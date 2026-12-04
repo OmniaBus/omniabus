@@ -156,6 +156,18 @@ func set_back_text(label: String) -> void:
 		return
 	_back.text = label if not label.is_empty() else "Zurück zum Hauptmenü"
 	_back.visible = not label.is_empty()
+	if _back.visible:
+		_back.grab_focus()
+
+
+## Esc / gamepad B (ui_cancel) never reach the menu hidden below the screen; they press the
+## back button while it is shown (download running, load failed).
+func _input(event: InputEvent) -> void:
+	if event.is_echo() or not event.is_pressed() or not event.is_action("ui_cancel", true):
+		return
+	get_viewport().set_input_as_handled()
+	if _back != null and _back.visible:
+		back_requested.emit()
 
 
 ## Fades out and frees itself.
