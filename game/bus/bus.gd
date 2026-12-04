@@ -27,9 +27,15 @@ const BODY_SIZE := Vector3(2.55, 2.75, 12.135)  # width, height, length (m)
 const BODY_BOTTOM := 0.35  # m above ground at nominal ride height
 # Fixed game keys that package switches cannot take (driving, camera, HUD, menu).
 const RESERVED_KEYS: Array[Key] = [
-	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_SPACE,
-	KEY_C, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
+	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_F, KEY_R,
+	KEY_SPACE, KEY_C, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
 ]
+const GearSelector := preload("res://bus/gear_selector.gd")
+
+## A D / N / R selection was refused: the wanted position (1, 0, -1) and a GearSelector.Refusal.
+signal selector_refused(target: int, reason: int)
+## The gearbox entered or left reverse: hook for the reversing beeper (sounds follow later).
+signal reversing_changed(active: bool)
 
 
 const STEER_SPEED := 0.9  # steering input units per second (full lock in ~1.1 s)
@@ -57,6 +63,7 @@ var driver_eye := DEFAULT_DRIVER_EYE
 var sounds: Node
 
 var _package_model: Node3D  # the package's own model (runtime glTF), null = model_scene
+var _reversing := false
 
 var _wheels: Array[Node3D] = []
 var _steering_wheel: Node3D
@@ -65,7 +72,7 @@ var _display_labels: Array[Label3D] = []
 var _destination := ["", ""]
 # Displays the scripts write (package displays bound to a node): name, panel, kind, label, text.
 var _script_displays: Array[Dictionary] = []
-# Lamps on model nodes: [output name, [mesh state, …], lit material, lit?]. Mesh state (shared
+# Lamps on model nodes: [output name, [mesh state, …], lit material, lit?, kind]. Kind "reverse" also lights in R. Mesh state (shared
 # by all lamps on that mesh): {mesh, original: material before any lamp lit it, lit: {material: true}}
 var _lamp_nodes: Array = []
 # Doors: name, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
@@ -100,6 +107,12 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if not external_control:
 		_read_keyboard(delta)
+	var in_reverse := get_gear() < 0
+	if in_reverse != _reversing:
+		_reversing = in_reverse
+		reversing_changed.emit(in_reverse)
+	if not scripts:
+		_update_lamp_nodes()
 	_update_doors(delta)
 	if scripts:
 		_run_scripts(delta)
@@ -119,7 +132,12 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if external_control or not (event is InputEventKey and not event.echo):
+	if external_control:
+		return
+	if event is InputEventJoypadButton and event.pressed:
+		_joypad_button(event.button_index)  # d-pad up = D, left = N, down = R (driving is keyboard only so far)
+		return
+	if not (event is InputEventKey and not event.echo):
 		return
 	if _switch_keys.has(event.physical_keycode):
 		press_switch(_switch_keys[event.physical_keycode], event.pressed)
@@ -127,14 +145,35 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event.pressed:
 		return
 	match event.physical_keycode:
-		KEY_1:
-			selector = 1
+		KEY_1, KEY_F:
+			request_selector(GearSelector.DRIVE)
 		KEY_2:
-			selector = 0
-		KEY_3:
-			selector = -1
+			request_selector(GearSelector.NEUTRAL)
+		KEY_3, KEY_R:
+			request_selector(GearSelector.REVERSE)
 		KEY_SPACE:
 			parking_brake = not parking_brake
+
+
+func _joypad_button(button: JoyButton) -> void:
+	match button:
+		JOY_BUTTON_DPAD_UP:
+			request_selector(GearSelector.DRIVE)
+		JOY_BUTTON_DPAD_LEFT:
+			request_selector(GearSelector.NEUTRAL)
+		JOY_BUTTON_DPAD_DOWN:
+			request_selector(GearSelector.REVERSE)
+
+
+## Selects D (1), N (0) or R (-1) if GearSelector allows it now; otherwise leaves the selector
+## alone and emits `selector_refused`. Returns whether the selection was accepted.
+func request_selector(target: int) -> bool:
+	var reason := GearSelector.check(target, selector, get_speed(), brake, parking_brake)
+	if reason != GearSelector.Refusal.NONE:
+		selector_refused.emit(target, reason)
+		return false
+	selector = target
+	return true
 
 
 ## Accepted switch keys for help texts: [[key text, switch name], …].
@@ -243,13 +282,7 @@ func _apply_script_outputs() -> void:
 		if text is String and text != d.text:
 			d.text = text
 			_show_script_display(d)
-	for lamp_node in _lamp_nodes:
-		var value: Variant = scripts.get_output(lamp_node[0])
-		var lit: bool = (value is float or value is int) and value > 0.5
-		if lit != lamp_node[3]:
-			lamp_node[3] = lit
-			for m in lamp_node[1]:
-				_set_lamp_mesh(m, lamp_node[2], lit)
+	_update_lamp_nodes()
 	if sounds:
 		sounds.update(scripts)
 
@@ -385,7 +418,20 @@ func _build_lamp_nodes() -> void:
 		mat.emission_enabled = true
 		mat.emission = LAMP_COLORS[l.kind]
 		mat.emission_energy_multiplier = 3.0
-		_lamp_nodes.append(["lamp." + l.name, meshes, mat, false])
+		_lamp_nodes.append(["lamp." + l.name, meshes, mat, false, l.kind])
+
+
+## Glows the lamp nodes of the package: by their script output lamp.<name> above 0.5; lamps of
+## kind "reverse" also while the gearbox is in reverse (the game drives them, scripts may too).
+func _update_lamp_nodes() -> void:
+	for lamp_node in _lamp_nodes:
+		var value: Variant = scripts.get_output(lamp_node[0]) if scripts else null
+		var lit: bool = (value is float or value is int) and value > 0.5
+		lit = lit or (lamp_node[4] == "reverse" and _reversing)
+		if lit != lamp_node[3]:
+			lamp_node[3] = lit
+			for m in lamp_node[1]:
+				_set_lamp_mesh(m, lamp_node[2], lit)
 
 
 ## Lights or unlights one lamp on a mesh several lamps may share: the mesh glows while any of

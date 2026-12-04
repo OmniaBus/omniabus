@@ -136,3 +136,23 @@ func test_vertex_data() -> void:
 	st.generate_normals()
 	var gen: Vector3 = st.commit_to_arrays()[Mesh.ARRAY_NORMAL][0]
 	assert_true(gen.dot(nrm[idx[0]]) > 0.99, "front face up: generated %s, ours %s" % [gen, nrm[idx[0]]])
+
+
+func test_flat_normals_are_per_face_and_point_out_of_clockwise_fronts() -> void:
+	# A wall facing +Z (clockwise seen from +Z) and one facing +X, sharing the edge x=0,z=0.
+	var v := PackedVector3Array([
+		Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0),
+		Vector3(0, 0, 0), Vector3(0, 1, -1), Vector3(0, 0, -1)])
+	var plain := TerrainBuilder.flat_normals(v, PackedInt32Array())
+	assert_eq(plain.size(), 6, "one normal per vertex")
+	for i in 3:
+		assert_true(plain[i].is_equal_approx(Vector3(0, 0, 1)), "+Z wall, vertex %d: %s" % [i, plain[i]])
+		assert_true(plain[3 + i].is_equal_approx(Vector3(1, 0, 0)), "+X wall, vertex %d: %s" % [i, plain[3 + i]])
+	var indexed := TerrainBuilder.flat_normals(v, PackedInt32Array([0, 1, 2, 3, 4, 5]))
+	assert_eq(indexed, plain, "an index buffer that lists the vertices in order changes nothing")
+	var degenerate := TerrainBuilder.flat_normals(PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]), PackedInt32Array())
+	assert_eq(degenerate[0], Vector3.UP, "degenerate triangle")
+	var bad := TerrainBuilder.flat_normals(v, PackedInt32Array([0, 1, 99]))
+	assert_eq(bad.size(), 6, "an out-of-range index is skipped, not read")
+	for n: Vector3 in bad:
+		assert_eq(n, Vector3.UP, "nothing written for the skipped triangle")

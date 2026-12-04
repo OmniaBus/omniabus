@@ -2,16 +2,21 @@ class_name Weather
 extends RefCounted
 ## Local weather: the weather type over time (from a Source: seasonal random, fixed from the
 ## settings, later an online source), smooth transitions between types, wind with gusts,
-## lightning, and what the weather leaves on the ground (wetness, snow cover), which builds up
-## and dries or melts over time.
+## lightning, and what the weather leaves on the ground (wetness, a snow pack with its depth and
+## cover, a fresh layer on the cleared roads), which builds up and dries or melts over time.
 ## Pure logic without nodes: the sky clock owns one and turns it into sky, light, fog,
 ## particles and shader globals. Other systems read it through the clock (group "game_clock"):
 ##   var weather: Weather = get_tree().get_first_node_in_group("game_clock").weather
 ##   weather.wind  # current wind incl. gusts, m/s in world space (x east, z south)
+##   weather.snow_changed.connect(...)  # snow cover / depth / road snow moved noticeably
 
 ## A lightning flash just started (real time). `delay` = seconds until its thunder would be
 ## heard (distance / speed of sound), `strength` 0..1. Hook for the sound system.
 signal thunder(delay: float, strength: float)
+
+## The snow on the ground changed noticeably (by SNOW_SIGNAL_STEP, or reached 0 / 1): `cover`
+## and `road_snow` 0..1, `depth` in m (see the variables of the same names).
+signal snow_changed(cover: float, depth: float, road_snow: float)
 
 enum Type { CLEAR, CLOUDY, OVERCAST, FOG, DRIZZLE, RAIN, HEAVY_RAIN, SNOW, STORM, THUNDERSTORM }
 
@@ -39,15 +44,33 @@ const LOOK: Array[Dictionary] = [
 
 const SLOT := 3.0 * 3600.0  ## s: the weather type is decided per slot
 const TRANSITION := 1800.0  ## s of game time to blend from one slot's weather to the next
-const SETTLE_HOURS := 72.0  ## history simulated after a jump (wetness, snow cover)
+const SETTLE_HOURS := 72.0  ## history simulated in fine steps after a jump (wetness, recent snow)
 const SETTLE_STEP := 900.0
+const SNOW_SETTLE_DAYS := 14.0  ## older history in coarse steps: a snow pack can last for weeks
+const SNOW_SETTLE_STEP := 3600.0
+const SNOW_RATE := 0.025  ## m of fresh snow per hour at snow intensity 1 (cold, dry snow)
+const SNOW_COVER_DEPTH := 0.012  ## m: cover = 1 - exp(-depth / this); ~1 cm covers half the ground
+const MELT_PER_DEGREE := 0.0015  ## m/h per °C above freezing (degree-hour melt, ~3.5 cm/°C/day)
+const MELT_RAIN := 0.004  ## m/h in heavy rain on snow
+const MELT_SUN := 0.006  ## m/h with the sun in the zenith under a clear sky
+const SNOW_COMPACT := 0.004  ## share of the depth lost per hour by settling
+const ROAD_CLEAR_TIME := 600.0  ## s: traffic, ploughs and salt clear a fresh layer on the roads
+const ROAD_SNOW_FILL := 1200.0  ## s for heavy snowfall to whiten a road nobody clears
+const SNOW_SIGNAL_STEP := 0.01
 const FLASH_MIN_GAP := 6.0  ## s (real time) between lightning flashes at the most
 
 ## Look of the current moment: LOOK keys blended between slots, plus "temperature" (°C) and
 ## "type" (the dominant Type).
 var conditions := {}
 var wetness := 0.0  ## 0 dry .. 1 soaked (puddles from ~0.5)
-var snow_cover := 0.0  ## 0 none .. 1 closed snow cover (also on roads)
+var snow_depth := 0.0  ## m of snow lying on open ground
+var snow_cover := 0.0  ## 0 bare .. 1 closed snow cover on open ground (from snow_depth)
+## 0 cleared .. 1 white: fresh snow on the (ploughed, salted, driven) roads. Only builds up in
+## heavy snowfall below freezing (saturates at ROAD_CLEAR_TIME / ROAD_SNOW_FILL = 0.5; 1 only via
+## OMNIABUS_ROAD_SNOW) and is gone again within ~half an hour after it stops.
+var road_snow := 0.0
+## 0 dry .. 1 wet roads: rain, plus salt slush and melt water whenever there is snow around.
+var road_wetness := 0.0
 var ice := 0.0  ## 0 open water .. 1 ponds frozen over (after days of frost)
 var wind := Vector3.ZERO  ## current wind including gusts, m/s, world space (x east, z south)
 var wind_direction := Vector2(1.0, 0.0)  ## unit vector the wind blows toward (world x, z)
@@ -62,6 +85,7 @@ var _until_flash := FLASH_MIN_GAP
 var _flash_age := INF
 var _flash_strength := 0.0
 var _rng := RandomNumberGenerator.new()
+var _signalled := Vector3(-1.0, -1.0, -1.0)  # cover, depth, road snow at the last snow_changed
 
 
 func _init(weather_source: Source = null) -> void:
@@ -218,38 +242,75 @@ func update(unix_utc: float, dt_game: float, dt_real: float) -> void:
 	if conditions.is_empty() or absf(dt_game) > 3600.0:
 		settle(unix_utc)
 	else:
-		_accumulate(conditions, maxf(dt_game, 0.0))
+		_accumulate(conditions, maxf(dt_game, 0.0), unix_utc - dt_game)
 		conditions = conditions_at(unix_utc)
 	_gust_time += dt_real
 	_update_wind(unix_utc)
 	_update_lightning(dt_real)
+	_signal_snow()
 
 
-## Recomputes wetness and snow cover as if the weather had run its course over the last
-## SETTLE_HOURS (after a time jump or a changed weather setting).
+## Recomputes the ground state as if the weather had run its course (after a time jump or a
+## changed weather setting): the snow pack over SNOW_SETTLE_DAYS in hourly steps, then the last
+## SETTLE_HOURS in fine steps (wetness, recent snow, the roads).
 func settle(unix_utc: float) -> void:
 	wetness = 0.0
-	snow_cover = 0.0
 	ice = 0.0
-	var t := unix_utc - SETTLE_HOURS * 3600.0
+	snow_depth = 0.0
+	road_snow = 0.0
+	var t := unix_utc - SNOW_SETTLE_DAYS * 86400.0
+	var fine_from := unix_utc - SETTLE_HOURS * 3600.0
 	while t < unix_utc:
-		var step := minf(SETTLE_STEP, unix_utc - t)
-		_accumulate(conditions_at(t), step)
+		var step := minf(SETTLE_STEP if t >= fine_from else SNOW_SETTLE_STEP, unix_utc - t)
+		_accumulate(conditions_at(t), step, t)
 		t += step
 	conditions = conditions_at(unix_utc)
 	_update_wind(unix_utc)
+	_signal_snow()
 
 
-func _accumulate(c: Dictionary, dt: float) -> void:
+func _signal_snow() -> void:
+	var now := Vector3(snow_cover, snow_depth, road_snow)
+	var moved := absf(now.x - _signalled.x) > SNOW_SIGNAL_STEP or absf(now.z - _signalled.z) > SNOW_SIGNAL_STEP \
+			or absf(now.y - _signalled.y) > 0.002
+	for k in [0, 2]:  # reaching bare / closed / cleared exactly is always reported
+		if now[k] != _signalled[k] and (now[k] <= 0.0 or now[k] >= 1.0):
+			moved = true
+	if moved:
+		_signalled = now
+		snow_changed.emit(snow_cover, snow_depth, road_snow)
+
+
+## `unix_utc`: start of the step (for the sun), NAN = no sun melt.
+func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 	var rain: float = c.rain
+	var snow: float = c.snow
 	var temp: float = c.temperature
-	# Snow builds up on cold ground (~1.5 h to a closed cover in steady snow); above freezing
-	# it melts (a closed cover lasts ~2 days at 1.5 °C, ~9 h at 6 °C), faster in rain.
-	if c.snow > 0.01 and temp < 1.5:
-		snow_cover += dt * c.snow / 5400.0
-	if temp > 0.5:
-		snow_cover -= dt * ((temp - 0.5) / 172800.0 + rain / 14400.0)
-	snow_cover = clampf(snow_cover, 0.0, 1.0)
+	var hours := dt / 3600.0
+	# Snow piles up on cold ground: ~2 cm/h in steady snowfall (a closed cover after about an
+	# hour), less near freezing where wet flakes melt into the ground.
+	if snow > 0.01 and temp < 1.5:
+		snow_depth += hours * SNOW_RATE * snow * clampf((1.5 - temp) / 2.5, 0.3, 1.0)
+	# Melting: degree-hours above freezing, rain on snow, and the sun (a little even below 0 °C);
+	# a pack of 10 cm lasts ~1 day at 3 °C, a few hours in mild rain, weeks in frost.
+	var melt := MELT_PER_DEGREE * maxf(temp, 0.0) + MELT_RAIN * rain
+	if snow_depth > 0.0 and not is_nan(unix_utc):
+		var sun := SunPosition.compute(unix_utc, source.lat, source.lon).x
+		melt += MELT_SUN * maxf(sin(deg_to_rad(sun)), 0.0) * (1.0 - c.gloom) * smoothstep(-8.0, 0.0, temp)
+	var thaw_depth := snow_depth if temp > 0.5 and melt > 0.0 else 0.0  # snow that is melting, m
+	snow_depth = maxf(snow_depth - hours * (melt + SNOW_COMPACT * snow_depth), 0.0)
+	if snow_depth < 0.0005 and snow <= 0.01 and melt > 0.0:
+		snow_depth = 0.0  # the last specks melt away (never while it snows: frames add ~1e-7 m)
+	snow_cover = 1.0 - exp(-snow_depth / SNOW_COVER_DEPTH)
+	if snow_cover > 0.999:
+		snow_cover = 1.0
+	# Roads are ploughed, salted and driven on: only heavy snowfall in frost lays a white layer,
+	# which relaxes back to cleared with ROAD_CLEAR_TIME (exact exponential: big steps stay stable).
+	var fill := smoothstep(0.3, 0.9, snow) * (1.0 - smoothstep(-2.0, 1.0, temp))
+	var target := fill * ROAD_CLEAR_TIME / ROAD_SNOW_FILL
+	road_snow = clampf(target + (road_snow - target) * exp(-dt / ROAD_CLEAR_TIME), 0.0, 1.0)
+	if road_snow < 0.002 and target <= 0.0:
+		road_snow = 0.0  # cleared (only while clearing: a frame's build-up is smaller than this)
 	# Wet within minutes of rain; melting snow keeps the ground damp; otherwise it dries in
 	# one to two hours, slower under grey skies, in fog and in the cold.
 	if rain > 0.02:
@@ -257,8 +318,13 @@ func _accumulate(c: Dictionary, dt: float) -> void:
 	else:
 		var rate: float = (0.3 + 0.7 * (1.0 - c.gloom)) * clampf(1.0 + temp / 20.0, 0.3, 2.0) * (1.0 - 0.8 * c.fog)
 		wetness = move_toward(wetness, 0.0, dt * rate / 5400.0)
-	if temp > 0.5:
-		wetness = maxf(wetness, minf(snow_cover * 2.0, 0.6))
+	# Melt water keeps the ground wet for as long as a real snow pack thaws, however slowly (then
+	# it dries); a few melting specks hardly wet it.
+	wetness = maxf(wetness, 0.6 * smoothstep(0.0, 0.005, thaw_depth))
+	# Salt keeps the roads wet with slush and melt water while there is snow around (down to
+	# about -8 °C, where salt stops working and the roads dry out white-grey).
+	var slush := maxf(snow_cover, smoothstep(0.05, 0.4, snow)) * smoothstep(-10.0, -6.0, temp)
+	road_wetness = maxf(maxf(wetness, slush * 0.85), road_snow)
 	# Ponds freeze over in about a day at -5 °C (two at -3 °C) and thaw in about a day at 3 °C.
 	if temp < -1.0:
 		ice += dt * (-1.0 - temp) / 345600.0

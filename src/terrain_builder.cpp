@@ -44,6 +44,33 @@ void TerrainBuilder::_bind_methods() {
 			&TerrainBuilder::build);
 	ClassDB::bind_method(D_METHOD("get_last_stats"), &TerrainBuilder::get_last_stats);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("check_grid", "terrain"), &TerrainBuilder::check_grid);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("flat_normals", "vertices", "indices"),
+			&TerrainBuilder::flat_normals);
+}
+
+PackedVector3Array TerrainBuilder::flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices) {
+	const int64_t vertex_count = vertices.size();
+	const bool indexed = indices.size() > 0;
+	const int64_t corners = indexed ? indices.size() : vertex_count;
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	normals.fill(Vector3(0, 1, 0));
+	const Vector3 *v = vertices.ptr();
+	const int32_t *idx = indices.ptr();
+	Vector3 *out = normals.ptrw();
+	for (int64_t i = 0; i + 2 < corners; i += 3) {
+		const int64_t k[3] = { indexed ? idx[i] : i, indexed ? idx[i + 1] : i + 1, indexed ? idx[i + 2] : i + 2 };
+		if (k[0] < 0 || k[1] < 0 || k[2] < 0 || k[0] >= vertex_count || k[1] >= vertex_count || k[2] >= vertex_count) {
+			continue;
+		}
+		Vector3 n = (v[k[2]] - v[k[0]]).cross(v[k[1]] - v[k[0]]);
+		const real_t len = n.length();
+		n = len > 1e-12 ? n / len : Vector3(0, 1, 0);
+		out[k[0]] = n;
+		out[k[1]] = n;
+		out[k[2]] = n;
+	}
+	return normals;
 }
 
 bool TerrainBuilder::parse_clip(const Variant &v, ot::ClipQuad &quad) {
