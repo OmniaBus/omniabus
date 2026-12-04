@@ -22,9 +22,10 @@ constexpr uint8_t FLAG_IN_AREA = 2; // lines: centreline inside an area, only fo
 
 // Limits of one tile's part (format 0.8); the parser refuses anything above.
 // earcut is near-quadratic on convex rings (16k vertices ~0.3 s, 50k ~5.5 s): bounded per area
-// and per tile. Real tiles are far below (Linz: at most 153 vertices per area).
-constexpr size_t MAX_AREA_VERTICES = 262144; // all rings of all areas
-constexpr size_t MAX_VERTICES_PER_AREA = 16384; // all rings of one area
+// and per tile so that a whole tile triangulates in about a second at worst. Real tiles are far
+// below (Linz: at most 153 vertices per area, 2572 in all 24 tiles).
+constexpr size_t MAX_AREA_VERTICES = 65536; // all rings of all areas
+constexpr size_t MAX_VERTICES_PER_AREA = 8192; // all rings of one area
 // earcut bridges every hole into the outline (cost ~ holes x vertices): islands are bounded too.
 constexpr size_t MAX_RINGS = 1024; // per area (outline + holes)
 constexpr size_t MAX_RINGS_TILE = 4096; // all areas of a tile

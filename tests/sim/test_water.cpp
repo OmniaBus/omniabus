@@ -196,6 +196,22 @@ void test_parse_rejects() {
 	check(big_refused, "refuses an area above MAX_VERTICES_PER_AREA (" + why + ")");
 	big.areas[0].rings[0].resize(MAX_VERTICES_PER_AREA * 3);
 	check(parses(serialize(big)), "accepts an area of exactly MAX_VERTICES_PER_AREA");
+	// Worst allowed outlines: 8 convex areas of MAX_VERTICES_PER_AREA vertices (earcut's bad case).
+	WaterData circles;
+	for (int k = 0; k < 8; ++k) {
+		std::vector<float> c;
+		for (size_t i = 0; i < MAX_VERTICES_PER_AREA; ++i) {
+			const double a = 6.283185307 * double(i) / double(MAX_VERTICES_PER_AREA);
+			c.insert(c.end(), { float(k * 3000.0 + 1400 * std::cos(a)), 0.0f, float(1400 * std::sin(a)) });
+		}
+		circles.areas.push_back(area(AREA_LAKE, { c }));
+	}
+	const bool circles_ok = parses(serialize(circles), &why);
+	check(circles_ok, "accepts 8 areas of MAX_VERTICES_PER_AREA vertices " + why);
+	const auto tc = std::chrono::steady_clock::now();
+	const bool circles_meshed = !mesh_water(circles, MeshParams()).empty();
+	const double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc).count();
+	check(circles_meshed && cms < 2000.0, "... meshed in " + std::to_string(int(cms)) + " ms");
 	// Islands: earcut bridges each hole into the outline. The worst allowed tile (4 areas of 1023
 	// small holes each) must mesh quickly; one more ring in the tile is refused.
 	WaterData holes;
@@ -538,8 +554,8 @@ void test_budget() {
 	// lookups must not scan every segment for every vertex (took 185 s before the per-cell cap).
 	WaterData dense;
 	std::vector<float> outline;
-	for (int i = 0; i < 16384; ++i) {
-		const double a = 6.283185307 * i / 16384;
+	for (size_t i = 0; i < MAX_VERTICES_PER_AREA; ++i) {
+		const double a = 6.283185307 * double(i) / double(MAX_VERTICES_PER_AREA);
 		outline.insert(outline.end(), { float(50 + 2000 * std::cos(a)), 0.0f, float(50 + 2000 * std::sin(a)) });
 	}
 	dense.areas.push_back(area(AREA_RIVER, { outline }));
