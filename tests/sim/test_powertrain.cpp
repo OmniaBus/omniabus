@@ -101,6 +101,65 @@ void test_direction_changes() {
 	check(pt.gear() == 0, "Neutral is always accepted");
 }
 
+void test_reverse() {
+	std::printf("reverse gear\n");
+	// Rolling backwards at 0.5 m/s in R: torque points backwards and follows the
+	// reverse ratio of the parameters (a package may set its own).
+	auto torque_with = [](double reverse_ratio, double throttle, double speed = 0.5) {
+		BusParams p;
+		p.gearbox.reverse_ratio = reverse_ratio;
+		Powertrain pt(p);
+		pt.update(DT, 0.0, Selector::Reverse, 0.0);
+		return pt.axle_torque(throttle, -speed / R);
+	};
+	const double t4 = torque_with(4.0, 1.0);
+	const double t6 = torque_with(6.0, 1.0);
+	check(t4 < 0.0 && t6 < 0.0, "throttle in R gives negative (backward) axle torque");
+	check(std::abs(t6) > std::abs(t4), "a higher reverse ratio gives more axle torque");
+	check_near(torque_with(6.0, 1.0, 0.0) / torque_with(4.0, 1.0, 0.0), 6.0 / 4.0, 1e-9,
+			"at standstill the backward torque is proportional to the reverse ratio");
+	Powertrain open(P), shut(P);
+	open.update(DT, 0.0, Selector::Reverse, 0.0);
+	shut.update(DT, 0.0, Selector::Reverse, 0.0);
+	for (int i = 0; i < 240; ++i) {
+		step(open, 1.0, Selector::Reverse, 0.0);
+		step(shut, 0.0, Selector::Reverse, 0.0);
+	}
+	check(open.engine_rpm() > shut.engine_rpm() + 100.0 && open.axle_torque(1.0, 0.0) < shut.axle_torque(0.0, 0.0),
+			"throttle in R raises engine speed and the backward torque");
+	check_near(P.gearbox.reverse_ratio, 4.0, 0.0, "built-in default reverse ratio is 4.0");
+
+	// Lock-up never closes in reverse (gear -1 < lockup_min_gear); the engine is driven by the converter.
+	Powertrain pt(P);
+	pt.update(DT, 0.0, Selector::Reverse, 0.0);
+	for (int i = 0; i < 600; ++i) {
+		step(pt, 1.0, Selector::Reverse, -3.0 / R);
+	}
+	check(pt.gear() == -1 && !pt.lockup(), "stays in R with the lock-up open");
+
+	// Reverse speed limiter (lower than the forward one).
+	const double vr = P.gearbox.max_reverse_speed;
+	check(vr < P.gearbox.max_speed, "reverse limit below the forward limit");
+	Powertrain lim(P);
+	lim.update(DT, 0.0, Selector::Reverse, 0.0);
+	lim.axle_torque(1.0, -(vr - 1.0) / R);
+	const double faded = lim.engine_torque();
+	lim.axle_torque(0.5, 0.0);
+	check_near(faded, lim.engine_torque(), 1e-9, "throttle halved 1 m/s below the reverse limit");
+	lim.axle_torque(0.0, 0.0);
+	const double closed = lim.engine_torque();
+	lim.axle_torque(1.0, -vr / R);
+	check_near(lim.engine_torque(), closed, 1e-9, "full throttle at the reverse limit acts like closed throttle");
+	// Forward gear is not affected by the reverse limit.
+	Powertrain fwd(P);
+	fwd.update(DT, 0.0, Selector::Drive, 0.0);
+	fwd.axle_torque(1.0, vr / R);
+	fwd.axle_torque(0.0, vr / R);
+	const double fwd_closed = fwd.engine_torque();
+	fwd.axle_torque(1.0, vr / R);
+	check(fwd.engine_torque() > fwd_closed + 1.0, "forward throttle still works at the reverse limit speed");
+}
+
 void test_governor() {
 	std::printf("rated speed governor\n");
 	Powertrain pt(P);
@@ -231,6 +290,7 @@ void run_powertrain_tests() {
 	test_initial_state();
 	test_converter_stall();
 	test_direction_changes();
+	test_reverse();
 	test_governor();
 	test_speed_limiter();
 	test_upshift_interval();

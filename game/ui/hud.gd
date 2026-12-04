@@ -3,6 +3,9 @@ extends CanvasLayer
 
 @export var bus_path: NodePath
 
+const GearSelector := preload("res://bus/gear_selector.gd")
+const NOTICE_TIME := 2.5  # s
+
 const SWITCH_LABELS := { "doors": "Türen", "door_front": "Vordertür", "stop_request": "Halt", "kneel": "Absenken",
 	"destination": "Ziel" }
 
@@ -13,6 +16,8 @@ var _debug: Label
 var _rpm_bar: ProgressBar
 var _throttle_bar: ProgressBar
 var _brake_bar: ProgressBar
+var _notice: Label  # transient message, e.g. a refused gear selection
+var _notice_left := 0.0
 
 
 func _ready() -> void:
@@ -35,7 +40,7 @@ func _ready() -> void:
 	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
 
 	var help := Label.new()
-	help.text = "W/S Gas/Bremse  A/D Lenken  1 D  2 N  3 R  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
+	help.text = "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  C Kamera  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü"
 	# The bus may load its package after the HUD is ready.
 	(func() -> void: help.text = help.text.replace("L Licht", "L Licht" + _switch_help())).call_deferred()
 	help.add_theme_font_size_override("font_size", 16)
@@ -46,6 +51,19 @@ func _ready() -> void:
 	help.offset_left = 16
 	help.offset_top = -36
 	add_child(help)
+
+	_notice = Label.new()
+	_notice.add_theme_font_size_override("font_size", 28)
+	_notice.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	_notice.add_theme_color_override("font_outline_color", Color.BLACK)
+	_notice.add_theme_constant_override("outline_size", 8)
+	_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_notice.offset_top = 90
+	_notice.visible = false
+	add_child(_notice)
+	if _bus.has_signal("selector_refused"):
+		_bus.selector_refused.connect(_on_selector_refused)
 
 	_debug = Label.new()
 	_debug.position = Vector2(16, 260)
@@ -61,7 +79,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		_debug.visible = not _debug.visible
 
 
-func _process(_delta: float) -> void:
+func _on_selector_refused(target: int, reason: int) -> void:
+	show_notice(GearSelector.refusal_text(target, reason))
+
+
+## Shows `text` in the middle top of the screen for a few seconds.
+func show_notice(text: String) -> void:
+	_notice.text = text
+	_notice.visible = true
+	_notice_left = NOTICE_TIME
+
+
+func _process(delta: float) -> void:
+	if _notice_left > 0.0:
+		_notice_left -= delta
+		_notice.visible = _notice_left > 0.0
 	_speed.text = "%3d km/h" % roundi(absf(_bus.get_speed()) * 3.6)
 	var rpm := _bus.get_engine_rpm()
 	_status.text = "%s   %4d rpm%s%s" % [

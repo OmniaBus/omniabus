@@ -111,6 +111,7 @@ run sun godot_headless --script res://tests/sun_test.gd
 run season godot_headless --script res://tests/season_test.gd
 run datetime-live godot_headless --script res://tests/datetime_live_test.gd
 run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
+run reverse godot_headless --fixed-fps 120 --script res://tests/reverse_test.gd
 # Headless package check (--check-package) of the built-in and every fetched official package.
 check_packages() {
 	status=0

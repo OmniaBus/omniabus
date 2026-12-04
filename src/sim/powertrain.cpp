@@ -65,10 +65,11 @@ double Powertrain::axle_torque(double throttle, double axle_omega) {
 	const GearboxParams &g = p_.gearbox;
 	const ConverterParams &c = p_.converter;
 
-	// Speed limiter: fade the throttle out over the last 2 m/s.
+	// Speed limiter: fade the throttle out over the last 2 m/s (lower limit in reverse).
 	const double speed = std::abs(axle_omega) * p_.wheels[2].radius;
+	const double limit = gear_ < 0 ? std::min(g.max_speed, g.max_reverse_speed) : g.max_speed;
 	throttle_ = std::clamp(throttle, 0.0, 1.0) *
-			std::clamp((g.max_speed - speed) / 2.0, 0.0, 1.0);
+			std::clamp((limit - speed) / 2.0, 0.0, 1.0);
 
 	const double ratio = total_ratio();
 	engine_torque_ = engine_torque_at(throttle_, engine_omega_);
