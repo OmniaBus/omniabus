@@ -227,7 +227,7 @@ func test_snow_builds_up_and_melts() -> void:
 	var t2 := 2002.0 * Weather.SLOT + 3600.0  # clear and mild afterwards
 	w.update(t + 2.0 * 3600.0, 0.0, 0.0)
 	var t1 := t + 2.0 * 3600.0
-	while t1 < t2:
+	while t1 < t2 and w.snow_cover >= 0.5:  # until half of it has melted
 		t1 += 300.0
 		w.update(t1, 300.0, 0.0)
 	assert_true(w.snow_cover < 0.95, "melting (%.2f)" % w.snow_cover)
@@ -328,6 +328,17 @@ func test_melting_specks_do_not_soak_the_ground() -> void:
 	w.snow_depth = 0.001
 	w._accumulate({"rain": 0.0, "snow": 0.0, "temperature": 3.0, "gloom": 0.7, "fog": 0.0}, 60.0)
 	assert_true(w.wetness < 0.2, "a few specks melting leave the ground almost dry (%.2f)" % w.wetness)
+
+
+func test_slow_thaw_keeps_the_ground_wet() -> void:
+	for temp: float in [1.0, 3.0]:
+		var w := Weather.new(ScriptedSource.new())
+		w.snow_depth = 0.04
+		var c := {"rain": 0.0, "snow": 0.0, "temperature": temp, "gloom": 0.3, "fog": 0.0}
+		for i in 8 * 6:  # 8 h in 10 min steps
+			w._accumulate(c, 600.0)
+		assert_true(w.snow_depth > 0.0 and w.snow_depth < 0.04, "thawing at %.0f deg" % temp)
+		assert_true(w.wetness > 0.5, "melt water keeps it wet at %.0f deg (%.2f)" % [temp, w.wetness])
 
 
 func test_light_snow_leaves_the_roads_black() -> void:
