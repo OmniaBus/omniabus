@@ -252,9 +252,8 @@ func test_a_failed_load_is_shown_again_in_the_menu() -> void:
 	game().remember_load_failure(screen)  # what "Zurück zum Hauptmenü" does before to_menu()
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)
-	var notice := menu.find_child("Notice", true, false) as Label
-	assert_true(notice != null, "the menu shows the notice")
-	if notice:
-		assert_eq(notice.text, "Die Karte konnte nicht geladen werden (File not found).")
-		assert_eq(notice.get_theme_color("font_color"), UiStyle.TONES.error, "in the error tone")
+	await tree.process_frame
+	var status: Label = menu.home.status_label
+	assert_eq(status.text, "Die Karte konnte nicht geladen werden (File not found).", "in the home screen's status line")
+	assert_eq(status.get_theme_color("font_color"), UiStyle.TONES.error, "in the error tone")
 	assert_eq(game().take_menu_notice(), {}, "shown once")
