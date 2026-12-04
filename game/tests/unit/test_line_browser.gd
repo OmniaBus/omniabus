@@ -222,6 +222,22 @@ func test_main_menu_opens_the_browser() -> void:
 	var h := int(ProjectSettings.get_setting("display/window/size/viewport_height"))
 	var need: Vector2 = menu._lines.get_combined_minimum_size()
 	assert_true(need.x <= w and need.y <= h, "browser %s fits the %dx%d window" % [need, w, h])
+	# Also with each bundled line shown (long direction labels, warning links).
+	var b: Control = menu._lines
+	var widest := ""
+	for line: Dictionary in b._shown_lines:
+		b._show_line(line)
+		for i in line.variants.size():
+			b._show_variant(i)
+			await tree.process_frame  # autowrapped labels measure their height after layout
+			await tree.process_frame
+			need = b.get_combined_minimum_size()
+			if need.x > w or need.y > h:
+				var parts := []
+				for c in [b.title, b.info, b.direction, b.warning, b.stops_list, b.status]:
+					parts.append("%s %s" % [c.name, c.get_combined_minimum_size()])
+				widest = "line %s variant %d: %s %s" % [line.ref, i, need, parts]
+	assert_eq(widest, "", "every bundled line fits the %dx%d window" % [w, h])
 	assert_false(menu._main.visible)
 	menu._lines.closed.emit()
 	assert_true(menu._main.visible)

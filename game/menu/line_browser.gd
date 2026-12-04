@@ -96,6 +96,10 @@ func _ready() -> void:
 	info.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
 	detail.add_child(info)
 	direction = OptionButton.new()
+	# Long direction labels must not widen the browser beyond the window.
+	direction.fit_to_longest_item = false
+	direction.clip_text = true
+	direction.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	direction.item_selected.connect(func(i): _show_variant(i))
 	detail.add_child(direction)
 	warning = VBoxContainer.new()
