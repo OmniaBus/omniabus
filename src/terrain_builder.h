@@ -33,7 +33,8 @@ public:
 	static PackedFloat32Array decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
 			double offset, double step);
 
-	// Meshes the heightfield. `terrain`: width, depth, spacing, min_x, min_z (tile.json).
+	// Meshes the heightfield. `terrain`: width, depth, spacing, min_x, min_z (tile.json), optional
+	// `clip`: the tile's corners [[x, z] NW, NE, SE, SW] (format 0.7) — the mesh ends on that quad.
 	// `ground`: width, depth, spacing, min_x, min_z of the ground-cover raster `classes`
 	// (empty dictionary: default colour); `palette` the colour per class.
 	// `lamp_heads`: x, y, z per lamp. Returns one Dictionary per chunk and LOD:

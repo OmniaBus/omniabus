@@ -87,6 +87,9 @@ func _check(tex: ImageTexture) -> void:
 
 ## The game's own wiring: tile bounds + parent offset -> mask rect on the grass and asphalt
 ## materials. Fixture: a 6 m wide road along z (x -3..3, z -60..60) on a 128 m tile.
+const MARGIN := 30.0  # tile_world.gd GROUND_MASK_MARGIN
+
+
 func _load_tile() -> void:
 	var tw: Node3D = load("res://world/tile_world.gd").new()  # load: autoloads exist at run time
 	tw.position = ORIGIN
@@ -112,13 +115,15 @@ func _check_tile(tex: ImageTexture, tw: Node3D) -> void:
 		mats.append(mi.material_override as ShaderMaterial)
 	for m: ShaderMaterial in mats:
 		var r: Vector4 = m.get_shader_parameter("road_mask_rect")
-		_expect("tile rect x", r.x, ORIGIN.x - 64.0, ORIGIN.x - 64.0)
-		_expect("tile rect z", r.y, ORIGIN.z - 64.0, ORIGIN.z - 64.0)
-		_expect("tile rect 1/size", r.z * 128.0, 1.0, 1.0)
+		# The tile plus the margin in which the mask also shows neighbouring tiles' roads.
+		_expect("tile rect x", r.x, ORIGIN.x - 64.0 - MARGIN, ORIGIN.x - 64.0 - MARGIN)
+		_expect("tile rect z", r.y, ORIGIN.z - 64.0 - MARGIN, ORIGIN.z - 64.0 - MARGIN)
+		_expect("tile rect 1/size", r.z * (128.0 + 2.0 * MARGIN), 1.0, 1.0)
 		_expect("tile mask set", 1.0 if m.get_shader_parameter("road_mask") == tex else 0.0, 1.0, 1.0)
-	# Pixel (x, z) in tile coordinates (rect corner at -64, -64, 1 m/px).
-	_expect("tile road r", img.get_pixel(64, 64 + 30).r, 0.95, 1.0)
-	_expect("tile beside road r", img.get_pixel(64 + 10, 64 + 30).r, 0.0, 0.05)
+	# Pixel (x, z) in tile coordinates (rect corner at -64 - MARGIN, 1 m/px).
+	var o := 64 + int(MARGIN)
+	_expect("tile road r", img.get_pixel(o, o + 30).r, 0.95, 1.0)
+	_expect("tile beside road r", img.get_pixel(o + 10, o + 30).r, 0.0, 0.05)
 	_finish(_failed)
 
 

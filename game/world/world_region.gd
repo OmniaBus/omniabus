@@ -1,0 +1,438 @@
+class_name WorldRegion
+extends RefCounted
+## A region of map tiles on disk (format 0.7, docs/formats/tile-v0.md): `manifest.json` plus one
+## zstd-compressed file per tile part in `<z>/<x>/<y>/<part>.zst`. Every part is checked against
+## the manifest's sha256 before use; each tile has its own East-North-Up frame (`enu-v1`) and
+## the region is shown in the frame of one anchor tile (Geo.frame_transform).
+## A format 0.4 tile directory (`tile.json` + plain part files) opens as a one-tile region; that
+## fallback stays for one release.
+
+const FORMAT := "0.7"
+const LEGACY_FORMAT := "0.4"
+const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a newer game
+const MAX_RAW_SIZE := 512 * 1024 * 1024  # bytes per decompressed part
+const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin"]
+const OPTIONAL_PARTS := ["lamps.bin", "trees.bin"]
+## 0.4: tile.json keys of the parts, by part name.
+const LEGACY_KEYS := {"terrain.bin": "terrain", "groundcover.bin": "groundcover", "meshes.glb": "meshes",
+	"lamps.bin": "lamps", "trees.bin": "trees"}
+
+var dir := ""
+var id := ""
+var name := ""
+var format_version := ""
+var legacy := false  # format 0.4 single tile
+var manifest: Dictionary  # 0.4: the tile.json
+var _metas := {}  # tile id -> tile.json (parsed, checked)
+var _verify_legacy := true
+
+
+## Whether `path` holds a region (manifest.json) or a format 0.4 tile (tile.json).
+static func is_region_dir(path: String) -> bool:
+	return FileAccess.file_exists(path.path_join("manifest.json")) or FileAccess.file_exists(path.path_join("tile.json"))
+
+
+## Why the last open() failed (OK if it did not).
+static var last_error := OK
+
+
+## The region in `path`, or null (with an error; `last_error` tells why). `verify_legacy`
+## false skips hashing a 0.4 tile's big part files (enough to list its places; 0.7 parts are
+## checked whenever they are read).
+static func open(path: String, verify_legacy := true) -> WorldRegion:
+	var r := WorldRegion.new()
+	r._verify_legacy = verify_legacy
+	last_error = r._open(path)
+	return r if last_error == OK else null
+
+
+## The `id` of the region in `path` without checking anything else ("" if unreadable); used to
+## spot copies of one region.
+static func peek_id(path: String) -> String:
+	var file := "manifest.json" if FileAccess.file_exists(path.path_join("manifest.json")) else "tile.json"
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path.path_join(file))) != OK or not json.data is Dictionary:
+		return ""
+	var value: Variant = json.data.get("id", "")
+	return value if value is String else ""
+
+
+func _open(path: String) -> Error:
+	dir = path
+	if FileAccess.file_exists(path.path_join("manifest.json")):
+		return _open_manifest(path.path_join("manifest.json"))
+	if FileAccess.file_exists(path.path_join("tile.json")):
+		return _open_legacy(path.path_join("tile.json"))
+	return ERR_FILE_NOT_FOUND
+
+
+func _open_manifest(path: String) -> Error:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile-manifest":
+		push_error("%s: not an OmniaBus tile manifest" % path)
+		return ERR_FILE_UNRECOGNIZED
+	manifest = parsed
+	format_version = str(manifest.get("format_version", ""))
+	if format_version != FORMAT:
+		push_error("region format %s, expected %s (%s)" % [format_version, FORMAT, path])
+		return ERR_FILE_UNRECOGNIZED
+	id = str(manifest.get("id", ""))
+	name = str(manifest.get("name", id))
+	if manifest.get("frame") != "enu-v1" or not manifest.get("tiles") is Dictionary or manifest.tiles.is_empty():
+		push_error("%s: frame must be enu-v1 and tiles a non-empty object" % path)
+		return ERR_FILE_CORRUPT
+	for key: Variant in manifest.tiles:
+		var err := _check_tile_entry(str(key), manifest.tiles[key])
+		if err != OK:
+			return err
+	if manifest.has("lines") and not manifest.lines is Array:
+		push_error("%s: lines must be a list" % path)
+		return ERR_FILE_CORRUPT
+	return OK
+
+
+func _check_tile_entry(key: String, entry: Variant) -> Error:
+	if parse_tile_id(key).is_empty():
+		push_error("region %s: invalid tile id '%s'" % [id, key])
+		return ERR_FILE_CORRUPT
+	if not entry is Dictionary or not entry.get("parts") is Dictionary:
+		push_error("region %s: tile %s has no parts" % [id, key])
+		return ERR_FILE_CORRUPT
+	if str(entry.get("format_version", "")) != FORMAT:
+		push_error("region %s: tile %s has format %s, expected %s" % [id, key, entry.get("format_version"), FORMAT])
+		return ERR_FILE_UNRECOGNIZED
+	var mesher: Variant = entry.get("min_mesher", 1)
+	if not (mesher is float or mesher is int) or int(mesher) > MESHER_VERSION:
+		push_error("region %s: tile %s needs mesher %s, this game has %d" % [id, key, mesher, MESHER_VERSION])
+		return ERR_FILE_UNRECOGNIZED
+	for part in PARTS:
+		if not entry.parts.has(part):
+			if part in OPTIONAL_PARTS:
+				continue
+			push_error("region %s: tile %s lacks part '%s'" % [id, key, part])
+			return ERR_FILE_CORRUPT
+		var p: Variant = entry.parts[part]
+		if not p is Dictionary or not p.get("sha256") is String or not _is_count(p.get("raw_size")) \
+				or float(p.raw_size) > MAX_RAW_SIZE:
+			push_error("region %s: tile %s part '%s' needs sha256 and raw_size (<= %d)" % [id, key, part, MAX_RAW_SIZE])
+			return ERR_FILE_CORRUPT
+		if p.has("file") and p.file != part + ".zst":
+			push_error("region %s: tile %s part '%s' names file '%s', expected '%s.zst'" % [id, key, part, p.file, part])
+			return ERR_FILE_CORRUPT
+	return OK
+
+
+static func _is_count(v: Variant) -> bool:
+	return (v is float or v is int) and float(v) >= 0.0 and float(v) == floorf(float(v))
+
+
+func _open_legacy(path: String) -> Error:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile":
+		return ERR_FILE_UNRECOGNIZED
+	manifest = parsed
+	format_version = str(manifest.get("format_version", ""))
+	if format_version != LEGACY_FORMAT:
+		push_error("tile format %s, expected %s or a %s region" % [format_version, LEGACY_FORMAT, FORMAT])
+		return ERR_FILE_UNRECOGNIZED
+	legacy = true
+	id = str(manifest.get("id", ""))
+	name = str(manifest.get("name", id))
+	if _verify_legacy:
+		var err := verify_legacy_parts(dir, manifest)
+		if err != OK:
+			return err
+	_metas[id] = manifest
+	return OK
+
+
+## Tile ids in a stable order ("z/x/y" sorted by x, then y; 0.4: the single tile id).
+func tile_ids() -> Array[String]:
+	var ids: Array[String] = []
+	if legacy:
+		ids.append(id)
+		return ids
+	for key: Variant in manifest.tiles:
+		ids.append(str(key))
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var pa := parse_tile_id(a)
+		var pb := parse_tile_id(b)
+		return pa[1] < pb[1] or (pa[1] == pb[1] and pa[2] < pb[2]) or (pa[1] == pb[1] and pa[2] == pb[2] and pa[0] < pb[0]))
+	return ids
+
+
+## [z, x, y] of a tile id "z/x/y", or [] if it is not one.
+static func parse_tile_id(key: String) -> Array[int]:
+	var parts := key.split("/")
+	if parts.size() != 3 or not parts[0].is_valid_int() or not parts[1].is_valid_int() or not parts[2].is_valid_int():
+		return []
+	var z := parts[0].to_int()
+	var x := parts[1].to_int()
+	var y := parts[2].to_int()
+	if z < 0 or z > 24 or x < 0 or y < 0 or x >= (1 << z) or y >= (1 << z) or key != "%d/%d/%d" % [z, x, y]:
+		return []
+	return [z, x, y]
+
+
+## Part `part` of tile `tile_id`, checked against its sha256 and decompressed (with `decompress`
+## false: the stored zstd frame, e.g. terrain.bin for TerrainBuilder.decode_heights). Empty with
+## an error if it is missing or damaged; an optional part the tile lacks is empty without error.
+func part(tile_id: String, part_name: String, decompress := true) -> PackedByteArray:
+	if legacy:
+		var key: String = LEGACY_KEYS.get(part_name, "")
+		if key.is_empty() or not manifest.has(key):
+			return PackedByteArray()
+		return FileAccess.get_file_as_bytes(dir.path_join(manifest[key].file))
+	var entry: Dictionary = manifest.tiles.get(tile_id, {})
+	if not entry.get("parts", {}).has(part_name):
+		if not part_name in OPTIONAL_PARTS:
+			push_error("region %s: tile %s has no part '%s'" % [id, tile_id, part_name])
+		return PackedByteArray()
+	var p: Dictionary = entry.parts[part_name]
+	var path := dir.path_join(tile_id).path_join(part_name + ".zst")
+	if not FileAccess.file_exists(path):
+		push_error("region %s: %s not found" % [id, path])
+		return PackedByteArray()
+	var stored := FileAccess.get_file_as_bytes(path)
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(stored)
+	var actual := ctx.finish().hex_encode()
+	var expected := str(p.sha256).to_lower()
+	if actual != expected:
+		push_error("region %s: sha256 mismatch for %s (manifest %s, file %s)" % [id, path, expected, actual])
+		return PackedByteArray()
+	if not decompress:
+		return stored
+	var raw_size := int(p.raw_size)
+	if raw_size == 0:
+		return PackedByteArray()
+	var raw := stored.decompress(raw_size, FileAccess.COMPRESSION_ZSTD)
+	if raw.size() != raw_size:
+		push_error("region %s: %s decompresses to %d bytes, manifest says %d" % [id, path, raw.size(), raw_size])
+		return PackedByteArray()
+	return raw
+
+
+## The tile's tile.json (format 0.7: checked id, frame and origin). Empty with an error if broken.
+func meta(tile_id: String) -> Dictionary:
+	if _metas.has(tile_id):
+		return _metas[tile_id]
+	var bytes := part(tile_id, "tile.json")
+	if bytes.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile" or parsed.get("format_version") != FORMAT:
+		push_error("region %s: tile %s: tile.json is not an OmniaBus tile %s" % [id, tile_id, FORMAT])
+		return {}
+	var t: Dictionary = parsed
+	var origin: Variant = t.get("origin")
+	if t.get("id") != tile_id or t.get("frame") != "enu-v1" or not origin is Dictionary \
+			or not _finite(origin.get("lon")) or not _finite(origin.get("lat")) or not _corners_ok(t.get("corners")):
+		push_error("region %s: tile %s: tile.json needs id %s, frame enu-v1, origin lon/lat and four corners"
+			% [id, tile_id, tile_id])
+		return {}
+	_metas[tile_id] = t
+	return t
+
+
+static func _finite(v: Variant) -> bool:
+	return (v is float or v is int) and is_finite(float(v))
+
+
+static func _corners_ok(v: Variant) -> bool:
+	if not v is Array or v.size() != 4:
+		return false
+	for c: Variant in v:
+		if not c is Array or c.size() != 2 or not _finite(c[0]) or not _finite(c[1]):
+			return false
+	return true
+
+
+## Transform from tile `tile_id`'s frame to the frame of tile `anchor` (identity for 0.4).
+func transform(anchor: String, tile_id: String) -> Transform3D:
+	if legacy or anchor == tile_id:
+		return Transform3D.IDENTITY
+	var a := meta(anchor)
+	var t := meta(tile_id)
+	if a.is_empty() or t.is_empty():
+		return Transform3D.IDENTITY
+	return Geo.frame_transform(t.origin, a.origin)
+
+
+## The tile the region's spawn point lies in (0.4: the tile), else the first tile.
+func spawn_tile() -> String:
+	var ids := tile_ids()
+	var sp: Variant = manifest.get("spawn")
+	if not legacy and sp is Dictionary and str(sp.get("tile", "")) in ids:
+		return str(sp.tile)
+	return ids[0]
+
+
+## Everything the game needs across tiles, in the frame of tile `anchor`:
+## {id, name, origin {lon, lat}, attribution, stops, routes, spawn, roads}.
+## stops: [{osm_id, name, position: [x, y, z], tile}]; routes: whole routes stitched from their
+## pieces, {osm_relation, ref, name, points, lane_offsets, stops: [indices into stops]};
+## spawn: {position, heading_deg} or absent. Empty with an error if a tile or route is broken.
+func view(anchor: String) -> Dictionary:
+	var anchor_meta := meta(anchor)
+	if anchor_meta.is_empty():
+		return {}
+	var out := {"id": id, "name": name, "origin": anchor_meta.get("origin", {}),
+		"attribution": manifest.get("attribution", []), "stops": [], "routes": [], "roads": 0}
+	if legacy:
+		for s: Dictionary in manifest.get("stops", []):
+			var stop := s.duplicate()
+			stop.tile = id
+			out.stops.append(stop)
+		out.routes = manifest.get("routes", [])
+		out.roads = manifest.get("roads", []).size()
+		if manifest.has("spawn"):
+			out.spawn = manifest.spawn
+		return out
+	var stop_index := {}  # osm id -> index in out.stops
+	var xforms := {}
+	for tile_id in tile_ids():
+		var t := meta(tile_id)
+		if t.is_empty():
+			return {}
+		var xf := transform(anchor, tile_id)
+		xforms[tile_id] = xf
+		out.roads += t.get("roads", []).size()
+		for s: Variant in t.get("stops", []):
+			if not s is Dictionary or not _point_ok(s.get("position")) or not _finite(s.get("osm_id")):
+				push_error("region %s: tile %s has a malformed stop %s" % [id, tile_id, s])
+				return {}
+			var key := int(s.osm_id)
+			if stop_index.has(key):
+				push_error("region %s: stop %d is listed twice (tile %s)" % [id, key, tile_id])
+				return {}
+			stop_index[key] = out.stops.size()
+			out.stops.append({"osm_id": key, "name": str(s.get("name", "")), "tile": tile_id,
+				"position": _arr(xf * _vec(s.position))})
+	for line: Variant in manifest.get("lines", []):
+		var route := _stitch(line, xforms, stop_index)
+		if route.is_empty():
+			return {}
+		out.routes.append(route)
+	var sp: Variant = manifest.get("spawn")
+	if sp is Dictionary and xforms.has(str(sp.get("tile", ""))) and _point_ok(sp.get("position")):
+		var xf: Transform3D = xforms[str(sp.tile)]
+		var b := xf.basis * Basis(Vector3.UP, deg_to_rad(float(sp.get("heading_deg", 0.0))))
+		var fwd := b * Vector3.FORWARD
+		out.spawn = {"position": _arr(xf * _vec(sp.position)), "heading_deg": rad_to_deg(atan2(-fwd.x, -fwd.z))}
+	return out
+
+
+## One line of the manifest as a whole route in the anchor frame (see view()).
+func _stitch(line: Variant, xforms: Dictionary, stop_index: Dictionary) -> Dictionary:
+	if not line is Dictionary or not line.get("tiles") is Array or not line.get("stops") is Array \
+			or not _finite(line.get("osm_relation")):
+		push_error("region %s: malformed line %s" % [id, str(line).left(200)])
+		return {}
+	var rel := int(line.osm_relation)
+	var route := {"osm_relation": rel, "ref": line.get("ref", ""), "name": str(line.get("name", "")),
+		"points": [], "lane_offsets": [], "stops": []}
+	for i in line.tiles.size():
+		var tile_id := str(line.tiles[i])
+		if not xforms.has(tile_id):
+			push_error("region %s: line %d piece %d lies in tile %s, which the region lacks" % [id, rel, i, tile_id])
+			return {}
+		var piece := {}
+		for r: Variant in meta(tile_id).get("routes", []):
+			if r is Dictionary and _finite(r.get("osm_relation")) and int(r.osm_relation) == rel \
+					and _finite(r.get("piece")) and int(r.piece) == i:
+				piece = r
+				break
+		var pts: Variant = piece.get("points")
+		var offs: Variant = piece.get("lane_offsets", [])
+		if not pts is Array or pts.is_empty() or not offs is Array or (not offs.is_empty() and offs.size() != pts.size()):
+			push_error("region %s: line %d piece %d missing or malformed in tile %s" % [id, rel, i, tile_id])
+			return {}
+		var xf: Transform3D = xforms[tile_id]
+		# The first point of every later piece repeats the last point of the one before.
+		var first := 1 if i > 0 else 0
+		for k in range(first, pts.size()):
+			if not _point_ok(pts[k]):
+				push_error("region %s: line %d piece %d has a malformed point" % [id, rel, i])
+				return {}
+			route.points.append(_arr(xf * _vec(pts[k])))
+			route.lane_offsets.append(float(offs[k]) if not offs.is_empty() else 0.0)
+	for s: Variant in line.stops:
+		if not _finite(s) or not stop_index.has(int(s)):
+			push_error("region %s: line %d serves stop %s, which no tile lists" % [id, rel, s])
+			return {}
+		route.stops.append(stop_index[int(s)])
+	return route
+
+
+static func _point_ok(p: Variant) -> bool:
+	return p is Array and p.size() == 3 and _finite(p[0]) and _finite(p[1]) and _finite(p[2])
+
+
+static func _vec(p: Array) -> Vector3:
+	return Vector3(p[0], p[1], p[2])
+
+
+static func _arr(v: Vector3) -> Array:
+	return [v.x, v.y, v.z]
+
+
+## 0.4: checks that every part named in `t` (tile.json) is a plain file name in `path` whose
+## sha256 matches. Fails loudly: a tile with a missing, renamed or damaged part must not load.
+static func verify_legacy_parts(path: String, t: Dictionary) -> Error:
+	for part_name in PARTS:
+		if part_name == "tile.json":
+			continue
+		var key: String = LEGACY_KEYS[part_name]
+		if not t.has(key):
+			if part_name in OPTIONAL_PARTS:
+				continue
+			push_error("tile part '%s' missing in tile.json" % key)
+			return ERR_FILE_CORRUPT
+		var p: Variant = t[key]
+		var file: String = str(p.get("file", "")) if p is Dictionary else ""
+		if file.is_empty() or file != file.get_file() or file.begins_with(".") or file.contains("\\"):
+			push_error("tile part '%s': invalid file name '%s'" % [key, file])
+			return ERR_FILE_CORRUPT
+		var file_path := path.path_join(file)
+		if not FileAccess.file_exists(file_path):
+			push_error("tile part '%s': %s not found" % [key, file_path])
+			return ERR_FILE_NOT_FOUND
+		var expected := str(p.get("sha256", "")).to_lower()
+		var actual := FileAccess.get_sha256(file_path)
+		if expected != actual:
+			push_error("tile part '%s': sha256 mismatch for %s (tile.json %s, file %s)"
+				% [key, file_path, expected if not expected.is_empty() else "<none>", actual])
+			return ERR_FILE_CORRUPT
+		if key == "meshes" and not gltf_self_contained(FileAccess.get_file_as_bytes(file_path)):
+			push_error("tile part '%s': %s refers to external files (only data: URIs are covered by its sha256)"
+				% [key, file_path])
+			return ERR_FILE_CORRUPT
+	return OK
+
+
+## Whether a glTF (text, or binary GLB — detected by content like GLTFDocument does, not by the
+## file name) refers to no external files: every buffer/image `uri` must be a data: URI
+## (a GLB's own BIN chunk has none). External files would bypass the part's sha256.
+static func gltf_self_contained(bytes: PackedByteArray) -> bool:
+	if bytes.is_empty():
+		return false
+	var json_text := ""
+	if bytes.size() >= 20 and bytes.decode_u32(0) == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
+		var chunk_length := bytes.decode_u32(12)
+		if bytes.decode_u32(16) != 0x4E4F534A or chunk_length > bytes.size() - 20:  # "JSON"
+			return false
+		json_text = bytes.slice(20, 20 + chunk_length).get_string_from_utf8()
+	else:
+		json_text = bytes.get_string_from_utf8()
+	var doc: Variant = JSON.parse_string(json_text)
+	if not doc is Dictionary:
+		return false
+	for list in [doc.get("buffers", []), doc.get("images", [])]:
+		if not list is Array:
+			return false
+		for item: Variant in list:
+			if item is Dictionary and item.has("uri") and not str(item.uri).begins_with("data:"):
+				return false
+	return true

@@ -60,7 +60,7 @@ func test_loads_metadata() -> void:
 
 func test_terrain_collision_matches_the_height_grid() -> void:
 	var world := _world()
-	var col := world.get_node("TerrainCollision").get_child(0) as CollisionShape3D
+	var col := world.find_child("TerrainCollision", true, false).get_child(0) as CollisionShape3D
 	var shape := col.shape as HeightMapShape3D
 	assert_eq(shape.map_width, 33)
 	assert_eq(shape.map_depth, 33)
@@ -91,7 +91,7 @@ func test_roads_and_buildings_collide() -> void:
 
 func test_meshes_get_materials_and_visibility_ranges() -> void:
 	var world := _world()
-	var meshes := world.get_node("Meshes")
+	var meshes := world.find_child("Meshes", true, false)
 	var terrain := meshes.find_child("terrain_0_0_lod0", true, false) as MeshInstance3D
 	var roads := meshes.find_child("roads_0_0", true, false) as MeshInstance3D
 	var buildings := meshes.find_child("buildings_0_0", true, false) as MeshInstance3D
@@ -118,7 +118,9 @@ func test_street_lights_and_trees() -> void:
 	# buckets: broadleaf (0, 0), conifer (-1, -1), broadleaf (0, -1).
 	var per_lod := {}
 	var centres := {}
-	for node in world.find_children("*", "MultiMeshInstance3D", false, false):
+	for node in world.find_children("*", "MultiMeshInstance3D", true, false):
+		if not node.has_meta("tree_lod"):
+			continue  # street lights
 		var mmi := node as MultiMeshInstance3D
 		per_lod[mmi.visibility_range_begin] = per_lod.get(mmi.visibility_range_begin, 0) + mmi.multimesh.instance_count
 		centres[mmi.position] = true
@@ -127,7 +129,8 @@ func test_street_lights_and_trees() -> void:
 	assert_eq(centres.keys().size(), 3, "three chunk buckets")
 	assert_true(centres.has(Vector3(128, 0, 128)), "chunk (0, 0) centre")
 	if not headless():  # the dummy renderer keeps no instance data
-		var near: MultiMeshInstance3D = world.find_children("*", "MultiMeshInstance3D", false, false)[0]
+		var near: MultiMeshInstance3D = world.find_children("*", "MultiMeshInstance3D", true, false) \
+			.filter(func(n: Node) -> bool: return n.has_meta("tree_lod"))[0]
 		assert_true(near.multimesh.get_instance_transform(0).origin != Vector3.ZERO, "instance positions")
 
 
@@ -242,7 +245,7 @@ func _broken_copy(edit: Callable, terrain_bytes := -1, keep_sha := false) -> Str
 
 func _load_detached(dir: String) -> Error:
 	var world: Node3D = TILE_WORLD.new()
-	var err: Error = world.load_tile(dir)
+	var err: Error = world.load_region(dir)
 	world.free()
 	return err
 
@@ -289,7 +292,7 @@ func test_missing_sha256_fails() -> void:
 ## Loads a copy in the tree (a detached successful load would read global transforms).
 func _loads_in_tree(dir: String) -> bool:
 	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(dir))
-	return _world().has_node("Meshes")
+	return _world().find_child("Meshes", true, false) != null
 
 
 func test_sha256_is_case_insensitive() -> void:
@@ -365,7 +368,11 @@ func test_gltf_with_external_buffer_is_refused() -> void:
 	out.close()
 	expect_error("refers to external files")
 	assert_eq(_load_detached(dir), ERR_FILE_CORRUPT)
-	assert_true(TILE_WORLD.gltf_self_contained(fixture_tile_dir().path_join("meshes.gltf")), "fixture embeds its buffer")
+	assert_true(_self_contained(fixture_tile_dir().path_join("meshes.gltf")), "fixture embeds its buffer")
+
+
+func _self_contained(path: String) -> bool:
+	return WorldRegion.gltf_self_contained(FileAccess.get_file_as_bytes(path))
 
 
 ## Writes a GLB with `json` as its JSON chunk (and a 4-byte BIN chunk) to user://.
@@ -394,11 +401,11 @@ func _glb(json: Dictionary) -> String:
 
 func test_external_uris_are_found_in_glb_and_renamed_gltf() -> void:
 	var asset := {"version": "2.0"}
-	assert_true(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}]})),
+	assert_true(_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}]})),
 		"GLB with only its BIN chunk")
-	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}],
+	assert_false(_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4}],
 		"images": [{"uri": "../x.png"}]})), "GLB with an external image")
-	assert_false(TILE_WORLD.gltf_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4},
+	assert_false(_self_contained(_glb({"asset": asset, "buffers": [{"byteLength": 4},
 		{"uri": "other.bin", "byteLength": 4}]})), "GLB with a second, external buffer")
 	# A text glTF named .glb is parsed as text.
 	var doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(fixture_tile_dir().path_join("meshes.gltf")))
@@ -406,8 +413,8 @@ func test_external_uris_are_found_in_glb_and_renamed_gltf() -> void:
 	var f := FileAccess.open("user://renamed.glb", FileAccess.WRITE)
 	f.store_string(JSON.stringify(doc))
 	f.close()
-	assert_false(TILE_WORLD.gltf_self_contained("user://renamed.glb"), "text glTF renamed to .glb")
-	assert_false(TILE_WORLD.gltf_self_contained("user://no_such_file.glb"), "missing file")
+	assert_false(_self_contained("user://renamed.glb"), "text glTF renamed to .glb")
+	assert_false(_self_contained("user://no_such_file.glb"), "missing file")
 	for p in ["user://test_mesh.glb", "user://renamed.glb"]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
@@ -416,14 +423,14 @@ func test_oversized_terrain_is_refused_before_decoding() -> void:
 	expect_error("vertices (limit")
 	var dir := _broken_copy(func(t): t.terrain.width = 4097; t.terrain.depth = 4097)
 	var world: Node3D = TILE_WORLD.new()
-	assert_eq(world.load_tile(dir), ERR_FILE_CORRUPT)
-	assert_false(world.has_node("TerrainCollision"), "no collision built for a refused grid")
+	assert_eq(world.load_region(dir), ERR_FILE_CORRUPT)
+	assert_true(world.find_child("TerrainCollision", true, false) == null, "no collision built for a refused grid")
 	world.free()
 
 
 func test_terrain_chunks_are_built_from_the_heightfield() -> void:
 	var world := _world()
-	var meshes := world.get_node("Meshes")
+	var meshes := world.find_child("Meshes", true, false)
 	# 128 m at 4 m spacing: one 256 m chunk, three LODs (4 / 16 / 64 m between vertices).
 	var names := meshes.find_children("terrain*", "MeshInstance3D", true, false).map(func(n): return String(n.name))
 	names.sort()

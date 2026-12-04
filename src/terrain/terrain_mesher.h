@@ -27,6 +27,25 @@ struct Heightfield {
 	std::vector<float> h; // metres, width * depth
 
 	float at(int row, int col) const { return h[size_t(row) * size_t(width) + size_t(col)]; }
+	// Bilinear height at (x, z), clamped onto the grid.
+	double sample(double x, double z) const;
+};
+
+// A tile's ownership area (format 0.7 `corners`): the quadrilateral of its four geodetic
+// corners NW, NE, SE, SW at ellipsoidal height 0 in the tile frame (x east, z south). Its edges
+// are nearly axis-aligned.
+struct ClipQuad {
+	// Mean Earth radius: the edge of a tile rises along the ellipsoid normals, which lean
+	// outwards by (x, z) / R against the tile's up. Clipping vertically at the corners instead
+	// would leave a gap of height * tilt between neighbours (~8 cm at 300 m for z14 tiles).
+	static constexpr double EARTH_RADIUS = 6371000.0;
+	std::array<double, 8> xz{}; // x, z of NW, NE, SE, SW
+
+	// Whether the corners form such a quad: NW/NE north of SW/SE, NW/SW west of NE/SE.
+	bool valid() const;
+	// Moves (x, z) at height y onto the nearest point of the quad (raised to that height) along
+	// the axes; points inside stay.
+	void clamp(double &x, double &z, double y) const;
 };
 
 // Ground-cover classes as point samples (row 0 north); the last row/column may sit closer than
@@ -76,6 +95,10 @@ struct MeshParams {
 	std::array<double, 3> lod_spacing = { 4.0, 16.0, 64.0 }; // m between vertices
 	std::array<double, 3> skirt_depth = { 2.0, 6.0, 15.0 }; // m, hides cracks between LODs
 	int lit_lods = 2; // LODs below this get the street-light glow in the colour alpha
+	// Format 0.7: the heightfield overlaps the neighbours; vertices outside the tile's quad are
+	// moved onto its edge (heights sampled there), so neighbouring tiles meet without overlap.
+	bool clip = false;
+	ClipQuad quad;
 };
 
 // One chunk at one LOD. Positions are relative to (centre_x, 0, centre_z). Triangles are

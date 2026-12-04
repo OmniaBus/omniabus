@@ -10,8 +10,8 @@
 #      date/time live test, scripted test drive with the full Jolt vehicle, tree MultiMesh
 #      test on the fixture tile
 # --local-gpu additionally runs what needs a real GPU on display :0 (serialised with
-#   /tmp/omniabus-gpu.lock) and/or the local Linz tile (~/OmniaBus/data/tiles/linz38-dev, or
-#   OMNIABUS_LINZ_TILE):
+#   /tmp/omniabus-gpu.lock) and/or the local Linz region (~/OmniaBus/data/tiles/linz38, else the
+#   0.4 tile linz38-dev, or OMNIABUS_LINZ_TILE):
 #   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
 #   test and the line 38 autopilot drive.
 #
@@ -23,7 +23,8 @@ set -eu
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-$HOME/OmniaBus/.tools/godot/Godot_v4.7.2-stable_linux.x86_64}"
 PYTHON="${PYTHON:-$([ -x "$HOME/OmniaBus/.tools/venv/bin/python" ] && echo "$HOME/OmniaBus/.tools/venv/bin/python" || echo python3)}"
-LINZ_TILE="${OMNIABUS_LINZ_TILE:-$HOME/OmniaBus/data/tiles/linz38-dev}"  # tile for the --local-gpu Linz tests
+# Region (or 0.4 tile) for the --local-gpu Linz tests.
+LINZ_TILE="${OMNIABUS_LINZ_TILE:-$([ -d "$HOME/OmniaBus/data/tiles/linz38" ] && echo "$HOME/OmniaBus/data/tiles/linz38" || echo "$HOME/OmniaBus/data/tiles/linz38-dev")}"
 SCONS="${SCONS:-$(command -v scons || echo "$HOME/OmniaBus/.tools/venv/bin/scons")}"
 LOCAL_GPU=0
 CPP=1
@@ -107,6 +108,8 @@ run season godot_headless --script res://tests/season_test.gd
 run datetime-live godot_headless --script res://tests/datetime_live_test.gd
 run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
 run tree-multimesh env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini" \
+	timeout 600 tools/tree_multimesh_test.sh
+run tree-multimesh-region env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/mini-region" \
 	timeout 600 tools/tree_multimesh_test.sh
 
 if [ "$LOCAL_GPU" = 1 ]; then

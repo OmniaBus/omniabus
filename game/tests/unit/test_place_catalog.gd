@@ -28,7 +28,10 @@ func _remove_tree(path: String) -> void:
 	DirAccess.remove_absolute(path)
 
 
+## A format 0.4 tile.json (format fields added unless `tile` has them).
 func _write_tile(dir: String, tile: Dictionary) -> void:
+	tile = tile.duplicate()
+	tile.merge({"format": "omniabus-tile", "format_version": "0.4"})
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
 	var f := FileAccess.open(dir.path_join("tile.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(tile))
@@ -221,3 +224,46 @@ func test_search() -> void:
 	assert_eq(PlaceCatalog.search(places, "richtung testhausen süd").size(), 2, "detail text")
 	assert_eq(PlaceCatalog.search(places, "SÜD").size(), 3, "non-ASCII upper case")
 	assert_eq(PlaceCatalog.search(places, "Linz-Mitte").size(), 0, "no match")
+
+
+func test_region_places_stand_in_the_frame_of_their_stop_tile() -> void:
+	var dir := fixture_tile_dir("mini-region")
+	set_env("OMNIABUS_TILE", dir)
+	var places := PlaceCatalog.places().filter(func(p): return p.get("tile_dir", "") == dir)
+	assert_eq(places.map(func(p): return "%s | %s" % [p.name, p.tile]), [
+		"Testhausen West | 18/141475/90765", "Testhausen Ost | 18/141476/90765",
+		"Testhausen Ost | 18/141476/90765", "Testhausen West | 18/141475/90765",
+	], "2 lines x 2 stops, each in its own tile")
+	for p in places:
+		assert_eq(p.region, "Testhausen")
+		assert_true(absf(p.position.x) < 52.0 and absf(p.position.z) < 52.0, "%s inside its tile" % p.name)
+	# Eastbound faces east (-pi/2), westbound west (+pi/2), up to the tiny frame rotation.
+	assert_near(places[0].heading, -PI / 2.0, 1e-3, "eastbound")
+	assert_near(places[2].heading, PI / 2.0, 1e-3, "westbound")
+	# Same place, seen from the other tile's frame, lies on that frame's copy of the route.
+	var r := WorldRegion.open(dir)
+	var stop: Array = r.view(places[1].tile).stops[1].position
+	# The stop stands on the westbound side: 1.5 m lane offset each way.
+	assert_near(Vector2(places[1].position.x - stop[0], places[1].position.z - stop[2]).length(), 3.0, 0.05,
+		"place next to its stop in the stop's tile frame")
+
+
+func test_old_tile_of_a_route_in_a_new_region_is_not_listed_twice() -> void:
+	# A 0.4 tile next to the 0.7 region that replaces it (the transition after an update): the
+	# stops of a route both offer are listed once, from the region; anything else stays.
+	_write_tile(USER_TILES.path_join("linz"), {"id": "old", "name": "Alt", "stops": [
+			{"osm_id": 1001, "name": "Testhausen West", "position": [0.0, 0.0, 0.0]},
+			{"osm_id": 1003, "name": "Nur alt", "position": [10.0, 0.0, 0.0]}],
+		"routes": [{"osm_relation": 3001, "name": "Bus T1: A => B", "points": [[0, 0, 0], [5, 0, 0], [10, 0, 0]],
+			"stops": [0, 1]},
+			{"osm_relation": 4001, "ref": "9", "name": "Bus 9: A => B", "points": [[0, 0, 0], [10, 0, 0]], "stops": [0]}]})
+	set_env("OMNIABUS_TILE", fixture_tile_dir("mini-region"))
+	var all := PlaceCatalog.places()
+	var old := all.filter(func(p): return p.get("tile_dir", "") == USER_TILES.path_join("linz"))
+	assert_eq(old.map(func(p): return "%s | %s" % [p.name, p.detail]), [
+		"Nur alt | Haltestelle, Richtung B", "Testhausen West | Haltestelle, Richtung B",
+	], "only the stop the region lacks, and the other route")
+	assert_eq(old[1].line, "9")
+	var region := all.filter(func(p): return p.get("tile_dir", "") == fixture_tile_dir("mini-region"))
+	assert_eq(region.size(), 4, "the region keeps all its places")
+	assert_true(all.find(region[0]) < all.find(old[0]), "scan order kept (OMNIABUS_TILE first)")

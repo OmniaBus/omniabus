@@ -111,7 +111,14 @@ ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const Lam
 			const double dhdz = (hf.at(rb, c) - hf.at(ra, c)) / ((rb - ra) * s);
 			const double len = std::sqrt(dhdx * dhdx + 1.0 + dhdz * dhdz);
 			const size_t k = size_t(i) * nc + j;
-			const double x = hf.min_x + c * s, y = hf.at(r, c), z = hf.min_z + r * s;
+			double x = hf.min_x + c * s, y = hf.at(r, c), z = hf.min_z + r * s;
+			if (params.clip) {
+				const double gx = x, gz = z;
+				params.quad.clamp(x, z, y); // y of the grid sample: close enough for the tilt
+				if (x != gx || z != gz) {
+					y = hf.sample(x, z);
+				}
+			}
 			m.positions[k * 3 + 0] = static_cast<float>(x - m.centre_x);
 			m.positions[k * 3 + 1] = static_cast<float>(y);
 			m.positions[k * 3 + 2] = static_cast<float>(z - m.centre_z);
@@ -160,6 +167,53 @@ ChunkMesh mesh_chunk(const Heightfield &hf, const GroundCover *ground, const Lam
 }
 
 } // namespace
+
+double Heightfield::sample(double x, double z) const {
+	const double fx = std::clamp((x - min_x) / spacing, 0.0, double(width - 1));
+	const double fz = std::clamp((z - min_z) / spacing, 0.0, double(depth - 1));
+	const int c = std::min(int(fx), width - 2), r = std::min(int(fz), depth - 2);
+	const double tx = fx - c, tz = fz - r;
+	const double north = at(r, c) * (1.0 - tx) + at(r, c + 1) * tx;
+	const double south = at(r + 1, c) * (1.0 - tx) + at(r + 1, c + 1) * tx;
+	return north * (1.0 - tz) + south * tz;
+}
+
+namespace {
+
+// The value on the line through (a0, b0) and (a1, b1) at a (b as a function of a).
+double on_line(double a, double a0, double b0, double a1, double b1) {
+	return b0 + (a - a0) * (b1 - b0) / (a1 - a0);
+}
+
+} // namespace
+
+bool ClipQuad::valid() const {
+	for (double v : xz) {
+		if (!std::isfinite(v)) {
+			return false;
+		}
+	}
+	const double nw_x = xz[0], nw_z = xz[1], ne_x = xz[2], ne_z = xz[3];
+	const double se_x = xz[4], se_z = xz[5], sw_x = xz[6], sw_z = xz[7];
+	return nw_x < ne_x && sw_x < se_x && nw_z < sw_z && ne_z < se_z;
+}
+
+void ClipQuad::clamp(double &x, double &z, double y) const {
+	// The quad at height y is the quad at height 0 scaled by 1 + y / R about the tile origin.
+	const double scale = 1.0 + y / EARTH_RADIUS;
+	x /= scale;
+	z /= scale;
+	const double nw_x = xz[0], nw_z = xz[1], ne_x = xz[2], ne_z = xz[3];
+	const double se_x = xz[4], se_z = xz[5], sw_x = xz[6], sw_z = xz[7];
+	// Twice: clamping one axis moves the edge of the other only by a tiny amount (the edges
+	// are almost axis-aligned), the second pass catches that.
+	for (int pass = 0; pass < 2; ++pass) {
+		z = std::clamp(z, on_line(x, nw_x, nw_z, ne_x, ne_z), on_line(x, sw_x, sw_z, se_x, se_z));
+		x = std::clamp(x, on_line(z, nw_z, nw_x, sw_z, sw_x), on_line(z, ne_z, ne_x, se_z, se_x));
+	}
+	x *= scale;
+	z *= scale;
+}
 
 std::vector<int16_t> unpredict(const int16_t *residuals, int width, int depth) {
 	std::vector<int16_t> q(size_t(width) * size_t(depth));

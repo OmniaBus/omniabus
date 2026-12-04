@@ -23,7 +23,8 @@ var _strip := 0
 var _cam: Camera3D
 
 
-## `rect`: world x/z area to cover; `materials` get the mask as shader parameters.
+## `rect`: world x/z area to cover, with the carriageways and sidewalks below `meshes` (only
+## those touching `rect` are copied); `materials` get the mask as shader parameters.
 func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 	name = "GroundMask"
 	_materials = materials
@@ -55,6 +56,9 @@ func _init(meshes: Node, rect: Rect2, materials: Array) -> void:
 		var mat: Material = road if n.begins_with("roads") else (walk if n.begins_with("sidewalks") else null)
 		if mat == null:
 			continue
+		var box := src.global_transform * src.mesh.get_aabb()
+		if not Rect2(box.position.x, box.position.z, box.size.x, box.size.z).intersects(_rect, true):
+			continue  # outside this mask (a region holds many tiles)
 		var mi := MeshInstance3D.new()
 		mi.mesh = src.mesh
 		mi.material_override = mat

@@ -1,20 +1,29 @@
 extends Node3D
-## Loads one OmniaBus tile (format v0, docs/formats/tile-v0.md) and places the bus at its spawn point.
-## Tile directory: environment variable OMNIABUS_TILE, default ~/OmniaBus/data/tiles/linz38-dev.
+## Loads a region of map tiles (format 0.7, docs/formats/tile-v0.md; a format 0.4 tile directory
+## as a one-tile region) and places the bus at its start place or spawn point. Every tile gets
+## its own node, placed with the exact transform from its East-North-Up frame into the frame of
+## the anchor tile (the tile the bus starts in, ADR 0012); all tiles of the region load at start.
+## Region directory: environment variable OMNIABUS_TILE, else the start place's, else
+## ~/OmniaBus/data/tiles/linz38 (or the 0.4 tile linz38-dev while that is all there is).
 
-const SUPPORTED_FORMAT := "0.4"
-const TERRAIN_ENCODING := "int16-le-pred2d-zstd"
+const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred2d"}
 const GROUNDCOVER_ENCODING := "uint8"
-## Parts of a tile (tile.json keys); each names its file and sha256. Required unless optional.
-const PARTS := ["terrain", "groundcover", "meshes", "lamps", "trees"]
-const OPTIONAL_PARTS := ["lamps", "trees"]
+const LAMP_RECORD := 13  # floats per lamp in lamps.bin
 const GroundCover := preload("res://world/ground_cover.gd")
+const GroundMask := preload("res://world/ground_mask.gd")
+const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows the neighbours' roads
 
 @export var bus_path: NodePath
 
+## The region in the scene frame (WorldRegion.view): id, name, origin (anchor tile, for the sun),
+## stops, routes (whole, stitched across tiles), spawn, attribution.
 var tile: Dictionary
+var region: WorldRegion
+var anchor := ""  # id of the tile whose frame is the scene frame
 var _route_line: MeshInstance3D
-var _heights: PackedFloat32Array  # decoded terrain.bin, kept until the terrain is meshed
+var _materials: Dictionary  # name prefix -> material, shared by all tiles
+var _mask_queue: Array = []  # [tile node, rect] still waiting for their ground mask
+var _ms := {}  # load time per step, summed over the tiles
 
 
 func _ready() -> void:
@@ -22,117 +31,179 @@ func _ready() -> void:
 	if dir.is_empty() and Game.start_place.has("tile_dir"):
 		dir = Game.start_place.tile_dir
 	if dir.is_empty():
-		dir = OS.get_environment("HOME").path_join("OmniaBus/data/tiles/linz38-dev")
-	var err := load_tile(dir)
+		dir = default_dir()
+	var err := load_region(dir, str(Game.start_place.get("tile", "")))
 	if err != OK:
-		push_error("could not load tile from %s (%s)" % [dir, error_string(err)])
+		push_error("could not load the map from %s (%s)" % [dir, error_string(err)])
 		return
 	_place_bus()
 
 
-func load_tile(dir: String) -> Error:
-	var text := FileAccess.get_file_as_string(dir.path_join("tile.json"))
-	if text.is_empty():
-		return ERR_FILE_NOT_FOUND
-	var parsed: Variant = JSON.parse_string(text)
-	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile":
-		return ERR_FILE_UNRECOGNIZED
-	tile = parsed
+## ~/OmniaBus/data/tiles/linz38, or the 0.4 tile linz38-dev if only that exists.
+static func default_dir() -> String:
+	var tiles := OS.get_environment("HOME").path_join("OmniaBus/data/tiles")
+	if WorldRegion.is_region_dir(tiles.path_join("linz38")) or not WorldRegion.is_region_dir(tiles.path_join("linz38-dev")):
+		return tiles.path_join("linz38")
+	return tiles.path_join("linz38-dev")
+
+
+## Loads every tile of the region in `dir`; the scene frame is the frame of tile `anchor_tile`
+## (default: the tile of the region's spawn point).
+func load_region(dir: String, anchor_tile := "") -> Error:
 	var t0 := Time.get_ticks_usec()
-	if tile.get("format_version") != SUPPORTED_FORMAT:
-		push_error("tile format %s, expected %s" % [tile.get("format_version"), SUPPORTED_FORMAT])
-		return ERR_FILE_UNRECOGNIZED
-	var err := verify_parts(dir, tile)
-	if err != OK:
-		return err
-	var t1 := Time.get_ticks_usec()
-	err = _load_terrain(dir.path_join(tile.terrain.file))
-	if err != OK:
-		return err
-	var t2 := Time.get_ticks_usec()
-	err = _load_meshes(dir)
-	if err != OK:
-		return err
-	var t3 := Time.get_ticks_usec()
-	if tile.has("lamps"):
+	region = WorldRegion.open(dir)
+	if region == null:
+		return WorldRegion.last_error
+	var ids := region.tile_ids()
+	anchor = anchor_tile if anchor_tile in ids else region.spawn_tile()
+	tile = region.view(anchor)
+	if tile.is_empty():
+		return ERR_FILE_CORRUPT
+	_ms = {"open": (Time.get_ticks_usec() - t0) / 1000.0}
+	# Lamps of all tiles in the scene frame: one set of street lights, and the glow on a tile's
+	# ground also comes from its neighbours' lamps near the edge.
+	var lamps := PackedFloat32Array()
+	var lamp_tiles := 0
+	for id in ids:
+		var records := _lamp_records(id)
+		if records.size() > 0:
+			lamp_tiles += 1
+			lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
+	_materials = _make_materials()
+	for id in ids:
+		var err := _load_tile(id, lamps)
+		if err != OK:
+			return err
+	if lamp_tiles > 0:
 		var lights := preload("res://world/street_lights.gd").new()
 		lights.name = "StreetLights"
 		add_child(lights)
-		lights.setup(_lamp_records(dir))
-	if tile.has("trees"):
-		_load_trees(dir.path_join(tile.trees.file), int(tile.trees.count))
+		lights.setup(lamps)
 	_build_stops()
 	_build_route_line()
-	print("tile %s loaded: %d roads, %d stops in %d ms (sha256 %d, terrain decode + collision %d, meshes %d)"
-		% [tile.id, tile.roads.size(), tile.stops.size(), (Time.get_ticks_usec() - t0) / 1000, (t1 - t0) / 1000,
-		(t2 - t1) / 1000, (t3 - t2) / 1000])
+	_next_ground_mask()
+	var steps := PackedStringArray()
+	for k: String in _ms:
+		steps.append("%s %d" % [k, _ms[k]])
+	print("region %s (format %s) loaded: %d tiles, %d roads, %d stops, %d routes in %d ms (%s)"
+		% [region.id, region.format_version, ids.size(), tile.roads, tile.stops.size(), tile.routes.size(),
+		(Time.get_ticks_usec() - t0) / 1000, ", ".join(steps)])
 	return OK
 
 
-## Checks that every part named in `t` (tile.json) is a plain file name in `dir` whose sha256
-## matches. Fails loudly: a tile with a missing, renamed or damaged part must not load.
-static func verify_parts(dir: String, t: Dictionary) -> Error:
-	for key in PARTS:
-		if not t.has(key):
-			if key in OPTIONAL_PARTS:
-				continue
-			push_error("tile part '%s' missing in tile.json" % key)
-			return ERR_FILE_CORRUPT
-		var part: Variant = t[key]
-		var file: String = str(part.get("file", "")) if part is Dictionary else ""
-		if file.is_empty() or file != file.get_file() or file.begins_with(".") or file.contains("\\"):
-			push_error("tile part '%s': invalid file name '%s'" % [key, file])
-			return ERR_FILE_CORRUPT
-		var path := dir.path_join(file)
-		if not FileAccess.file_exists(path):
-			push_error("tile part '%s': %s not found" % [key, path])
-			return ERR_FILE_NOT_FOUND
-		var expected := str(part.get("sha256", "")).to_lower()
-		var actual := FileAccess.get_sha256(path)
-		if expected != actual:
-			push_error("tile part '%s': sha256 mismatch for %s (tile.json %s, file %s)"
-				% [key, path, expected if not expected.is_empty() else "<none>", actual])
-			return ERR_FILE_CORRUPT
-		if key == "meshes" and not gltf_self_contained(path):
-			push_error("tile part '%s': %s refers to external files (only data: URIs are covered by its sha256)"
-				% [key, path])
-			return ERR_FILE_CORRUPT
+func _time(step: String, since: int) -> int:
+	var now := Time.get_ticks_usec()
+	_ms[step] = _ms.get(step, 0.0) + (now - since) / 1000.0
+	return now
+
+
+## One tile below its own node: terrain (collision and meshes), road and building meshes with
+## collision, trees. `lamps`: all lamp records of the region in the scene frame.
+func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
+	var t := Time.get_ticks_usec()
+	var meta := region.meta(id)
+	var node := Node3D.new()
+	node.name = "Tile_" + id.replace("/", "_")
+	node.transform = region.transform(anchor, id)
+	node.set_meta("tile_id", id)
+	add_child(node)
+	var heights := PackedFloat32Array()
+	var err := _load_terrain(meta, region.part(id, "terrain.bin", false), node, heights)
+	if err != OK:
+		return err
+	t = _time("terrain decode + collision", t)
+	var bytes := region.part(id, "meshes.glb")
+	if bytes.is_empty() or not WorldRegion.gltf_self_contained(bytes):
+		push_error("tile %s: meshes missing, damaged or referring to external files" % id)
+		return ERR_FILE_CORRUPT
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	err = doc.append_from_buffer(bytes, "", state)
+	if err != OK:
+		return err
+	var scene := doc.generate_scene(state)
+	scene.name = "Meshes"
+	node.add_child(scene)
+	t = _time("meshes", t)
+	# Lamp heads near this tile, in its frame (the mesher keeps those within reach).
+	var to_tile := node.transform.affine_inverse()
+	var heads := PackedFloat32Array()
+	for i in range(0, lamps.size() - LAMP_RECORD + 1, LAMP_RECORD):
+		heads.append_array(_arr3(to_tile * Vector3(lamps[i], lamps[i + 1], lamps[i + 2])))
+	err = _build_terrain_meshes(id, meta, heights, heads, scene)
+	if err != OK:
+		return err
+	t = _time("terrain meshes", t)
+	_assign_materials(scene)
+	_add_collision(scene, node)
+	_apply_visibility_ranges(scene)
+	if DisplayServer.get_name() != "headless":
+		_mask_queue.append([node, _scene_rect(meta, node.transform).grow(GROUND_MASK_MARGIN)])
+	t = _time("collision", t)
+	if meta.has("trees"):
+		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
+	_time("trees", t)
 	return OK
 
 
-## Whether a glTF (text, or binary GLB — detected by content like GLTFDocument does, not by the
-## file name) refers to no external files: every buffer/image `uri` must be a data: URI
-## (a GLB's own BIN chunk has none). External files would bypass the part's sha256.
-static func gltf_self_contained(path: String) -> bool:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return false
-	var json_text := ""
-	if f.get_length() >= 20 and f.get_32() == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
-		f.seek(12)
-		var chunk_length := f.get_32()
-		if f.get_32() != 0x4E4F534A or chunk_length > f.get_length() - 20:  # "JSON"
-			return false
-		json_text = f.get_buffer(chunk_length).get_string_from_utf8()
-	else:
-		f.seek(0)
-		json_text = f.get_as_text()
-	var doc: Variant = JSON.parse_string(json_text)
-	if not doc is Dictionary:
-		return false
-	for list in [doc.get("buffers", []), doc.get("images", [])]:
-		if not list is Array:
-			return false
-		for item: Variant in list:
-			if item is Dictionary and item.has("uri") and not str(item.uri).begins_with("data:"):
-				return false
-	return true
+## Axis-aligned x/z rectangle of the tile's bounds in the scene frame.
+static func _scene_rect(meta: Dictionary, xf: Transform3D) -> Rect2:
+	var b: Dictionary = meta.bounds
+	var rect := Rect2()
+	for i in 4:
+		var p := xf * Vector3(b.min_x if i % 2 == 0 else b.max_x, 0.0, b.min_z if i < 2 else b.max_z)
+		rect = Rect2(p.x, p.z, 0.0, 0.0) if i == 0 else rect.expand(Vector2(p.x, p.z))
+	return rect
 
 
-func _load_terrain(path: String) -> Error:
-	var t: Dictionary = tile.terrain
-	if t.get("encoding") != TERRAIN_ENCODING:
-		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), TERRAIN_ENCODING])
+## Ground masks one after the other (each renders in strips over several frames; at once they
+## would hold many render targets): every tile gets its own mask on its own copies of the
+## ground materials, covering the tile plus a margin with the roads of all tiles there.
+func _next_ground_mask() -> void:
+	if _mask_queue.is_empty():
+		return
+	var job: Array = _mask_queue.pop_front()
+	var node: Node3D = job[0]
+	var ground: Array[ShaderMaterial] = []
+	for key in ["terrain", "roads"]:
+		var m: ShaderMaterial = (_materials[key] as ShaderMaterial).duplicate()
+		ground.append(m)
+		for mi: Node in node.find_children(key + "*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = m
+	var mask := GroundMask.new(self, job[1], ground)
+	mask.name = "GroundMask"
+	mask.finished.connect(func(_tex: ImageTexture) -> void: _next_ground_mask.call_deferred(), CONNECT_ONE_SHOT)
+	add_child(mask)
+
+
+## Lamp records (13 floats each, docs/formats/tile-v0.md) moved by `xf`: head and anchors
+## transformed, heading turned by the frame's rotation about the vertical.
+static func transform_lamps(records: PackedFloat32Array, xf: Transform3D) -> PackedFloat32Array:
+	if xf == Transform3D.IDENTITY:
+		return records
+	var out := records.duplicate()
+	var east := xf.basis * Vector3.RIGHT
+	var turn := atan2(-east.z, east.x)  # rotation about +y (counter-clockwise seen from above)
+	for i in range(0, out.size() - LAMP_RECORD + 1, LAMP_RECORD):
+		for o in [0, 5, 9]:  # head, anchor A, anchor B
+			var p := xf * Vector3(out[i + o], out[i + o + 1], out[i + o + 2])
+			out[i + o] = p.x
+			out[i + o + 1] = p.y
+			out[i + o + 2] = p.z
+		out[i + 3] += turn
+	return out
+
+
+static func _arr3(v: Vector3) -> PackedFloat32Array:
+	return PackedFloat32Array([v.x, v.y, v.z])
+
+
+## Decodes `terrain.bin` into `heights` (resized in place) and builds its collision below `node`.
+func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heights: PackedFloat32Array) -> Error:
+	var t: Dictionary = meta.get("terrain", {})
+	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
+	if t.get("encoding") != encoding:
+		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), encoding])
 		return ERR_FILE_UNRECOGNIZED
 	if not TerrainBuilder.check_grid(t):  # before decoding or building collision
 		return ERR_FILE_CORRUPT
@@ -141,14 +212,14 @@ func _load_terrain(path: String) -> Error:
 		return ERR_FILE_CORRUPT
 	var width := int(t.width)
 	var depth := int(t.depth)
-	_heights = TerrainBuilder.decode_heights(FileAccess.get_file_as_bytes(path), width, depth,
-		float(t.get("offset", 0.0)), float(t.get("step", 0.0)))
-	if _heights.size() != width * depth:
+	var decoded := TerrainBuilder.decode_heights(stored, width, depth, float(t.offset), float(t.step))
+	if decoded.size() != width * depth:
 		return ERR_FILE_CORRUPT
+	heights.append_array(decoded)  # packed arrays are passed by reference
 	var shape := HeightMapShape3D.new()
 	shape.map_width = width
 	shape.map_depth = depth
-	shape.map_data = _heights
+	shape.map_data = decoded
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	var s: float = t.spacing
@@ -158,22 +229,28 @@ func _load_terrain(path: String) -> Error:
 	var body := StaticBody3D.new()
 	body.name = "TerrainCollision"
 	body.add_child(col)
-	add_child(body)
+	node.add_child(body)
 	return OK
 
 
-## lamps.bin as floats (13 per lamp), empty if the tile has none.
-func _lamp_records(dir: String) -> PackedFloat32Array:
-	if not tile.has("lamps"):
+## lamps.bin of a tile as floats (13 per lamp), empty if the tile has none.
+func _lamp_records(id: String) -> PackedFloat32Array:
+	var data := region.part(id, "lamps.bin").to_float32_array()
+	var count := int(region.meta(id).get("lamps", {}).get("count", 0))
+	if data.size() != count * LAMP_RECORD:
+		if data.size() > 0 or count > 0:
+			push_error("tile %s: lamps.bin holds %d floats, expected %d lamps" % [id, data.size(), count])
 		return PackedFloat32Array()
-	return FileAccess.get_file_as_bytes(dir.path_join(tile.lamps.file)).to_float32_array()
+	return data
 
 
 ## Terrain render meshes from the heightfield (C++ TerrainBuilder): chunks of 256 m, LOD 0-2
-## with skirts, ground-cover colours in the vertex RGB, street-light glow in the alpha (LOD 0-1).
-## The chunks are added below `parent` as terrain_<row>_<col>_lod<lod>, like the 0.3 glb nodes.
-func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
-	var g: Dictionary = tile.groundcover
+## with skirts, ground-cover colours in the vertex RGB, street-light glow in the alpha (LOD 0-1);
+## format 0.7 clips them to the tile's corner quad. Added below `parent` as
+## terrain_<row>_<col>_lod<lod>. `heads`: lamp heads (x, y, z) in the tile frame.
+func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
+		parent: Node3D) -> Error:
+	var g: Dictionary = meta.get("groundcover", {})
 	if g.get("encoding") != GROUNDCOVER_ENCODING:
 		push_error("ground cover encoding %s, expected %s" % [g.get("encoding"), GROUNDCOVER_ENCODING])
 		return ERR_FILE_UNRECOGNIZED
@@ -181,7 +258,7 @@ func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
 		push_error("ground cover without palette")
 		return ERR_FILE_UNRECOGNIZED
 	# The raster must cover the terrain exactly (format 0.4): same origin, last sample on the edge.
-	var t: Dictionary = tile.terrain
+	var t: Dictionary = meta.terrain
 	for axis: Array in [["width", "min_x"], ["depth", "min_z"]]:
 		var span: float = (int(t[axis[0]]) - 1) * float(t.spacing)
 		var spacing := float(g.get("spacing", 0.0))
@@ -190,14 +267,13 @@ func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
 			push_error("ground cover %s %s / %s %s does not match the terrain (expected %s, %d)"
 				% [axis[1], g.get(axis[1]), axis[0], g.get(axis[0]), t.get(axis[1]), expected])
 			return ERR_FILE_CORRUPT
-	var classes := FileAccess.get_file_as_bytes(dir.path_join(g.file))
-	var lamps := _lamp_records(dir)
-	var heads := PackedFloat32Array()
-	for i in range(0, lamps.size() - 12, 13):
-		heads.append_array([lamps[i], lamps[i + 1], lamps[i + 2]])
+	var classes := region.part(id, "groundcover.bin")
+	var grid := t
+	if meta.has("corners"):
+		grid = t.duplicate()
+		grid.clip = meta.corners
 	var builder := TerrainBuilder.new()
-	var chunks := builder.build(_heights, tile.terrain, classes, g, GroundCover.palette_colours(g.palette), heads)
-	_heights = PackedFloat32Array()
+	var chunks := builder.build(heights, grid, classes, g, GroundCover.palette_colours(g.palette), heads)
 	if chunks.is_empty():
 		return ERR_FILE_CORRUPT
 	for c: Dictionary in chunks:
@@ -207,38 +283,21 @@ func _build_terrain_meshes(dir: String, parent: Node3D) -> Error:
 		mi.position = c.position
 		parent.add_child(mi)
 	var st := builder.get_last_stats()
-	print("terrain: %d chunk LODs, %d vertices, %d triangles; meshed in %.1f ms (%d threads), uploaded in %.1f ms"
-		% [st.chunks, st.vertices, st.triangles, st.mesh_ms, st.threads, st.upload_ms])
+	_ms["meshing (C++)"] = _ms.get("meshing (C++)", 0.0) + float(st.mesh_ms)
+	_ms["mesh upload"] = _ms.get("mesh upload", 0.0) + float(st.upload_ms)
 	return OK
 
 
-func _load_meshes(dir: String) -> Error:
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := doc.append_from_file(dir.path_join(tile.meshes.file), state)
-	if err != OK:
-		return err
-	var scene := doc.generate_scene(state)
-	scene.name = "Meshes"
-	add_child(scene)
-	err = _build_terrain_meshes(dir, scene)
-	if err != OK:
-		return err
-	var ground := _apply_materials(scene)
-	if DisplayServer.get_name() != "headless":
-		var b: Dictionary = tile.bounds
-		var rect := Rect2(b.min_x + global_position.x, b.min_z + global_position.z,
-			b.max_x - b.min_x, b.max_z - b.min_z)
-		add_child(preload("res://world/ground_mask.gd").new(scene, rect, ground))
-	# Road surfaces get their own collision so wheels ride on them, not on the terrain below.
+## Road surfaces get their own collision so wheels ride on them, not on the terrain below.
+func _add_collision(scene: Node, node: Node3D) -> void:
 	var body := StaticBody3D.new()
 	body.name = "RoadCollision"
-	add_child(body)
+	node.add_child(body)
 	var building_body := StaticBody3D.new()
 	building_body.name = "BuildingCollision"
-	add_child(building_body)
-	for node in scene.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
+	node.add_child(building_body)
+	for n in scene.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
 		var is_building := mi.name.begins_with("buildings")
 		if is_building and OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
 			continue
@@ -247,10 +306,8 @@ func _load_meshes(dir: String) -> Error:
 			var col := CollisionShape3D.new()
 			col.name = "col_" + mi.name
 			col.shape = mi.mesh.create_trimesh_shape()
-			col.transform = mi.global_transform
+			col.transform = node.transform.affine_inverse() * mi.global_transform
 			(building_body if is_building else body).add_child(col)
-	_apply_visibility_ranges(scene)
-	return OK
 
 
 ## Level of detail: terrain chunks come in LODs (`_lod0` near … `_lod2` far); small road
@@ -318,8 +375,8 @@ static func tree_buffer(data: PackedFloat32Array, idx: PackedInt32Array, centre:
 ## Trees: per chunk and kind (0 broadleaf, 1 conifer) one MultiMesh per LOD, all sharing the
 ## instances; unit-height models scaled per instance; colours vary slightly per tree (seeded by
 ## position, deterministic).
-func _load_trees(path: String, count: int) -> void:
-	var data := FileAccess.get_file_as_bytes(path).to_float32_array()
+func _load_trees(bytes: PackedByteArray, count: int, parent: Node3D) -> void:
+	var data := bytes.to_float32_array()
 	if data.size() != count * 5:
 		push_error("trees.bin has unexpected size")
 		return
@@ -357,7 +414,7 @@ func _load_trees(path: String, count: int) -> void:
 				inst.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			if lod > 0:
 				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # beyond the shadow distance
-			add_child(inst)
+			parent.add_child(inst)
 
 
 ## A tree one metre high (scaled per instance): a bark-textured trunk (plus a few branches for
@@ -582,9 +639,9 @@ func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float)
 	return m
 
 
-## Looks are decided by the game, not the tile: materials are assigned by mesh name.
-## Returns the ground materials that use the road mask (world/ground_mask.gd).
-func _apply_materials(root: Node) -> Array[ShaderMaterial]:
+## Looks are decided by the game, not the tile: one material per mesh name prefix, shared by all
+## tiles (the ground mask gives each tile its own copies of "terrain" and "roads").
+func _make_materials() -> Dictionary:
 	var surface := preload("res://shaders/lit_surface.gdshader")
 	var building_shader := preload("res://shaders/building.gdshader")
 	var grass := _surface(surface, Color.WHITE, true, 0.95)
@@ -620,13 +677,16 @@ func _apply_materials(root: Node) -> Array[ShaderMaterial]:
 	for map in ["color", "normal", "roughness"]:
 		building.set_shader_parameter("plaster_" + map, load("res://assets/textures/plaster/%s.jpg" % map))
 		building.set_shader_parameter("roof_" + map, load("res://assets/textures/roof_tiles/%s.jpg" % map))
-	var by_name := {"terrain": grass, "roads": asphalt, "sidewalks": paving, "kerbs": kerb,
-		"markings": paint, "buildings": building}
+	return {"terrain": grass, "roads": asphalt, "sidewalks": paving, "kerbs": kerb, "markings": paint,
+		"buildings": building}
+
+
+func _assign_materials(root: Node) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
-		for prefix in by_name:
+		for prefix: String in _materials:
 			if mi.name.begins_with(prefix):
-				mi.material_override = by_name[prefix]
+				mi.material_override = _materials[prefix]
 				if prefix != "terrain" and prefix != "buildings":
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				if prefix == "buildings":
@@ -635,7 +695,6 @@ func _apply_materials(root: Node) -> Array[ShaderMaterial]:
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 				if OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return [grass, asphalt]
 
 
 ## Stop poles stand at the right-hand road edge, next to the stop position on the route.
@@ -721,7 +780,9 @@ func _place_bus() -> void:
 	if bus_path.is_empty():
 		return
 	var bus := get_node(bus_path) as Node3D
-	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "":
+	# A start place is given in the frame of its tile, which is the anchor (scene) frame.
+	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "" \
+			and str(Game.start_place.get("tile", anchor)) == anchor:
 		bus.global_transform = Transform3D(Basis(Vector3.UP, Game.start_place.heading), Game.start_place.position)
 		_set_destination(bus, Game.start_place.get("line", ""), Game.start_place.get("towards", ""))
 		return
@@ -730,6 +791,8 @@ func _place_bus() -> void:
 		var name := str(route.get("name", ""))
 		var towards := name.get_slice("=>", 1).strip_edges() if name.contains("=>") else ""
 		_set_destination(bus, PlaceCatalog.line_of(route), towards)
+	if not tile.has("spawn"):
+		return
 	var sp: Dictionary = tile.spawn
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(sp.heading_deg)), Vector3(sp.position[0], sp.position[1], sp.position[2]))
 	bus.global_transform = xf
