@@ -24,6 +24,8 @@ static func user_agent() -> String:
 
 ## "" if the game may fetch `url`, else the reason.
 static func url_problem(url: String) -> String:
+	if (url.begins_with("https://") or url.begins_with("http://")) and _split_url(url).has("error"):
+		return "ungültige Adresse: %s (%s)" % [ModText.plain(url, 120), _split_url(url).error]
 	if url.begins_with("https://") and url.length() > 8:
 		return ""
 	var local := url.begins_with("file://") \
@@ -103,7 +105,9 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 			return "Zeitüberschreitung" if not _cancelled else "abgebrochen"
 		if client.get_status() == HTTPClient.STATUS_REQUESTING:
 			await get_tree().process_frame
-	if not client.get_status() in [HTTPClient.STATUS_BODY, HTTPClient.STATUS_CONNECTED]:
+	# The headers must have arrived; a server that closes right after a body-less answer (304)
+	# leaves the client in CONNECTION_ERROR, which is fine then.
+	if not client.has_response():
 		return "keine Verbindung zum Server"
 	out.code = client.get_response_code()
 	var response_headers := client.get_response_headers_as_dictionary()
@@ -118,6 +122,7 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 		if file == null:
 			return "kann %s nicht schreiben" % to_file
 	var got := 0
+	var had_body := client.get_status() == HTTPClient.STATUS_BODY
 	last_change = Time.get_ticks_msec()
 	while client.get_status() == HTTPClient.STATUS_BODY:
 		var frame_start := Time.get_ticks_msec()
@@ -143,22 +148,47 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 			await get_tree().process_frame
 	if file != null:
 		file.close()
+	# A body without a known length (chunked) that ends in a broken connection was cut off; with a
+	# known length the byte count below decides (a server closing after "Content-Length: 0" is fine).
+	if had_body and total < 0 and not client.get_status() in [HTTPClient.STATUS_CONNECTED, HTTPClient.STATUS_DISCONNECTED]:
+		return "Übertragung abgebrochen (%d Bytes erhalten)" % got
 	if total >= 0 and got != total:
 		return "Übertragung abgebrochen (%d von %d Bytes)" % [got, total]
 	return ""
 
 
+## {tls, host, port, path} of an http(s) URL, or {"error"}. The fragment is dropped; user info
+## ("user@host") is refused; IPv6 literals in brackets are supported.
 static func _split_url(url: String) -> Dictionary:
 	var tls := url.begins_with("https://")
-	var rest := url.substr(8 if tls else 7)
+	var rest := url.substr(8 if tls else 7).get_slice("#", 0)
 	var slash := rest.find("/")
 	var authority := rest if slash < 0 else rest.substr(0, slash)
 	var path := "/" if slash < 0 else rest.substr(slash)
+	if authority.is_empty() or "@" in authority:
+		return { "error": "kein oder unzulässiger Host" }
 	var host := authority
-	var port := 443 if tls else 80
-	if ":" in authority:
+	var port_text := ""
+	if authority.begins_with("["):
+		var close := authority.find("]")
+		if close < 0:
+			return { "error": "kein gültiger IPv6-Host" }
+		host = authority.substr(1, close - 1)
+		var after := authority.substr(close + 1)
+		if not after.is_empty():
+			if not after.begins_with(":"):
+				return { "error": "kein gültiger IPv6-Host" }
+			port_text = after.substr(1)
+	elif ":" in authority:
 		host = authority.get_slice(":", 0)
-		port = authority.get_slice(":", 1).to_int()
+		port_text = authority.substr(host.length() + 1)
+	var port := 443 if tls else 80
+	if not port_text.is_empty():
+		if not port_text.is_valid_int() or port_text.to_int() < 1 or port_text.to_int() > 65535:
+			return { "error": "ungültiger Port" }
+		port = port_text.to_int()
+	if host.is_empty():
+		return { "error": "kein Host" }
 	return { "tls": tls, "host": host, "port": port, "path": path }
 
 

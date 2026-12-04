@@ -1,7 +1,8 @@
 extends Node
 ## A tiny HTTP/1.1 server on 127.0.0.1 for the mod browser tests (runs in the main loop; add it
 ## to the tree). Routes: path -> {"code", "body" (PackedByteArray or String), "etag"}; requests
-## with a matching If-None-Match get 304; {"hang": true} accepts the connection and never answers. Every request is recorded in `requests`
+## with a matching If-None-Match get 304; {"hang": true} accepts the connection and never answers; {"raw": bytes} sends a complete
+## hand-made response (broken bodies). Every request is recorded in `requests`
 ## ({"path", "headers": {lowercase name: value}}).
 
 var routes := {}
@@ -72,6 +73,8 @@ func _answer(text: String) -> Variant:
 	if routes.get(path, {}).get("hang", false):
 		return "hang"
 	var route: Dictionary = routes.get(path, { "code": 404, "body": "not found" })
+	if route.has("raw"):
+		return route.raw.to_ascii_buffer() if route.raw is String else route.raw  # sent as is, then closed
 	var body: PackedByteArray = route.body.to_utf8_buffer() if route.body is String else route.body
 	var code: int = route.code
 	var extra := ""

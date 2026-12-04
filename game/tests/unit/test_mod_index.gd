@@ -121,14 +121,14 @@ func test_refresh_caches_and_uses_etag() -> void:
 	server.routes["/v0/index.json"] = { "code": 200, "body": JSON.stringify(one(version_entry())), "etag": "\"v1\"" }
 	var url := base + "/v0/index.json"
 	var r: Dictionary = await ModIndex.refresh(http, url, true)
-	assert_eq(r.source, "network")
+	assert_eq(r.source, "network", r.warning)
 	assert_true(r.index.packages.has("omniabus.bus-linz-ag"))
 	assert_eq(server.requests[0].headers.get("user-agent"), ModHttp.user_agent(), "plain User-Agent")
 	assert_false(server.requests[0].headers.has("cookie"))
 	assert_false(server.requests[0].headers.has("if-none-match"))
 	r = await ModIndex.refresh(http, url, true)
 	assert_eq(server.requests[1].headers.get("if-none-match"), "\"v1\"", "conditional request")
-	assert_eq(r.source, "network")
+	assert_eq(r.source, "network", r.warning)
 	assert_true(r.index.packages.has("omniabus.bus-linz-ag"), "304 keeps the cached index")
 
 
@@ -206,5 +206,19 @@ func test_file_url_for_development() -> void:
 	f.close()
 	var http: ModHttp = add_to_tree(ModHttp.new())
 	var r: Dictionary = await ModIndex.refresh(http, "file://" + dir.path_join("index.json"), true)
-	assert_eq(r.source, "network")
+	assert_eq(r.source, "network", r.warning)
 	PackageArchive.remove_tree(dir)
+
+
+func test_split_url() -> void:
+	assert_eq(ModHttp._split_url("https://cdn-mods.omniabus.org/v0/index.json"),
+			{ "tls": true, "host": "cdn-mods.omniabus.org", "port": 443, "path": "/v0/index.json" })
+	assert_eq(ModHttp._split_url("http://127.0.0.1:8080/i.json#frag").path, "/i.json", "fragment dropped")
+	assert_eq(ModHttp._split_url("http://127.0.0.1:8080/i.json").port, 8080)
+	var v6 := ModHttp._split_url("https://[::1]:8443/x")
+	assert_eq([v6.host, v6.port, v6.path], ["::1", 8443, "/x"])
+	assert_eq(ModHttp._split_url("https://[2001:db8::1]/x").port, 443)
+	for bad in ["https://user@evil.org/x", "https://h:0/x", "https://h:99999/x", "https://h:abc/x",
+			"https://[::1/x", "https://:443/x"]:
+		assert_true(ModHttp._split_url(bad).has("error"), bad)
+		assert_false(ModHttp.url_problem(bad).is_empty(), "refused: " + bad)

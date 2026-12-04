@@ -316,3 +316,16 @@ func test_stalled_download_times_out() -> void:
 	installer.http.stall_timeout = 0.5
 	var r: Dictionary = await installer.http.fetch(base + "/hang", 100)
 	assert_eq(r.error, "Zeitüberschreitung")
+
+
+func test_broken_bodies_are_transport_errors() -> void:
+	server.routes["/short"] = { "raw": "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nonly a part" }
+	server.routes["/chunked"] = { "raw": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\n{\"a\":\r\n" }
+	for path in ["/short", "/chunked"]:
+		var r: Dictionary = await installer.http.fetch(base + path, 1000)
+		assert_true(r.error.begins_with("Übertragung abgebrochen"), "%s: %s" % [path, r.error])
+		assert_eq(r.body.size(), 0, "no partial body")
+	server.routes["/ok-chunked"] = { "raw": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n" }
+	var ok: Dictionary = await installer.http.fetch(base + "/ok-chunked", 1000)
+	assert_eq(ok.error, "")
+	assert_eq(ok.body.get_string_from_utf8(), "hello")
