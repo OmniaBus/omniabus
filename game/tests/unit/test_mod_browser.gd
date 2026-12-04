@@ -137,3 +137,27 @@ func test_main_menu_opens_the_browser() -> void:
 	await _wait_loaded(mods)
 	mods.back_button.pressed.emit()
 	assert_true(menu.home.visible, "back returns to the home screen")
+
+
+func test_back_while_the_index_loads_cancels_and_leaves() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start()
+	server.routes["/v0/index.json"] = { "hang": true }
+	game().set_setting("mods_index_url", base + "/v0/index.json")
+	game().set_setting("mods_allow_network", true)
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var b: Node = menu.open_mods()
+	for i in 30:
+		await tree.process_frame
+	assert_true(b._loading, "index still loading (server hangs)")
+	b.back_button.pressed.emit()  # what Esc / B do
+	assert_true(menu.stack.top_screen() == b, "not freed under the running fetch")
+	for i in 120:
+		if menu.stack.top_screen() != b:
+			break
+		await tree.process_frame
+	assert_true(menu.stack.top_screen() == menu.home, "left once the cancelled fetch returned")
+	for i in 3:
+		await tree.process_frame  # the freed browser's coroutines must not resume (runner fails on errors)

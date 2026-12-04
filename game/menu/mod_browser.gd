@@ -10,6 +10,7 @@ extends MenuScreen
 var installer: ModInstaller
 var _index = null  # ModIndex index or null
 var _loading := false  # an index refresh is running (no installs meanwhile)
+var _leave_after_load := false  # back was pressed during the refresh: leave once it returned
 var _index_url := ""
 var _rows: Array[Dictionary] = []  # shown rows: {id, entry, installed, best}
 var _installed := {}
@@ -96,9 +97,20 @@ func default_focus() -> Control:
 	return _search
 
 
-## No leaving mid-install: it would cut the worker off.
+## No leaving mid-install: it would cut the worker off. During an index refresh back cancels the
+## fetch and leaves as soon as it returned (one frame): freeing the screen right away would leave
+## the fetch coroutine running on a freed node.
 func can_go_back() -> bool:
-	return installer == null or not installer.busy
+	if installer == null:
+		return true
+	if installer.busy:
+		return false
+	if _loading:
+		_leave_after_load = true
+		installer.http.cancel()
+		_status.text = "Wird abgebrochen …"
+		return false
+	return true
 
 
 ## Reloads the index (network if allowed, else the cache) and the installed packages.
@@ -114,6 +126,10 @@ func refresh() -> void:
 	_index = r.index
 	_loading = false
 	_refresh.disabled = false
+	if _leave_after_load:
+		_leave_after_load = false
+		go_back()
+		return
 	if _index != null:
 		var withdrawn := ModInstaller.apply_withdrawals(_index)
 		if not withdrawn.is_empty():
