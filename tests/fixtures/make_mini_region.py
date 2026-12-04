@@ -39,6 +39,7 @@ LON, LAT = 14.2872, 48.3292  # a point in Linz; the west tile is the one contain
 SAMPLES = 33  # per edge; index 16 is the tile origin
 STEP = 0.01  # m per int16 unit
 GROUND_PALETTE = ["default", "forest", "water"]
+SURFACE_PALETTE = ["grass", "paved", "paving", "gravel", "sand", "lava"]
 A = 6378137.0
 F = 1.0 / 298.257223563
 E2 = F * (2.0 - F)
@@ -309,6 +310,10 @@ def write_region(out: Path, region_id: str, water: bool):
             z = min(tile.min + r * gc_spacing, tile.min + span)
             for _ in range(gc_n):
                 gc.append(GROUND_PALETTE.index("forest") if forest and z < 0.0 else 0)
+        # Surface raster (contract/ground, part surface.bin): 2 m cells, checkerboard of 16 m squares
+        # over every palette entry (the last name is unknown to the game: grass).
+        sf_n = math.ceil(span / 2.0 - 1e-6)
+        sf = bytes((c // 8 + r // 8) % len(SURFACE_PALETTE) for r in range(sf_n) for c in range(sf_n))
         xs = [c[0] for c in tile.corners]
         zs = [c[1] for c in tile.corners]
         meta = {
@@ -320,6 +325,8 @@ def write_region(out: Path, region_id: str, water: bool):
                         "min_x": tile.min, "min_z": tile.min, "offset": tile.offset, "step": STEP},
             "groundcover": {"encoding": "uint8", "width": gc_n, "depth": gc_n, "spacing": gc_spacing,
                             "min_x": tile.min, "min_z": tile.min, "palette": GROUND_PALETTE},
+            "surface": {"encoding": "uint8", "width": sf_n, "depth": sf_n, "spacing": 2.0,
+                        "min_x": tile.min, "min_z": tile.min, "palette": SURFACE_PALETTE},
             "lamps": {"count": len(tile.lamps), "record_floats": 13},
             "trees": {"count": len(tile.trees)},
             "roads": [{"osm_id": 2001, "highway": "secondary", "name": "Teststraße", "width": 6.0, "lanes": 2,
@@ -331,6 +338,7 @@ def write_region(out: Path, region_id: str, water: bool):
             "terrain.bin": terrain,
             "groundcover.bin": bytes(gc),
             "meshes.glb": tile.gltf.dump().encode("utf-8"),
+            "surface.bin": sf,
             "trees.bin": f32([v for t in tile.trees for v in t]),
         }
         if tile.lamps:
@@ -350,6 +358,8 @@ def write_region(out: Path, region_id: str, water: bool):
             (tile_dir / (key + ".zst")).write_bytes(stored)
             parts[key] = {"file": key + ".zst", **entry}
             if key == "water.bin":
+                parts[key]["part_version"] = 1
+            if key == "surface.bin":
                 parts[key]["part_version"] = 1
         manifest_tiles[tile.id] = {"format_version": fmt, "min_mesher": 1,
                                    "origin": {"lon": tile.origin[0], "lat": tile.origin[1]},

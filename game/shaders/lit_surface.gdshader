@@ -4,6 +4,8 @@
 // A top-down road mask (world/ground_mask.gd) adds gravel verges beside roads, worn path edges,
 // dusty road edges and gutters along kerbs. Street-light illumination is baked into the vertex
 // colour alpha by the importer and shown as emitted light at night.
+// Where the tile has a surface raster (ground_surface.gdshaderinc), paved, paving, gravel and sand
+// areas take the look of that type instead of the grass.
 // Weather (globals set by the sky clock): wet surfaces get darker and glossy with puddles in
 // noise "low spots" and along gutters. Snow (snow_mode): open ground turns white with the snow
 // cover in noise patches (slopes and forest floor last, verges first: the plough throws snow
@@ -60,7 +62,10 @@ uniform float salted = 0.0;  // how much the road wetness (salt slush) applies (
 uniform int snow_mode = 0;
 uniform float snow_from = 0.0;  // snow_mode 0: snow cover level where this surface starts to turn white
 
+#include "res://shaders/ground_surface.gdshaderinc"
+
 varying vec3 world_pos;
+varying vec2 surface_uv;
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -68,6 +73,7 @@ vec3 srgb_to_linear(vec3 c) {
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	surface_uv = ((surface_from_world * vec4(world_pos, 1.0)).xz - surface_rect.xy) * surface_rect.zw;
 }
 
 void fragment() {
@@ -77,6 +83,46 @@ void fragment() {
 	float n_macro = texture(ground_noise, p / 800.0).r;
 	float n_mid = texture(ground_noise, mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * p / 210.0).r;
 	float variation = (n_macro - 0.5) * 0.8 + (n_mid - 0.5) * 0.6;
+
+	// Surface type of the ground here (0 = the material's own look, i.e. grass).
+	int hard = 0;
+	// Derivatives are taken here, in uniform control flow (they are undefined inside branches
+	// that neighbouring pixels do not all take, e.g. at the borders between surface types).
+	vec2 su_dx = dFdx(surface_uv);
+	vec2 su_dy = dFdy(surface_uv);
+	vec2 p_dx = dFdx(p);  // also for the edge and puddle code below, whose branches vary per pixel
+	vec2 p_dy = dFdy(p);  // where the surface type changes
+	if (surface_rect.z > 0.0) {
+		hard = hard_type_smooth(surface_uv, (texture(ground_noise, p / 9.0).r - 0.5) * vec2(1.4, 1.0));
+	}
+	float l_macro = macro_amount;
+	float l_tile = tile_size;
+	vec3 l_mean = texture_mean;
+	float l_tex_rough = texture_roughness;
+	float l_nstrength = normal_strength;
+	float l_detail = detail_amount;
+	bool l_rotate = rotate_second_scale;
+	float l_wet = wet_response;
+	float l_puddle = puddle_amount;
+	float l_snow_from = snow_from;
+	int l_snow_mode = snow_mode;
+	float l_lamp = lamp_strength;
+	int l_edge = edge_mode;
+	if (hard > 0) {
+		l_macro = hard_colour[hard].a;
+		l_tile = hard_tex[hard].x;
+		l_mean = hard_mean[hard].rgb;
+		l_tex_rough = hard_mean[hard].a;
+		l_nstrength = hard_tex[hard].y;
+		l_detail = hard_tex[hard].z;
+		l_rotate = hard_tex[hard].w > 0.5;
+		l_wet = hard_wet[hard].x;
+		l_puddle = hard_wet[hard].y;
+		l_snow_from = hard_wet[hard].z;
+		l_snow_mode = 0;  // generic: white from the cover level of the surface
+		l_lamp = hard_wet[hard].w;
+		l_edge = 0;
+	}
 
 	vec3 base = use_vertex_rgb ? srgb_to_linear(COLOR.rgb) : albedo_color;
 	float green = 0.0;
@@ -89,31 +135,64 @@ void fragment() {
 		vec3 patches = mix(base * vec3(0.86, 1.0, 0.82), base * vec3(1.22, 1.1, 0.72), dry);
 		base = mix(base, patches, green * macro_hue);
 	}
-	base *= 1.0 + macro_amount * variation;
+	if (surface_rect.z > 0.0) {
+		vec3 grass_base = base;
+		if (hard > 0) {
+			base = hard_colour[hard].rgb;  // no seasonal hue on hard ground
+			green = 0.0;
+		}
+		// Far away the 2 m cells are smaller than a pixel and would flicker: average a few
+		// taps over the pixel's footprint instead.
+		float far_hard = smoothstep(70.0, 140.0, dist);
+		if (far_hard > 0.0) {
+			vec3 sum = vec3(0.0);
+			for (int i = 0; i < 4; i++) {
+				vec2 o = vec2(i % 2 == 0 ? -0.3 : 0.3, i < 2 ? -0.1 : 0.1);
+				int t = hard_type_smooth(surface_uv + su_dx * o.x + su_dy * o.y, vec2(0.0));
+				sum += t > 0 ? hard_colour[t].rgb : grass_base;
+			}
+			base = mix(base, sum * 0.25, far_hard);
+		}
+	}
+	base *= 1.0 + l_macro * variation;
 
 	float rough = roughness_value;
 	float lum_ratio = 1.0;
 	vec3 n_ws = vec3(0.0, 1.0, 0.0);  // world normal; only written for textured surfaces
 	if (use_texture) {
-		vec2 uv = p / tile_size;
-		vec2 uv2 = (rotate_second_scale ? mat2(vec2(0.6, -0.8), vec2(0.8, 0.6)) * p : p) / (tile_size * 3.7)
+		vec2 uv = p / l_tile;
+		vec2 uv2 = (l_rotate ? mat2(vec2(0.6, -0.8), vec2(0.8, 0.6)) * p : p) / (l_tile * 3.7)
 				+ vec2(0.37, 0.71);
 		// Two scales blended by the noise: breaks up visible repetition.
 		float w = smoothstep(0.3, 0.7, n_mid);
-		vec3 tex = mix(texture(albedo_tex, uv).rgb, texture(albedo_tex, uv2).rgb, w * 0.7);
+		// Explicit derivatives, taken in uniform control flow: the surface type differs between
+		// neighbouring pixels at its borders, where implicit ones are undefined.
+		// The maps are linear in p, so the gradients follow from p's (taken above) and this
+		// pixel's repeat length and rotation.
+		mat2 rot = l_rotate ? mat2(vec2(0.6, -0.8), vec2(0.8, 0.6)) : mat2(1.0);
+		vec2 dx = p_dx / l_tile;
+		vec2 dy = p_dy / l_tile;
+		vec2 dx2 = rot * p_dx / (l_tile * 3.7);
+		vec2 dy2 = rot * p_dy / (l_tile * 3.7);
+		vec3 tex;
+		if (hard > 0) {
+			tex = mix(hard_albedo_fetch(hard, uv, dx, dy), hard_albedo_fetch(hard, uv2, dx2, dy2), w * 0.7);
+		} else {
+			tex = mix(textureGrad(albedo_tex, uv, dx, dy).rgb, textureGrad(albedo_tex, uv2, dx2, dy2).rgb, w * 0.7);
+		}
 		// Detail ~1 on average, so the material/ground colour is kept: mostly the brightness
 		// variation of the texture, with a little of its own hue.
-		lum_ratio = dot(tex, vec3(0.3, 0.6, 0.1)) / dot(texture_mean, vec3(0.3, 0.6, 0.1));
-		vec3 detail = clamp(mix(vec3(lum_ratio), tex / max(texture_mean, vec3(0.02)), 0.3), 0.0, 2.5);
+		lum_ratio = dot(tex, vec3(0.3, 0.6, 0.1)) / dot(l_mean, vec3(0.3, 0.6, 0.1));
+		vec3 detail = clamp(mix(vec3(lum_ratio), tex / max(l_mean, vec3(0.02)), 0.3), 0.0, 2.5);
 		// Far away the texture's own repeats would show as a grid: fade its contrast, the noise
 		// variation above remains.
 		float far = smoothstep(40.0, 260.0, dist);
-		base = clamp(base * mix(vec3(1.0), detail, detail_amount * (1.0 - 0.65 * far)), 0.0, 1.0);
+		base = clamp(base * mix(vec3(1.0), detail, l_detail * (1.0 - 0.65 * far)), 0.0, 1.0);
 		// Crevices are darker and rougher; patches from the noise (polished or damp spots).
-		float tex_rough = texture_roughness - (lum_ratio - 1.0) * 0.05 + (n_mid - 0.5) * 0.12;
+		float tex_rough = l_tex_rough - (lum_ratio - 1.0) * 0.05 + (n_mid - 0.5) * 0.12;
 		rough = clamp(mix(rough, tex_rough, 0.7), 0.0, 1.0);
-		vec3 nm = texture(normal_tex, uv).rgb * 2.0 - 1.0;
-		n_ws = normalize(vec3(nm.x * normal_strength, 1.0, -nm.y * normal_strength));
+		vec3 nm = (hard > 0 ? hard_normal_fetch(hard, uv, dx, dy) : textureGrad(normal_tex, uv, dx, dy).rgb) * 2.0 - 1.0;
+		n_ws = normalize(vec3(nm.x * l_nstrength, 1.0, -nm.y * l_nstrength));
 	}
 	if (use_vertex_rgb) {
 		// Green ground cover follows the season (after the texture, whose own green would come
@@ -136,10 +215,10 @@ void fragment() {
 	// road mask leaves covered places out, so roads there skip the edge effects.
 	vec4 covered = cover_at(world_pos);
 	float under = under_cover(world_pos, covered);
-	if (edge_mode != 0 && road_mask_rect.z > 0.0 && !(edge_mode == 2 && under > 0.5)) {
+	if (l_edge != 0 && road_mask_rect.z > 0.0 && !(l_edge == 2 && under > 0.5)) {
 		vec2 muv = (p - road_mask_rect.xy) * road_mask_rect.zw;
 		// Never sharper than the pixel footprint, so distant edges don't shimmer.
-		float lod = log2(max(length(dFdx(p)), length(dFdy(p))) / road_mask_texel);
+		float lod = log2(max(length(p_dx), length(p_dy)) / road_mask_texel);
 		vec2 near_mask = textureLod(road_mask, muv, max(lod, 0.6)).rg;  // ~1 m falloff
 		vec2 wide_mask = textureLod(road_mask, muv, max(lod, 2.0)).rg;  // ~4 m falloff
 		// Thresholds hold for the sharp levels only: fade the narrow bands out once the
@@ -147,10 +226,10 @@ void fragment() {
 		float near_fade = 1.0 - smoothstep(1.5, 3.0, lod);
 		float wide_fade = 1.0 - smoothstep(3.0, 4.5, lod);
 		// Wobbly edges: fine noise plus the grain of the surface texture.
-		n_fine = texture(ground_noise, p / 14.0).r;
+		n_fine = textureGrad(ground_noise, p / 14.0, p_dx / 14.0, p_dy / 14.0).r;
 		float wobble = (n_fine - 0.5) * 0.35 + (lum_ratio - 1.0) * 0.2;
 		vec3 grit = verge_color * mix(1.0, lum_ratio, 0.4);
-		if (edge_mode == 1) {
+		if (l_edge == 1) {
 			// Gravel shoulder hugging the carriageway, a narrower worn strip along paths, and
 			// a few metres of drier, dustier grass beyond.
 			float shoulder = smoothstep(0.15, 0.3, near_mask.r + wobble * 0.6);
@@ -178,16 +257,16 @@ void fragment() {
 
 	// Salt slush makes roads damp and dark, less glossy than rain; puddles only come from rain.
 	float wetness = max(weather_wetness, weather_road_wet * salted * 0.75);
-	if (wetness > 0.0 && wet_response > 0.0) {
-		float wet = wetness * wet_response * (1.0 - under);
+	if (wetness > 0.0 && l_wet > 0.0) {
+		float wet = wetness * l_wet * (1.0 - under);
 		// Water fills the pores: darker and much glossier (a salt film less so).
 		base *= mix(1.0, 0.6, wet);
-		rough = mix(rough, 0.2, max(weather_wetness, weather_road_wet * salted * 0.4) * wet_response * (1.0 - under));
-		if (puddle_amount > 0.0 && use_texture && weather_wetness > 0.0 && under < 0.5) {
+		rough = mix(rough, 0.2, max(weather_wetness, weather_road_wet * salted * 0.4) * l_wet * (1.0 - under));
+		if (l_puddle > 0.0 && use_texture && weather_wetness > 0.0 && under < 0.5) {
 			// Puddles grow out of the low spots (fine noise) and the gutters as it gets wetter.
-			float n_p = n_fine >= 0.0 ? n_fine : texture(ground_noise, p / 14.0).r;
+			float n_p = n_fine >= 0.0 ? n_fine : textureGrad(ground_noise, p / 14.0, p_dx / 14.0, p_dy / 14.0).r;
 			float level = n_p * 0.75 + n_mid * 0.25 + gutter * 0.3;
-			float puddle = smoothstep(0.0, 0.03, level - (1.08 - 0.45 * weather_wetness)) * puddle_amount;
+			float puddle = smoothstep(0.0, 0.03, level - (1.08 - 0.45 * weather_wetness)) * l_puddle;
 			base *= 1.0 - 0.2 * puddle;
 			rough = mix(rough, 0.03, puddle);
 			n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), puddle));
@@ -201,12 +280,12 @@ void fragment() {
 		float up = abs(normalize(cross(dFdx(world_pos), dFdy(world_pos))).y);
 		float s = 0.0;
 		vec3 snow_col = vec3(0.8, 0.82, 0.86);
-		if (snow_mode == 1) {
+		if (l_snow_mode == 1) {
 			// Thin cover: grass pokes through, slopes and the forest floor stay patchy longest;
 			// the verges get the ploughed snow from the road.
 			float cover = weather_snow * (1.0 + 0.6 * near_road) + breakup * 0.9 - (1.0 - up) * 1.5 - forest * 0.3;
 			s = smoothstep(0.25, 0.5, cover) * mix(0.8, 1.0, weather_snow);
-		} else if (snow_mode == 2) {
+		} else if (l_snow_mode == 2) {
 			// Cleared: only a fresh layer in heavy snowfall, broken up by the traffic.
 			float layer = weather_road_snow * (1.0 + breakup);
 			s = smoothstep(0.0, 0.5, layer) * 0.88;
@@ -222,16 +301,16 @@ void fragment() {
 			n_ws = normalize(mix(n_ws, vec3(0.0, 1.0, 0.0), slush * 0.8));
 			s = max(s, berm * (0.85 + 0.15 * breakup));
 			snow_col = mix(snow_col, vec3(0.74, 0.75, 0.78), berm);  // piled up, grit and exhaust on it
-		} else if (snow_mode == 3) {
+		} else if (l_snow_mode == 3) {
 			// Shovelled and trampled: patchy, greyish; a fresh layer while it snows hard.
 			float cover = weather_snow * 0.7 + weather_road_snow * 0.5 + breakup * 1.2 - 0.35;
 			s = smoothstep(0.05, 0.35, cover) * 0.9;
 			snow_col = vec3(0.68, 0.69, 0.72);
-		} else if (snow_mode == 4) {
+		} else if (l_snow_mode == 4) {
 			s = smoothstep(0.0, 0.5, weather_road_snow * (1.0 + breakup)) * 0.88;
 			snow_col = vec3(0.64, 0.65, 0.68);
 		} else {
-			float cover = weather_snow - snow_from + breakup * 0.7 + snow_edge * 0.3;
+			float cover = weather_snow - l_snow_from + breakup * 0.7 + snow_edge * 0.3;
 			s = smoothstep(0.0, 0.25, cover);
 		}
 		s *= smoothstep(0.55, 0.85, up) * (1.0 - under);
@@ -247,7 +326,7 @@ void fragment() {
 	}
 	// Lit surfaces look like their own colour under warm light; a small floor keeps dark
 	// asphalt from swallowing the light completely.
-	EMISSION = (base * 0.8 + vec3(0.025)) * lamp_color * COLOR.a * lamp_strength * night_level;
+	EMISSION = (base * 0.8 + vec3(0.025)) * lamp_color * COLOR.a * l_lamp * night_level;
 	float tunnel = under * covered.g;
 	AO = mix(1.0, 0.08, tunnel);
 	AO_LIGHT_AFFECT = tunnel;

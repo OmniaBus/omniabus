@@ -255,6 +255,29 @@ raster that does not cover the terrain exactly this way).
   semantics, the game decides the look (`game/world/ground_cover.gd`); unknown names get the
   default look.
 
+### `surface.bin` (optional, `part_version` 1, contract/ground)
+
+Hard ground surfaces. Without it the free ground is grass (the look the ground-cover colours
+give); a game that does not know the part ignores it. Declared in the manifest tile entry's `parts`
+with `"part_version": 1` (a newer version than the game reads: the part is ignored, with a
+warning). `tile.json` carries `"surface": { "encoding": "uint8", "spacing": 2.0, "min_x", "min_z",
+"width", "depth", "palette": [...] }`.
+
+- **Cells**, not point samples, row-major, row 0 north (= `min_z`): cell `(r, c)` covers
+  `x ∈ [min_x + c·spacing, +spacing)`, `z ∈ [min_z + r·spacing, +spacing)` in the tile frame;
+  `min_x/min_z` equal the terrain's, `width = ceil((bounds.max_x − min_x) / spacing)`, `depth`
+  likewise (cells outside the corner quad are never drawn). `spacing` 1–8 m (2 m expected),
+  at most 8192 cells per axis, `raw_size` ≤ 16 MiB; the file holds `width · depth` bytes.
+- Value = index into `palette` (≤ 32 names; an index beyond the list = grass). Names: `grass`
+  (index 0 by convention), `paved` (asphalt: car parks, yards, courts), `paving` (setts and
+  paving stones: squares, pedestrian areas), `gravel`, `sand` (sand, bare soil, scree).
+  Accepted aliases: `asphalt`, `concrete` → paved; `paving_stones`, `sett`, `cobblestone` →
+  paving; `compacted`, `fine_gravel` → gravel; `dirt`, `soil`, `ground`, `earth` → sand.
+  **Unknown names are grass.**
+- The raster classifies only the free ground; roads, sidewalks and buildings are meshes on top.
+  The game reads one cell per pixel (no blending between types; diagonal edges are smoothed by
+  the coverage of the four nearest cells) and decides the look (`game/world/surface_map.gd`).
+
 ### Bridges and tunnels in the game (not part of the format)
 
 The C++ `StructureBuilder` (`src/structures/`) meshes every deck (slab on a narrower girder, or a
