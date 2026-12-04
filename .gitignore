@@ -74,5 +74,5 @@ __pycache__/
 !/game/vehicles/default/
 
 # Core dumps (a crashing test writes them into the working directory)
-core
-core.[0-9]*
+/core
+/core.[0-9]*
