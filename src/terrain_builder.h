@@ -7,6 +7,8 @@
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 
+#include "terrain/terrain_mesher.h"
+
 namespace godot {
 
 // Tile terrain (format 0.4): decodes `terrain.bin` and meshes the heightfield into chunked LOD
@@ -27,6 +29,9 @@ public:
 	// Whether the terrain grid (tile.json `terrain`) is valid and within MAX_SIDE / MAX_VERTICES.
 	// Call before decoding: refuses absurd grids before anything large is allocated.
 	static bool check_grid(const Dictionary &terrain);
+
+	// Format 0.7 `corners` ([[x, z] NW, NE, SE, SW]) into `quad`; false with an error if invalid.
+	static bool parse_clip(const Variant &corners, omnia::terrain::ClipQuad &quad);
 
 	// `terrain.bin` (encoding int16-le-pred2d-zstd) -> heights in metres (offset + q * step),
 	// row-major. Empty with an error on a malformed file.

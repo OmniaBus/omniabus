@@ -227,6 +227,7 @@ int main() {
 		{ "lua sandbox", run_lua_sandbox_tests },
 		{ "bus package", run_bus_package_tests },
 		{ "terrain", run_terrain_tests },
+		{ "water", run_water_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {

@@ -1,4 +1,4 @@
-# Tile format v0 (`format_version` "0.7")
+# Tile format v0 (`format_version` "0.8")
 
 > **Status: experimental.** v0 exists to get the first Linz map into the game. Breaking
 > changes are allowed until the MVP; every change bumps `format_version`.
@@ -9,6 +9,9 @@ The per-tile parts (`terrain.bin`, `groundcover.bin`, `lamps.bin`, `trees.bin`, 
 their 0.4 encodings (described further down); what changed is how they are packaged, the frame and
 which keys `tile.json` has. A 0.4 tile directory still loads for one release (as a one-tile region).
 
+Since 0.8 a tile may have **water** (optional part `water.bin`, [below](#water-since-08)); a 0.7
+region (no water) still loads.
+
 ## Regions (since 0.7)
 
 A region is a directory (e.g. `~/OmniaBus/data/tiles/linz38/`):
@@ -16,7 +19,7 @@ A region is a directory (e.g. `~/OmniaBus/data/tiles/linz38/`):
 ```
 linz38/manifest.json
 linz38/<z>/<x>/<y>/<part>.zst      <part> in tile.json, terrain.bin, groundcover.bin, meshes.glb,
-                                    lamps.bin, trees.bin
+                                    lamps.bin, trees.bin, water.bin (0.8)
 ```
 
 The game finds regions as subdirectories with a `manifest.json` of `~/OmniaBus/data/tiles`,
@@ -57,10 +60,14 @@ it before decompressing, then checks that the frame yields exactly `raw_size` by
 ```
 
 - Tile ids are `"z/x/y"`. `tile.json`, `terrain.bin`, `groundcover.bin` and `meshes.glb` are required,
-  `lamps.bin` and `trees.bin` optional. Each part needs `sha256` (lowercase hex) and `raw_size`;
+  `lamps.bin`, `trees.bin` and `water.bin` (0.8) optional. The manifest's `format_version` and every
+  tile's (and its `tile.json`'s) are the same. Each part needs `sha256` (lowercase hex) and `raw_size`;
   `file` is optional and, if present, must be `"<part>.zst"`. The game refuses parts whose
-  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin 32 MiB;
-  trees.bin 64 MiB; meshes.glb 256 MiB.
+  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin, water.bin
+  32 MiB; trees.bin 64 MiB; meshes.glb 256 MiB.
+- Feature parts added after 0.7 (`water.bin`, …) carry a `part_version` (integer ≥ 1, missing = 1) in
+  their parts entry. A game that reads an older version of that part skips it with a warning (the
+  tile still loads); parts it does not know at all are ignored.
 - At most 1024 tiles per region (the game loads a region as a whole until tiles stream, ADR 0017).
 - `min_mesher`: version of the game's terrain mesher the tile needs; the game (mesher 1) refuses
   tiles that need a newer one.
@@ -111,6 +118,50 @@ As in 0.4 (below) with these differences:
 - Routes are stitched from their pieces in the scene frame (the duplicate joint point is dropped).
 - Start places are `{tile_dir, tile, position, heading}` in the frame of the stop's tile. A route in
   both a 0.4 tile and a 0.7 region (same relation and stop) is listed once, from the newer format.
+
+## Water (since 0.8)
+
+Optional part `water.bin` (`part_version` 1) with water areas (lakes, rivers, ponds, …) and
+waterways as lines. `tile.json` then has `"water": { "encoding": "omniabus-water-v1", "areas": N,
+"lines": M }` with the counts of the part; tiles without water have neither.
+
+Binary, little-endian, packed (no padding), all coordinates in the tile frame, `y` = the **water
+surface** (ellipsoidal height) at that vertex — rivers fall downstream vertex by vertex, lakes are
+level:
+
+```
+header   16 B   char[4] "OBWT", u32 version = 1, u32 area_count, u32 line_count
+area     16 B   u8 kind, u8 flags, u8 osm_type, u8 0, u32 ring_count (>= 1), u64 osm_id
+                then ring_count rings: u32 n (>= 3), n x f32 (x, y, z)
+line     20 B   u8 kind, u8 flags, u8 osm_type, u8 0, u32 point_count (>= 2), u64 osm_id, f32 width
+                then point_count x f32 (x, y, z)
+```
+
+- Areas: ring 0 is the outline, further rings are islands; any orientation, no repeated closing
+  vertex. `kind` 0 lake (also reservoirs, harbours, oxbows), 1 pond (may freeze in winter; also any
+  standing water < 0.5 ha), 2 river, 3 canal, 4 sea (from coastline water polygons, `osm_type` 0).
+  Areas never overlap (the importer de-overlaps them); one OSM area may yield several areas.
+- Lines: in **flow direction**; `kind` 0 river, 1 stream, 2 canal, 3 ditch/drain; `width` in metres
+  (0 < width ≤ 500, from OSM `width` or a default per kind). Points at most 10 m apart. Culverts and
+  underground waterways are left out.
+- `flags`: bit 0 intermittent; bit 1 (lines) **in area**: the line runs inside a water area — it is
+  not drawn, it only gives the area its flow direction. Lines are split where they enter an area.
+- `osm_type` 1 way, 2 relation, 0 none.
+- Seams: areas are clipped to the tile's ownership area along its geodetic boundary (densified with
+  32 points per edge), with the same vertices on both sides; lines are cut at the tile edge on one
+  of their segments, the cut point is in both tiles.
+- The importer carves the terrain below areas and along lines, so the surface is above the ground
+  (no terrain pokes through; the carved ground is what wheels touch — water has no collision).
+- Limits (the game refuses the tile above them): 1 M area vertices and 1 M line points per tile,
+  65 535 rings per area, coordinates finite and within 50 km of the origin, heights within ±10 km.
+
+### Water in the game (not part of the format)
+
+The C++ `WaterBuilder` (`src/water/`) triangulates the areas (earcut), cuts them into 32 m cells
+(flow and culling resolution) and 256 m chunks `water_<row>_<col>`, and gives every vertex the
+flow velocity of the nearest in-area line (river 1.2 m/s, canal 0.3 m/s; standing water 0).
+Waterways outside areas become strips `stream_<row>_<col>` (densified to 2 m, square ends, lifted
+onto the finest terrain mesh so it never covers them). Shaders: `shaders/water*.gdshader`.
 
 ## Parts (encodings since 0.4)
 
@@ -225,7 +276,10 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## Changelog
 
-- 0.7 (ADR 0012, migration steps 0.5 + 0.7; placed objects follow as 0.8): regions of Web-Mercator
+- 0.8: optional part `water.bin` (water areas, waterways, flow direction, surface heights; per-part
+  `part_version`); unknown parts are ignored. Placed objects move to the next version (0.9).
+
+- 0.7 (ADR 0012, migration steps 0.5 + 0.7; placed objects follow later, now 0.9): regions of Web-Mercator
   z14 tiles with a `manifest.json` (sha256, sizes, lines, spawn) and every part zstd-compressed in
   `<z>/<x>/<y>/<part>.zst`; frame `enu-v1` (true ENU via ECEF, ellipsoidal heights, tile `corners`);
   square 1025² terrain grid with overlap; route pieces per tile stitched by the game; stops owned by
@@ -246,5 +300,5 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 ## v0 limitations
 
 No intersection polygons, bridges or tunnels
-(tunnels are skipped), no building multipolygons/parts, no placed objects (0.8), no streaming
+(tunnels are skipped), no building multipolygons/parts, no placed objects (0.9), no streaming
 (a region loads as a whole).

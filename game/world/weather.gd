@@ -48,6 +48,7 @@ const FLASH_MIN_GAP := 6.0  ## s (real time) between lightning flashes at the mo
 var conditions := {}
 var wetness := 0.0  ## 0 dry .. 1 soaked (puddles from ~0.5)
 var snow_cover := 0.0  ## 0 none .. 1 closed snow cover (also on roads)
+var ice := 0.0  ## 0 open water .. 1 ponds frozen over (after days of frost)
 var wind := Vector3.ZERO  ## current wind including gusts, m/s, world space (x east, z south)
 var wind_direction := Vector2(1.0, 0.0)  ## unit vector the wind blows toward (world x, z)
 var wind_speed := 0.0  ## mean wind speed, m/s
@@ -229,6 +230,7 @@ func update(unix_utc: float, dt_game: float, dt_real: float) -> void:
 func settle(unix_utc: float) -> void:
 	wetness = 0.0
 	snow_cover = 0.0
+	ice = 0.0
 	var t := unix_utc - SETTLE_HOURS * 3600.0
 	while t < unix_utc:
 		var step := minf(SETTLE_STEP, unix_utc - t)
@@ -257,6 +259,12 @@ func _accumulate(c: Dictionary, dt: float) -> void:
 		wetness = move_toward(wetness, 0.0, dt * rate / 5400.0)
 	if temp > 0.5:
 		wetness = maxf(wetness, minf(snow_cover * 2.0, 0.6))
+	# Ponds freeze over in about a day at -5 °C (two at -3 °C) and thaw in about a day at 3 °C.
+	if temp < -1.0:
+		ice += dt * (-1.0 - temp) / 345600.0
+	elif temp > 1.0:
+		ice -= dt * (temp - 1.0) / 172800.0
+	ice = clampf(ice, 0.0, 1.0)
 
 
 func _update_wind(unix_utc: float) -> void:

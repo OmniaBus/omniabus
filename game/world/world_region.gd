@@ -1,13 +1,14 @@
 class_name WorldRegion
 extends RefCounted
-## A region of map tiles on disk (format 0.7, docs/formats/tile-v0.md): `manifest.json` plus one
+## A region of map tiles on disk (format 0.7/0.8, docs/formats/tile-v0.md): `manifest.json` plus one
 ## zstd-compressed file per tile part in `<z>/<x>/<y>/<part>.zst`. Every part is checked against
 ## the manifest's sha256 before use; each tile has its own East-North-Up frame (`enu-v1`) and
 ## the region is shown in the frame of one anchor tile (Geo.frame_transform).
 ## A format 0.4 tile directory (`tile.json` + plain part files) opens as a one-tile region; that
 ## fallback stays for one release.
 
-const FORMAT := "0.7"
+const FORMAT := "0.8"  # newest region format
+const FORMATS := ["0.7", "0.8"]  # 0.8 = 0.7 + optional part water.bin
 const LEGACY_FORMAT := "0.4"
 const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a newer game
 ## Largest decompressed size per part (bytes), checked before anything is allocated: generous
@@ -15,13 +16,16 @@ const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a 
 ## that a hostile manifest cannot make the game reserve gigabytes.
 const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 * 1024,
 	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
-	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024}
+	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024, "water.bin": 32 * 1024 * 1024}
 ## Tiles per region: the game loads a whole region at once (Linz: 24) until tiles stream
 ## (ADR 0017); also bounds what a hostile manifest makes the game validate and load.
 const MAX_TILES := 1024
 const MAX_EXTENT := 50000.0  # m from a tile's origin: bounds and corners beyond that are no tile
-const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin"]
-const OPTIONAL_PARTS := ["lamps.bin", "trees.bin"]
+const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin", "water.bin"]
+const OPTIONAL_PARTS := ["lamps.bin", "trees.bin", "water.bin"]
+## Newest `part_version` this game reads per optional feature part (manifest parts entry; missing
+## = 1). A tile with a newer one still loads, without that part (has_part() is false).
+const PART_VERSIONS := {"water.bin": 1}
 ## 0.4: tile.json keys of the parts, by part name.
 const LEGACY_KEYS := {"terrain.bin": "terrain", "groundcover.bin": "groundcover", "meshes.glb": "meshes",
 	"lamps.bin": "lamps", "trees.bin": "trees"}
@@ -34,6 +38,7 @@ var legacy := false  # format 0.4 single tile
 var manifest: Dictionary  # 0.4: the tile.json
 var _metas := {}  # tile id -> tile.json (parsed, checked)
 var _verify_legacy := true
+var _unknown_parts: Array = []  # part names already logged as unknown or too new
 
 
 ## Whether `path` holds a region (manifest.json) or a format 0.4 tile (tile.json).
@@ -82,8 +87,8 @@ func _open_manifest(path: String) -> Error:
 		return ERR_FILE_UNRECOGNIZED
 	manifest = parsed
 	format_version = str(manifest.get("format_version", ""))
-	if format_version != FORMAT:
-		push_error("region format %s, expected %s (%s)" % [format_version, FORMAT, path])
+	if not format_version in FORMATS:
+		push_error("region format %s, expected one of %s (%s)" % [format_version, FORMATS, path])
 		return ERR_FILE_UNRECOGNIZED
 	id = str(manifest.get("id", ""))
 	name = str(manifest.get("name", id))
@@ -110,8 +115,8 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 	if not entry is Dictionary or not entry.get("parts") is Dictionary:
 		push_error("region %s: tile %s has no parts" % [id, key])
 		return ERR_FILE_CORRUPT
-	if str(entry.get("format_version", "")) != FORMAT:
-		push_error("region %s: tile %s has format %s, expected %s" % [id, key, entry.get("format_version"), FORMAT])
+	if str(entry.get("format_version", "")) != format_version:
+		push_error("region %s: tile %s has format %s, expected %s" % [id, key, entry.get("format_version"), format_version])
 		return ERR_FILE_UNRECOGNIZED
 	var mesher: Variant = entry.get("min_mesher", 1)
 	if not (mesher is float or mesher is int) or int(mesher) > MESHER_VERSION:
@@ -133,7 +138,31 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 		if p.has("file") and p.file != part + ".zst":
 			push_error("region %s: tile %s part '%s' names file '%s', expected '%s.zst'" % [id, key, part, p.file, part])
 			return ERR_FILE_CORRUPT
+		if p.has("part_version") and not (_is_count(p.part_version) and int(p.part_version) >= 1):
+			push_error("region %s: tile %s part '%s' has an invalid part_version" % [id, key, part])
+			return ERR_FILE_CORRUPT
+	for part: Variant in entry.parts:
+		if not part in PARTS and not part in _unknown_parts:
+			_unknown_parts.append(part)
+			print("region %s: ignoring unknown part '%s' (newer format)" % [id, part])
 	return OK
+
+
+## Whether tile `tile_id` has the optional part `part_name` in a version this game reads (a
+## newer `part_version` is skipped with a warning, once per part).
+func has_part(tile_id: String, part_name: String) -> bool:
+	if legacy:
+		return manifest.has(LEGACY_KEYS.get(part_name, ""))
+	var p: Variant = manifest.tiles.get(tile_id, {}).get("parts", {}).get(part_name)
+	if not p is Dictionary:
+		return false
+	if int(p.get("part_version", 1)) > int(PART_VERSIONS.get(part_name, 1)):
+		if not part_name in _unknown_parts:
+			_unknown_parts.append(part_name)
+			push_warning("region %s: part '%s' version %s is newer than this game reads (%d): skipped"
+				% [id, part_name, int(p.part_version), PART_VERSIONS.get(part_name, 1)])
+		return false
+	return true
 
 
 static func _is_count(v: Variant) -> bool:
@@ -147,7 +176,7 @@ func _open_legacy(path: String) -> Error:
 	manifest = parsed
 	format_version = str(manifest.get("format_version", ""))
 	if format_version != LEGACY_FORMAT:
-		push_error("tile format %s, expected %s or a %s region" % [format_version, LEGACY_FORMAT, FORMAT])
+		push_error("tile format %s, expected %s or a region of %s" % [format_version, LEGACY_FORMAT, FORMATS])
 		return ERR_FILE_UNRECOGNIZED
 	legacy = true
 	id = str(manifest.get("id", ""))
@@ -236,8 +265,8 @@ func meta(tile_id: String) -> Dictionary:
 	if bytes.is_empty():
 		return {}
 	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
-	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile" or parsed.get("format_version") != FORMAT:
-		push_error("region %s: tile %s: tile.json is not an OmniaBus tile %s" % [id, tile_id, FORMAT])
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile" or parsed.get("format_version") != format_version:
+		push_error("region %s: tile %s: tile.json is not an OmniaBus tile %s" % [id, tile_id, format_version])
 		return {}
 	var t: Dictionary = parsed
 	var origin: Variant = t.get("origin")
@@ -411,7 +440,7 @@ static func _arr(v: Vector3) -> Array:
 ## sha256 matches. Fails loudly: a tile with a missing, renamed or damaged part must not load.
 static func verify_legacy_parts(path: String, t: Dictionary) -> Error:
 	for part_name in PARTS:
-		if part_name == "tile.json":
+		if not LEGACY_KEYS.has(part_name):  # tile.json itself, parts newer than 0.4
 			continue
 		var key: String = LEGACY_KEYS[part_name]
 		if not t.has(key):
