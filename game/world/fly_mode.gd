@@ -66,7 +66,18 @@ func _ready() -> void:
 	camera.fov = 70.0
 	add_child(camera)
 	if OS.get_environment("OMNIABUS_FLY") == "1" or Game.start_place.get("fly", false):
-		enter.call_deferred()
+		if _world and _world.get("loading"):  # menu start: the bus is placed when the region is in
+			_world.load_finished.connect(func(err: Error) -> void:
+				if err == OK:
+					_start_flying(), CONNECT_ONE_SHOT)
+		else:
+			_start_flying.call_deferred()
+
+
+## Starts flying behind the bus (a start in fly mode).
+func _start_flying() -> void:
+	enter()
+	to_bus()
 
 
 func _notification(what: int) -> void:

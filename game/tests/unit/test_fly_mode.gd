@@ -23,11 +23,12 @@ func before_each() -> void:
 
 func after_each() -> void:
 	game().start_place = {}
+	tree.paused = false  # a background load pauses the tree
 	REGION_TEST.new()._remove_tree(ProjectSettings.globalize_path(REGION_TEST.COPY))
 
 
 ## Bus stand-in (the controls fly mode touches), bus camera, TileWorld and fly mode like linz.tscn.
-func _scene(collision_reach := -1.0) -> Node:
+func _scene(collision_reach := -1.0, background := false) -> Node:
 	var root := Node3D.new()
 	var bus := Node3D.new()
 	bus.name = "Bus"
@@ -49,6 +50,7 @@ func _scene(collision_reach := -1.0) -> Node:
 	world.bus_path = NodePath("../Bus")
 	if collision_reach >= 0.0:
 		world.collision_reach = collision_reach
+	world.async_load = background
 	root.add_child(world)
 	var rig: Camera3D = RIG.new()
 	rig.name = "Camera"
@@ -142,6 +144,20 @@ func test_env_starts_in_fly_mode() -> void:
 	var fly := _scene()
 	await tree.process_frame
 	assert_true(fly.active, "OMNIABUS_FLY=1 starts flying")
+
+
+func test_a_fly_start_waits_for_the_background_load() -> void:
+	game().start_place = {"fly": true}  # "Welt ansehen" from the menu
+	var fly := _scene(-1.0, true)
+	var world := fly.get_node("../TileWorld")
+	await tree.process_frame
+	assert_false(fly.active, "not while the region is loading (the bus is not placed yet)")
+	assert_eq(await world.load_finished, OK)
+	await tree.process_frame
+	assert_true(fly.active, "flying once the region is in")
+	var bus := fly.get_node("../Bus") as Node3D
+	var d: Vector3 = fly.camera.global_position - bus.global_position
+	assert_between(Vector2(d.x, d.z).length(), 24.0, 26.0, "starts behind the placed bus")
 
 
 func test_look_and_speed() -> void:
