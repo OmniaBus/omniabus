@@ -96,6 +96,29 @@ func test_progress_rises_monotonically_to_one() -> void:
 		return t.ends_with("Gelände")), "names the steps")
 
 
+func test_layers_stay_paused_while_loading() -> void:
+	var world := _world(fixture_tile_dir("structures-region"), true)
+	await world.load_progress
+	await world.load_progress
+	assert_true(world.loading)
+	assert_false(world.can_process(), "the world waits")
+	if world.structures:
+		assert_false(world.structures.can_process(), "the cover map is not redrawn mid-load")
+	assert_true(world.find_child("LoadTicker", false, false).can_process(), "only the ticker runs")
+	await world.load_finished
+	await tree.process_frame
+	assert_true(world.can_process(), "running after the load")
+
+
+func test_a_tile_whose_worker_died_fails_the_load() -> void:
+	var world: Node3D = TILE_WORLD.new()
+	# What _start_prepare leaves for a task that never assigns its result (script error).
+	var jobs: Array = world._finish_jobs({"error": ERR_BUG, "id": "18/1/1", "ms": {}})
+	assert_eq(jobs.size(), 1)
+	assert_eq((jobs[0][0] as Callable).call(), ERR_BUG, "reported as an error, not a hang")
+	world.free()
+
+
 func test_leaving_midway_is_safe() -> void:
 	var world := _world(fixture_tile_dir("structures-region"), true)
 	assert_true(world.loading)

@@ -44,7 +44,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
-		if Game.loading:  # behind the loading screen: the world is not complete yet
+		if Game.loading_screen_shown():  # the world is not complete yet (or failed to load)
 			get_viewport().set_input_as_handled()
 			return
 		if visible:

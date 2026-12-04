@@ -67,7 +67,7 @@ var load_error := OK
 signal load_progress(fraction: float, text: String)
 ## The background load ended: OK, or why the region could not be loaded.
 signal load_finished(error: Error)
-signal _frame  # every frame while loading (a signal of this node: a freed node resumes nothing)
+var _ticker: _Ticker  # drives the loading frames while the tree is paused (freed with this node)
 const TILES_FROM := 0.02  # progress range of the tiles; the rest is collision near the start
 const TILES_TO := 0.92
 const FRAME_BUDGET_USEC := 16000  # main-thread work per loading frame (stays well above 30 fps)
@@ -159,15 +159,16 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 	load_error = OK
 	_was_paused = get_tree().paused
 	get_tree().paused = true
-	process_mode = Node.PROCESS_MODE_ALWAYS  # _process drives the loading frames
-	set_physics_process(false)
+	# Only the ticker runs while paused: this node and its layers (structures, signals) stay paused.
+	_ticker = _Ticker.new()
+	add_child(_ticker)
 	var err := _open_region(dir, anchor_tile)
 	if err != OK:
 		_report(0.0, "Lade Region …")
 		_fail_later(err, dir)
 		return
 	_report(0.0, "Lade Region %s …" % region.id)
-	await _frame
+	await _ticker.tick
 	_task = WorkerThreadPool.add_task(_read_lamps, false, "region lamps")
 	# Meanwhile the textures of the shared materials load on resource threads (else ~130 ms in one frame).
 	var textures := PackedStringArray()
@@ -177,16 +178,15 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 	while not WorkerThreadPool.is_task_completed(_task) \
 			or Array(textures).any(func(path: String) -> bool:
 				return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS):
-		await _frame
+		await _ticker.tick
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
-	var loaded := []  # held until the materials use them
+	var loaded := []  # held until the load ends (the objects' sign atlas is first used by a tile)
 	for path in textures:
 		loaded.append(ResourceLoader.load_threaded_get(path))
 	for step in _setup_steps():
 		step.call()
-		await _frame
-	loaded.clear()
+		await _ticker.tick
 	_place_bus()
 	var overlap := DisplayServer.get_name() != "headless" \
 		and RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]
@@ -236,7 +236,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 			var step := _worker_step()
 			_report(TILES_FROM + (TILES_TO - TILES_FROM) * (units + PREPARE_SHARE * step[0]) / n,
 				"Kachel %d/%d: %s" % [preparing + 1, n, step[1]])
-		await _frame
+		await _ticker.tick
 	if err != OK:
 		if _task >= 0:
 			WorkerThreadPool.wait_for_task_completion(_task)
@@ -244,7 +244,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 		_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
 		return
 	_report(TILES_TO, "Haltestellen und Straßenbeleuchtung")
-	await _frame
+	await _ticker.tick
 	_end_region()
 	_queue_near_collision()
 	var left := _collision_jobs.size()
@@ -255,7 +255,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 			_build_collision_job()
 		_report(TILES_TO + (1.0 - TILES_TO) * (left - _collision_jobs.size()) / maxf(left, 1.0),
 			"Kollision rund um den Start")
-		await _frame
+		await _ticker.tick
 	print("road/building collision near the start: %d meshes while loading, %d after in %d ms (%d tiles later)"
 		% [near_jobs, left, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
 	_end_background(OK)
@@ -264,7 +264,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 ## A region that does not open fails the background load one frame later (listeners connect
 ## to load_finished after _ready).
 func _fail_later(err: Error, dir: String) -> void:
-	await _frame
+	await _ticker.tick
 	_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
 
 
@@ -274,17 +274,25 @@ func _end_background(err: Error, message := "") -> void:
 		push_error(message)
 	load_error = err
 	loading = false
-	process_mode = Node.PROCESS_MODE_INHERIT
-	set_physics_process(true)
+	if _ticker:
+		_ticker.queue_free()
+		_ticker = null
 	if err == OK:
 		_report(1.0, "Fertig")
 		get_tree().paused = _was_paused
 	load_finished.emit(err)
 
 
-func _process(_delta: float) -> void:
-	if loading:
-		_frame.emit()
+## Emits `tick` every frame, also while the tree is paused.
+class _Ticker extends Node:
+	signal tick
+
+	func _init() -> void:
+		name = "LoadTicker"
+		process_mode = Node.PROCESS_MODE_ALWAYS
+
+	func _process(_delta: float) -> void:
+		tick.emit()
 
 
 ## Progress for the loading screen: `fraction` never goes back.
@@ -296,6 +304,8 @@ func _report(fraction: float, text: String) -> void:
 
 func _start_prepare(id: String) -> void:
 	_set_worker_step(0.0, "Gelände")
+	# What _finish_jobs sees if the task dies on a script error before it assigns its result.
+	_prepared = {"error": ERR_BUG, "id": id, "ms": {}}
 	_task = WorkerThreadPool.add_task(func() -> void: _prepared = _prepare_tile(id), false, "prepare tile " + id)
 
 
@@ -1365,28 +1375,6 @@ static func _flatten_building_normals(state: GLTFState) -> void:
 		im.clear()
 		for surface: Array in surfaces:
 			im.add_surface(surface[0], surface[1], [], {}, surface[2], surface[3])
-
-
-## The same for an ArrayMesh (tests, meshes built elsewhere).
-static func _flatten_normals(mesh: Mesh) -> void:
-	var array_mesh := mesh as ArrayMesh
-	if array_mesh == null:
-		return
-	var surfaces: Array = []
-	for i in array_mesh.get_surface_count():
-		var arrays := array_mesh.surface_get_arrays(i)
-		if arrays[Mesh.ARRAY_VERTEX] == null:
-			return
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-		arrays[Mesh.ARRAY_NORMAL] = TerrainBuilder.flat_normals(arrays[Mesh.ARRAY_VERTEX], indices)
-		arrays[Mesh.ARRAY_TANGENT] = null
-		surfaces.append([array_mesh.surface_get_primitive_type(i), arrays])
-	# Rebuilding the surfaces drops what the glTF import added besides the arrays (generated LODs,
-	# shadow mesh, surface names); building meshes are drawn with visibility ranges and a material
-	# override, and keep vertices, indices, colours and UVs.
-	array_mesh.clear_surfaces()
-	for surface: Array in surfaces:
-		array_mesh.add_surface_from_arrays(surface[0], surface[1])
 
 
 ## Stop poles stand at the right-hand road edge, next to the stop position on the route.

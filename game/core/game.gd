@@ -500,6 +500,11 @@ func start_at(place: Dictionary) -> void:
 		screen.close()
 
 
+## Whether the loading screen is up: loading, or showing why the world failed to load.
+func loading_screen_shown() -> bool:
+	return loading or (is_instance_valid(_loading_screen) and not _loading_screen.is_queued_for_deletion())
+
+
 ## The loading screen shows `message` with a way back to the menu.
 func _loading_failed(screen: CanvasLayer, message: String) -> void:
 	push_error(message)
