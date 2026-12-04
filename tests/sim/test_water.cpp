@@ -1,6 +1,7 @@
 // Unit tests for the water part parser and mesher (src/water/water_mesher.{h,cpp}).
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -183,6 +184,23 @@ void test_parse_rejects() {
 	broken("a line wider than 500 m", [&](std::vector<uint8_t> &b) { set_f32(b, line0 + 16, 501.0f); });
 	WaterData none;
 	check(parses(serialize(none)), "accepts a part without areas and lines");
+	WaterData big;
+	std::vector<float> r;
+	for (size_t i = 0; i <= MAX_VERTICES_PER_AREA; ++i) {
+		const double a = 6.283185307 * double(i) / double(MAX_VERTICES_PER_AREA + 1);
+		r.insert(r.end(), { float(800.0 * std::cos(a)), 0.0f, float(800.0 * std::sin(a)) });
+	}
+	big.areas.push_back(area(AREA_LAKE, { r }));
+	std::string why;
+	check(!parses(serialize(big), &why), "refuses an area above MAX_VERTICES_PER_AREA (" + why + ")");
+	big.areas[0].rings[0].resize(MAX_VERTICES_PER_AREA * 3);
+	check(parses(serialize(big)), "accepts an area of exactly MAX_VERTICES_PER_AREA");
+	WaterData gap;
+	gap.lines.push_back(line(LINE_STREAM, 0, 2.0f, ring({ { 0, 0, 0 }, { 30, 0, 40 }, { 30, 0, 90.5 } })));
+	check(!parses(serialize(gap), &why), "refuses line points more than 50 m apart (" + why + ")");
+	gap.lines[0].points[7] = 1.0f;  // 50 m exactly, height changed
+	gap.lines[0].points[8] = 90.0f;
+	check(parses(serialize(gap)), "accepts 50 m");
 }
 
 void test_lake_with_island() {
@@ -205,7 +223,10 @@ void test_lake_with_island() {
 	check(flat, "surface at the lake level");
 	check(inside, "no vertex outside the lake or inside the island");
 	check(still, "a lake does not flow, does not freeze, is opaque");
-	check_near(longest_edge(chunks), 32.0, 32.0, "no edge longer than 32 m");
+	check(longest_edge(chunks) > 32.0, "standing water keeps earcut's triangles (not refined)");
+	WaterData river = d;
+	river.areas[0].kind = AREA_RIVER;
+	check_near(longest_edge(mesh_water(river, MeshParams())), 16.0, 16.0, "flowing water: no edge longer than 32 m");
 	const std::vector<WaterChunk> again = mesh_water(d, MeshParams());
 	bool same = again.size() == chunks.size();
 	for (size_t i = 0; same && i < chunks.size(); ++i) {
@@ -218,7 +239,7 @@ void test_lake_with_island() {
 void test_chunks() {
 	std::printf("water: chunks of 256 m in the tile frame\n");
 	WaterData d;
-	d.areas.push_back(area(AREA_LAKE, { rect(-300, -10, 300, 10, 1.0) }));
+	d.areas.push_back(area(AREA_RIVER, { rect(-300, -10, 300, 10, 1.0) }));
 	const std::vector<WaterChunk> chunks = mesh_water(d, MeshParams());
 	std::set<int> cols;
 	bool in_chunk = true;
@@ -304,7 +325,11 @@ void test_river_flow_and_slope() {
 	WaterData d;
 	// River 600 m long falling 0.6 m to the east, centreline (IN_AREA) along it, bending north at the end.
 	d.areas.push_back(area(AREA_RIVER, { ring({ { 0, 0.0, -40 }, { 0, 0.0, 40 }, { 600, -0.6, 40 }, { 600, -0.6, -40 } }) }));
-	d.lines.push_back(line(LINE_RIVER, FLAG_IN_AREA, 80.0f, ring({ { 0, 0, 0 }, { 300, -0.3, 0 }, { 600, -0.6, 0 } })));
+	std::vector<float> centre; // points 50 m apart (the importer writes <= 10 m)
+	for (int i = 0; i <= 12; ++i) {
+		centre.insert(centre.end(), { float(i * 50.0), float(-0.05 * i), 0.0f });
+	}
+	d.lines.push_back(line(LINE_RIVER, FLAG_IN_AREA, 80.0f, centre));
 	const std::vector<WaterChunk> chunks = mesh_water(d, MeshParams());
 	check(totals(chunks, true).triangles == 0, "a centreline inside an area draws no strip");
 	bool east = true, slope = true;
@@ -327,7 +352,9 @@ void test_river_flow_and_slope() {
 	check(freeze, "ponds are marked as freezing");
 
 	WaterData far = d;
-	far.lines[0].points = ring({ { 0, 0, 2000 }, { 600, -0.6, 2000 } });
+	for (size_t i = 2; i < far.lines[0].points.size(); i += 3) {
+		far.lines[0].points[i] = 2000.0f;
+	}
 	bool none = true;
 	each_vertex(mesh_water(far, MeshParams()), false, [&](double, double, double, const float *col, const float *) {
 		none = none && col[0] == 0.5f && col[1] == 0.5f;
@@ -459,8 +486,31 @@ void test_budget() {
 	WaterData d;
 	d.areas.push_back(area(AREA_SEA, { rect(-49000, -49000, 49000, 49000, 0.0) }));
 	MeshStats stats;
+	const auto t0 = std::chrono::steady_clock::now();
 	const std::vector<WaterChunk> chunks = mesh_water(d, MeshParams(), &stats);
-	check(chunks.empty() && stats.over_budget, "a 98 km sea piece is refused, not cut into 9 M cells");
+	check(!stats.over_budget && totals(chunks, false).vertices <= 8, "a 98 km sea piece stays two triangles");
+	WaterData river = d;
+	river.areas[0].kind = AREA_RIVER;
+	MeshStats s1;
+	const std::vector<WaterChunk> capped = mesh_water(river, MeshParams(), &s1);
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	check(!s1.over_budget && !capped.empty() && totals(capped, false).vertices <= 4 * (MAX_REFINE_VERTICES + 4),
+			"a 98 km river piece: refinement stops at its cap, the tile still loads");
+	check(ms < 5000.0, "both within seconds (" + std::to_string(int(ms)) + " ms)");
+	// A long hostile stream (200 k points 50 m apart = 10 000 km of 2 m strip rows) is refused
+	// before the rows are allocated.
+	WaterData stream;
+	std::vector<float> pts;
+	for (int i = 0; i < 200000; ++i) {
+		const double a = i * 0.001;
+		pts.insert(pts.end(), { float(std::fmod(i * 50.0, 90000.0) - 45000.0), 0.0f, float(std::sin(a) * 40000.0) });
+	}
+	stream.lines.push_back(line(LINE_STREAM, 0, 2.0f, pts));
+	MeshStats s3;
+	const auto t1 = std::chrono::steady_clock::now();
+	check(mesh_water(stream, MeshParams(), &s3).empty() && s3.over_budget, "a hostile 10 000 km stream is refused");
+	check(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count() < 1000.0,
+			"... right away");
 	WaterData degenerate;
 	degenerate.areas.push_back(area(AREA_LAKE, { ring({ { 0, 0, 0 }, { 10, 0, 0 }, { 20, 0, 0 } }) }));
 	MeshStats s2;

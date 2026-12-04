@@ -110,7 +110,10 @@ public:
 				s.bz = l.points[i * 3 + 5];
 				s.da = dirs[i];
 				s.db = dirs[i + 1];
-				if (std::hypot(s.bx - s.ax, s.bz - s.az) < 1e-6) {
+				// Segments of parsed parts are at most MAX_LINE_SEGMENT (< CELL) long, so each covers
+				// at most 2 x 2 grid cells; longer ones (unparsed data) are left out.
+				const double seg_len = std::hypot(s.bx - s.ax, s.bz - s.az);
+				if (seg_len < 1e-6 || seg_len > MAX_LINE_SEGMENT) {
 					continue;
 				}
 				segs_.push_back(s);
@@ -259,8 +262,9 @@ bool on_tile_edge(const terrain::ClipQuad &q, const P3 &a, const P3 &b, double e
 
 // Splits triangles until no edge is longer than `max_edge` (seen from above), except edges on
 // the tile's edge. Conforming: a split edge gets one shared midpoint, so no T-junctions inside.
-// Returns false if the vertex budget ran out.
-bool refine(std::vector<P3> &v, std::vector<std::array<uint32_t, 3>> &tris, double max_edge,
+// Stops early (keeping a valid, coarser mesh) before `v` would exceed `budget` vertices: earcut
+// fans of long shorelines can need a lot of splits, which only cost flow resolution if left out.
+void refine(std::vector<P3> &v, std::vector<std::array<uint32_t, 3>> &tris, double max_edge,
 		const terrain::ClipQuad *quad, size_t budget) {
 	auto key = [](uint32_t a, uint32_t b) { return a < b ? (uint64_t(a) << 32) | b : (uint64_t(b) << 32) | a; };
 	auto len2 = [&](uint32_t a, uint32_t b) {
@@ -302,11 +306,8 @@ bool refine(std::vector<P3> &v, std::vector<std::array<uint32_t, 3>> &tris, doub
 				}
 			}
 		}
-		if (order.empty()) {
-			return true;
-		}
-		if (v.size() + order.size() > budget) {
-			return false;
+		if (order.empty() || v.size() + order.size() > budget) {
+			return;
 		}
 		for (uint64_t k : order) {
 			const uint32_t a = uint32_t(k >> 32), b = uint32_t(k & 0xFFFFFFFFu);
@@ -361,7 +362,6 @@ bool refine(std::vector<P3> &v, std::vector<std::array<uint32_t, 3>> &tris, doub
 		}
 		tris.swap(next);
 	}
-	return true;
 }
 
 void mesh_area(const Area &area, const FlowField &flow, Builder &b, MeshStats *stats) {
@@ -384,24 +384,15 @@ void mesh_area(const Area &area, const FlowField &flow, Builder &b, MeshStats *s
 		return;
 	}
 	std::vector<std::array<uint32_t, 3>> tris;
-	double area_m2 = 0.0;
 	for (size_t t = 0; t + 2 < idx.size(); t += 3) {
 		tris.push_back({ idx[t], idx[t + 1], idx[t + 2] });
-		const P3 &p0 = verts[idx[t]], &p1 = verts[idx[t + 1]], &p2 = verts[idx[t + 2]];
-		area_m2 += std::fabs((p1.x - p0.x) * (p2.z - p0.z) - (p1.z - p0.z) * (p2.x - p0.x)) * 0.5;
-	}
-	const size_t budget = MAX_OUTPUT_VERTICES > b.vertices ? MAX_OUTPUT_VERTICES - b.vertices : 0;
-	// Refined triangles have edges <= cell, so about cell² / 4 m² each: refuse hopeless areas
-	// before refining (a hostile 100 km triangle would take seconds to find out).
-	if (area_m2 / (b.params.cell * b.params.cell * 0.25) > double(budget)) {
-		b.over_budget = true;
-		return;
-	}
-	if (!refine(verts, tris, b.params.cell, b.params.clip ? &b.params.quad : nullptr, budget)) {
-		b.over_budget = true;
-		return;
 	}
 	const float speed = area_speed(area.kind) * ((area.flags & FLAG_INTERMITTENT) ? 0.3f : 1.0f);
+	// Only flowing water needs the finer mesh (flow direction per vertex); standing water keeps
+	// earcut's triangles (its waves are in world space).
+	if (speed > 0.0f) {
+		refine(verts, tris, b.params.cell, b.params.clip ? &b.params.quad : nullptr, verts.size() + MAX_REFINE_VERTICES);
+	}
 	const float freeze = area.kind == AREA_POND ? 1.0f : 0.0f;
 	std::vector<std::array<float, 4>> colours(verts.size());
 	for (size_t i = 0; i < verts.size(); ++i) {
@@ -435,9 +426,21 @@ void mesh_strip(const Line &line, Builder &b) {
 	struct D {
 		double x, y, z, s;
 	};
-	// Densified points (at most strip_step apart), with the distance along the line.
-	std::vector<D> pts;
+	// Densified points (at most strip_step apart), with the distance along the line. Counted
+	// first: three vertices per point must fit the output budget before anything is allocated.
 	const size_t n = line.points.size() / 3;
+	size_t rows = 1;
+	for (size_t i = 1; i < n; ++i) {
+		const double len = std::hypot(double(line.points[i * 3]) - line.points[i * 3 - 3],
+				double(line.points[i * 3 + 2]) - line.points[i * 3 - 1]);
+		rows += size_t(std::ceil(std::min(len, 1e6) / b.params.strip_step)) + 1;
+	}
+	if (b.vertices + rows * 6 > MAX_OUTPUT_VERTICES) { // rows are emitted twice at chunk borders
+		b.over_budget = true;
+		return;
+	}
+	std::vector<D> pts;
+	pts.reserve(rows);
 	double s = 0.0;
 	for (size_t i = 0; i < n; ++i) {
 		const double x = line.points[i * 3], y = line.points[i * 3 + 1], z = line.points[i * 3 + 2];
@@ -589,14 +592,19 @@ std::string parse(const uint8_t *data, size_t size, WaterData &out) {
 			return at("area", i) + "invalid ring count " + std::to_string(rings);
 		}
 		a.rings.resize(rings);
+		size_t own = 0;
 		for (size_t k = 0; k < rings; ++k) {
 			const uint32_t n = r.get<uint32_t>();
 			if (!r.ok() || n < 3) {
 				return at("area", i) + "ring with fewer than 3 vertices";
 			}
 			area_vertices += n;
+			own += n;
 			if (area_vertices > MAX_AREA_VERTICES) {
 				return "more than " + std::to_string(MAX_AREA_VERTICES) + " area vertices";
+			}
+			if (own > MAX_VERTICES_PER_AREA) {
+				return at("area", i) + "more than " + std::to_string(MAX_VERTICES_PER_AREA) + " vertices";
 			}
 			if (!read_points(r, n, a.rings[k])) {
 				return at("area", i) + "truncated or out-of-range vertices";
@@ -631,6 +639,12 @@ std::string parse(const uint8_t *data, size_t size, WaterData &out) {
 		}
 		if (!read_points(r, n, l.points)) {
 			return at("line", i) + "truncated or out-of-range points";
+		}
+		for (size_t k = 3; k < l.points.size(); k += 3) {
+			const double dx = double(l.points[k]) - l.points[k - 3], dz = double(l.points[k + 2]) - l.points[k - 1];
+			if (dx * dx + dz * dz > MAX_LINE_SEGMENT * MAX_LINE_SEGMENT) {
+				return at("line", i) + "points more than " + std::to_string(int(MAX_LINE_SEGMENT)) + " m apart";
+			}
 		}
 	}
 	if (r.left() != 0) {
@@ -696,7 +710,7 @@ std::vector<WaterChunk> mesh_water(const WaterData &data, const MeshParams &para
 			mesh_strip(l, b);
 		}
 	}
-	if (b.over_budget) { // a hostile part with a huge triangle must not cut millions of cells
+	if (b.over_budget) { // a hostile part must not make the game allocate gigabytes
 		if (stats) {
 			stats->over_budget = true;
 		}

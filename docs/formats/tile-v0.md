@@ -152,16 +152,20 @@ line     20 B   u8 kind, u8 flags, u8 osm_type, u8 0, u32 point_count (>= 2), u6
   of their segments, the cut point is in both tiles.
 - The importer carves the terrain below areas and along lines, so the surface is above the ground
   (no terrain pokes through; the carved ground is what wheels touch — water has no collision).
-- Limits (the game refuses the tile above them): 1 M area vertices and 1 M line points per tile,
-  65 535 rings per area, coordinates finite and within 50 km of the origin, heights within ±10 km.
+- Limits (the game refuses the tile above them): 16 384 vertices per area (all its rings; split
+  bigger areas — triangulation cost grows about quadratically), 262 144 area vertices and 262 144
+  line points per tile, line points at most 50 m apart, 65 535 rings per area, coordinates finite
+  and within 50 km of the origin, heights within ±10 km.
 
 ### Water in the game (not part of the format)
 
-The C++ `WaterBuilder` (`src/water/`) triangulates the areas (earcut), cuts them into 32 m cells
-(flow and culling resolution) and 256 m chunks `water_<row>_<col>`, and gives every vertex the
-flow velocity of the nearest in-area line (river 1.2 m/s, canal 0.3 m/s; standing water 0).
-Waterways outside areas become strips `stream_<row>_<col>` (densified to 2 m, square ends, lifted
-onto the finest terrain mesh so it never covers them). Shaders: `shaders/water*.gdshader`.
+The C++ `WaterBuilder` (`src/water/`) triangulates the areas (earcut), refines flowing ones to
+32 m edges (flow resolution; never on the tile edge, so neighbours keep the same vertices; at most
+65 536 extra vertices per area), puts the triangles into 256 m chunks `water_<row>_<col>` and gives
+every vertex the flow velocity of the nearest in-area line (river 1.2 m/s, canal 0.3 m/s; standing
+water 0). Waterways outside areas become strips `stream_<row>_<col>` (densified to 2 m, square
+ends, lifted onto the finest terrain mesh, visible as far as that mesh). Shaders:
+`shaders/water*.gdshader`.
 
 ## Parts (encodings since 0.4)
 

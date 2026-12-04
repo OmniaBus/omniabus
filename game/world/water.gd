@@ -15,7 +15,9 @@ const QUALITY := [
 	{"ssr_steps": 28},
 ]
 const AREA_RANGE := 6000.0  # m; lakes and rivers stay visible to the view distance (fog)
-const STRIP_RANGE := 350.0  # m; streams are a few metres wide
+## Strips are lifted onto the finest terrain LOD only, so they end with it: Game.apply_terrain_quality
+## sets their range to the LOD 0 end of the setting (this is the default's, terrain_quality 2).
+const STRIP_RANGE := 220.0
 const STRIP_VIEW_BIAS := 0.003  # strips move 0.3 % of their distance towards the camera
 
 static var _textures := {}

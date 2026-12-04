@@ -396,6 +396,9 @@ func apply_terrain_quality(scene: Node) -> void:
 				node.visibility_range_begin = q.lod0
 				node.visibility_range_end = q.lod1
 			2: node.visibility_range_begin = q.lod1
+	# Water strips sit on the finest terrain LOD; a coarser one would cover them.
+	for node in scene.find_children("stream_*", "MeshInstance3D", true, false):
+		node.visibility_range_end = q.lod0
 
 
 ## Tree LOD distances and fade-out range of every tree chunk below `scene`.

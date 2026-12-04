@@ -147,8 +147,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   took ~3.8 s.
 - Water (tile format 0.8, optional part `water.bin` with `part_version` 1; spec in `docs/formats/tile-v0.md`):
   `src/water/water_mesher.*` (pure C++, tests `tests/sim/test_water.cpp`; earcut vendored in
-  `extern/earcut/`) parses the part, triangulates areas, refines them to 32 m edges (never on the tile
-  edge: the neighbour has the same vertices there), flow from in-area centrelines, streams as strips
+  `extern/earcut/`) parses the part, triangulates areas, refines flowing ones to 32 m edges (never on
+  the tile edge: the neighbour has the same vertices there), flow from in-area centrelines, streams as strips
   lifted onto the LOD 0 terrain (`terrain::mesh_height`). GDExtension `WaterBuilder`, Godot side
   `world/water.gd` (chunks `water_*`/`stream_*` under `Tile_*/Water`, no collision, no shadows).
   Shaders `shaders/water.gdshaderinc`: `water.gdshader` (screen-space reflections + refraction,

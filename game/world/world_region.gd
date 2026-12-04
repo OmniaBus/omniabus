@@ -132,14 +132,16 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 		if not p is Dictionary or not p.get("sha256") is String or not _is_count(p.get("raw_size")):
 			push_error("region %s: tile %s part '%s' needs sha256 and raw_size" % [id, key, part])
 			return ERR_FILE_CORRUPT
+		if p.has("part_version") and not (_is_count(p.part_version) and int(p.part_version) >= 1):
+			push_error("region %s: tile %s part '%s' has an invalid part_version" % [id, key, part])
+			return ERR_FILE_CORRUPT
+		if int(p.get("part_version", 1)) > int(PART_VERSIONS.get(part, 1)):
+			continue  # newer than this game reads: has_part() skips it, so its limits do not apply
 		if float(p.raw_size) > MAX_RAW_SIZE[part]:
 			push_error("region %s: tile %s part '%s' raw_size above %d" % [id, key, part, MAX_RAW_SIZE[part]])
 			return ERR_FILE_CORRUPT
 		if p.has("file") and p.file != part + ".zst":
 			push_error("region %s: tile %s part '%s' names file '%s', expected '%s.zst'" % [id, key, part, p.file, part])
-			return ERR_FILE_CORRUPT
-		if p.has("part_version") and not (_is_count(p.part_version) and int(p.part_version) >= 1):
-			push_error("region %s: tile %s part '%s' has an invalid part_version" % [id, key, part])
 			return ERR_FILE_CORRUPT
 	for part: Variant in entry.parts:
 		if not part in PARTS and not part in _unknown_parts:

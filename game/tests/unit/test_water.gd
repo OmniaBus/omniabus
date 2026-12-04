@@ -233,6 +233,19 @@ func test_newer_water_part_is_skipped() -> void:
 	assert_true(_water(world, EAST, "water").size() > 0, "east water still there")
 
 
+func test_newer_part_version_ignores_this_games_limits() -> void:
+	expect_error("newer than this game reads")
+	var dir := _copy(func(m: Dictionary) -> void:
+		var p: Dictionary = m.tiles[WEST].parts["water.bin"]
+		p.part_version = 2
+		p.raw_size = 64 * 1024 * 1024  # above the 32 MiB limit of version 1
+		p.file = "water.bin.zst")
+	var region := WorldRegion.open(dir)
+	assert_true(region != null, "the region opens")
+	assert_false(region.has_part(WEST, "water.bin"), "the newer part is skipped")
+	assert_true(region.has_part(EAST, "water.bin"))
+
+
 func test_invalid_part_version_fails() -> void:
 	expect_error("invalid part_version")
 	var dir := _copy(func(m: Dictionary) -> void: m.tiles[EAST].parts["water.bin"].part_version = 0)
@@ -258,3 +271,14 @@ func test_ground_cover_water_becomes_riverbed_under_real_water() -> void:
 	assert_eq(GroundCover.palette_colours(palette)[2], GroundCover.COLOURS.water, "0.7: blue ground stands for water")
 	assert_eq(GroundCover.palette_colours(palette, true)[2], GroundCover.RIVERBED, "with a water part: riverbed")
 	assert_eq(GroundCover.palette_colours(palette, true)[1], GroundCover.COLOURS.forest, "other classes unchanged")
+
+
+func test_strips_end_with_the_finest_terrain_lod() -> void:
+	var world := _world()
+	var before: int = game().settings.terrain_quality
+	for q in [0, 3]:
+		game().settings.terrain_quality = q
+		game().apply_terrain_quality(world)
+		for mi: MeshInstance3D in _water(world, WEST, "stream") + _water(world, EAST, "stream"):
+			assert_eq(mi.visibility_range_end, float(game().TERRAIN_QUALITY[q].lod0), "strip range = LOD 0 end")
+	game().settings.terrain_quality = before

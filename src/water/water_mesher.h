@@ -21,9 +21,13 @@ constexpr uint8_t FLAG_INTERMITTENT = 1;
 constexpr uint8_t FLAG_IN_AREA = 2; // lines: centreline inside an area, only for its flow direction
 
 // Limits of one tile's part (format 0.8); the parser refuses anything above.
-constexpr size_t MAX_AREA_VERTICES = 1000000; // all rings of all areas
+// earcut is near-quadratic on convex rings (16k vertices ~0.3 s, 50k ~5.5 s): bounded per area
+// and per tile. Real tiles are far below (Linz: at most 153 vertices per area).
+constexpr size_t MAX_AREA_VERTICES = 262144; // all rings of all areas
+constexpr size_t MAX_VERTICES_PER_AREA = 16384; // all rings of one area
 constexpr size_t MAX_RINGS = 65535; // per area
-constexpr size_t MAX_LINE_POINTS = 1000000; // all lines
+constexpr size_t MAX_LINE_POINTS = 262144; // all lines
+constexpr double MAX_LINE_SEGMENT = 50.0; // m between line points (the importer writes <= 10 m)
 constexpr double MAX_EXTENT = 50000.0; // m from the tile origin (x, z)
 constexpr double MAX_HEIGHT = 10000.0; // m (y)
 constexpr double MAX_WIDTH = 500.0; // m, line width
@@ -63,7 +67,7 @@ float line_speed(uint8_t kind);
 
 struct MeshParams {
 	double chunk_size = 256.0; // m, chunks aligned to the tile origin
-	double cell = 32.0; // m, longest triangle edge of areas (flow resolution), except on the tile edge
+	double cell = 32.0; // m, longest triangle edge of flowing areas (flow resolution), not on the tile edge
 	double strip_step = 2.0; // m, longest strip segment (half the finest terrain LOD spacing)
 	double lift = 0.05; // m, strips at least this far above the finest terrain mesh
 	double flow_reach = 400.0; // m, area vertices farther from every centreline do not flow
@@ -103,6 +107,9 @@ struct MeshStats {
 };
 
 constexpr size_t MAX_OUTPUT_VERTICES = 4000000; // per tile, all chunks
+// Refinement of one flowing area adds at most this many vertices (a 1.6 km river piece needs a
+// few thousand); beyond, it stops and keeps the coarser mesh.
+constexpr size_t MAX_REFINE_VERTICES = 65536;
 
 // Meshes every area and strip (empty if over budget). Deterministic; chunks ordered by kind
 // (areas first), row, column.
