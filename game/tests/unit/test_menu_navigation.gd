@@ -176,3 +176,18 @@ func test_pause_menu_esc_settings_back_resume() -> void:
 	await _gamepad(JOY_BUTTON_START)
 	assert_false(p.visible or tree.paused, "Start resumes from any pause screen")
 	assert_eq(p.stack.depth(), 1, "and the next pause starts at the root")
+
+
+func test_no_pause_while_the_loading_screen_is_up() -> void:
+	MenuStack.ensure_gamepad_actions()
+	var p: CanvasLayer = PAUSE.new()
+	add_to_tree(p)
+	await tree.process_frame
+	game().loading = true  # what Game.start_at sets while the world loads behind the loading screen
+	await _esc()
+	await _gamepad(JOY_BUTTON_START)
+	game().loading = false
+	assert_false(p.visible, "neither Esc nor Start opens the pause menu while loading")
+	assert_false(tree.paused, "and nothing paused or resumed the tree")
+	await _esc()
+	assert_true(p.visible and tree.paused, "Esc pauses again after the load")
