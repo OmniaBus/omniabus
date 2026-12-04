@@ -134,6 +134,19 @@ func test_parts_are_decompressed_and_checked() -> void:
 	assert_eq(r.part(EAST, "lamps.bin").size(), 0, "a missing optional part is empty")
 
 
+func test_optional_part_versions() -> void:
+	var r := _region()
+	assert_true(r.has_part(WEST, "surface.bin"), "surface raster present")
+	assert_false(r.has_part(EAST, "lamps.bin"), "optional part the tile lacks")
+	assert_false(r.has_part(WEST, "water.bin"), "unknown part")
+	_copy(func(m: Dictionary) -> void:
+		m.tiles[WEST].parts["surface.bin"].part_version = 2
+		m.tiles[EAST].parts["surface.bin"].erase("part_version"))
+	r = WorldRegion.open(COPY)
+	assert_false(r.has_part(WEST, "surface.bin"), "a newer part version is ignored")
+	assert_true(r.has_part(EAST, "surface.bin"), "no part_version means 1")
+
+
 func test_damaged_part_fails_its_sha256() -> void:
 	_copy(func(_m: Dictionary) -> void: pass)
 	var path := COPY.path_join(WEST).path_join("trees.bin.zst")

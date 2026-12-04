@@ -10,6 +10,7 @@ const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred
 const GROUNDCOVER_ENCODING := "uint8"
 const LAMP_RECORD := 13  # floats per lamp in lamps.bin
 const GroundCover := preload("res://world/ground_cover.gd")
+const SurfaceMap := preload("res://world/surface_map.gd")
 const GroundMask := preload("res://world/ground_mask.gd")
 const Water := preload("res://world/water.gd")
 const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows the neighbours' roads
@@ -31,6 +32,7 @@ var region: WorldRegion
 var anchor := ""  # id of the tile whose frame is the scene frame
 var _route_line: MeshInstance3D
 var _materials: Dictionary  # name prefix -> material, shared by all tiles
+var _surface_look: Dictionary  # shader parameters of the hard ground looks (surface_map.gd)
 var _mask_tiles: Array = []  # [tile node, world x/z rect, its ground materials with a mask or null]
 var _mask_running := false
 var _masks_done := false  # ground_masks_done sent since the last mask started
@@ -100,6 +102,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	_materials = _make_materials()
 	structures = StructureLayer.new()
 	add_child(structures)
+	_surface_look = SurfaceMap.look_parameters()
 	for id in ids:
 		var err := _load_tile(id, lamps)
 		if err != OK:
@@ -185,6 +188,7 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 		t = _time("structures", t)
 	_assign_materials(scene)  # includes the flat building normals
 	t = _time("materials + building normals", t)
+	_apply_surface_map(id, meta, node)
 	_add_collision_bodies(node)
 	_collision_tiles.append([_scene_rect(meta, node.transform), scene, node])
 	_apply_visibility_ranges(scene)
@@ -218,7 +222,7 @@ func _update_ground_masks() -> void:
 	var plan := mask_plan(_mask_tiles.map(func(j: Array) -> Rect2: return j[1]),
 		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _bus_xz(), MASK_REACH)
 	for i: int in plan.release:
-		_set_ground_materials(_mask_tiles[i][0], [_materials.terrain, _materials.roads])
+		_set_ground_materials(_mask_tiles[i][0], [_terrain_material_of(_mask_tiles[i][0]), _materials.roads])
 		_mask_tiles[i][2] = null
 	if plan.start < 0:
 		if not _masks_done:
@@ -229,8 +233,8 @@ func _update_ground_masks() -> void:
 	_masks_done = false
 	var job: Array = _mask_tiles[plan.start]
 	var ground: Array[ShaderMaterial] = []
-	for key in ["terrain", "roads"]:
-		ground.append((_materials[key] as ShaderMaterial).duplicate())
+	ground.append(_terrain_material_of(job[0]).duplicate())
+	ground.append((_materials.roads as ShaderMaterial).duplicate())
 	_set_ground_materials(job[0], ground)
 	var mask := GroundMask.new(self, job[1], ground, structures.cover_world())
 	mask.name = "GroundMask"
@@ -239,6 +243,35 @@ func _update_ground_masks() -> void:
 		_mask_running = false
 		_update_ground_masks.call_deferred(), CONNECT_ONE_SHOT)
 	add_child(mask)
+
+
+## The tile's terrain material: its own copy if it has a surface raster, else the shared one.
+func _terrain_material_of(node: Node3D) -> ShaderMaterial:
+	return node.get_meta("terrain_material", _materials.terrain)
+
+
+## Surface raster of the tile (optional part surface.bin, contract/ground) as an R8 texture of
+## surface types on a copy of the terrain material. Anything wrong with it: grass, as before.
+func _apply_surface_map(id: String, meta: Dictionary, node: Node3D) -> void:
+	if not region.has_part(id, "surface.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_SURFACE"):
+		return
+	var s: Variant = meta.get("surface")
+	var bytes := region.part(id, "surface.bin")
+	var img := SurfaceMap.make_image(s, bytes, meta.terrain) if s is Dictionary else null
+	if img == null:
+		push_warning("tile %s: surface raster ignored: %s" % [id, SurfaceMap.problem(s, bytes, meta.terrain)])
+		return
+	var spacing := float(s.spacing)
+	var m := (_materials.terrain as ShaderMaterial).duplicate() as ShaderMaterial
+	for k: String in _surface_look:
+		m.set_shader_parameter(k, _surface_look[k])
+	m.set_shader_parameter("surface_map", ImageTexture.create_from_image(img))
+	m.set_shader_parameter("surface_type", SurfaceMap.type_lut(s.palette))
+	m.set_shader_parameter("surface_from_world", Projection(node.global_transform.affine_inverse()))
+	m.set_shader_parameter("surface_rect", Vector4(float(s.min_x), float(s.min_z),
+		1.0 / (img.get_width() * spacing), 1.0 / (img.get_height() * spacing)))
+	node.set_meta("terrain_material", m)
+	_set_ground_materials(node, [m, _materials.roads])
 
 
 static func _set_ground_materials(node: Node3D, mats: Array) -> void:

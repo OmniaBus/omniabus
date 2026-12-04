@@ -66,9 +66,9 @@
    "parts": {
     "tile.json": {
      "file": "tile.json.zst",
-     "sha256": "09b5fca5d37545f336db51c1e8f89b65b9cc9a7e9face0fbcabec398d11268fb",
-     "size": 3274,
-     "raw_size": 3262
+     "sha256": "a63277d39469b734fdebdb33652b92203b215a758c8b0e366b2beb04b8569a1a",
+     "size": 3495,
+     "raw_size": 3483
     },
     "terrain.bin": {
      "file": "terrain.bin.zst",
@@ -87,6 +87,13 @@
      "sha256": "f5afd53bddb8768701e7b558d839e7efa2ceac7e936c6f61480a94795dc64f2e",
      "size": 2923,
      "raw_size": 2911
+    },
+    "surface.bin": {
+     "file": "surface.bin.zst",
+     "sha256": "96004e8aa5c942df9f30c94e06a4b89b55dfb65e0abc98e2ba9e9efba14a6b1a",
+     "size": 3037,
+     "raw_size": 3025,
+     "part_version": 1
     },
     "trees.bin": {
      "file": "trees.bin.zst",
@@ -125,9 +132,9 @@
    "parts": {
     "tile.json": {
      "file": "tile.json.zst",
-     "sha256": "08f88794569f4fd4c912f4dd5974bb109e03b991e18bfdc7c2b29b134818a03f",
-     "size": 3271,
-     "raw_size": 3259
+     "sha256": "20db7d1e243679741dc39312da82c72c3ba91b2a018b0de4d8ac65af34307636",
+     "size": 3492,
+     "raw_size": 3480
     },
     "terrain.bin": {
      "file": "terrain.bin.zst",
@@ -146,6 +153,13 @@
      "sha256": "372a77952e1e3d01a5c3a1f91291eb94e56715ff416bf87f0df24f20a5d2caef",
      "size": 5561,
      "raw_size": 5549
+    },
+    "surface.bin": {
+     "file": "surface.bin.zst",
+     "sha256": "96004e8aa5c942df9f30c94e06a4b89b55dfb65e0abc98e2ba9e9efba14a6b1a",
+     "size": 3037,
+     "raw_size": 3025,
+     "part_version": 1
     },
     "trees.bin": {
      "file": "trees.bin.zst",
