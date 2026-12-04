@@ -66,7 +66,8 @@ var wetness := 0.0  ## 0 dry .. 1 soaked (puddles from ~0.5)
 var snow_depth := 0.0  ## m of snow lying on open ground
 var snow_cover := 0.0  ## 0 bare .. 1 closed snow cover on open ground (from snow_depth)
 ## 0 cleared .. 1 white: fresh snow on the (ploughed, salted, driven) roads. Only builds up in
-## heavy snowfall below freezing and is gone again within ~half an hour after it stops.
+## heavy snowfall below freezing (saturates at ROAD_CLEAR_TIME / ROAD_SNOW_FILL = 0.5; 1 only via
+## OMNIABUS_ROAD_SNOW) and is gone again within ~half an hour after it stops.
 var road_snow := 0.0
 ## 0 dry .. 1 wet roads: rain, plus salt slush and melt water whenever there is snow around.
 var road_wetness := 0.0
@@ -296,8 +297,8 @@ func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 		melt += MELT_SUN * maxf(sin(deg_to_rad(sun)), 0.0) * (1.0 - c.gloom) * smoothstep(-8.0, 0.0, temp)
 	var melting := snow_depth > 0.0 and temp > 0.5
 	snow_depth = maxf(snow_depth - hours * (melt + SNOW_COMPACT * snow_depth), 0.0)
-	if snow_depth < 0.0005:
-		snow_depth = 0.0  # the last specks are gone
+	if snow_depth < 0.0005 and snow <= 0.01 and melt > 0.0:
+		snow_depth = 0.0  # the last specks melt away (never while it snows: frames add ~1e-7 m)
 	snow_cover = 1.0 - exp(-snow_depth / SNOW_COVER_DEPTH)
 	if snow_cover > 0.999:
 		snow_cover = 1.0
@@ -306,8 +307,8 @@ func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 	var fill := smoothstep(0.3, 0.9, snow) * (1.0 - smoothstep(-2.0, 1.0, temp))
 	var target := fill * ROAD_CLEAR_TIME / ROAD_SNOW_FILL
 	road_snow = clampf(target + (road_snow - target) * exp(-dt / ROAD_CLEAR_TIME), 0.0, 1.0)
-	if road_snow < 0.002:
-		road_snow = 0.0
+	if road_snow < 0.002 and target <= 0.0:
+		road_snow = 0.0  # cleared (only while clearing: a frame's build-up is smaller than this)
 	# Wet within minutes of rain; melting snow keeps the ground damp; otherwise it dries in
 	# one to two hours, slower under grey skies, in fog and in the cold.
 	if rain > 0.02:

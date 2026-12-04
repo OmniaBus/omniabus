@@ -310,6 +310,19 @@ func test_roads_are_cleared() -> void:
 	assert_near(thaw.road_snow, 0.0, 0.02, "no layer on salted roads just above freezing")
 
 
+func test_snow_builds_up_frame_by_frame() -> void:
+	# Live play steps by one frame (1/60 s at 1x, 10 s at 600x): tiny increments must add up.
+	for dt: float in [1.0 / 60.0, 10.0]:
+		var w := Weather.new(ScriptedSource.new())
+		var c := {"rain": 0.0, "snow": 0.8, "temperature": -4.0, "gloom": 0.7, "fog": 0.0}
+		var t := 0.0
+		while t < 3600.0:
+			w._accumulate(c, dt)
+			t += dt
+		assert_between(w.snow_depth, 0.015, 0.025, "~2 cm after an hour at dt %.3f s (%.4f m)" % [dt, w.snow_depth])
+		assert_between(w.road_snow, 0.3, 0.5, "road layer at dt %.3f s (%.3f)" % [dt, w.road_snow])
+
+
 func test_light_snow_leaves_the_roads_black() -> void:
 	var src := ScriptedSource.new()
 	src.temperature = -4.0
