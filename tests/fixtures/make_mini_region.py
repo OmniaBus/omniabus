@@ -22,6 +22,8 @@ Content (W = west tile, E = east tile; the shared edge is the meridian between t
 - a 6 m road east-west along the centre parallel through both tiles, cut at the shared edge
 - one box building in E, one lamp in W 4 m from the edge (it lights the ground in E too), a tree
   per tile, a stop per tile, line T1 both directions (each made of two route pieces)
+- placed objects (objects.bin, make_objects.py): a signalised pedestrian crossing in W, signs,
+  stop poles, a shelter and street furniture
 """
 import hashlib
 import json
@@ -32,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_mini_tile import Gltf, f32, zstd_stored  # noqa: E402
+import make_objects  # noqa: E402
 
 TILES = Path(__file__).resolve().parent / "tiles"
 Z = 18
@@ -301,6 +304,8 @@ def write_region(out: Path, region_id: str, water: bool):
     out.mkdir(parents=True, exist_ok=True)
     manifest_tiles = {}
     for tile, forest in ((west, False), (east, True)):
+        objects, controllers = make_objects.fixture(tile, tile is west, road_w if tile is west else road_e, lat,
+                                                    m_per_deg_lon)
         terrain = tile.terrain_bin()
         gc_spacing = 4.0
         span = (SAMPLES - 1) * tile.spacing
@@ -332,6 +337,8 @@ def write_region(out: Path, region_id: str, water: bool):
             "roads": [{"osm_id": 2001, "highway": "secondary", "name": "Teststraße", "width": 6.0, "lanes": 2,
                        "oneway": False, "bridge": False}],
             "stops": tile.stops, "routes": tile.routes,
+            "region_keys": ["at", "at.ooe", "at.ooe.linz"],
+            "objects": {"encoding": "omniabus-objects-v1", "count": len(objects), "controllers": len(controllers)},
         }
         data = {
             "tile.json": (json.dumps(meta, indent=1, ensure_ascii=False) + "\n").encode("utf-8"),
@@ -340,6 +347,7 @@ def write_region(out: Path, region_id: str, water: bool):
             "meshes.glb": tile.gltf.dump().encode("utf-8"),
             "surface.bin": sf,
             "trees.bin": f32([v for t in tile.trees for v in t]),
+            "objects.bin": make_objects.encode(objects, controllers),
         }
         if tile.lamps:
             data["lamps.bin"] = f32([v for lamp in tile.lamps for v in lamp])
@@ -357,7 +365,7 @@ def write_region(out: Path, region_id: str, water: bool):
             stored, entry = part(raw)
             (tile_dir / (key + ".zst")).write_bytes(stored)
             parts[key] = {"file": key + ".zst", **entry}
-            if key == "water.bin":
+            if key in ("water.bin", "objects.bin"):
                 parts[key]["part_version"] = 1
             if key == "surface.bin":
                 parts[key]["part_version"] = 1

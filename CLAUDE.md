@@ -120,6 +120,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `tools/tree_views.sh <dir> ["name:route_m:height:side:yaw:pitch[:fov];…"]` renders free camera
   views without HUD (defaults: two far views + the tree alley); combine with `OMNIABUS_TIME`.
   `VIEW_STOPS=8` picks the stops rendered by `route_drive_test.sh <dir>`.
+- Placed objects (tile part `objects.bin`, ADR 0014, `docs/formats/tile-v0.md`): `world/objects/` —
+  `placed_objects.gd` (decoder/encoder, refuses broken parts as a whole), `object_styles.gd` (built-in class
+  registry + regional styles `at.ooe.linz` → … → `builtin`, sign atlas cells), `object_models.gd`
+  (procedural meshes, origin at the foot, front = −z), `object_layer.gd` (per tile: one MultiMesh per mesh and
+  chunk with visibility ranges, signs sharing a spot share a pole, collision (stop poles, bollards, shelters; sign and traffic-light poles not until the autopilot keeps its lane — it cut junction corners into them) as one server-side static body per
+  tile), `signal_controller.gd` (fixed-time programs, Austrian sequence: green flashing 4 s, amber 3 s, red-amber
+  1 s; derived from the arm groups if the tile has none) and `traffic_signals.gd` (node `TileWorld.signals`,
+  signal `group_changed`, lights heads via MultiMesh custom data). Sign atlas from
+  `tools/textures/make_signs.py`. Fixture objects: `tests/fixtures/make_objects.py` (reference writer).
 - Menu: main scene `menu/main_menu.tscn` — the player picks a **start place**, not a map
   (`world/place_catalog.gd` collects places from all local tiles: `~/OmniaBus/data/tiles/*`,
   `user://tiles/*`, `OMNIABUS_TILE`; later from the online tile index). Autoload `Game`

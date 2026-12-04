@@ -203,6 +203,64 @@ water 0). Waterways outside areas become strips `stream_<row>_<col>` (densified 
 ends, lifted onto the finest terrain mesh, visible as far as that mesh). Shaders:
 `shaders/water*.gdshader`.
 
+## Optional parts with their own version (on top of 0.7)
+
+Extensions arrive as **new optional parts** without a `format_version` bump: the manifest's part
+entry carries a `"part_version"` (integer), a tile without the part is valid, and the game ignores
+parts it does not know (it logs each unknown part name once). A part with a `part_version` above
+the one the game reads is skipped the same way (one warning); the region still loads.
+
+### `objects.bin` (encoding `omniabus-objects-v1`, `part_version` 1)
+
+Generic placed objects of ADR 0014 §2: traffic lights, signs, stop poles, shelters, street
+furniture — one record type for every kind, the look decided by the game (class registry +
+regional style), not by the tile. Limit `raw_size` ≤ 64 MiB. `tile.json` then has
+`"objects": { "encoding": "omniabus-objects-v1", "count": N, "controllers": M }` (must match the
+part) and, in every tile, `"region_keys": ["at", "at.ooe", "at.ooe.linz"]` (country, state, city;
+most general first) for the style lookup.
+
+Layout (little-endian, packed, column-wise):
+
+| Section | Content |
+|---------|---------|
+| header, 32 B | `char[4] "OBOB"`, `u32 version = 1`, `u32 count N`, `u32 string_count S`, `u32 strings_bytes`, `u32 params_bytes`, `u32 controllers_bytes`, `u32 reserved = 0` |
+| strings | S × {`u16 len` (≤ 1024), UTF-8 bytes}: class names, param keys, string values |
+| `class` | N × `u16` string index (dotted class name) |
+| `x`, `y`, `z` | N × `i32` each, centimetres in the tile frame; `y` = height of the object's **foot** (the surface it stands on) |
+| `heading` | N × `i16`, 1/10 000 rad about +y, counter-clockwise seen from above, 0 = the object's **front** faces −z (north), in (−π, π]. Signs and signal heads face the traffic they apply to; stop poles, shelters and benches face the road |
+| `scale` | N × `u16`, 1/1000 (0 is read as 1.0) |
+| `params` | N × `u32` byte offset into the params blob, `0xFFFFFFFF` = none |
+| params blob | at an offset: `u8 n`, then n × {`u16` key (string index), `u8` type, value}: type 1 `f32`, 2 `i32`, 3 string (`u16` string index), 4 instance link (`u32` record index in this tile), 5 `i64`. Records may share an entry. Links are params. |
+| controllers | UTF-8 JSON array of signal controllers (interim home until ADR 0014's `network` part) |
+
+A controller: `{"id": "c12", "kind": "junction" | "crossing", "position": [x, y, z],
+"groups": {"g1": {"kind": "vehicle" | "pedestrian", "heading": rad}, …}, "offset_s"?,
+"programs"?, "schedule"?}`. A group's `heading` is the travel direction of the traffic approaching
+on that arm (pedestrian groups: of the arm whose carriageway they cross). `programs` and
+`schedule` have the shape of ADR 0014 §3 (`phases` of `{green: [groups], duration_s}`, a program
+with `flashing_amber`, schedule entries `{from: "HH:MM", program}`); without a `day` program the
+game derives one. Traffic lights link to their group with the string param
+`signal_group = "<controller id>.<group id>"`.
+
+The game refuses the whole part (the tile still loads, without objects) on a wrong magic, version
+or size, N > 1 000 000, S > 65 535, `params_bytes` > 32 MiB, `controllers_bytes` > 4 MiB,
+> 10 000 controllers or > 32 groups each, positions beyond 50 km / ±10 km, an index out of range,
+an unknown param type or a malformed controller. Unknown classes, params and links are ignored.
+
+Classes (registry v1, built into the game until the `world` repo exists; an unknown class
+resolves by dropping its last name segment):
+
+| Class | Params (type, default) |
+|-------|-------------------------|
+| `traffic_light.vehicle.3aspect` | `height` f32 3.0 (bottom of the head), `mounting` str `pole` / `mast_arm`, `arm_length` f32 4.0, `signal_group` str. With `mast_arm` the pole stands at `pos` and the head hangs at `pos + arm_length · (cos h, 0, −sin h)` (over the carriageway) |
+| `traffic_light.pedestrian` | `height` f32 2.2, `signal_group` str |
+| `sign.<category>.<name>` | `value` i32 (number on the sign), `stack` i32 0 (0 = topmost of the signs at one position, which share a pole), `height` f32 2.2 (bottom of the lowest plate), `panel` str (additional panel below), `code` str (e.g. `AT:52a.10a`), `name` str (`city_limit`, `street_name`). Categories `priority`, `prohibition`, `mandatory`, `info`, `warning`; names as in the game's `world/objects/object_styles.gd` |
+| `bus_stop.pole`, `bus_stop.pole.linz_ag` | `name` str, `lines` str (`"12;33;38"`), `mode` str, `stop` i64 (OSM id of a stop in this tile's `stops`), `timetable`, `bay`, `tactile_paving` i32, `departures_board`, `kerb` str |
+| `bus_stop.shelter` | `length` f32 3.0, `depth` f32 1.4 |
+| `bench` (`length` f32 1.8), `waste_basket`, `bollard`, `post_box`, `bicycle_parking` (`capacity` i32) | |
+
+`tests/fixtures/make_objects.py` is the reference writer.
+
 ## Parts (encodings since 0.4)
 
 In a 0.4 tile directory the parts are plain files listed in `tile.json`:
@@ -355,6 +413,10 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 - Optional part `structures.bin` (part_version 1, contract/structures): bridge decks, parapets,
   supports, tunnel tubes, portals, culverts and terrain holes; the game meshes them.
+- 0.8 + `objects.bin` part 1 (ADR 0014 §2–4): generic placed objects (traffic lights with
+  fixed-time controllers, signs, stop poles, shelters, street furniture) as an optional part;
+  `region_keys` in `tile.json`. Accepted in 0.7 and 0.8 regions (no format bump).
+
 - 0.8: optional part `water.bin` (water areas, waterways, flow direction, surface heights; per-part
   `part_version`); unknown parts are ignored. Placed objects move to the next version (0.9).
 
@@ -379,5 +441,5 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 ## v0 limitations
 
 No intersection polygons, no bridges or tunnels without the optional `structures.bin`
-part, no building multipolygons/parts, no placed objects (0.9), no streaming
+part, no building multipolygons/parts, no streaming
 (a region loads as a whole).

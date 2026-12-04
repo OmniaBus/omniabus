@@ -47,6 +47,9 @@ const COLLISION_BUDGET_USEC := 3000  # per physics frame
 var _ms := {}  # load time per step, summed over the tiles
 var structures: StructureLayer  # bridges and tunnels of all tiles
 var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part rail.bin)
+## Traffic-light controllers of all tiles (world/objects/traffic_signals.gd).
+var signals: TrafficSignals
+var _object_stops := {}  # OSM ids of stops whose pole comes from the tiles' placed objects
 
 
 func _ready() -> void:
@@ -105,6 +108,9 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	add_child(structures)
 	_surface_look = SurfaceMap.look_parameters()
 	rail = RailLayer.new()
+	signals = TrafficSignals.new()
+	signals.name = "TrafficSignals"
+	add_child(signals)
 	for id in ids:
 		var err := _load_tile(id, lamps)
 		if err != OK:
@@ -201,8 +207,35 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
 	t = _time("trees", t)
 	rail.load_tile(region, id, node)
-	_time("rail", t)
+	t = _time("rail", t)
+	_load_objects(id, meta, node)
+	_time("objects", t)
 	return OK
+
+
+## Placed objects of a tile (part objects.bin): traffic lights, signs, stop furniture. A broken
+## part is reported and skipped; the tile still loads.
+func _load_objects(id: String, meta: Dictionary, node: Node3D) -> void:
+	if region.legacy or not region.has_part(id, "objects.bin"):
+		return
+	var header: Variant = meta.get("objects")
+	var bytes := region.part(id, "objects.bin")
+	if bytes.is_empty() or not header is Dictionary or header.get("encoding") != "omniabus-objects-v1":
+		push_error("tile %s: objects.bin missing, damaged or without an omniabus-objects-v1 header in tile.json" % id)
+		return
+	var objects := PlacedObjects.decode(bytes)
+	if objects == null:
+		push_error("tile %s: objects.bin refused" % id)
+		return
+	if objects.count != int(header.get("count", -1)) or objects.controllers.size() != int(header.get("controllers", 0)):
+		push_error("tile %s: objects.bin holds %d objects / %d controllers, tile.json says %s / %s"
+			% [id, objects.count, objects.controllers.size(), header.get("count"), header.get("controllers", 0)])
+		return
+	signals.add_controllers(id, objects.controllers, node.transform)
+	var keys: Variant = meta.get("region_keys", [])
+	var layer := ObjectLayer.create(objects, keys if keys is Array else [], id, signals)
+	node.add_child(layer)
+	_object_stops.merge(layer.linked_stops)
 
 
 ## Axis-aligned x/z rectangle of the tile's bounds moved by `xf` (the ground mask needs world x/z).
@@ -984,6 +1017,8 @@ func _build_stops() -> void:
 	var poles := _stop_pole_positions()
 	for i in tile.stops.size():
 		var stop: Dictionary = tile.stops[i]
+		if _object_stops.has(int(stop.get("osm_id", -1))):
+			continue  # the tile places a real stop pole
 		var p: Vector3 = poles.get(i, Vector3(stop.position[0], stop.position[1], stop.position[2]))
 		var pole := MeshInstance3D.new()
 		var mesh := CylinderMesh.new()
