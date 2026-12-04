@@ -117,6 +117,13 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   scene switching, Esc pause menu (`menu/pause_menu.gd`) added to world scenes automatically.
   Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
   Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+- Line browser (menu "Linien", `menu/line_browser.gd`, ADR 0017 §1): country → state → municipality
+  → line, search, directions/stops, OSM "route incomplete" warning. Catalogue format
+  `docs/formats/line-catalogue-v0.md`, parser `catalogue/line_catalogue.gd` (strict; sources in
+  `catalogue/catalogue_source.gd`, `OMNIABUS_CATALOGUE=<dir>` else the bundled Linz subset cut from a
+  real catalogue by `tools/catalogue/make_bundled_catalogue.py`). A stop starts only if a local place is on the same
+  route relation and is that stop — by OSM id, else by name (`catalogue/line_start.gd`); else
+  "not available yet".
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps.

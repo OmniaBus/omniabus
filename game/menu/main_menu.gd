@@ -1,5 +1,6 @@
 extends Control
-## Main menu: choose a start place (search over all available tiles) and the bus, settings, quit.
+## Main menu: choose a start place (search over all available tiles) or a line (line browser),
+## the bus, settings, quit.
 
 var _places := []
 var _shown := []
@@ -8,6 +9,8 @@ var _search: LineEdit
 var _start: Button
 var _main: VBoxContainer
 var _settings: Control
+var _lines: Control  # line browser (menu/line_browser.gd), created when first opened
+var _center: CenterContainer
 var _bus: OptionButton
 var _vehicles: Array[Dictionary] = []
 
@@ -24,6 +27,7 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
+	_center = center
 
 	_main = VBoxContainer.new()
 	_main.custom_minimum_size = Vector2(640, 0)
@@ -76,7 +80,7 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_main.add_child(row)
-	for spec in [["Einstellungen", _open_settings], ["Beenden", func(): get_tree().quit()]]:
+	for spec in [["Linien", open_lines], ["Einstellungen", _open_settings], ["Beenden", func(): get_tree().quit()]]:
 		var b := Button.new()
 		b.text = spec[0]
 		b.custom_minimum_size = Vector2(0, 40)
@@ -125,6 +129,20 @@ func _go() -> void:
 	if sel.is_empty():
 		return
 	Game.start_at(_shown[sel[0]])
+
+
+## Shows the line browser instead of the start-place list.
+func open_lines() -> void:
+	if _lines == null:
+		_lines = preload("res://menu/line_browser.gd").new()
+		_lines.places = _places
+		_lines.closed.connect(func():
+			_lines.visible = false
+			_main.visible = true)
+		_lines.start_requested.connect(func(place: Dictionary): Game.start_at(place))
+		_center.add_child(_lines)
+	_main.visible = false
+	_lines.visible = true
 
 
 func _open_settings() -> void:
