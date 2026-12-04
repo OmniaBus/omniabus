@@ -110,6 +110,12 @@ var start_place := {}
 ## True when started with --check-package (core/package_check.gd): check, print, quit.
 var check_mode := false
 
+## A start from the menu is loading behind the loading screen (menu/loading_screen.gd).
+var loading := false
+## Read by TileWorld._ready: load the region in the background (set while start_at changes scene).
+var async_world_load := false
+var _loading_screen: CanvasLayer
+
 
 func _init() -> void:
 	_defaults = settings.duplicate()
@@ -424,12 +430,78 @@ func start_time_utc() -> float:
 	return local - 3600.0 * SunPosition.vienna_utc_offset(local)
 
 
+## Starts the world at `place` behind the loading screen: the scene loads on a resource thread,
+## the region's tiles in the background (TileWorld._load_in_background), so the screen keeps
+## drawing its progress. It goes once the world is complete and has been drawn.
 func start_at(place: Dictionary) -> void:
+	if loading:
+		return
 	start_place = place
-	get_tree().change_scene_to_file(TEST_TRACK_SCENE if place.get("test_track", false) else WORLD_SCENE)
+	loading = true
+	var path: String = TEST_TRACK_SCENE if place.get("test_track", false) else WORLD_SCENE
+	var screen := LoadingScreen.new()
+	screen.name = "LoadingScreen"
+	screen.setup(place)
+	screen.back_requested.connect(to_menu)
+	get_tree().root.add_child(screen)
+	_loading_screen = screen
+	screen.set_progress(0.0, "Lade Szene …")
+	await get_tree().process_frame  # the screen is up before anything heavy starts
+	var packed: PackedScene = null
+	if ResourceLoader.load_threaded_request(path) == OK:
+		var progress := []
+		while ResourceLoader.load_threaded_get_status(path, progress) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			screen.set_progress(LoadingScreen.SCENE_SHARE * float(progress[0]) if progress.size() > 0 else 0.0, "Lade Szene …")
+			await get_tree().process_frame
+		packed = ResourceLoader.load_threaded_get(path) as PackedScene
+	if packed == null:
+		_loading_failed(screen, "Die Szene %s konnte nicht geladen werden." % path)
+		return
+	screen.set_progress(LoadingScreen.SCENE_SHARE, "Bus wird vorbereitet …")
+	await get_tree().process_frame
+	await get_tree().process_frame  # drawn before the scene instantiates (the bus loads its package)
+	get_tree().root.disable_3d = true  # nothing 3D to see until the world is complete
+	async_world_load = true
+	get_tree().change_scene_to_packed(packed)
+	await get_tree().scene_changed
+	async_world_load = false
+	var scene := get_tree().current_scene
+	var world: Node = scene.get_node_or_null("TileWorld") if scene else null
+	if world and world.loading:
+		world.load_progress.connect(screen.set_world_progress)
+		screen.set_world_progress(world.load_fraction, world.load_text)
+		await world.load_finished
+	if not is_instance_valid(screen):  # left meanwhile (to_menu)
+		return
+	if world and world.load_error != OK:
+		get_tree().root.disable_3d = false
+		_loading_failed(screen, "Die Karte konnte nicht geladen werden (%s)." % error_string(world.load_error))
+		return
+	apply_world(scene)  # again: the tiles were not there when the scene entered the tree
+	get_tree().root.disable_3d = false
+	screen.set_progress(1.0, "Welt wird angezeigt …")
+	for i in LoadingScreen.SHOW_FRAMES:  # the first frames compile the world's shaders
+		await get_tree().process_frame
+	loading = false
+	if is_instance_valid(screen):
+		screen.close()
+
+
+## The loading screen shows `message` with a way back to the menu.
+func _loading_failed(screen: CanvasLayer, message: String) -> void:
+	push_error(message)
+	loading = false
+	async_world_load = false
+	screen.show_error(message)
 
 
 func to_menu() -> void:
+	loading = false
+	async_world_load = false
+	get_tree().root.disable_3d = false
+	if is_instance_valid(_loading_screen):
+		_loading_screen.queue_free()
+	_loading_screen = null
 	get_tree().paused = false
 	get_tree().change_scene_to_file(MENU_SCENE)
 

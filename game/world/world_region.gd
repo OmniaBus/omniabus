@@ -42,6 +42,9 @@ var manifest: Dictionary  # 0.4: the tile.json
 var _metas := {}  # tile id -> tile.json (parsed, checked)
 var _verify_legacy := true
 var _unknown_parts: Array = []  # part names already logged as unknown or too new
+## Guards the caches above: TileWorld prepares tiles on a worker thread (part(), meta(), has_part()
+## are otherwise read-only and safe there).
+var _lock := Mutex.new()
 
 
 ## Whether `path` holds a region (manifest.json) or a format 0.4 tile (tile.json).
@@ -168,8 +171,12 @@ func has_part(tile_id: String, part_name: String) -> bool:
 	if not p is Dictionary:
 		return false
 	if int(p.get("part_version", 1)) > int(PART_VERSIONS.get(part_name, 1)):
-		if not part_name in _unknown_parts:
+		_lock.lock()
+		var first := not part_name in _unknown_parts
+		if first:
 			_unknown_parts.append(part_name)
+		_lock.unlock()
+		if first:
 			push_warning("region %s: part '%s' version %s is newer than this game reads (%d): skipped"
 				% [id, part_name, int(p.part_version), PART_VERSIONS.get(part_name, 1)])
 		return false
@@ -270,8 +277,11 @@ func part(tile_id: String, part_name: String, decompress := true) -> PackedByteA
 
 ## The tile's tile.json (format 0.7: checked id, frame and origin). Empty with an error if broken.
 func meta(tile_id: String) -> Dictionary:
-	if _metas.has(tile_id):
-		return _metas[tile_id]
+	_lock.lock()
+	var known: Dictionary = _metas.get(tile_id, {})
+	_lock.unlock()
+	if not known.is_empty():
+		return known
 	var bytes := part(tile_id, "tile.json")
 	if bytes.is_empty():
 		return {}
@@ -290,7 +300,9 @@ func meta(tile_id: String) -> Dictionary:
 		push_error("region %s: tile %s: tile.json bounds must be finite, min < max and within %d m"
 			% [id, tile_id, MAX_EXTENT])
 		return {}
+	_lock.lock()
 	_metas[tile_id] = t
+	_lock.unlock()
 	return t
 
 

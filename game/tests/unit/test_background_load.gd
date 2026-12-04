@@ -1,0 +1,179 @@
+extends "res://tests/framework/test_case.gd"
+## Background loading of a region (TileWorld._load_in_background, the start from the menu): it
+## builds the same world as the synchronous load, reports monotonic progress up to 100 %, leaving
+## midway is safe; terrain collision pieces; the loading screen (menu/loading_screen.gd).
+
+const TILE_WORLD := preload("res://world/tile_world.gd")
+const FIXTURES := ["mini-region", "mini-water", "structures-region", "rail-region"]
+
+
+func before_each() -> void:
+	game().start_place = {}
+
+
+func after_each() -> void:
+	game().start_place = {}
+	tree.paused = false
+
+
+func _world(dir: String, background: bool) -> Node3D:
+	set_env("OMNIABUS_TILE", dir)
+	var root := Node3D.new()
+	var bus := Node3D.new()
+	bus.name = "Bus"
+	root.add_child(bus)
+	var world: Node3D = TILE_WORLD.new()
+	world.name = "World"
+	world.bus_path = NodePath("../Bus")
+	world.async_load = background
+	root.add_child(world)
+	add_to_tree(root)
+	return world
+
+
+## Every node below `world`: path, class and what it shows or collides with, sorted (generated
+## names like @MeshInstance3D@123 without their counter).
+func _summary(world: Node) -> PackedStringArray:
+	var out := PackedStringArray()
+	var counter := RegEx.create_from_string("@\\d+$")
+	for node in world.find_children("*", "", true, false):
+		var path := counter.sub(str(world.get_path_to(node)), "@", true)
+		var what := ""
+		if node is MeshInstance3D and node.mesh:
+			var m: Mesh = node.mesh
+			what = "%d surfaces, aabb %s" % [m.get_surface_count(), m.get_aabb()]
+			what += ", material %s" % (node.material_override.resource_path if node.material_override else "-")
+		elif node is MultiMeshInstance3D and node.multimesh:
+			what = "%d instances" % node.multimesh.instance_count
+		elif node is CollisionShape3D and node.shape:
+			what = "%s at %s" % [node.shape.get_class(), node.transform]
+		elif node is Node3D:
+			what = str(node.transform)
+		out.append("%s [%s] %s" % [path, node.get_class(), what])
+	out.sort()
+	return out
+
+
+func test_background_load_builds_the_same_world() -> void:
+	for name: String in FIXTURES:
+		var sync := _world(fixture_tile_dir(name), false)
+		var expected := _summary(sync)
+		sync.get_parent().free()
+		var world := _world(fixture_tile_dir(name), true)
+		assert_true(world.loading, "%s: loading in the background" % name)
+		assert_true(tree.paused, "%s: the tree waits while loading" % name)
+		if world.loading:
+			assert_eq(await world.load_finished, OK, name)
+		await tree.process_frame  # not while load_finished is being emitted
+		assert_false(tree.paused, "%s: running again" % name)
+		var actual := _summary(world)
+		assert_eq(actual.size(), expected.size(), "%s: node count" % name)
+		for i in mini(actual.size(), expected.size()):
+			if actual[i] != expected[i]:
+				fail("%s: first difference:\n  sync       %s\n  background %s" % [name, expected[i], actual[i]])
+				break
+		world.get_parent().free()
+		await tree.process_frame
+
+
+func test_progress_rises_monotonically_to_one() -> void:
+	var world := _world(fixture_tile_dir("structures-region"), true)
+	var steps: Array = [[world.load_fraction, world.load_text]]  # reported in _ready
+	world.load_progress.connect(func(f: float, text: String) -> void: steps.append([f, text]))
+	assert_eq(await world.load_finished, OK)
+	assert_true(steps.size() >= 4, "several steps reported (%d)" % steps.size())
+	var last := -1.0
+	for s: Array in steps:
+		if s[0] < last:
+			fail("progress went back from %s to %s (%s)" % [last, s[0], s[1]])
+		last = s[0]
+	assert_eq(steps[-1], [1.0, "Fertig"], "ends at 100 %")
+	assert_eq(world.load_fraction, 1.0)
+	var texts: Array = steps.map(func(s: Array) -> String: return s[1])
+	assert_true(texts.any(func(t: String) -> bool: return t.begins_with("Lade Region")), "names the region")
+	assert_true(texts.any(func(t: String) -> bool: return t.begins_with("Kachel 1/")), "counts the tiles")
+	assert_true(texts.has("Kachel 1/2: Brücken und Tunnel") or texts.any(func(t: String) -> bool:
+		return t.ends_with("Gelände")), "names the steps")
+
+
+func test_leaving_midway_is_safe() -> void:
+	var world := _world(fixture_tile_dir("structures-region"), true)
+	assert_true(world.loading)
+	await world.load_progress  # the first tile is on its way
+	await world.load_progress
+	await tree.process_frame  # leaving happens between frames (change_scene, queue_free)
+	world.get_parent().free()  # the scene is left (e.g. back to the menu)
+	assert_false(tree.paused, "the pause of the load is undone")
+	for i in 5:
+		await tree.process_frame
+
+
+func test_a_missing_region_ends_the_load_with_its_error() -> void:
+	expect_error("could not load the map")
+	expect_error("manifest")
+	var world := _world("/nonexistent/omniabus-region", true)
+	var err: Error = await world.load_finished
+	await tree.process_frame
+	assert_true(err != OK, "error reported")
+	assert_eq(world.load_error, err)
+	assert_false(world.loading)
+	assert_true(tree.paused, "stays paused: there is no map to drive on")
+
+
+func test_terrain_collision_pieces_cover_the_grid() -> void:
+	var t := {"width": 600, "depth": 300, "spacing": 2.0, "min_x": -10.0, "min_z": 5.0}
+	var map := PackedFloat32Array()
+	for i in 600 * 300:
+		map.append(float(i))
+	var pieces: Array = TILE_WORLD.terrain_collision_pieces(t, map)
+	assert_eq(pieces.size(), 3 * 2, "ceil(599 / 256) x ceil(299 / 256)")
+	var covered := {}
+	for p: Dictionary in pieces:
+		assert_true(p.width <= 257 and p.depth <= 257 and p.width >= 2 and p.depth >= 2, "piece size")
+		assert_eq(p.map.size(), p.width * p.depth)
+		assert_eq(p.scale, Vector3(2, 1, 2))
+		# Sample (0, 0) of the piece: its world position gives its place in the grid.
+		var x0 := roundi((p.position.x - (p.width - 1) * 0.5 * 2.0 + 10.0) / 2.0)
+		var z0 := roundi((p.position.z - (p.depth - 1) * 0.5 * 2.0 - 5.0) / 2.0)
+		for r in p.depth:
+			for c in p.width:
+				if p.map[r * p.width + c] != map[(z0 + r) * 600 + x0 + c]:
+					fail("piece at %d,%d: sample %d,%d" % [x0, z0, c, r])
+					return
+				covered[(z0 + r) * 600 + x0 + c] = true
+	assert_eq(covered.size(), 600 * 300, "every sample in a piece")
+	var small: Array = TILE_WORLD.terrain_collision_pieces({"width": 33, "depth": 33, "spacing": 4.0,
+		"min_x": -64.0, "min_z": -64.0}, PackedFloat32Array(range(33 * 33)))
+	assert_eq(small.size(), 1, "a small grid stays one shape")
+	assert_eq(small[0].position, Vector3.ZERO)
+
+
+func test_loading_screen_titles() -> void:
+	assert_eq(LoadingScreen.titles({"name": "Rudolfstraße", "region": "Linz", "line": "38", "towards": "Jäger im Tal"}),
+		["38", "Richtung Jäger im Tal", "Start: Rudolfstraße · Linz"])
+	assert_eq(LoadingScreen.titles({"name": "Hauptplatz", "region": "Linz"}), ["", "Hauptplatz", "Linz"])
+	assert_eq(LoadingScreen.titles({"name": "Teststrecke", "detail": "Physik- und Funktionstests", "test_track": true}),
+		["", "Teststrecke", "Physik- und Funktionstests"])
+	assert_eq(LoadingScreen.image_for({"tile_dir": "/nowhere/linz38"}), null, "no picture yet: placeholder")
+
+
+func test_loading_screen_progress_and_error() -> void:
+	var screen := LoadingScreen.new()
+	screen.setup({"name": "Rudolfstraße", "region": "Linz", "line": "38", "towards": "Jäger im Tal"})
+	add_to_tree(screen)
+	assert_true(screen.find_child("Placeholder", true, false) != null, "placeholder image")
+	assert_eq((screen.find_child("Line", true, false) as Label).text, "38")
+	screen.set_progress(0.3, "Lade Szene …")
+	screen.set_progress(0.2, "Bus wird vorbereitet …")
+	assert_eq(screen.fraction, 0.3, "never goes back")
+	assert_eq(screen.text, "Bus wird vorbereitet …")
+	screen.set_world_progress(0.5, "Kachel 3/24: Gebäude und Straßen")
+	assert_near(screen.fraction, LoadingScreen.SCENE_SHARE + (LoadingScreen.WORLD_TO - LoadingScreen.SCENE_SHARE) * 0.5, 1e-6)
+	var back := screen.find_children("*", "Button", true, false)[0] as Button
+	assert_false(back.visible)
+	var asked := []
+	screen.back_requested.connect(func() -> void: asked.append(true))
+	screen.show_error("Die Karte konnte nicht geladen werden.")
+	assert_true(back.visible, "a way back after an error")
+	back.pressed.emit()
+	assert_eq(asked.size(), 1)

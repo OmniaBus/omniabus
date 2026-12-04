@@ -50,6 +50,37 @@ var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part r
 ## Traffic-light controllers of all tiles (world/objects/traffic_signals.gd).
 var signals: TrafficSignals
 var _object_stops := {}  # OSM ids of stops whose pole comes from the tiles' placed objects
+var _lamps := PackedFloat32Array()  # lamp records of all tiles in the scene frame
+var _lamp_tiles := 0  # tiles with lamps
+var _tree_models: Array = []  # [broadleaf, conifer] x TREE_LODS ArrayMesh, shared by all tiles
+var _water_quality := 1
+var _t0 := 0  # usec, start of the region load
+
+## Background loading (_load_in_background): set before the node enters the tree (Game sets it
+## for a start from the menu); otherwise _ready loads synchronously.
+var async_load := false
+var loading := false  # the background load is running
+var load_fraction := 0.0  # 0..1, never decreasing
+var load_text := ""  # what is being loaded (German UI text)
+var load_error := OK
+## Progress of the background load (fraction 0..1 never decreases, text for the loading screen).
+signal load_progress(fraction: float, text: String)
+## The background load ended: OK, or why the region could not be loaded.
+signal load_finished(error: Error)
+signal _frame  # every frame while loading (a signal of this node: a freed node resumes nothing)
+const TILES_FROM := 0.02  # progress range of the tiles; the rest is collision near the start
+const TILES_TO := 0.92
+const FRAME_BUDGET_USEC := 12000  # main-thread work per loading frame (stays above 30 fps)
+const PREPARE_SHARE := 0.6  # progress share of a tile's worker part (the rest: its main-thread jobs)
+const COLLISION_PIECE := 257  # samples per side of a terrain collision piece
+const TEXTURE_DIR := "res://assets/textures"
+var _was_paused := false  # the tree's pause state before the background load
+var _task := -1  # WorkerThreadPool task preparing a tile
+var _prepared := {}  # its result (_prepare_tile), read once the task is done
+var _pending_nodes: Array[Node] = []  # prepared tile nodes waiting for their turn to enter the tree
+var _step_lock := Mutex.new()
+var _step_fraction := 0.0  # worker progress within the current tile (under _step_lock)
+var _step_text := ""
 
 
 func _ready() -> void:
@@ -58,7 +89,12 @@ func _ready() -> void:
 		dir = Game.start_place.tile_dir
 	if dir.is_empty():
 		dir = default_dir()
-	var err := load_region(dir, str(Game.start_place.get("tile", "")))
+	var anchor_tile := str(Game.start_place.get("tile", ""))
+	if async_load or Game.async_world_load:
+		async_load = true
+		_load_in_background(dir, anchor_tile)
+		return
+	var err := load_region(dir, anchor_tile)
 	if err != OK:
 		push_error("could not load the map from %s (%s)" % [dir, error_string(err)])
 		return
@@ -72,6 +108,21 @@ func _ready() -> void:
 		% [near, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
 
 
+func _exit_tree() -> void:
+	if loading:  # a background load stops here (the scene was left)
+		loading = false
+		get_tree().paused = _was_paused
+	if _task >= 0:  # a tile still being prepared: it refers to this node's layers
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	# Prepared tiles that never made it into the tree.
+	for node: Node in _pending_nodes + ([_prepared.node] if _prepared.get("node") else []):
+		if is_instance_valid(node) and not node.is_inside_tree():
+			node.free()
+	_pending_nodes.clear()
+	_prepared = {}
+
+
 ## ~/OmniaBus/data/tiles/linz38, or the 0.4 tile linz38-dev if only that exists.
 static func default_dir() -> String:
 	var tiles := OS.get_environment("HOME").path_join("OmniaBus/data/tiles")
@@ -81,9 +132,210 @@ static func default_dir() -> String:
 
 
 ## Loads every tile of the region in `dir`; the scene frame is the frame of tile `anchor_tile`
-## (default: the tile of the region's spawn point).
+## (default: the tile of the region's spawn point). Synchronous (tests, tools, scenes started
+## directly); the menu start loads in the background (_load_in_background).
 func load_region(dir: String, anchor_tile := "") -> Error:
-	var t0 := Time.get_ticks_usec()
+	var err := _begin_region(dir, anchor_tile)
+	if err != OK:
+		return err
+	for id in region.tile_ids():
+		err = _finish_tile(_prepare_tile(id))
+		if err != OK:
+			return err
+	_end_region()
+	return OK
+
+
+## Loading in the background, started from _ready with `async_load`: every tile is prepared on a
+## worker thread (parts read and checked, decoded, meshed, its nodes built outside the tree);
+## the main thread puts prepared tiles into the tree as small jobs (terrain collision in pieces,
+## objects, road/building collision near the start) within FRAME_BUDGET_USEC per frame. On the
+## Forward+/Mobile renderers the worker prepares the next tile meanwhile; the headless dummy
+## renderer cannot create resources from two threads at once, so there they take turns. The
+## scene tree stays paused until the region is complete (no physics on half a map). Progress:
+## load_progress, then load_finished (also on failure, with the error; the tree stays paused).
+func _load_in_background(dir: String, anchor_tile: String) -> void:
+	loading = true
+	load_error = OK
+	_was_paused = get_tree().paused
+	get_tree().paused = true
+	process_mode = Node.PROCESS_MODE_ALWAYS  # _process drives the loading frames
+	set_physics_process(false)
+	var err := _open_region(dir, anchor_tile)
+	if err != OK:
+		_report(0.0, "Lade Region …")
+		_fail_later(err, dir)
+		return
+	_report(0.0, "Lade Region %s …" % region.id)
+	await _frame
+	_task = WorkerThreadPool.add_task(_read_lamps, false, "region lamps")
+	# Meanwhile the textures of the shared materials load on resource threads (else ~130 ms in one frame).
+	var textures := PackedStringArray()
+	for path in texture_paths(TEXTURE_DIR):
+		if ResourceLoader.load_threaded_request(path) == OK:
+			textures.append(path)
+	while not WorkerThreadPool.is_task_completed(_task) \
+			or Array(textures).any(func(path: String) -> bool:
+				return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS):
+		await _frame
+	WorkerThreadPool.wait_for_task_completion(_task)
+	_task = -1
+	var loaded := []  # held until the materials use them
+	for path in textures:
+		loaded.append(ResourceLoader.load_threaded_get(path))
+	_setup_layers()
+	loaded.clear()
+	_place_bus()
+	var overlap := DisplayServer.get_name() != "headless" \
+		and RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]
+	var ids := region.tile_ids()
+	var n := ids.size()
+	var next := 0  # next tile to prepare
+	var preparing := -1  # tile on the worker
+	var units := 0.0  # finished work in tiles (PREPARE_SHARE per prepared tile + its jobs' share)
+	var jobs: Array = []  # [Callable -> Error, units, text, heavy]
+	var near_jobs := 0
+	while true:
+		if preparing >= 0 and WorkerThreadPool.is_task_completed(_task):
+			WorkerThreadPool.wait_for_task_completion(_task)
+			_task = -1
+			units += PREPARE_SHARE
+			var tile_jobs := _finish_jobs(_prepared)
+			for job: Array in tile_jobs:
+				jobs.append([job[0], (1.0 - PREPARE_SHARE) / tile_jobs.size(),
+					"Kachel %d/%d: %s" % [preparing + 1, n, job[1]], job.size() > 2])
+			_prepared = {}
+			preparing = -1
+		if preparing < 0 and next < n and (overlap or jobs.is_empty()):
+			_start_prepare(ids[next])
+			preparing = next
+			next += 1
+		var t0 := Time.get_ticks_usec()
+		while (overlap or preparing < 0) and Time.get_ticks_usec() - t0 < FRAME_BUDGET_USEC:
+			if not jobs.is_empty():
+				if jobs[0][3] and Time.get_ticks_usec() - t0 > 1000:
+					break  # a heavy job gets a frame of its own
+				var job: Array = jobs.pop_front()
+				_report(TILES_FROM + (TILES_TO - TILES_FROM) * units / n, job[2])
+				err = (job[0] as Callable).call()
+				units += job[1]
+				if err != OK:
+					break
+			elif not _collision_jobs.is_empty():
+				near_jobs += 1
+				_build_collision_job()
+			else:
+				break
+		if err != OK:
+			break
+		if preparing < 0 and next >= n and jobs.is_empty():
+			break
+		if preparing >= 0:
+			var step := _worker_step()
+			_report(TILES_FROM + (TILES_TO - TILES_FROM) * (units + PREPARE_SHARE * step[0]) / n,
+				"Kachel %d/%d: %s" % [preparing + 1, n, step[1]])
+		await _frame
+	if err != OK:
+		if _task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_task)
+			_task = -1
+		_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
+		return
+	_report(TILES_TO, "Haltestellen und Straßenbeleuchtung")
+	await _frame
+	_end_region()
+	_queue_near_collision()
+	var left := _collision_jobs.size()
+	var t := Time.get_ticks_usec()
+	while not _collision_jobs.is_empty():
+		var t0 := Time.get_ticks_usec()
+		while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < FRAME_BUDGET_USEC:
+			_build_collision_job()
+		_report(TILES_TO + (1.0 - TILES_TO) * (left - _collision_jobs.size()) / maxf(left, 1.0),
+			"Kollision rund um den Start")
+		await _frame
+	print("road/building collision near the start: %d meshes while loading, %d after in %d ms (%d tiles later)"
+		% [near_jobs, left, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
+	_end_background(OK)
+
+
+## A region that does not open fails the background load one frame later (listeners connect
+## to load_finished after _ready).
+func _fail_later(err: Error, dir: String) -> void:
+	await _frame
+	_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
+
+
+## Ends _load_in_background: back to normal processing, the tree unpaused, load_finished.
+func _end_background(err: Error, message := "") -> void:
+	if err != OK:
+		push_error(message)
+	load_error = err
+	loading = false
+	process_mode = Node.PROCESS_MODE_INHERIT
+	set_physics_process(true)
+	if err == OK:
+		_report(1.0, "Fertig")
+		get_tree().paused = _was_paused
+	load_finished.emit(err)
+
+
+func _process(_delta: float) -> void:
+	if loading:
+		_frame.emit()
+
+
+## Progress for the loading screen: `fraction` never goes back.
+func _report(fraction: float, text: String) -> void:
+	load_fraction = clampf(maxf(fraction, load_fraction), 0.0, 1.0)
+	load_text = text
+	load_progress.emit(load_fraction, load_text)
+
+
+func _start_prepare(id: String) -> void:
+	_set_worker_step(0.0, "Gelände")
+	_task = WorkerThreadPool.add_task(func() -> void: _prepared = _prepare_tile(id), false, "prepare tile " + id)
+
+
+## [fraction of the current tile, step text] the worker reported last.
+func _worker_step() -> Array:
+	_step_lock.lock()
+	var step := [_step_fraction, _step_text]
+	_step_lock.unlock()
+	return step
+
+
+func _set_worker_step(fraction: float, text: String) -> void:
+	_step_lock.lock()
+	_step_fraction = fraction
+	_step_text = text
+	_step_lock.unlock()
+
+
+## Every texture below `dir` (res://, also in an exported game).
+static func texture_paths(dir: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for entry in ResourceLoader.list_directory(dir):
+		if entry.ends_with("/"):
+			out.append_array(texture_paths(dir.path_join(entry.trim_suffix("/"))))
+		elif entry.get_extension() in ["jpg", "png", "webp"]:
+			out.append(dir.path_join(entry))
+	return out
+
+
+## Opens the region and sets up what all tiles share (lamps, materials, layers, tree models).
+func _begin_region(dir: String, anchor_tile: String) -> Error:
+	var err := _open_region(dir, anchor_tile)
+	if err == OK:
+		_read_lamps()
+		_setup_layers()
+	return err
+
+
+## Opens the region and its view from the anchor tile (the sky clock and the attribution read it
+## in their _ready).
+func _open_region(dir: String, anchor_tile: String) -> Error:
+	_t0 = Time.get_ticks_usec()
 	region = WorldRegion.open(dir)
 	if region == null:
 		return WorldRegion.last_error
@@ -92,17 +344,26 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	tile = region.view(anchor)
 	if tile.is_empty():
 		return ERR_FILE_CORRUPT
-	_ms = {"open": (Time.get_ticks_usec() - t0) / 1000.0}
+	_ms = {"open": (Time.get_ticks_usec() - _t0) / 1000.0}
+	return OK
+
+
+## The lamps of all tiles in the scene frame. Worker-thread safe.
+func _read_lamps() -> void:
 	# Lamps of all tiles in the scene frame: one set of street lights, and the glow on a tile's
 	# ground also comes from its neighbours' lamps near the edge.
-	var lamps := PackedFloat32Array()
-	var lamp_tiles := 0
-	for id in ids:
+	_lamps = PackedFloat32Array()
+	_lamp_tiles = 0
+	for id in region.tile_ids():
 		var records := _lamp_records(id)
 		if records.size() > 0:
-			lamp_tiles += 1
-			lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
-	_lamp_cells = lamp_cells(lamps)
+			_lamp_tiles += 1
+			_lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
+	_lamp_cells = lamp_cells(_lamps)
+
+
+## What all tiles share and the layers below this node (main thread: textures, the tree).
+func _setup_layers() -> void:
 	_materials = _make_materials()
 	structures = StructureLayer.new()
 	add_child(structures)
@@ -111,15 +372,21 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	signals = TrafficSignals.new()
 	signals.name = "TrafficSignals"
 	add_child(signals)
-	for id in ids:
-		var err := _load_tile(id, lamps)
-		if err != OK:
-			return err
-	if lamp_tiles > 0:
+	# Built here, not on the worker: they load textures, and every tile shares them.
+	_tree_models = []
+	for conifer in [false, true]:
+		_tree_models.append(range(TREE_LODS.size()).map(func(lod: int) -> ArrayMesh: return _tree_model(conifer, lod)))
+	_water_quality = int(Game.settings.get("water_quality", 1))
+	Water.materials(_water_quality)  # fills its static cache before the worker reads it
+
+
+## After the last tile: street lights, stops, the route line; ground masks start next frame.
+func _end_region() -> void:
+	if _lamp_tiles > 0:
 		var lights := preload("res://world/street_lights.gd").new()
 		lights.name = "StreetLights"
 		add_child(lights)
-		lights.setup(lamps)
+		lights.setup(_lamps)
 	_build_stops()
 	_build_route_line()
 	_update_ground_masks.call_deferred()  # once the bus stands at its start: masks begin there
@@ -127,90 +394,154 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	for k: String in _ms:
 		steps.append("%s %d" % [k, _ms[k]])
 	print("region %s (format %s) loaded: %d tiles, %d roads, %d stops, %d routes in %d ms (%s)"
-		% [region.id, region.format_version, ids.size(), tile.roads, tile.stops.size(), tile.routes.size(),
-		(Time.get_ticks_usec() - t0) / 1000, ", ".join(steps)])
+		% [region.id, region.format_version, region.tile_ids().size(), tile.roads, tile.stops.size(), tile.routes.size(),
+		(Time.get_ticks_usec() - _t0) / 1000, ", ".join(steps)])
 	if structures.stats.decks + structures.stats.tunnels > 0:
 		print("structures: %d bridge decks, %d tunnels, %d terrain holes, %d triangles (meshing %d ms, upload %d ms)"
 			% [structures.stats.decks, structures.stats.tunnels, structures.stats.holes, structures.stats.triangles,
 			structures.stats.mesh_ms, structures.stats.upload_ms])
-	return OK
 
 
-func _time(step: String, since: int) -> int:
+static func _time(ms: Dictionary, step: String, since: int) -> int:
 	var now := Time.get_ticks_usec()
-	_ms[step] = _ms.get(step, 0.0) + (now - since) / 1000.0
+	ms[step] = ms.get(step, 0.0) + (now - since) / 1000.0
 	return now
 
 
-## One tile below its own node: terrain (collision and meshes), road and building meshes with
-## collision, trees. `lamps`: all lamp records of the region in the scene frame.
-func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
+## The part of loading one tile that needs neither the scene tree nor the physics server: parts
+## read and checked, terrain decoded, render meshes (glTF, terrain, water, structures, trees,
+## rail) built below a new tile node outside the tree. Runs on a worker thread in the background
+## load, so it must only read shared state (region, materials, layers, lamps). Returns what
+## _finish_jobs needs: {error, id, node, meta, built, collision, surface, ms}.
+func _prepare_tile(id: String) -> Dictionary:
+	var ms := {}
+	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "surface": {}}
 	var t := Time.get_ticks_usec()
 	var meta := region.meta(id)
+	p.meta = meta
+	var xf := region.transform(anchor, id)  # the tile in the scene (anchor) frame
 	var node := Node3D.new()
 	node.name = "Tile_" + id.replace("/", "_")
-	node.transform = region.transform(anchor, id)
+	node.transform = xf
 	node.set_meta("tile_id", id)
-	add_child(node)
+	p.node = node
 	var parsed := {}
 	var built := StructureLayer.open_part(region, id, meta, parsed)
+	p.built = built
 	if parsed.error != OK:
-		return parsed.error
+		p.error = parsed.error
+		return p
 	var holes: Array = built.get_holes() if built else []
 	var heights := PackedFloat32Array()
-	var err := _load_terrain(meta, region.part(id, "terrain.bin", false), node, heights, holes)
-	if err != OK:
-		return err
-	t = _time("terrain decode + collision", t)
+	p.error = _decode_terrain(meta, region.part(id, "terrain.bin", false), heights, holes, p)
+	if p.error != OK:
+		return p
+	t = _time(ms, "terrain decode", t)
+	_set_worker_step(0.2, "Gebäude und Straßen")
 	var bytes := region.part(id, "meshes.glb")
 	if bytes.is_empty() or not WorldRegion.gltf_self_contained(bytes):
 		push_error("tile %s: meshes missing, damaged or referring to external files" % id)
-		return ERR_FILE_CORRUPT
+		p.error = ERR_FILE_CORRUPT
+		return p
 	var scene: Node = Node3D.new()  # a tile without roads and buildings: terrain only
 	if WorldRegion.gltf_has_nodes(bytes):
 		scene.free()
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		err = doc.append_from_buffer(bytes, "", state)
-		if err != OK:
-			return err
+		p.error = doc.append_from_buffer(bytes, "", state)
+		if p.error != OK:
+			return p
+		_flatten_building_normals(state)  # before the meshes exist (reading them back waits for the renderer)
 		scene = doc.generate_scene(state)
 	scene.name = "Meshes"
 	node.add_child(scene)
-	t = _time("meshes", t)
+	t = _time(ms, "meshes", t)
+	_set_worker_step(0.45, "Gelände")
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
-	var heads := lamp_heads_near(lamps, _lamp_cells, _scene_rect(meta, node.transform),
-		node.transform.affine_inverse())
-	err = _build_terrain_meshes(id, meta, heights, heads, scene, holes)
-	if err != OK:
-		return err
-	t = _time("terrain meshes", t)
+	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
+	p.error = _build_terrain_meshes(id, meta, heights, heads, scene, holes, ms)
+	if p.error != OK:
+		return p
+	t = _time(ms, "terrain meshes", t)
 	if region.has_part(id, "water.bin"):  # format 0.8
-		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node,
-			int(Game.settings.get("water_quality", 1)))
+		_set_worker_step(0.6, "Wasser")
+		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node, _water_quality)
 		if ws.is_empty():
-			return ERR_FILE_CORRUPT
-		t = _time("water", t)
+			p.error = ERR_FILE_CORRUPT
+			return p
+		t = _time(ms, "water", t)
 	if built:
-		structures.add_tile(node, built, node.global_transform, heights, meta.terrain)
-		t = _time("structures", t)
-	_assign_materials(scene)  # includes the flat building normals
-	t = _time("materials + building normals", t)
-	_apply_surface_map(id, meta, node)
-	_add_collision_bodies(node)
-	_collision_tiles.append([_scene_rect(meta, node.transform), scene, node])
+		_set_worker_step(0.65, "Brücken und Tunnel")
+		structures.build_meshes(node, built, heights, meta.terrain)
+		t = _time(ms, "structures", t)
+	_assign_materials(scene)
+	t = _time(ms, "materials", t)
+	p.surface = _surface_map(id, meta)
 	_apply_visibility_ranges(scene)
-	if DisplayServer.get_name() != "headless":
-		_mask_tiles.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN), null])
-	t = _time("collision", t)
 	if meta.has("trees"):
+		_set_worker_step(0.75, "Bäume")
 		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
-	t = _time("trees", t)
+	t = _time(ms, "trees", t)
+	_set_worker_step(0.85, "Schienen")
 	rail.load_tile(region, id, node)
-	t = _time("rail", t)
-	_load_objects(id, meta, node)
-	_time("objects", t)
+	_time(ms, "rail", t)
+	return p
+
+
+## The rest of loading a tile prepared by _prepare_tile, on the main thread (all its jobs at once).
+func _finish_tile(p: Dictionary) -> Error:
+	for job: Array in _finish_jobs(p):
+		var err: Error = (job[0] as Callable).call()
+		if err != OK:
+			return err
 	return OK
+
+
+## The main-thread rest of loading a prepared tile as small jobs, each [Callable -> Error, what]
+## (plus `true` for a job that takes a frame of its own, up to ~40 ms: the placed objects):
+## into the tree with structure collision and the collision/ground-mask bookkeeping, then its
+## terrain collision piece by piece, then its placed objects.
+func _finish_jobs(p: Dictionary) -> Array:
+	var node: Node3D = p.get("node")
+	if p.error != OK:
+		if node:
+			node.free()
+		return [[func() -> Error: return p.error, ""]]
+	var id: String = p.id
+	var meta: Dictionary = p.meta
+	_pending_nodes.append(node)
+	var jobs := [[func() -> Error:
+		var t := Time.get_ticks_usec()
+		_pending_nodes.erase(node)
+		add_child(node)
+		_apply_surface_map(node, p.surface)
+		var body := StaticBody3D.new()
+		body.name = "TerrainCollision"
+		node.add_child(body)
+		if p.built:
+			structures.register_tile(node, p.built, node.global_transform)
+		_add_collision_bodies(node)
+		_collision_tiles.append([_scene_rect(meta, node.transform), node.get_node("Meshes"), node])
+		if DisplayServer.get_name() != "headless":
+			_mask_tiles.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN), null])
+		_time(p.ms, "into the tree", t)
+		return OK, "Gelände"]]
+	for piece: Dictionary in p.collision:
+		jobs.append([func() -> Error:
+			var t := Time.get_ticks_usec()
+			_add_terrain_piece(node.get_node("TerrainCollision"), piece)
+			_time(p.ms, "terrain collision", t)
+			return OK, "Gelände"])
+	jobs.append([func() -> Error:
+		var t := Time.get_ticks_usec()
+		_load_objects(id, meta, node)
+		_time(p.ms, "objects", t)
+		if loading:
+			_queue_near_collision()  # the tile is complete: its road/building collision if near the start
+		for k: String in p.ms:
+			_ms[k] = _ms.get(k, 0.0) + p.ms[k]
+		return OK, "Objekte", true])
+	return jobs
 
 
 ## Placed objects of a tile (part objects.bin): traffic lights, signs, stop furniture. A broken
@@ -288,25 +619,35 @@ func _terrain_material_of(node: Node3D) -> ShaderMaterial:
 
 
 ## Surface raster of the tile (optional part surface.bin, contract/ground) as an R8 texture of
-## surface types on a copy of the terrain material. Anything wrong with it: grass, as before.
-func _apply_surface_map(id: String, meta: Dictionary, node: Node3D) -> void:
+## surface types: {texture, types, rect} for _apply_surface_map, {} without one. Anything wrong
+## with it: grass, as before. Worker-thread safe.
+func _surface_map(id: String, meta: Dictionary) -> Dictionary:
 	if not region.has_part(id, "surface.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_SURFACE"):
-		return
+		return {}
 	var s: Variant = meta.get("surface")
 	var bytes := region.part(id, "surface.bin")
 	var img := SurfaceMap.make_image(s, bytes, meta.terrain) if s is Dictionary else null
 	if img == null:
 		push_warning("tile %s: surface raster ignored: %s" % [id, SurfaceMap.problem(s, bytes, meta.terrain)])
-		return
+		return {}
 	var spacing := float(s.spacing)
+	return {"texture": ImageTexture.create_from_image(img), "types": SurfaceMap.type_lut(s.palette),
+		"rect": Vector4(float(s.min_x), float(s.min_z), 1.0 / (img.get_width() * spacing), 1.0 / (img.get_height() * spacing))}
+
+
+## The tile's surface raster (_surface_map) on a copy of the terrain material. On the main thread:
+## copying a material and setting its parameters ask the renderer, which waits for the main
+## thread's next frame when called from a worker.
+func _apply_surface_map(node: Node3D, surface: Dictionary) -> void:
+	if surface.is_empty():
+		return
 	var m := (_materials.terrain as ShaderMaterial).duplicate() as ShaderMaterial
 	for k: String in _surface_look:
 		m.set_shader_parameter(k, _surface_look[k])
-	m.set_shader_parameter("surface_map", ImageTexture.create_from_image(img))
-	m.set_shader_parameter("surface_type", SurfaceMap.type_lut(s.palette))
+	m.set_shader_parameter("surface_map", surface.texture)
+	m.set_shader_parameter("surface_type", surface.types)
 	m.set_shader_parameter("surface_from_world", Projection(node.global_transform.affine_inverse()))
-	m.set_shader_parameter("surface_rect", Vector4(float(s.min_x), float(s.min_z),
-		1.0 / (img.get_width() * spacing), 1.0 / (img.get_height() * spacing)))
+	m.set_shader_parameter("surface_rect", surface.rect)
 	node.set_meta("terrain_material", m)
 	_set_ground_materials(node, [m, _materials.roads])
 
@@ -397,10 +738,11 @@ static func _arr3(v: Vector3) -> PackedFloat32Array:
 	return PackedFloat32Array([v.x, v.y, v.z])
 
 
-## Decodes `terrain.bin` into `heights` (resized in place) and builds its collision below `node`,
-## open at the terrain `holes` (tunnel portals, StructureLayer).
-func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heights: PackedFloat32Array,
-		holes: Array = []) -> Error:
+## Decodes `terrain.bin` into `heights` (resized in place) and puts its collision, open at the
+## terrain `holes` (tunnel portals, StructureLayer), into `out.collision` (terrain_collision_pieces).
+## Worker-thread safe.
+func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array, holes: Array,
+		out: Dictionary) -> Error:
 	var t: Dictionary = meta.get("terrain", {})
 	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
 	if t.get("encoding") != encoding:
@@ -417,21 +759,44 @@ func _load_terrain(meta: Dictionary, stored: PackedByteArray, node: Node3D, heig
 	if decoded.size() != width * depth:
 		return ERR_FILE_CORRUPT
 	heights.append_array(decoded)  # packed arrays are passed by reference
+	out.collision = terrain_collision_pieces(t,
+		decoded if holes.is_empty() else StructureBuilder.collision_heights(decoded, t, holes))
+	return OK
+
+
+## The terrain collision grid cut into pieces of at most COLLISION_PIECE² samples sharing their
+## edge rows (Jolt builds a 1025² heightfield in ~110 ms on the main thread, a 257² piece in a few
+## ms): [{map, width, depth, position, scale}] in the tile frame.
+static func terrain_collision_pieces(t: Dictionary, map: PackedFloat32Array) -> Array:
+	var width := int(t.width)
+	var depth := int(t.depth)
+	var s: float = t.spacing
+	var pieces := []
+	for z0 in range(0, depth - 1, COLLISION_PIECE - 1):
+		for x0 in range(0, width - 1, COLLISION_PIECE - 1):
+			var w := mini(COLLISION_PIECE, width - x0)
+			var d := mini(COLLISION_PIECE, depth - z0)
+			var piece := PackedFloat32Array()
+			for r in d:
+				var row := (z0 + r) * width + x0
+				piece.append_array(map.slice(row, row + w))
+			# HeightMapShape3D is centred on its origin with 1 m between samples.
+			pieces.append({"map": piece, "width": w, "depth": d, "scale": Vector3(s, 1.0, s),
+				"position": Vector3(t.min_x + (x0 + (w - 1) * 0.5) * s, 0.0, t.min_z + (z0 + (d - 1) * 0.5) * s)})
+	return pieces
+
+
+## One piece of terrain collision below `body` (main thread: shapes live in the physics server).
+static func _add_terrain_piece(body: Node, piece: Dictionary) -> void:
 	var shape := HeightMapShape3D.new()
-	shape.map_width = width
-	shape.map_depth = depth
-	shape.map_data = decoded if holes.is_empty() else StructureBuilder.collision_heights(decoded, t, holes)
+	shape.map_width = piece.width
+	shape.map_depth = piece.depth
+	shape.map_data = piece.map
 	var col := CollisionShape3D.new()
 	col.shape = shape
-	var s: float = t.spacing
-	# HeightMapShape3D is centred on its origin with 1 m between samples.
-	col.position = Vector3(t.min_x + (width - 1) * s * 0.5, 0.0, t.min_z + (depth - 1) * s * 0.5)
-	col.scale = Vector3(s, 1.0, s)
-	var body := StaticBody3D.new()
-	body.name = "TerrainCollision"
+	col.position = piece.position
+	col.scale = piece.scale
 	body.add_child(col)
-	node.add_child(body)
-	return OK
 
 
 ## lamps.bin of a tile as floats (13 per lamp), empty if the tile has none.
@@ -450,7 +815,7 @@ func _lamp_records(id: String) -> PackedFloat32Array:
 ## format 0.7 clips them to the tile's corner quad, `holes` cut the tunnel portals out. Added below `parent` as
 ## terrain_<row>_<col>_lod<lod>. `heads`: lamp heads (x, y, z) in the tile frame.
 func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
-		parent: Node3D, holes: Array = []) -> Error:
+		parent: Node3D, holes: Array = [], ms := _ms) -> Error:
 	var g: Dictionary = meta.get("groundcover", {})
 	if g.get("encoding") != GROUNDCOVER_ENCODING:
 		push_error("ground cover encoding %s, expected %s" % [g.get("encoding"), GROUNDCOVER_ENCODING])
@@ -488,8 +853,8 @@ func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32A
 		mi.custom_aabb = union[chunk_key(c.name)]
 		parent.add_child(mi)
 	var st := builder.get_last_stats()
-	_ms["meshing (C++)"] = _ms.get("meshing (C++)", 0.0) + float(st.mesh_ms)
-	_ms["mesh upload"] = _ms.get("mesh upload", 0.0) + float(st.upload_ms)
+	ms["meshing (C++)"] = ms.get("meshing (C++)", 0.0) + float(st.mesh_ms)
+	ms["mesh upload"] = ms.get("mesh upload", 0.0) + float(st.upload_ms)
 	return OK
 
 
@@ -639,9 +1004,7 @@ func _load_trees(bytes: PackedByteArray, count: int, parent: Node3D) -> void:
 	if data.size() != count * 5:
 		push_error("trees.bin has unexpected size")
 		return
-	var models := []
-	for conifer in [false, true]:
-		models.append(range(TREE_LODS.size()).map(func(lod: int) -> ArrayMesh: return _tree_model(conifer, lod)))
+	var models := _tree_models
 	var buckets := {}
 	for i in count:
 		var b := i * 5
@@ -954,7 +1317,6 @@ func _assign_materials(root: Node) -> void:
 				if prefix != "terrain" and prefix != "buildings":
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				if prefix == "buildings":
-					_flatten_normals(mi.mesh)
 					# Thin single-sided roofs self-shadow badly (acne) unless both sides
 					# are rendered into the shadow map.
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
@@ -964,6 +1326,34 @@ func _assign_materials(root: Node) -> void:
 
 ## The building shader takes its wall direction from the vertex normal: it must be the flat face
 ## normal, but the tile has none and the glTF import would smooth generated ones across corners.
+## Flattens the building meshes of a parsed glTF before generate_scene() makes ArrayMeshes of
+## them (on a worker thread, reading an ArrayMesh back would wait for the renderer each time).
+static func _flatten_building_normals(state: GLTFState) -> void:
+	var meshes := state.get_meshes()
+	var done := {}
+	for gn: GLTFNode in state.get_nodes():
+		if gn.mesh < 0 or done.has(gn.mesh) or not gn.resource_name.begins_with("buildings"):
+			continue
+		done[gn.mesh] = true
+		var im: ImporterMesh = meshes[gn.mesh].mesh
+		var surfaces: Array = []
+		for i in im.get_surface_count():
+			var arrays := im.get_surface_arrays(i)
+			if arrays[Mesh.ARRAY_VERTEX] == null:
+				surfaces = []
+				break
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			arrays[Mesh.ARRAY_NORMAL] = TerrainBuilder.flat_normals(arrays[Mesh.ARRAY_VERTEX], indices)
+			arrays[Mesh.ARRAY_TANGENT] = null
+			surfaces.append([im.get_surface_primitive_type(i), arrays, im.get_surface_material(i), im.get_surface_name(i)])
+		if surfaces.is_empty():
+			continue
+		im.clear()
+		for surface: Array in surfaces:
+			im.add_surface(surface[0], surface[1], [], {}, surface[2], surface[3])
+
+
+## The same for an ArrayMesh (tests, meshes built elsewhere).
 static func _flatten_normals(mesh: Mesh) -> void:
 	var array_mesh := mesh as ArrayMesh
 	if array_mesh == null:

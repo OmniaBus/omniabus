@@ -6,6 +6,8 @@ var _step := 0
 var _t := 0
 var _fail := 0
 var _target := {}
+var _loaded_at := 0
+var _go_msec := 0
 
 
 func _initialize() -> void:
@@ -27,9 +29,24 @@ func _process(_d: float) -> bool:
 				_target = menu._shown[0]
 				_shot("1_menu")
 				menu._go()
+				_go_msec = Time.get_ticks_msec()
 				_next()
 		1:
-			if _t == 120:
+			# The world loads in the background behind the loading screen.
+			if _t == 3:
+				_ok(root.has_node("LoadingScreen"), "loading screen shown")
+				_ok(root.get_node("Game").loading, "loading in the background")
+			if root.get_node("Game").loading:
+				if _t == 20:
+					_shot("1b_loading")
+				if Time.get_ticks_msec() - _go_msec > 180000:  # far beyond the ~10 s a region takes
+					_ok(false, "region loaded in time")
+					quit(1)
+				_loaded_at = _t
+			elif _t == _loaded_at + 120:
+				_ok(not root.has_node("LoadingScreen") or root.get_node("LoadingScreen").is_queued_for_deletion(),
+					"loading screen gone")
+				_ok(not paused, "running after the load")
 				var bus: Node3D = current_scene.get_node("Bus")
 				var d := Vector2(bus.global_position.x - _target.position.x, bus.global_position.z - _target.position.z).length()
 				_ok(d < 3.0, "bus starts at Gründberg (%.1f m)" % d)
