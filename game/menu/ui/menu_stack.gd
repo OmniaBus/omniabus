@@ -14,7 +14,7 @@ signal root_back
 
 var _screens: Array[MenuScreen] = []
 var _focus: Array = []  # per covered screen: the control that had the focus (or null)
-var _show_on_ready := false  # a screen was pushed/uncovered before the stack entered the tree
+var _show_pending := false  # the top screen changed while the stack was out of the tree
 
 
 func _init() -> void:
@@ -30,7 +30,8 @@ func push(screen: MenuScreen) -> MenuScreen:
 		var owner_ := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 		_focus.append(owner_ if owner_ != null and top.is_ancestor_of(owner_) else null)
 		top.visible = false
-		top.on_hidden()
+		if is_inside_tree():
+			top.on_hidden()  # out of the tree it was never shown (nor built)
 	screen.stack = self
 	if not screen.back_requested.is_connected(_on_back_requested):
 		screen.back_requested.connect(_on_back_requested)
@@ -48,7 +49,8 @@ func pop() -> void:
 		return
 	var screen: MenuScreen = _screens.pop_back()
 	screen.visible = false
-	screen.on_hidden()
+	if is_inside_tree():
+		screen.on_hidden()
 	remove_child(screen)
 	screen.back_requested.disconnect(_on_back_requested)
 	if screen.free_on_pop:
@@ -89,17 +91,20 @@ func screens() -> Array[MenuScreen]:
 	return _screens.duplicate()
 
 
-## Screens pushed before the stack entered the tree are built only now (their _ready): show the
-## top one now, so on_shown() never runs before _build().
-func _ready() -> void:
-	if _show_on_ready and top_screen() != null:
-		_show_on_ready = false
+## Screens pushed while the stack was out of the tree are built only when it enters (their
+## _ready): show the top one after that, so on_shown() never runs before _build(). Every time the
+## stack (re-)enters the tree, not only on the first _ready.
+func _show_pending_screen() -> void:
+	if _show_pending and is_inside_tree() and top_screen() != null:
+		_show_pending = false
 		_shown(top_screen(), null)
 
 
 ## Shown again (e.g. the pause menu opens): focus the top screen.
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_VISIBILITY_CHANGED and is_inside_tree() and is_visible_in_tree() and top_screen() != null:
+	if what == NOTIFICATION_ENTER_TREE and _show_pending:
+		_show_pending_screen.call_deferred()  # after the children's _ready
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and is_inside_tree() and is_visible_in_tree() and top_screen() != null:
 		_focus_later.call_deferred(top_screen(), null)
 
 
@@ -113,7 +118,7 @@ func _on_back_requested() -> void:
 
 func _shown(screen: MenuScreen, focus: Variant) -> void:
 	if not is_inside_tree():
-		_show_on_ready = true  # _ready() shows it
+		_show_pending = true  # shown when the stack enters the tree
 		return
 	screen.on_shown()
 	screen_changed.emit(screen)

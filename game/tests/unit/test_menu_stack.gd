@@ -220,6 +220,7 @@ func test_push_before_the_stack_is_in_the_tree() -> void:
 	s.push(a)
 	assert_eq(a.shows, 0, "not shown before it is built")
 	add_to_tree(s)
+	await tree.process_frame
 	assert_eq(a.shows, 1, "shown once the stack is in the tree")
 	assert_true(a.field != null, "built before on_shown")
 	await tree.process_frame
@@ -244,3 +245,24 @@ func test_covered_screen_cannot_go_back() -> void:
 	s.push(_screen("C"))
 	a.go_back()
 	assert_eq(s.depth(), 3, "covered screen's go_back ignored")
+
+
+func test_two_pushes_out_of_the_tree_and_re_entering() -> void:
+	var s := MenuStack.new()
+	var a := _screen("A")
+	var b := _screen("B")
+	s.push(a)
+	s.push(b)
+	assert_eq(a.hides, 0, "A was never shown, so never hidden")
+	add_to_tree(s)
+	await tree.process_frame
+	assert_eq(a.shows, 0, "covered A not shown")
+	assert_eq(b.shows, 1)
+	assert_true(b.field != null, "B built before on_shown")
+	tree.root.remove_child(s)
+	var c := _screen("C")
+	s.push(c)
+	tree.root.add_child(s)
+	await tree.process_frame
+	assert_eq(c.shows, 1, "shown after re-entering the tree")
+	assert_true(tree.root.gui_get_focus_owner() == c.field, "and focused")
