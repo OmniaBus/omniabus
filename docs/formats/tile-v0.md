@@ -421,9 +421,9 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
   `region_keys` in `tile.json`. Accepted in 0.7 and 0.8 regions (no format bump).
 
 - 0.8: optional part `water.bin` (water areas, waterways, flow direction, surface heights; per-part
-  `part_version`); unknown parts are ignored. Placed objects move to the next version (0.9).
+  `part_version`); unknown parts are ignored.
 
-- 0.7 (ADR 0012, migration steps 0.5 + 0.7; placed objects follow later, now 0.9): regions of Web-Mercator
+- 0.7 (ADR 0012, migration steps 0.5 + 0.7; placed objects arrived as the optional part `objects.bin`): regions of Web-Mercator
   z14 tiles with a `manifest.json` (sha256, sizes, lines, spawn) and every part zstd-compressed in
   `<z>/<x>/<y>/<part>.zst`; frame `enu-v1` (true ENU via ECEF, ellipsoidal heights, tile `corners`);
   square 1025² terrain grid with overlap; route pieces per tile stitched by the game; stops owned by
