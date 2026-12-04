@@ -3,6 +3,7 @@ extends "res://tests/framework/test_case.gd"
 ## neighbouring tiles in their own frames, placed seamlessly in the frame of the anchor tile.
 
 const TILE_WORLD := preload("res://world/tile_world.gd")
+const REGION_TEST := preload("res://tests/unit/test_world_region.gd")  # fixture copy helpers
 const WEST := "18/141475/90765"
 const EAST := "18/141476/90765"
 const SEAM_X := 50.914  # x of the shared edge in the west frame (fixture corners: 50.9137..50.9147)
@@ -15,6 +16,7 @@ func before_each() -> void:
 
 func after_each() -> void:
 	game().start_place = {}
+	REGION_TEST.new()._remove_tree(ProjectSettings.globalize_path(REGION_TEST.COPY))
 
 
 func _world() -> Node3D:
@@ -162,3 +164,35 @@ func test_broken_region_does_not_load() -> void:
 	world.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join("manifest.json")))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
+
+
+## A GLB with only a JSON chunk and no nodes, as the importer writes for a tile without roads or
+## buildings (fields, woods).
+static func _empty_glb() -> PackedByteArray:
+	var text := JSON.stringify({"asset": {"version": "2.0"}}).to_utf8_buffer()
+	while text.size() % 4:
+		text.append(0x20)
+	var out := PackedByteArray()
+	out.resize(20)
+	out.encode_u32(0, 0x46546C67)  # "glTF"
+	out.encode_u32(4, 2)
+	out.encode_u32(8, 20 + text.size())
+	out.encode_u32(12, text.size())
+	out.encode_u32(16, 0x4E4F534A)  # "JSON"
+	out.append_array(text)
+	return out
+
+
+func test_tile_without_meshes_still_gets_terrain() -> void:
+	assert_false(WorldRegion.gltf_has_nodes(_empty_glb()), "empty GLB has no nodes")
+	var helper = REGION_TEST.new()
+	helper._copy(func(_m: Dictionary) -> void: pass)
+	helper._replace_part(EAST, "meshes.glb", _empty_glb())
+	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(REGION_TEST.COPY))
+	var world := _world()
+	assert_false(world.tile.is_empty(), "region loads")
+	var east := world.get_node("Tile_18_141476_90765/Meshes") as Node3D
+	assert_true(east.find_children("terrain_*_lod0", "MeshInstance3D", true, false).size() > 0, "terrain meshed")
+	assert_eq(east.find_children("roads*", "MeshInstance3D", true, false).size(), 0, "no road meshes")
+	await tree.physics_frame
+	assert_false(is_nan(_ground_y(world, SEAM_X + 20.0, 0.0)), "ground collision on the empty tile")

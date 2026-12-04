@@ -117,15 +117,22 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `:0` skewed every measurement by 5–8 ms once.
 - The perf overlay no longer shows "physics" time: Godot's monitor includes waiting for the
   GPU (it scaled with resolution); the real physics step is ~0.5 ms.
-- Scenes: `main.tscn` = test track, `linz.tscn` = Linz tile via `world/tile_world.gd`
-  (tile dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38-dev`; build it with the
-  importer's `build-tile`). Tile format spec: `docs/formats/tile-v0.md` (bump the version on change).
+- Scenes: `main.tscn` = test track, `linz.tscn` = Linz region via `world/tile_world.gd`
+  (region dir from `OMNIABUS_TILE`, default `~/OmniaBus/data/tiles/linz38`, else the 0.4 tile
+  `linz38-dev`; built by the importer). Tile format spec: `docs/formats/tile-v0.md` (bump the version
+  on change). Since 0.7 a region = `manifest.json` + `<z>/<x>/<y>/<part>.zst` (Web-Mercator z14
+  tiles, own ENU frame each): `world/world_region.gd` (`WorldRegion`: open, sha256 + zstd per part,
+  `view(anchor)` = stops/routes stitched in the anchor frame; 0.4 dirs open as a one-tile region for
+  one release), `world/geo.gd` (ECEF frame transforms in doubles). `tile_world.gd` puts every tile
+  under `Tile_<z>_<x>_<y>` in the frame of the anchor tile (start place tile, else spawn tile).
+  Fixture: `tests/fixtures/tiles/mini-region` (2 z18 tiles, from `tests/fixtures/make_mini_region.py`).
   Since tile 0.4 the terrain is meshed by the game: `src/terrain/terrain_mesher.*` (pure C++,
-  tests in `tests/sim/test_terrain.cpp`) behind the GDExtension class `TerrainBuilder`
-  (`decode_heights`, `build` on worker threads; Linz: ~15–30 ms meshing + ~60 ms ArrayMesh
-  creation). Ground colours per class: `world/ground_cover.gd`. `tile_world.gd` verifies every
-  part's sha256 before loading and logs the load time split. The Jolt heightfield collision body
-  takes ~3.8 s to build on the Linz tile (also before 0.4).
+  tests in `tests/sim/test_terrain.cpp`; clipped to the tile's `corners` quad since 0.7) behind the
+  GDExtension class `TerrainBuilder` (`decode_heights`, `build` on worker threads; Linz: ~15–30 ms
+  meshing + ~60 ms ArrayMesh creation). Ground colours per class: `world/ground_cover.gd`.
+  `tile_world.gd` verifies every part's sha256 before loading and logs the load time split. Jolt
+  heightfield collision: square 1025² grids build in ~80 ms; the non-square 0.4 grid (799×2275)
+  took ~3.8 s.
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in

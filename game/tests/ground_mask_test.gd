@@ -118,7 +118,7 @@ func _check_tile(tex: ImageTexture, tw: Node3D) -> void:
 		# The tile plus the margin in which the mask also shows neighbouring tiles' roads.
 		_expect("tile rect x", r.x, ORIGIN.x - 64.0 - MARGIN, ORIGIN.x - 64.0 - MARGIN)
 		_expect("tile rect z", r.y, ORIGIN.z - 64.0 - MARGIN, ORIGIN.z - 64.0 - MARGIN)
-		_expect("tile rect 1/size", r.z * (128.0 + 2.0 * MARGIN), 1.0, 1.0)
+		_expect("tile rect 1/size", r.z * (128.0 + 2.0 * MARGIN), 0.9999, 1.0001)
 		_expect("tile mask set", 1.0 if m.get_shader_parameter("road_mask") == tex else 0.0, 1.0, 1.0)
 	# Pixel (x, z) in tile coordinates (rect corner at -64 - MARGIN, 1 m/px).
 	var o := 64 + int(MARGIN)

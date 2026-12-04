@@ -416,18 +416,8 @@ static func verify_legacy_parts(path: String, t: Dictionary) -> Error:
 ## file name) refers to no external files: every buffer/image `uri` must be a data: URI
 ## (a GLB's own BIN chunk has none). External files would bypass the part's sha256.
 static func gltf_self_contained(bytes: PackedByteArray) -> bool:
-	if bytes.is_empty():
-		return false
-	var json_text := ""
-	if bytes.size() >= 20 and bytes.decode_u32(0) == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
-		var chunk_length := bytes.decode_u32(12)
-		if bytes.decode_u32(16) != 0x4E4F534A or chunk_length > bytes.size() - 20:  # "JSON"
-			return false
-		json_text = bytes.slice(20, 20 + chunk_length).get_string_from_utf8()
-	else:
-		json_text = bytes.get_string_from_utf8()
-	var doc: Variant = JSON.parse_string(json_text)
-	if not doc is Dictionary:
+	var doc := _gltf_json(bytes)
+	if doc.is_empty():
 		return false
 	for list in [doc.get("buffers", []), doc.get("images", [])]:
 		if not list is Array:
@@ -436,3 +426,26 @@ static func gltf_self_contained(bytes: PackedByteArray) -> bool:
 			if item is Dictionary and item.has("uri") and not str(item.uri).begins_with("data:"):
 				return false
 	return true
+
+
+## Whether a glTF (text or GLB) has any nodes. A tile without roads or buildings has none (its GLB
+## then lacks the BIN chunk, which Godot's importer warns about).
+static func gltf_has_nodes(bytes: PackedByteArray) -> bool:
+	var nodes: Variant = _gltf_json(bytes).get("nodes", [])
+	return nodes is Array and not nodes.is_empty()
+
+
+## The JSON of a glTF or of a GLB's JSON chunk, or {} if it is neither.
+static func _gltf_json(bytes: PackedByteArray) -> Dictionary:
+	if bytes.is_empty():
+		return {}
+	var json_text := ""
+	if bytes.size() >= 20 and bytes.decode_u32(0) == 0x46546C67:  # "glTF": GLB header, then the JSON chunk
+		var chunk_length := bytes.decode_u32(12)
+		if bytes.decode_u32(16) != 0x4E4F534A or chunk_length > bytes.size() - 20:  # "JSON"
+			return {}
+		json_text = bytes.slice(20, 20 + chunk_length).get_string_from_utf8()
+	else:
+		json_text = bytes.get_string_from_utf8()
+	var doc: Variant = JSON.parse_string(json_text)
+	return doc if doc is Dictionary else {}

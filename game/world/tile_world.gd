@@ -116,12 +116,15 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	if bytes.is_empty() or not WorldRegion.gltf_self_contained(bytes):
 		push_error("tile %s: meshes missing, damaged or referring to external files" % id)
 		return ERR_FILE_CORRUPT
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	err = doc.append_from_buffer(bytes, "", state)
-	if err != OK:
-		return err
-	var scene := doc.generate_scene(state)
+	var scene: Node = Node3D.new()  # a tile without roads and buildings: terrain only
+	if WorldRegion.gltf_has_nodes(bytes):
+		scene.free()
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		err = doc.append_from_buffer(bytes, "", state)
+		if err != OK:
+			return err
+		scene = doc.generate_scene(state)
 	scene.name = "Meshes"
 	node.add_child(scene)
 	t = _time("meshes", t)
@@ -138,7 +141,7 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	_add_collision(scene, node)
 	_apply_visibility_ranges(scene)
 	if DisplayServer.get_name() != "headless":
-		_mask_queue.append([node, _scene_rect(meta, node.transform).grow(GROUND_MASK_MARGIN)])
+		_mask_queue.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN)])
 	t = _time("collision", t)
 	if meta.has("trees"):
 		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
@@ -146,7 +149,7 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	return OK
 
 
-## Axis-aligned x/z rectangle of the tile's bounds in the scene frame.
+## Axis-aligned x/z rectangle of the tile's bounds moved by `xf` (the ground mask needs world x/z).
 static func _scene_rect(meta: Dictionary, xf: Transform3D) -> Rect2:
 	var b: Dictionary = meta.bounds
 	var rect := Rect2()
