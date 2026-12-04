@@ -474,7 +474,12 @@ func start_at(place: Dictionary) -> void:
 	await get_tree().process_frame  # drawn before the scene instantiates (the bus loads its package)
 	get_tree().root.disable_3d = true  # nothing 3D to see until the world is complete
 	async_world_load = true
-	get_tree().change_scene_to_packed(packed)
+	var err := get_tree().change_scene_to_packed(packed)
+	if err != OK:
+		async_world_load = false
+		get_tree().root.disable_3d = false
+		_loading_failed(screen, "Die Szene %s konnte nicht gestartet werden (%s)." % [path, error_string(err)])
+		return
 	await get_tree().scene_changed
 	async_world_load = false
 	var scene := get_tree().current_scene

@@ -68,6 +68,8 @@ signal load_progress(fraction: float, text: String)
 ## The background load ended: OK, or why the region could not be loaded.
 signal load_finished(error: Error)
 var _ticker: _Ticker  # drives the loading frames while the tree is paused (freed with this node)
+var _left := false  # the scene was left during the background load
+var _texture_requests := PackedStringArray()  # threaded texture loads not collected yet
 const TILES_FROM := 0.02  # progress range of the tiles; the rest is collision near the start
 const TILES_TO := 0.92
 const FRAME_BUDGET_USEC := 16000  # main-thread work per loading frame (stays well above 30 fps)
@@ -115,12 +117,18 @@ func _exit_tree() -> void:
 	if _task >= 0:  # a tile still being prepared: it refers to this node's layers
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
+	for path in _texture_requests:  # a threaded request keeps its token until it is collected
+		ResourceLoader.load_threaded_get(path)
+	_texture_requests = PackedStringArray()
 	# Prepared tiles that never made it into the tree.
 	for node: Node in _pending_nodes + ([_prepared.node] if _prepared.get("node") else []):
 		if is_instance_valid(node) and not node.is_inside_tree():
 			node.free()
 	_pending_nodes.clear()
 	_prepared = {}
+	if _ticker:  # the waiting load ends now (else its suspended state outlives this node)
+		_left = true
+		_ticker.tick.emit()
 
 
 ## ~/OmniaBus/data/tiles/linz38, or the 0.4 tile linz38-dev if only that exists.
@@ -168,25 +176,27 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 		_fail_later(err, dir)
 		return
 	_report(0.0, "Lade Region %s …" % region.id)
-	await _ticker.tick
+	if await _next_frame(): return
 	_task = WorkerThreadPool.add_task(_read_lamps, false, "region lamps")
 	# Meanwhile the textures of the shared materials load on resource threads (else ~130 ms in one frame).
 	var textures := PackedStringArray()
 	for path in texture_paths(TEXTURE_DIR):
 		if ResourceLoader.load_threaded_request(path) == OK:
 			textures.append(path)
+	_texture_requests = textures
 	while not WorkerThreadPool.is_task_completed(_task) \
 			or Array(textures).any(func(path: String) -> bool:
 				return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS):
-		await _ticker.tick
+		if await _next_frame(): return
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
 	var loaded := []  # held until the load ends (the objects' sign atlas is first used by a tile)
 	for path in textures:
 		loaded.append(ResourceLoader.load_threaded_get(path))
+	_texture_requests = PackedStringArray()
 	for step in _setup_steps():
 		step.call()
-		await _ticker.tick
+		if await _next_frame(): return
 	_place_bus()
 	var overlap := DisplayServer.get_name() != "headless" \
 		and RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]
@@ -236,7 +246,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 			var step := _worker_step()
 			_report(TILES_FROM + (TILES_TO - TILES_FROM) * (units + PREPARE_SHARE * step[0]) / n,
 				"Kachel %d/%d: %s" % [preparing + 1, n, step[1]])
-		await _ticker.tick
+		if await _next_frame(): return
 	if err != OK:
 		if _task >= 0:
 			WorkerThreadPool.wait_for_task_completion(_task)
@@ -244,7 +254,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 		_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
 		return
 	_report(TILES_TO, "Haltestellen und Straßenbeleuchtung")
-	await _ticker.tick
+	if await _next_frame(): return
 	_end_region()
 	_queue_near_collision()
 	var left := _collision_jobs.size()
@@ -255,16 +265,22 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 			_build_collision_job()
 		_report(TILES_TO + (1.0 - TILES_TO) * (left - _collision_jobs.size()) / maxf(left, 1.0),
 			"Kollision rund um den Start")
-		await _ticker.tick
+		if await _next_frame(): return
 	print("road/building collision near the start: %d meshes while loading, %d after in %d ms (%d tiles later)"
 		% [near_jobs, left, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
 	_end_background(OK)
 
 
+## Waits for the next loading frame; true if the scene was left meanwhile (stop loading).
+func _next_frame() -> bool:
+	await _ticker.tick
+	return _left
+
+
 ## A region that does not open fails the background load one frame later (listeners connect
 ## to load_finished after _ready).
 func _fail_later(err: Error, dir: String) -> void:
-	await _ticker.tick
+	if await _next_frame(): return
 	_end_background(err, "could not load the map from %s (%s)" % [dir, error_string(err)])
 
 
@@ -306,7 +322,10 @@ func _start_prepare(id: String) -> void:
 	_set_worker_step(0.0, "Gelände")
 	# What _finish_jobs sees if the task dies on a script error before it assigns its result.
 	_prepared = {"error": ERR_BUG, "id": id, "ms": {}}
-	_task = WorkerThreadPool.add_task(func() -> void: _prepared = _prepare_tile(id), false, "prepare tile " + id)
+	_task = WorkerThreadPool.add_task(func() -> void:
+		var p := _prepare_tile(id)
+		if p.has("error"):  # a function aborted by a script error returns an empty Dictionary
+			_prepared = p, false, "prepare tile " + id)
 
 
 ## [fraction of the current tile, step text] the worker reported last.
@@ -527,10 +546,10 @@ func _finish_tile(p: Dictionary) -> Error:
 ## terrain collision piece by piece, then its placed objects.
 func _finish_jobs(p: Dictionary) -> Array:
 	var node: Node3D = p.get("node")
-	if p.error != OK:
+	if p.get("error", ERR_BUG) != OK:
 		if node:
 			node.free()
-		return [[func() -> Error: return p.error, ""]]
+		return [[func() -> Error: return p.get("error", ERR_BUG), ""]]
 	var id: String = p.id
 	var meta: Dictionary = p.meta
 	_pending_nodes.append(node)

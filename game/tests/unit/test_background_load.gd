@@ -111,24 +111,47 @@ func test_layers_stay_paused_while_loading() -> void:
 
 
 func test_a_tile_whose_worker_died_fails_the_load() -> void:
+	expect_error("in base 'Nil'")  # the task dies on a script error: there is no region
 	var world: Node3D = TILE_WORLD.new()
-	# What _start_prepare leaves for a task that never assigns its result (script error).
-	var jobs: Array = world._finish_jobs({"error": ERR_BUG, "id": "18/1/1", "ms": {}})
+	world._start_prepare("18/1/1")
+	WorkerThreadPool.wait_for_task_completion(world._task)
+	world._task = -1
+	var jobs: Array = world._finish_jobs(world._prepared)
 	assert_eq(jobs.size(), 1)
 	assert_eq((jobs[0][0] as Callable).call(), ERR_BUG, "reported as an error, not a hang")
 	world.free()
 
 
 func test_leaving_midway_is_safe() -> void:
+	await tree.process_frame
+	var orphans_before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
 	var world := _world(fixture_tile_dir("structures-region"), true)
 	assert_true(world.loading)
-	await world.load_progress  # the first tile is on its way
-	await world.load_progress
-	await tree.process_frame  # leaving happens between frames (change_scene, queue_free)
+	# Leave while a tile is being prepared: its nodes exist outside the tree (on the real renderer
+	# also prepared tiles waiting for their turn, _pending_nodes).
+	for i in 500:
+		if (world._task >= 0 and not world._tree_models.is_empty()) or not world.loading:
+			break
+		await tree.process_frame  # leaving happens between frames (change_scene, queue_free)
+	assert_true(world._task >= 0, "a tile is being prepared")
 	world.get_parent().free()  # the scene is left (e.g. back to the menu)
 	assert_false(tree.paused, "the pause of the load is undone")
 	for i in 5:
 		await tree.process_frame
+	assert_eq(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), orphans_before,
+		"prepared tiles that never entered the tree are freed")
+
+
+func test_leaving_while_textures_load_collects_them() -> void:
+	var world := _world(fixture_tile_dir("structures-region"), true)
+	for i in 10:  # the texture requests go out on the first loading frame
+		if not world._texture_requests.is_empty():
+			break
+		await tree.process_frame
+	world.get_parent().free()  # usually while they load; else they were collected already
+	for path in TILE_WORLD.texture_paths(TILE_WORLD.TEXTURE_DIR):
+		assert_eq(ResourceLoader.load_threaded_get_status(path), ResourceLoader.THREAD_LOAD_INVALID_RESOURCE,
+			"collected: %s" % path)
 
 
 func test_a_missing_region_ends_the_load_with_its_error() -> void:
