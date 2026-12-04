@@ -43,6 +43,14 @@ public:
 	static String get_game_version();
 	// True if `version` satisfies the requirement (Cargo syntax, e.g. ">=0.1, <0.3").
 	static bool version_matches(const String &p_requirement, const String &p_version);
+	// A SemVer version without build metadata (as package manifests and the mod index require).
+	static bool is_version(const String &p_version);
+	// A well-formed version requirement.
+	static bool is_requirement(const String &p_requirement);
+	// True if this game reads packages of format "MAJOR.MINOR" (the bus package format, ADR 0013).
+	static bool is_format_supported(const String &p_format_version);
+	// <0, 0, >0 by SemVer precedence; malformed versions sort before every valid one.
+	static int compare_versions(const String &p_a, const String &p_b);
 	// Reads a package file like read_text(); returns {"data": PackedByteArray} or {"error": String}.
 	static Dictionary read_file(const String &p_root, const String &p_relative, int64_t p_max_bytes);
 

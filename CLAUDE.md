@@ -46,6 +46,17 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   brake held, else refused with HUD notice; keys 1/F = D, 2 = N, 3/R = R (letters only where no package uses them: bus-linz-ag takes O P K B N), d-pad up/left/down; `Bus.request_selector`,
   signals `selector_refused`, `reversing_changed` = beeper hook);
   `reverse_ratio` stays required in vehicle.toml (built-in default 4.0), reverse speed limit 6 m/s, reverse lamps = `[[lights]] kind="reverse"` (game lights them in R); test `tools/reverse_test.sh`.
+  Mod browser (ADR 0015 §8, menu "Mods", `menu/mod_browser.gd`): `mods/mod_index.gd` (strict index
+  validation, cache `user://mods/index.json` + ETag, offline = cache, no rollback to a lower `release`),
+  `mods/mod_http.gd` (HTTPS only, no redirects, size cap, only header "User-Agent: OmniaBus/<version>";
+  file:// and http://localhost only via the dev setting `mods_index_url`), `mods/package_archive.gd`
+  (zip safety rules of `fetch_official_packages.py`/the index, own central-directory parser — keep the
+  three in step), `mods/mod_resolver.gd` (one version per id, backtracking, cycles refused),
+  `mods/mod_installer.gd` (sha256 before opening → unpack to `user://mods/staging` → manifest hash +
+  `PackageCheck` → atomic rename into `user://vehicles/<id>/`, rollback; stamp `.omniabus-index.cfg`;
+  withdrawn versions listed in `user://mods/withdrawn.cfg` are skipped by `VehicleCatalog`). Installs go
+  to `user://vehicles/<id>/` (one version per id), not ADR 0015's `user://packages/<id>/<version>/`
+  (agreed with the mod-index contract). Settings `mods_allow_network`, `mods_prerelease`, `mods_index_url`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - `game/world/sky_clock.gd` + `sun_position.gd`: game clock (starts at real time; `OMNIABUS_TIME=

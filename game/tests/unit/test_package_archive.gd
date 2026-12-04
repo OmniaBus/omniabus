@@ -1,0 +1,168 @@
+extends "res://tests/framework/test_case.gd"
+## PackageArchive (mods/package_archive.gd): the archive safety rules of ADR 0015 section 1 —
+## path traversal, symlinks, encryption, compression methods, zip bombs, file types, executables.
+
+const Zip := preload("res://tests/framework/zip_fixture.gd")
+const DIR := "user://archive-test"
+
+var _n := 0
+
+
+func before_each() -> void:
+	PackageArchive.remove_tree(ProjectSettings.globalize_path(DIR))
+	DirAccess.make_dir_recursive_absolute(DIR)
+
+
+func after_each() -> void:
+	PackageArchive.remove_tree(ProjectSettings.globalize_path(DIR))
+
+
+func _zip(entries: Array) -> String:
+	_n += 1
+	var path := DIR.path_join("t%d.zip" % _n)
+	Zip.write(path, entries)
+	return path
+
+
+func _manifest() -> Dictionary:
+	return { "name": "package.toml", "data": "id = \"a.b\"\n" }
+
+
+func _error(entries: Array) -> String:
+	return PackageArchive.inspect(_zip(entries)).error
+
+
+func test_valid_archive_unpacks() -> void:
+	var path := _zip([_manifest(), { "name": "scripts/doors.lua", "data": "-- hi\n" },
+			{ "name": "scripts/", "data": "", "attr": 0x41ed0000 }, { "name": "LICENSE", "data": "CC0" }])
+	var info := PackageArchive.inspect(path)
+	assert_eq(info.error, "")
+	assert_eq(info.files.size(), 3)
+	var target := DIR.path_join("out")
+	assert_eq(PackageArchive.unpack(path, target), "")
+	assert_eq(FileAccess.get_file_as_string(target.path_join("scripts/doors.lua")), "-- hi\n")
+	assert_true(PackageArchive.unpack(path, target).contains("already exists"), "never unpacks over a directory")
+
+
+func test_real_deflated_package_unpacks() -> void:
+	var path := DIR.path_join("real.zip")
+	Zip.pack(path, Zip.package_files("test.real", "1.0.0"))
+	var target := DIR.path_join("real")
+	assert_eq(PackageArchive.unpack(path, target), "")
+	assert_eq(BusPackage.new().load(ProjectSettings.globalize_path(target)), OK)
+
+
+func test_unsafe_names_are_refused() -> void:
+	for name in ["../evil.toml", "a/../../evil.toml", "/etc/evil.toml", "a\\b.toml", "c:evil.toml",
+			"a/./b.toml", "a//b.toml", "CON.txt", "lpt1.md", "x.toml ", "x.", "a|b.txt", "a?.txt",
+			"bad\u0001.txt", "bidi" + char(0x202e) + "gnp.lua"]:
+		assert_true(not _error([_manifest(), { "name": name, "data": "x" }]).is_empty(), "refused: %s" % name.c_escape())
+
+
+func test_long_name_is_refused() -> void:
+	assert_true(_error([_manifest(), { "name": "a".repeat(300) + ".txt", "data": "x" }]).contains("longer"))
+
+
+func test_symlink_is_refused() -> void:
+	var err := _error([_manifest(), { "name": "link.txt", "data": "/etc/passwd", "attr": 0xa1ff0000 }])
+	assert_true(err.contains("regular files"), err)
+
+
+func test_symlink_bits_count_for_every_host_system() -> void:
+	var err := _error([_manifest(), { "name": "link.txt", "data": "/etc", "attr": 0xa1ff0000, "made_by": 0x0014 }])
+	assert_true(err.contains("regular files"), err)
+
+
+func test_encrypted_entry_is_refused() -> void:
+	assert_true(_error([_manifest(), { "name": "a.txt", "data": "x", "flags": 0x801 }]).contains("encrypted"))
+
+
+func test_other_compression_is_refused() -> void:
+	assert_true(_error([_manifest(), { "name": "a.txt", "data": "x", "method": 12 }]).contains("stored or deflated"))
+
+
+func test_forbidden_file_types() -> void:
+	for name in ["evil.gd", "scene.tscn", "res.tres", "pack.pck", "lib.so", "run.exe", "nested.zip", "x.gltf"]:
+		assert_true(_error([_manifest(), { "name": name, "data": "x" }]).contains("not allowed"), name)
+
+
+func test_licence_and_readme_names_are_allowed() -> void:
+	assert_eq(_error([_manifest(), { "name": "LICENSE-CC-BY-SA-4.0", "data": "x" }, { "name": "README", "data": "x" }]), "")
+
+
+func test_declared_compression_ratio_is_refused() -> void:
+	var err := _error([_manifest(), { "name": "big.png", "data": "x", "usize": 2 * 1024 * 1024, "csize": 100 }])
+	assert_true(err.contains("compression ratio"), err)
+
+
+func test_real_zip_bomb_is_refused() -> void:
+	var zeros := PackedByteArray()
+	zeros.resize(4 * 1024 * 1024)
+	var path := DIR.path_join("bomb.zip")
+	Zip.pack(path, { "package.toml": "x".to_utf8_buffer(), "bomb.png": zeros })
+	var err: String = PackageArchive.inspect(path).error
+	assert_true(err.contains("compression ratio"), err)
+	assert_false(DirAccess.dir_exists_absolute(DIR.path_join("bomb")))
+	assert_true(PackageArchive.unpack(path, DIR.path_join("bomb")).contains("compression ratio"))
+	assert_false(DirAccess.dir_exists_absolute(DIR.path_join("bomb")), "nothing unpacked")
+
+
+func test_oversized_file_is_refused() -> void:
+	var err := _error([_manifest(), { "name": "big.png", "data": "x", "usize": PackageArchive.MAX_FILE + 1,
+			"csize": PackageArchive.MAX_FILE }])
+	assert_true(err.contains("limit"), err)
+
+
+func test_case_collisions_are_refused() -> void:
+	assert_true(_error([_manifest(), { "name": "a.txt", "data": "x" }, { "name": "A.TXT", "data": "y" }]).contains("case-insensitive"))
+	assert_true(_error([_manifest(), { "name": "a.txt", "data": "x" }, { "name": "A.txt/b.txt", "data": "y" }]).contains("same name"))
+
+
+func test_package_toml_is_required() -> void:
+	assert_true(_error([{ "name": "x.txt", "data": "x" }]).contains("package.toml"))
+	assert_true(_error([{ "name": "sub/package.toml", "data": "x" }]).contains("package.toml"))
+
+
+func test_not_a_zip() -> void:
+	var path := DIR.path_join("junk.zip")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("this is not an archive at all, just text")
+	f.close()
+	assert_true(PackageArchive.inspect(path).error.contains("not a zip"))
+
+
+func test_name_must_be_utf8_with_flag() -> void:
+	var latin := PackedByteArray([0x66, 0xfc, 0x2e, 0x74, 0x78, 0x74])  # "fü.txt" in Latin-1
+	assert_true(_error([_manifest(), { "name": latin, "data": "x" }]).contains("UTF-8"))
+	assert_true(_error([_manifest(), { "name": "f" + char(0xfc) + ".txt", "data": "x", "flags": 0 }]).contains("UTF-8"))
+	assert_eq(_error([_manifest(), { "name": "f" + char(0xfc) + ".txt", "data": "x" }]), "")
+
+
+func test_unicode_path_extra_is_refused() -> void:
+	var extra := PackedByteArray([0x75, 0x70, 0x01, 0x00, 0x01])
+	assert_true(_error([_manifest(), { "name": "a.txt", "data": "x", "extra": extra }]).contains("Unicode path"))
+
+
+func test_executable_content_is_refused_and_nothing_stays() -> void:
+	var elf := PackedByteArray([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])
+	var path := _zip([_manifest(), { "name": "model.glb", "data": elf }])
+	assert_eq(PackageArchive.inspect(path).error, "", "the type check passes: only the content gives it away")
+	var target := DIR.path_join("elf")
+	assert_true(PackageArchive.unpack(path, target).contains("ELF"))
+	assert_false(DirAccess.dir_exists_absolute(target), "the partly unpacked directory is removed")
+	for magic in [[0x1b, 0x4c, 0x75, 0x61], [0x50, 0x4b, 0x03, 0x04], [0x23, 0x21], [0x47, 0x44, 0x50, 0x43]]:
+		path = _zip([_manifest(), { "name": "x.lua", "data": PackedByteArray(magic + [0, 0]) }])
+		assert_false(PackageArchive.unpack(path, DIR.path_join("m")).is_empty(), str(magic))
+
+
+func test_remove_tree_does_not_follow_links() -> void:
+	var outside := ProjectSettings.globalize_path(DIR.path_join("outside"))
+	DirAccess.make_dir_recursive_absolute(outside)
+	FileAccess.open(outside.path_join("keep.txt"), FileAccess.WRITE).store_string("keep")
+	var tree_dir := ProjectSettings.globalize_path(DIR.path_join("tree"))
+	DirAccess.make_dir_recursive_absolute(tree_dir)
+	if DirAccess.open(tree_dir).create_link(outside, tree_dir.path_join("link")) != OK:
+		return  # no symlinks on this platform
+	assert_eq(PackageArchive.remove_tree(tree_dir), OK)
+	assert_false(DirAccess.dir_exists_absolute(tree_dir))
+	assert_true(FileAccess.file_exists(outside.path_join("keep.txt")), "the link target is untouched")

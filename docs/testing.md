@@ -69,6 +69,15 @@ default `~/.local/share`). `run_tests.sh` always creates a fresh scratch dir.
   `game()` (the `Game` autoload), `fixture_tile_dir()`.
 - Exit code 1 on any failure.
 
+## Mod browser fixtures
+
+`game/tests/framework/http_fixture.gd` is a tiny HTTP server on 127.0.0.1 (main loop, non-blocking,
+ETag/304) for the mod index and archive downloads; `zip_fixture.gd` writes zips by hand (path
+traversal, symlinks, encryption flags, wrong sizes — what normal tools refuse to produce) and builds
+real packages from `game/vehicles/default`. Tests: `test_package_archive.gd`, `test_mod_index.gd`,
+`test_mod_resolver.gd`, `test_mod_installer.gd`, `test_mod_browser.gd` (UI, also on the GPU in
+`unit-gpu`). No network access: everything runs against the fixture server or `file://`.
+
 ## Fixture tile
 
 `tests/fixtures/tiles/mini/` is a tiny synthetic tile (format 0.4, made-up place

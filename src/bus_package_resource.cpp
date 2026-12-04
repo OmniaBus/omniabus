@@ -50,6 +50,11 @@ void BusPackage::_bind_methods() {
 	ClassDB::bind_static_method("BusPackage", D_METHOD("get_game_version"), &BusPackage::get_game_version);
 	ClassDB::bind_static_method("BusPackage", D_METHOD("version_matches", "requirement", "version"),
 			&BusPackage::version_matches);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("is_version", "version"), &BusPackage::is_version);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("is_requirement", "requirement"), &BusPackage::is_requirement);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("is_format_supported", "format_version"),
+			&BusPackage::is_format_supported);
+	ClassDB::bind_static_method("BusPackage", D_METHOD("compare_versions", "a", "b"), &BusPackage::compare_versions);
 	ClassDB::bind_static_method("BusPackage", D_METHOD("read_file", "root", "relative", "max_bytes"),
 			&BusPackage::read_file);
 }
@@ -134,6 +139,37 @@ String BusPackage::get_game_version() {
 
 bool BusPackage::version_matches(const String &p_requirement, const String &p_version) {
 	return omnia::package::version_matches(p_requirement.utf8().get_data(), p_version.utf8().get_data());
+}
+
+bool BusPackage::is_version(const String &p_version) {
+	omnia::package::Version v;
+	return omnia::package::parse_version(p_version.utf8().get_data(), v, false);
+}
+
+bool BusPackage::is_requirement(const String &p_requirement) {
+	omnia::package::VersionRequirement req;
+	std::string error;
+	return omnia::package::parse_requirement(p_requirement.utf8().get_data(), req, error);
+}
+
+bool BusPackage::is_format_supported(const String &p_format_version) {
+	const PackedStringArray parts = p_format_version.split(".");
+	if (parts.size() != 2 || !parts[0].is_valid_int() || !parts[1].is_valid_int()) {
+		return false;
+	}
+	return parts[0].to_int() == omnia::package::FORMAT_MAJOR && parts[1].to_int() >= 0 &&
+			parts[1].to_int() <= omnia::package::FORMAT_MINOR;
+}
+
+int BusPackage::compare_versions(const String &p_a, const String &p_b) {
+	omnia::package::Version a, b;
+	const bool ok_a = omnia::package::parse_version(p_a.utf8().get_data(), a);
+	const bool ok_b = omnia::package::parse_version(p_b.utf8().get_data(), b);
+	if (!ok_a || !ok_b) {
+		return int(ok_a) - int(ok_b);
+	}
+	const int c = omnia::package::compare_versions(a, b);
+	return c < 0 ? -1 : (c > 0 ? 1 : 0);
 }
 
 Error BusPackage::load(const String &p_dir) {

@@ -11,6 +11,7 @@ var _main: VBoxContainer
 var _settings: Control
 var _lines: Control  # line browser (menu/line_browser.gd), created when first opened
 var _center: CenterContainer
+var _mods: Control
 var _bus: OptionButton
 var _vehicles: Array[Dictionary] = []
 
@@ -80,7 +81,7 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_main.add_child(row)
-	for spec in [["Linien", open_lines], ["Einstellungen", _open_settings], ["Beenden", func(): get_tree().quit()]]:
+	for spec in [["Linien", open_lines], ["Mods", _open_mods], ["Einstellungen", _open_settings], ["Beenden", func(): get_tree().quit()]]:
 		var b := Button.new()
 		b.text = spec[0]
 		b.custom_minimum_size = Vector2(0, 40)
@@ -94,6 +95,14 @@ func _ready() -> void:
 		_settings.visible = false
 		_main.visible = true)
 	center.add_child(_settings)
+
+	_mods = preload("res://menu/mod_browser.gd").new()
+	_mods.visible = false
+	_mods.closed.connect(func():
+		_mods.visible = false
+		_main.visible = true
+		_fill_vehicles())
+	center.add_child(_mods)
 
 	_places = PlaceCatalog.places()
 	_filter()
@@ -143,6 +152,11 @@ func open_lines() -> void:
 		_center.add_child(_lines)
 	_main.visible = false
 	_lines.visible = true
+
+
+func _open_mods() -> void:
+	_main.visible = false
+	_mods.visible = true
 
 
 func _open_settings() -> void:
