@@ -129,6 +129,8 @@ func _shown(screen: MenuScreen, focus: Variant) -> void:
 			_hide_active()
 		_active = screen
 		screen.on_shown()
+		if _active != screen:
+			return  # on_shown() pushed or popped: that call announced and focused the new top
 		screen_changed.emit(screen)
 	_focus_later.call_deferred(screen, focus)
 

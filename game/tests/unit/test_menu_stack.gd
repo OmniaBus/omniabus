@@ -298,3 +298,21 @@ func test_pop_out_of_the_tree_hides_the_shown_screen() -> void:
 	await tree.process_frame
 	assert_eq(a.shows, 2, "A shown again after re-entering")
 	assert_eq(a.hides, 1)
+
+
+class SelfPopping:
+	extends MenuScreen
+
+	func on_shown() -> void:
+		stack.pop()  # e.g. a screen that finds nothing to show
+
+
+func test_screen_that_pops_itself_in_on_shown() -> void:
+	var s := _stack()
+	var a := s.push(_screen("A")) as Probe
+	var changes: Array = []
+	s.screen_changed.connect(func(x): changes.append(x))
+	s.push(SelfPopping.new())
+	assert_true(s.top_screen() == a, "back on A")
+	assert_eq(changes.size(), 1, "one screen_changed: %d" % changes.size())
+	assert_true(changes.back() == a, "the last screen_changed names the top screen")
