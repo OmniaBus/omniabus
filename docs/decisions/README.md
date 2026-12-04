@@ -22,3 +22,4 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0015](0015-package-format-and-mod-index.md) | One package concept and the mod index (index helper, validation, CDN index) | Accepted |
 | [0016](0016-content-delivery.md) | Content delivery: Cloudflare R2, URL layout, publishing, mirrors | Accepted, amended by 0017 |
 | [0017](0017-on-demand-tiles-and-line-catalogue.md) | On-demand tiles (Worker + build jobs) and a worldwide line catalogue | Accepted |
+| [0018](0018-unified-ground-surface.md) | One ground surface: a constrained ground mesh, built on smooth road profiles | Accepted |
