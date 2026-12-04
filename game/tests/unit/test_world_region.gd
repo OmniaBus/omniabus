@@ -194,6 +194,22 @@ func test_meta_must_match_its_tile() -> void:
 	assert_true(WorldRegion.open(COPY).meta(EAST).is_empty())
 
 
+
+func test_meta_bounds_must_be_a_tile_sized_box() -> void:
+	var cases := {
+		"huge": {"min_x": -9e6, "max_x": 9e6, "min_z": -50.0, "max_z": 50.0},
+		"inverted": {"min_x": 50.0, "max_x": -50.0, "min_z": -50.0, "max_z": 50.0},
+		"missing": {"min_x": -50.0, "max_x": 50.0, "min_z": -50.0},
+	}
+	for name: String in cases:
+		_copy(func(_m: Dictionary) -> void: pass)
+		var meta: Dictionary = JSON.parse_string(_region().part(EAST, "tile.json").get_string_from_utf8())
+		meta.bounds = cases[name]
+		_replace_part(EAST, "tile.json", JSON.stringify(meta).to_utf8_buffer())
+		expect_error("bounds")
+		assert_true(WorldRegion.open(COPY).meta(EAST).is_empty(), name)
+
+
 # --- view: stops, stitched routes, spawn ---
 
 func test_view_stitches_routes_across_tiles() -> void:

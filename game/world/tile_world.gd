@@ -32,6 +32,7 @@ var _route_line: MeshInstance3D
 var _materials: Dictionary  # name prefix -> material, shared by all tiles
 var _mask_tiles: Array = []  # [tile node, world x/z rect, its ground materials with a mask or null]
 var _mask_running := false
+var _masks_done := false  # ground_masks_done sent since the last mask started
 const MASK_REACH := 300.0  # m: tiles this close to the bus get a mask (verges fade out by ~260 m)
 var _collision_tiles: Array = []  # [rect in this node's x/z, mesh root, tile node] without road/building collision yet
 var _collision_jobs: Array = []  # [MeshInstance3D, body, tile node] waiting for their shape
@@ -197,9 +198,12 @@ func _update_ground_masks() -> void:
 		_set_ground_materials(_mask_tiles[i][0], [_materials.terrain, _materials.roads])
 		_mask_tiles[i][2] = null
 	if plan.start < 0:
-		ground_masks_done.emit()
+		if not _masks_done:
+			_masks_done = true
+			ground_masks_done.emit()
 		return
 	_mask_running = true
+	_masks_done = false
 	var job: Array = _mask_tiles[plan.start]
 	var ground: Array[ShaderMaterial] = []
 	for key in ["terrain", "roads"]:

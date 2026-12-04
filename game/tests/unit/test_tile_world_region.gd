@@ -259,3 +259,16 @@ func test_ground_masks_follow_the_bus() -> void:
 	assert_eq(plan.release, [0, 1], "masks the bus left far behind are freed")
 	plan = TILE_WORLD.mask_plan(rects, [true, true, false], Vector2(450, 50), 300.0)
 	assert_eq(plan.release, [], "hysteresis: just out of reach keeps its mask")
+
+
+func test_ground_masks_done_fires_once_until_a_new_mask_starts() -> void:
+	var world := _world()
+	var count := [0]
+	world.ground_masks_done.connect(func() -> void: count[0] += 1)
+	# A tile far from the bus: nothing to render, so the masks are done.
+	world._mask_tiles = [[world.get_node("Tile_18_141476_90765"), Rect2(5000, 5000, 100, 100), null]]
+	world._update_ground_masks()
+	world._update_ground_masks()
+	world._update_ground_masks()
+	assert_eq(count[0], 1, "one signal, not one per check")
+	world._mask_tiles = []

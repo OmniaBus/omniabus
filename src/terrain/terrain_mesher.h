@@ -40,10 +40,11 @@ struct ClipQuad {
 	// would leave a gap of height * tilt between neighbours (~8 cm at 300 m for z14 tiles).
 	static constexpr double EARTH_RADIUS = 6371000.0;
 	static constexpr double MAX_COORD = 1e7; // m; corners beyond that are not a tile
+	static constexpr double MIN_EDGE = 1.0; // m; narrower quads are not a tile either
 	std::array<double, 8> xz{}; // x, z of NW, NE, SE, SW
 
-	// Whether the corners form such a quad: finite, within MAX_COORD, NW/NE north of SW/SE,
-	// NW/SW west of NE/SE.
+	// Whether the corners form such a quad: finite, within MAX_COORD, NW/NE north of SW/SE and
+	// NW/SW west of NE/SE by at least MIN_EDGE.
 	bool valid() const;
 	// Moves (x, z) at height y onto the nearest point of the quad (raised to that height) along
 	// the axes; points inside stay.

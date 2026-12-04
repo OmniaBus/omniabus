@@ -308,6 +308,10 @@ void test_clip_to_quad() {
 	bad = q;
 	bad.xz[2] = 1e9;
 	check(!bad.valid(), "a corner farther than 10 000 km is refused");
+	bad = q;
+	bad.xz[0] = 0.0;
+	bad.xz[2] = 1e-300; // NW and NE a hair apart
+	check(!bad.valid(), "an edge narrower than a metre is refused (no inf/NaN in clamp)");
 
 	// Edges that cross when extended (a strongly skewed quad): far points still land on the quad.
 	ClipQuad skew;

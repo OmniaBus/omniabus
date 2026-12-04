@@ -195,7 +195,8 @@ bool ClipQuad::valid() const {
 	}
 	const double nw_x = xz[0], nw_z = xz[1], ne_x = xz[2], ne_z = xz[3];
 	const double se_x = xz[4], se_z = xz[5], sw_x = xz[6], sw_z = xz[7];
-	return nw_x < ne_x && sw_x < se_x && nw_z < sw_z && ne_z < se_z;
+	// Edges at least MIN_EDGE long along their axis: on_line divides by these differences.
+	return ne_x - nw_x >= MIN_EDGE && se_x - sw_x >= MIN_EDGE && sw_z - nw_z >= MIN_EDGE && se_z - ne_z >= MIN_EDGE;
 }
 
 void ClipQuad::clamp(double &x, double &z, double y) const {

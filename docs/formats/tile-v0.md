@@ -72,7 +72,9 @@ As in 0.4 (below) with these differences:
 
 - `"format_version": "0.7"`, `"id"` = the manifest key (`"14/8841/5671"`), `"frame": "enu-v1"`.
 - `origin`: `{ "lon", "lat", "h": 0, "ecef": [X, Y, Z] }` — no `orthometric_height`.
-- `corners`: `[[x, z] NW, NE, SE, SW]`, the four geodetic tile corners in the tile frame.
+- `corners`: `[[x, z] NW, NE, SE, SW]`, the four geodetic tile corners in the tile frame. The game
+  refuses `bounds` and `corners` farther than 50 km from the origin, inverted `bounds` and corner
+  quads narrower than 1 m.
 - `terrain`: `encoding: "int16-le-pred2d"`, `width` = `depth` = 1025, `spacing` per tile so the grid
   covers the tile's bounding box plus at least one sample of overlap, `min_x` = `min_z` =
   `-512 * spacing` (grid centred on the origin); no `file`/`sha256` (those are in the manifest).

@@ -16,6 +16,7 @@ const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a 
 const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 * 1024,
 	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
 	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024}
+const MAX_EXTENT := 50000.0  # m from a tile's origin: bounds and corners beyond that are no tile
 const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin"]
 const OPTIONAL_PARTS := ["lamps.bin", "trees.bin"]
 ## 0.4: tile.json keys of the parts, by part name.
@@ -239,6 +240,10 @@ func meta(tile_id: String) -> Dictionary:
 		push_error("region %s: tile %s: tile.json needs id %s, frame enu-v1, origin lon/lat and four corners"
 			% [id, tile_id, tile_id])
 		return {}
+	if not _bounds_ok(t.get("bounds")):
+		push_error("region %s: tile %s: tile.json bounds must be finite, min < max and within %d m"
+			% [id, tile_id, MAX_EXTENT])
+		return {}
 	_metas[tile_id] = t
 	return t
 
@@ -247,11 +252,22 @@ static func _finite(v: Variant) -> bool:
 	return (v is float or v is int) and is_finite(float(v))
 
 
+## A tile's bounds {min_x, max_x, min_z, max_z} in metres: finite, min < max, within MAX_EXTENT.
+static func _bounds_ok(v: Variant) -> bool:
+	if not v is Dictionary:
+		return false
+	for k in ["min_x", "max_x", "min_z", "max_z"]:
+		if not _finite(v.get(k)) or absf(float(v[k])) > MAX_EXTENT:
+			return false
+	return float(v.min_x) < float(v.max_x) and float(v.min_z) < float(v.max_z)
+
+
 static func _corners_ok(v: Variant) -> bool:
 	if not v is Array or v.size() != 4:
 		return false
 	for c: Variant in v:
-		if not c is Array or c.size() != 2 or not _finite(c[0]) or not _finite(c[1]):
+		if not c is Array or c.size() != 2 or not _finite(c[0]) or not _finite(c[1]) \
+				or absf(float(c[0])) > MAX_EXTENT or absf(float(c[1])) > MAX_EXTENT:
 			return false
 	return true
 
