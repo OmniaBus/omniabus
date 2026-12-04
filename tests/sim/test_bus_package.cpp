@@ -223,6 +223,21 @@ void test_validation() {
 	check(has_error(errors_with("mass = 13000.0", "mas = 13000.0"), "vehicle.toml:13: body.mas: unknown key"),
 			"typos are unknown keys, with line number");
 	check(has_error(errors_with("mass = 13000.0", "# no mass"), "body.mass: missing"), "required keys");
+	{
+		VehicleDefinition d;
+		std::vector<std::string> errors;
+		std::string text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
+		text.replace(text.find("reverse_ratio = 4.0"), 19, "reverse_ratio = 5.5");
+		parse_vehicle(text, "vehicle.toml", d, errors);
+		check(errors.empty() && d.sim.gearbox.reverse_ratio == 5.5, "reverse_ratio is read from the definition");
+		errors.clear();
+		VehicleDefinition d2;
+		text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
+		text.replace(text.find("reverse_ratio = 4.0"), 19, "# no reverse_ratio");
+		parse_vehicle(text, "vehicle.toml", d2, errors);
+		check(errors.empty() && d2.sim.gearbox.reverse_ratio == BusParams().gearbox.reverse_ratio,
+				"a definition without reverse_ratio uses the default (optional key)");
+	}
 	check(has_error(errors_with("track = 1.80", "track = -1.80"), "axles[1].track: must be > 0"), "ranges");
 	check(has_error(errors_with("mass = 13000.0", "mass = \"heavy\""), "body.mass: must be a number"), "types");
 	check(has_error(errors_with("steered = true", "steered = 1"), "must be true or false"), "booleans are strict");

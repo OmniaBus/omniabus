@@ -7,6 +7,9 @@ enum Mode { AUTO, ON, OFF }
 
 const HEAD_LAMPS: Array[String] = ["Light_Head_L", "Light_Head_R"]
 const TAIL_LAMPS: Array[String] = ["Light_Tail_L", "Light_Tail_R"]
+## Optional white reversing lamps: lit while the gearbox is in reverse. Models without these
+## nodes (the current Linz AG model) simply have none.
+const REVERSE_LAMPS: Array[String] = ["Light_Reverse_L", "Light_Reverse_R"]
 
 var mode := Mode.AUTO
 var lights_on := false
@@ -15,6 +18,7 @@ var _bus: BusVehicle
 var _beams: Array[SpotLight3D] = []
 var _head_mat := StandardMaterial3D.new()
 var _tail_mat := StandardMaterial3D.new()
+var _reverse_mat := StandardMaterial3D.new()
 var _window_mat: BaseMaterial3D  # the model's "Window" material, glows with the interior light
 
 
@@ -46,6 +50,15 @@ func _ready() -> void:
 		_beams.append(beam)
 	for lamp_name in TAIL_LAMPS:
 		_lamp(lamp_name, _tail_mat)
+	_reverse_mat.albedo_color = Color(0.6, 0.6, 0.6)
+	_reverse_mat.emission_enabled = true
+	_reverse_mat.emission = Color(1.0, 1.0, 0.95)
+	_reverse_mat.emission_energy_multiplier = 0.0
+	for lamp_name in REVERSE_LAMPS:
+		if _bus.model.find_child(lamp_name) != null:
+			_lamp(lamp_name, _reverse_mat)
+	_bus.reversing_changed.connect(func(active: bool) -> void:
+		_reverse_mat.emission_energy_multiplier = 3.0 if active else 0.0)
 	_hook_windows()
 	_apply(false)
 

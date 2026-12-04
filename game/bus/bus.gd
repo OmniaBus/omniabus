@@ -27,9 +27,15 @@ const BODY_SIZE := Vector3(2.55, 2.75, 12.135)  # width, height, length (m)
 const BODY_BOTTOM := 0.35  # m above ground at nominal ride height
 # Fixed game keys that package switches cannot take (driving, camera, HUD, menu).
 const RESERVED_KEYS: Array[Key] = [
-	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_SPACE,
-	KEY_C, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
+	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_F, KEY_R,
+	KEY_SPACE, KEY_C, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
 ]
+const GearSelector := preload("res://bus/gear_selector.gd")
+
+## A D / N / R selection was refused: the wanted position (1, 0, -1) and a GearSelector.Refusal.
+signal selector_refused(target: int, reason: int)
+## The gearbox entered or left reverse: hook for the reversing beeper (sounds follow later).
+signal reversing_changed(active: bool)
 
 
 const STEER_SPEED := 0.9  # steering input units per second (full lock in ~1.1 s)
@@ -57,6 +63,7 @@ var driver_eye := DEFAULT_DRIVER_EYE
 var sounds: Node
 
 var _package_model: Node3D  # the package's own model (runtime glTF), null = model_scene
+var _reversing := false
 
 var _wheels: Array[Node3D] = []
 var _steering_wheel: Node3D
@@ -100,6 +107,10 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if not external_control:
 		_read_keyboard(delta)
+	var in_reverse := get_gear() < 0
+	if in_reverse != _reversing:
+		_reversing = in_reverse
+		reversing_changed.emit(in_reverse)
 	_update_doors(delta)
 	if scripts:
 		_run_scripts(delta)
@@ -127,14 +138,38 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event.pressed:
 		return
 	match event.physical_keycode:
-		KEY_1:
-			selector = 1
+		KEY_1, KEY_F:
+			request_selector(GearSelector.DRIVE)
 		KEY_2:
-			selector = 0
-		KEY_3:
-			selector = -1
+			request_selector(GearSelector.NEUTRAL)
+		KEY_3, KEY_R:
+			request_selector(GearSelector.REVERSE)
 		KEY_SPACE:
 			parking_brake = not parking_brake
+
+
+## Gamepad: d-pad up = D, left = N, down = R (driving itself is keyboard only so far).
+func _input(event: InputEvent) -> void:
+	if external_control or not (event is InputEventJoypadButton and event.pressed):
+		return
+	match (event as InputEventJoypadButton).button_index:
+		JOY_BUTTON_DPAD_UP:
+			request_selector(GearSelector.DRIVE)
+		JOY_BUTTON_DPAD_LEFT:
+			request_selector(GearSelector.NEUTRAL)
+		JOY_BUTTON_DPAD_DOWN:
+			request_selector(GearSelector.REVERSE)
+
+
+## Selects D (1), N (0) or R (-1) if GearSelector allows it now; otherwise leaves the selector
+## alone and emits `selector_refused`. Returns whether the selection was accepted.
+func request_selector(target: int) -> bool:
+	var reason := GearSelector.check(target, selector, get_speed(), brake, parking_brake)
+	if reason != GearSelector.Refusal.NONE:
+		selector_refused.emit(target, reason)
+		return false
+	selector = target
+	return true
 
 
 ## Accepted switch keys for help texts: [[key text, switch name], …].

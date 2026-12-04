@@ -151,7 +151,8 @@ Reserved `[engine.fuel]`: `tank_volume` (m³), `bsfc` (kg/J, brake-specific fuel
 
 ### `[transmission]` (`type = "torque_converter_automatic"`)
 
-`ratios` (forward gears, 1–16), `reverse_ratio`, `final_drive`, `efficiency` (0..1],
+`ratios` (forward gears, 1–16), `reverse_ratio` (optional, default 4.0; reverse speed is limited
+to 6 m/s by the game, not configurable), `final_drive`, `efficiency` (0..1],
 `output_inertia` (kg·m² at the wheels), `speed_limiter` (m/s).
 `[transmission.converter]`: `capacity` (pump torque = capacity · (ω_pump² − ω_turbine²)),
 `stall_torque_ratio`, `coupling_speed_ratio`, `lockup_min_gear` (integer),
