@@ -524,7 +524,7 @@ func _download_region(screen: LoadingScreen, place: Dictionary) -> Dictionary:
 	download.progress.connect(func(text: String, f: float):
 		if is_instance_valid(screen):  # gone once "Abbrechen" went back to the menu
 			screen.set_progress(f, text))
-	# "Abbrechen" goes back to the menu (start_at connects back_requested to to_menu) and stops
+	# "Abbrechen" goes back to the menu (start_at's back_requested handler: to_menu) and stops
 	# the download; it leaves nothing behind.
 	screen.back_requested.connect(download.cancel)
 	screen.set_back_text("Abbrechen")
