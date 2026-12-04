@@ -14,6 +14,13 @@ const GroundMask := preload("res://world/ground_mask.gd")
 const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows the neighbours' roads
 
 @export var bus_path: NodePath
+## Road and building collision is built at load for tiles within this distance (m) of the bus,
+## for the others once the bus comes this close (a few ms per physics frame). Terrain collision
+## is always built at load.
+@export var collision_reach := 600.0
+
+## All ground masks are rendered (each takes a few frames with a GPU read-back; measure after this).
+signal ground_masks_done
 
 ## The region in the scene frame (WorldRegion.view): id, name, origin (anchor tile, for the sun),
 ## stops, routes (whole, stitched across tiles), spawn, attribution.
@@ -23,6 +30,11 @@ var anchor := ""  # id of the tile whose frame is the scene frame
 var _route_line: MeshInstance3D
 var _materials: Dictionary  # name prefix -> material, shared by all tiles
 var _mask_queue: Array = []  # [tile node, rect] still waiting for their ground mask
+var _mask_running := false
+var _collision_tiles: Array = []  # [rect in this node's x/z, mesh root, tile node] without road/building collision yet
+var _collision_jobs: Array = []  # [MeshInstance3D, body, tile node] waiting for their shape
+var _collision_tick := 0
+const COLLISION_BUDGET_USEC := 3000  # per physics frame
 var _ms := {}  # load time per step, summed over the tiles
 
 
@@ -37,6 +49,13 @@ func _ready() -> void:
 		push_error("could not load the map from %s (%s)" % [dir, error_string(err)])
 		return
 	_place_bus()
+	var t := Time.get_ticks_usec()
+	_queue_near_collision()
+	var near := _collision_jobs.size()
+	while not _collision_jobs.is_empty():  # around the start: before the first physics step
+		_build_collision_job()
+	print("road/building collision near the start: %d meshes in %d ms (%d tiles later)"
+		% [near, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
 
 
 ## ~/OmniaBus/data/tiles/linz38, or the 0.4 tile linz38-dev if only that exists.
@@ -81,7 +100,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 		lights.setup(lamps)
 	_build_stops()
 	_build_route_line()
-	_next_ground_mask()
+	_next_ground_mask.call_deferred()  # once the bus stands at its start: masks begin there
 	var steps := PackedStringArray()
 	for k: String in _ms:
 		steps.append("%s %d" % [k, _ms[k]])
@@ -138,7 +157,8 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 		return err
 	t = _time("terrain meshes", t)
 	_assign_materials(scene)
-	_add_collision(scene, node)
+	_add_collision_bodies(node)
+	_collision_tiles.append([_scene_rect(meta, node.transform), scene, node])
 	_apply_visibility_ranges(scene)
 	if DisplayServer.get_name() != "headless":
 		_mask_queue.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN)])
@@ -160,12 +180,18 @@ static func _scene_rect(meta: Dictionary, xf: Transform3D) -> Rect2:
 
 
 ## Ground masks one after the other (each renders in strips over several frames; at once they
-## would hold many render targets): every tile gets its own mask on its own copies of the
-## ground materials, covering the tile plus a margin with the roads of all tiles there.
+## would hold many render targets), nearest to the bus first: every tile gets its own mask on its
+## own copies of the ground materials, covering the tile plus a margin with the roads of all tiles
+## there.
 func _next_ground_mask() -> void:
 	if _mask_queue.is_empty():
+		_mask_running = false
+		ground_masks_done.emit()
 		return
-	var job: Array = _mask_queue.pop_front()
+	_mask_running = true
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	var at := Vector2(bus.global_position.x, bus.global_position.z) if bus else Vector2.ZERO
+	var job: Array = _mask_queue.pop_at(nearest_rect(_mask_queue.map(func(j: Array) -> Rect2: return j[1]), at))
 	var node: Node3D = job[0]
 	var ground: Array[ShaderMaterial] = []
 	for key in ["terrain", "roads"]:
@@ -177,6 +203,24 @@ func _next_ground_mask() -> void:
 	mask.name = "GroundMask"
 	mask.finished.connect(func(_tex: ImageTexture) -> void: _next_ground_mask.call_deferred(), CONNECT_ONE_SHOT)
 	add_child(mask)
+
+
+## Whether ground masks are still waiting or rendering (none on the headless server).
+func ground_masks_pending() -> bool:
+	return _mask_running or not _mask_queue.is_empty()
+
+
+## Index of the rect in `rects` closest to `p` (0 m inside it), -1 if there is none.
+static func nearest_rect(rects: Array, p: Vector2) -> int:
+	var best := -1
+	var best_d := INF
+	for i in rects.size():
+		var r: Rect2 = rects[i]
+		var d := (p.clamp(r.position, r.end) - p).length()
+		if d < best_d:
+			best = i
+			best_d = d
+	return best
 
 
 ## Lamp records (13 floats each, docs/formats/tile-v0.md) moved by `xf`: head and anchors
@@ -292,25 +336,61 @@ func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32A
 
 
 ## Road surfaces get their own collision so wheels ride on them, not on the terrain below.
-func _add_collision(scene: Node, node: Node3D) -> void:
+func _add_collision_bodies(node: Node3D) -> void:
 	var body := StaticBody3D.new()
 	body.name = "RoadCollision"
 	node.add_child(body)
 	var building_body := StaticBody3D.new()
 	building_body.name = "BuildingCollision"
 	node.add_child(building_body)
-	for n in scene.find_children("*", "MeshInstance3D", true, false):
-		var mi := n as MeshInstance3D
-		var is_building := mi.name.begins_with("buildings")
-		if is_building and OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
+
+
+func _physics_process(_delta: float) -> void:
+	_collision_tick += 1
+	if _collision_tick % 15 == 0:
+		_queue_near_collision()
+	var t0 := Time.get_ticks_usec()
+	while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
+		_build_collision_job()
+
+
+## Queues the road/building meshes of every tile within `collision_reach` of the bus (all tiles
+## if there is no bus).
+func _queue_near_collision() -> void:
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	var at := Vector2.ZERO
+	if bus:
+		var p := to_local(bus.global_position)
+		at = Vector2(p.x, p.z)
+	var i := 0
+	while i < _collision_tiles.size():
+		var job: Array = _collision_tiles[i]
+		var r: Rect2 = job[0]
+		if bus and (at.clamp(r.position, r.end) - at).length() > collision_reach:
+			i += 1
 			continue
-		if mi.name.begins_with("roads") or mi.name.begins_with("sidewalks") or mi.name.begins_with("kerbs") \
-				or is_building:
-			var col := CollisionShape3D.new()
-			col.name = "col_" + mi.name
-			col.shape = mi.mesh.create_trimesh_shape()
-			col.transform = node.transform.affine_inverse() * mi.global_transform
-			(building_body if is_building else body).add_child(col)
+		_collision_tiles.remove_at(i)
+		var node: Node3D = job[2]
+		for n in (job[1] as Node).find_children("*", "MeshInstance3D", true, false):
+			var name := String(n.name)
+			if name.begins_with("buildings"):
+				if not OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
+					_collision_jobs.append([n, node.get_node("BuildingCollision"), node])
+			elif name.begins_with("roads") or name.begins_with("sidewalks") or name.begins_with("kerbs"):
+				_collision_jobs.append([n, node.get_node("RoadCollision"), node])
+
+
+func _build_collision_job() -> void:
+	var job: Array = _collision_jobs.pop_front()
+	var mi: MeshInstance3D = job[0]
+	if not is_instance_valid(mi):
+		return
+	var node: Node3D = job[2]
+	var col := CollisionShape3D.new()
+	col.name = "col_" + mi.name
+	col.shape = mi.mesh.create_trimesh_shape()
+	col.transform = node.global_transform.affine_inverse() * mi.global_transform
+	(job[1] as Node).add_child(col)
 
 
 ## Level of detail: terrain chunks come in LODs (`_lod0` near … `_lod2` far); small road

@@ -98,7 +98,11 @@ As in 0.4 (below) with these differences:
 - Terrain is meshed per tile and clipped to the `corners` quad (the edges lean a few mm with the
   ellipsoid normal, so the clip follows the tile's own frame); skirts hide the remaining cracks.
   Collision is one square 1025² heightfield per tile (~80 ms to build; the non-square 0.4 grid took
-  ~3.8 s in Jolt). Street-light glow on a tile's terrain also uses the lamps of its neighbours.
+  ~3.8 s in Jolt). Road and building collision is built at load only for tiles within
+  `collision_reach` (600 m) of the bus, for the others when the bus comes that close (≤ 3 ms per
+  physics frame). Ground masks render one tile at a time, nearest to the bus first
+  (`ground_masks_done` when all are there). Street-light glow on a tile's terrain also uses the
+  lamps of its neighbours.
 - Routes are stitched from their pieces in the scene frame (the duplicate joint point is dropped).
 - Start places are `{tile_dir, tile, position, heading}` in the frame of the stop's tile. A route in
   both a 0.4 tile and a 0.7 region (same relation and stop) is listed once, from the newer format.

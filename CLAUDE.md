@@ -124,7 +124,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   tiles, own ENU frame each): `world/world_region.gd` (`WorldRegion`: open, sha256 + zstd per part,
   `view(anchor)` = stops/routes stitched in the anchor frame; 0.4 dirs open as a one-tile region for
   one release), `world/geo.gd` (ECEF frame transforms in doubles). `tile_world.gd` puts every tile
-  under `Tile_<z>_<x>_<y>` in the frame of the anchor tile (start place tile, else spawn tile).
+  under `Tile_<z>_<x>_<y>` in the frame of the anchor tile (start place tile, else spawn tile);
+  road/building collision only within `collision_reach` of the bus (rest built on approach), ground
+  masks nearest first — perf tools wait for `ground_masks_done` (masks skewed the first spots).
+  Linz region linz38 (24 z14 tiles): load ~7 s headless (0.4 tile: ~5.5 s), GPU ±0–2 ms vs 0.4.
   Fixture: `tests/fixtures/tiles/mini-region` (2 z18 tiles, from `tests/fixtures/make_mini_region.py`).
   Since tile 0.4 the terrain is meshed by the game: `src/terrain/terrain_mesher.*` (pure C++,
   tests in `tests/sim/test_terrain.cpp`; clipped to the tile's `corners` quad since 0.7) behind the

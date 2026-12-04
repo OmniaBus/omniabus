@@ -19,7 +19,7 @@ func after_each() -> void:
 	REGION_TEST.new()._remove_tree(ProjectSettings.globalize_path(REGION_TEST.COPY))
 
 
-func _world() -> Node3D:
+func _world(collision_reach := -1.0) -> Node3D:
 	var root := Node3D.new()
 	var bus := Node3D.new()
 	bus.name = "Bus"
@@ -27,6 +27,8 @@ func _world() -> Node3D:
 	var world: Node3D = TILE_WORLD.new()
 	world.name = "World"
 	world.bus_path = NodePath("../Bus")
+	if collision_reach >= 0.0:
+		world.collision_reach = collision_reach
 	root.add_child(world)
 	add_to_tree(root)
 	return world
@@ -196,3 +198,40 @@ func test_tile_without_meshes_still_gets_terrain() -> void:
 	assert_eq(east.find_children("roads*", "MeshInstance3D", true, false).size(), 0, "no road meshes")
 	await tree.physics_frame
 	assert_false(is_nan(_ground_y(world, SEAM_X + 20.0, 0.0)), "ground collision on the empty tile")
+
+
+func test_ground_masks_start_next_to_the_bus() -> void:
+	var rects := [Rect2(-100, -100, 50, 50), Rect2(0, 0, 50, 50), Rect2(200, 0, 50, 50)]
+	assert_eq(TILE_WORLD.nearest_rect(rects, Vector2(30, 20)), 1, "the bus stands in the second rect")
+	assert_eq(TILE_WORLD.nearest_rect(rects, Vector2(400, 10)), 2, "closest edge, not the first one")
+	assert_eq(TILE_WORLD.nearest_rect([], Vector2.ZERO), -1)
+
+
+func test_ground_masks_finish() -> void:
+	var world := _world()
+	if DisplayServer.get_name() == "headless":
+		assert_false(world.ground_masks_pending(), "headless: no masks, nothing to wait for")
+		return
+	assert_true(world.ground_masks_pending(), "one mask per tile queued")
+	await world.ground_masks_done
+	assert_false(world.ground_masks_pending())
+	for id in [WEST, EAST]:
+		var terrain := world.get_node("Tile_" + id.replace("/", "_")).find_child("terrain_*_lod0", true, false)
+		assert_true(terrain.material_override.get_shader_parameter("road_mask") != null, "mask on %s" % id)
+
+
+func _mesh_shapes(world: Node3D, tile_id: String) -> int:
+	var node := world.get_node("Tile_" + tile_id.replace("/", "_"))
+	return node.get_node("RoadCollision").get_child_count() + node.get_node("BuildingCollision").get_child_count()
+
+
+func test_far_tiles_get_road_collision_when_the_bus_comes_near() -> void:
+	var world := _world(20.0)  # spawn at x -33: the east tile (x > 51) is out of reach
+	assert_true(_mesh_shapes(world, WEST) > 0, "the bus's tile has road collision at once")
+	assert_eq(_mesh_shapes(world, EAST), 0, "the far tile waits")
+	assert_false(is_nan(_ground_y(world, SEAM_X + 20.0, 0.0)), "its terrain collision is there anyway")
+	var bus := world.get_node("../Bus") as Node3D
+	bus.global_position = Vector3(SEAM_X + 30.0, 300.0, 0.0)
+	for i in 40:
+		await tree.physics_frame
+	assert_true(_mesh_shapes(world, EAST) > 0, "built once the bus is near")

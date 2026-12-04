@@ -94,7 +94,8 @@ func _load_tile() -> void:
 	var tw: Node3D = load("res://world/tile_world.gd").new()  # load: autoloads exist at run time
 	tw.position = ORIGIN
 	OS.set_environment("OMNIABUS_TILE", ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/tiles/mini"))
-	root.add_child(tw)  # _ready loads the tile and adds the GroundMask
+	root.add_child(tw)  # _ready loads the tile; the GroundMask follows once the bus is placed
+	await process_frame
 	var mask := tw.get_node_or_null("GroundMask")
 	if mask == null:
 		print("  [FAIL] tile_world added no GroundMask")
