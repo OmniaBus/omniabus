@@ -440,3 +440,24 @@ func test_terrain_chunks_are_built_from_the_heightfield() -> void:
 	assert_eq(lod1.visibility_range_begin, 220.0, "lod1 range begins where lod0 ends")
 	assert_eq(lod1.get_meta("terrain_lod"), 1)
 	assert_eq(lod1.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "terrain casts shadows")
+
+
+func test_flatten_normals_keeps_the_arrays_and_sets_flat_normals() -> void:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0),
+		Vector3(1, 1, 0)])
+	arrays[Mesh.ARRAY_COLOR] = PackedColorArray([Color.RED, Color.GREEN, Color.BLUE, Color.WHITE])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 2, 1, 3])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	TILE_WORLD._flatten_normals(mesh)
+	assert_eq(mesh.get_surface_count(), 1, "surface kept")
+	var out := mesh.surface_get_arrays(0)
+	for n: Vector3 in out[Mesh.ARRAY_NORMAL]:
+		assert_true(n.distance_to(Vector3(0, 0, 1)) < 1e-3, "flat +Z normal (compressed), got %s" % n)
+	assert_eq(out[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_VERTEX], "vertices kept")
+	assert_eq(out[Mesh.ARRAY_INDEX], arrays[Mesh.ARRAY_INDEX], "indices kept")
+	assert_eq(out[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_TEX_UV], "UVs kept")
+	assert_eq((out[Mesh.ARRAY_COLOR] as PackedColorArray).size(), 4, "colours kept")

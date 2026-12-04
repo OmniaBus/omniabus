@@ -154,3 +154,5 @@ func test_flat_normals_are_per_face_and_point_out_of_clockwise_fronts() -> void:
 	assert_eq(degenerate[0], Vector3.UP, "degenerate triangle")
 	var bad := TerrainBuilder.flat_normals(v, PackedInt32Array([0, 1, 99]))
 	assert_eq(bad.size(), 6, "an out-of-range index is skipped, not read")
+	for n: Vector3 in bad:
+		assert_eq(n, Vector3.UP, "nothing written for the skipped triangle")
