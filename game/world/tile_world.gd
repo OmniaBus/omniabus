@@ -70,7 +70,7 @@ signal load_finished(error: Error)
 signal _frame  # every frame while loading (a signal of this node: a freed node resumes nothing)
 const TILES_FROM := 0.02  # progress range of the tiles; the rest is collision near the start
 const TILES_TO := 0.92
-const FRAME_BUDGET_USEC := 12000  # main-thread work per loading frame (stays above 30 fps)
+const FRAME_BUDGET_USEC := 16000  # main-thread work per loading frame (stays well above 30 fps)
 const PREPARE_SHARE := 0.6  # progress share of a tile's worker part (the rest: its main-thread jobs)
 const COLLISION_PIECE := 257  # samples per side of a terrain collision piece
 const TEXTURE_DIR := "res://assets/textures"
@@ -183,7 +183,9 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 	var loaded := []  # held until the materials use them
 	for path in textures:
 		loaded.append(ResourceLoader.load_threaded_get(path))
-	_setup_layers()
+	for step in _setup_steps():
+		step.call()
+		await _frame
 	loaded.clear()
 	_place_bus()
 	var overlap := DisplayServer.get_name() != "headless" \
@@ -364,20 +366,32 @@ func _read_lamps() -> void:
 
 ## What all tiles share and the layers below this node (main thread: textures, the tree).
 func _setup_layers() -> void:
-	_materials = _make_materials()
-	structures = StructureLayer.new()
-	add_child(structures)
-	_surface_look = SurfaceMap.look_parameters()
-	rail = RailLayer.new()
-	signals = TrafficSignals.new()
-	signals.name = "TrafficSignals"
-	add_child(signals)
-	# Built here, not on the worker: they load textures, and every tile shares them.
-	_tree_models = []
-	for conifer in [false, true]:
-		_tree_models.append(range(TREE_LODS.size()).map(func(lod: int) -> ArrayMesh: return _tree_model(conifer, lod)))
-	_water_quality = int(Game.settings.get("water_quality", 1))
-	Water.materials(_water_quality)  # fills its static cache before the worker reads it
+	for step in _setup_steps():
+		step.call()
+
+
+## _setup_layers in steps of up to ~150 ms each on the real renderer (materials compile their
+## shaders on the main thread); the background load gives each one a frame.
+func _setup_steps() -> Array[Callable]:
+	return [
+		func() -> void:
+			_materials = _make_materials()
+			_surface_look = SurfaceMap.look_parameters(),
+		func() -> void:
+			structures = StructureLayer.new()
+			add_child(structures)
+			rail = RailLayer.new()
+			signals = TrafficSignals.new()
+			signals.name = "TrafficSignals"
+			add_child(signals),
+		func() -> void:
+			# Built here, not on the worker: they load textures, and every tile shares them.
+			_tree_models = []
+			for conifer in [false, true]:
+				_tree_models.append(range(TREE_LODS.size()).map(func(lod: int) -> ArrayMesh: return _tree_model(conifer, lod)))
+			_water_quality = int(Game.settings.get("water_quality", 1))
+			Water.materials(_water_quality),  # fills its static cache before the worker reads it
+	]
 
 
 ## After the last tile: street lights, stops, the route line; ground masks start next frame.

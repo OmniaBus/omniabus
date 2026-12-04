@@ -115,6 +115,7 @@ var loading := false
 ## Read by TileWorld._ready: load the region in the background (set while start_at changes scene).
 var async_world_load := false
 var _loading_screen: CanvasLayer
+const LOADING_FPS := 90  # frame cap while loading (no busy spinning between loading frames)
 
 
 func _init() -> void:
@@ -345,6 +346,16 @@ func apply_display() -> void:
 		_:
 			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	apply_frame_pacing()
+
+
+## VSync and fps limit from the settings; while loading behind the loading screen neither (the
+## frames carry a fixed budget of loading work: a 30 Hz display would leave two thirds unused).
+func apply_frame_pacing() -> void:
+	if loading:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = LOADING_FPS
+		return
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.vsync else DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = maxi(0, int(settings.fps_limit))
 
@@ -438,6 +449,7 @@ func start_at(place: Dictionary) -> void:
 		return
 	start_place = place
 	loading = true
+	apply_frame_pacing()
 	var path: String = TEST_TRACK_SCENE if place.get("test_track", false) else WORLD_SCENE
 	var screen := LoadingScreen.new()
 	screen.name = "LoadingScreen"
@@ -483,6 +495,7 @@ func start_at(place: Dictionary) -> void:
 	for i in LoadingScreen.SHOW_FRAMES:  # the first frames compile the world's shaders
 		await get_tree().process_frame
 	loading = false
+	apply_frame_pacing()
 	if is_instance_valid(screen):
 		screen.close()
 
@@ -491,12 +504,15 @@ func start_at(place: Dictionary) -> void:
 func _loading_failed(screen: CanvasLayer, message: String) -> void:
 	push_error(message)
 	loading = false
+	apply_frame_pacing()
 	async_world_load = false
 	screen.show_error(message)
 
 
 func to_menu() -> void:
-	loading = false
+	if loading:
+		loading = false
+		apply_frame_pacing()
 	async_world_load = false
 	get_tree().root.disable_3d = false
 	if is_instance_valid(_loading_screen):
