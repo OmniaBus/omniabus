@@ -72,8 +72,8 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   `game/catalogue/bundled/`: the Linz lines cut from a real importer catalogue by
   `tools/catalogue/make_bundled_catalogue.py <catalogue dir>`. A CDN source implements `CatalogueSource`
   (`fetch(name)` may be a coroutine) once the build service exists.
-- Austria (~2500 lines, 10 MB JSON) takes ~1.4 s to check and index; it runs on a worker
-  thread. Search over it takes ~10 ms.
+- Austria (~2500 lines, 10 MB JSON) takes ~1.5–3 s to check and index, including the search
+  fields, ref order and region tree; it runs on a worker thread. A search over it takes 3–25 ms.
 - Starting from a line: the picked stop must be a local start place with the same route relation
   and stop OSM id (else same name on that relation) — `LineStart`. Otherwise the browser says the
   area is not available yet; on-demand building (ADR 0017 §3) comes later.

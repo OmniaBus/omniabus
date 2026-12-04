@@ -242,8 +242,12 @@ static func parse_country(raw: PackedByteArray, cc: String, snapshot: String, co
 			return _err("line %d: %s" % [i, parsed.error])
 		lines.append(parsed.line)
 	LineQuery.index_lines(lines, regions, stops)
-	return {"country": {"cc": cc, "name": country_name if not country_name.is_empty() else cc,
-		"snapshot": snapshot, "regions": regions, "stops": stops, "lines": lines}, "error": ""}
+	var country := {"cc": cc, "name": country_name if not country_name.is_empty() else cc,
+		"snapshot": snapshot, "regions": regions, "stops": stops, "lines": lines}
+	# Build the browser's caches here too (on the worker thread for country()).
+	LineQuery.by_ref(country)
+	LineQuery.children(country, -1)
+	return {"country": country, "error": ""}
 
 
 static func _parse_line(l: Variant, regions: Array, stops: Array) -> Dictionary:

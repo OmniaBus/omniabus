@@ -110,6 +110,75 @@ func test_opens_the_only_country_besides_zz() -> void:
 	assert_eq(b.lines_list.item_count, 3)
 
 
+func _two_countries() -> Control:
+	var yy := Fixture.testland()
+	yy.cc = "YY"
+	yy.lines.remove_at(0)
+	Fixture.write(DIR, {"XT": Fixture.testland(), "YY": yy})
+	var b := await _browser()
+	for i in 60:
+		if b.status.text.begins_with("Stand"):
+			break
+		await tree.process_frame
+	assert_eq(b._cc, "", "two countries: none opened")
+	return b
+
+
+func _settle(b: Control) -> void:
+	for i in 120:
+		if b._loading == 0:
+			break
+		await tree.process_frame
+	await tree.process_frame
+
+
+func test_last_selection_wins_while_countries_load() -> void:
+	var b := await _two_countries()
+	b.select_region("XT")  # not awaited: still loading when YY is picked
+	await b.select_region("YY")
+	await _settle(b)
+	assert_eq(b._cc, "YY")
+	assert_eq(b.tree.get_selected().get_metadata(0).cc, "YY")
+	assert_eq(b.lines_list.item_count, 2, "YY's lines, not XT's")
+
+
+func test_country_clicked_while_loading_from_expanding() -> void:
+	var b := await _two_countries()
+	var xt: TreeItem = b.tree.get_root().get_child(0)
+	assert_false(xt.get_child(0).is_selectable(0), "placeholder can't be selected")
+	assert_eq(xt.get_child(0).get_text(0), "wird geladen …")
+	xt.collapsed = false  # starts the load
+	xt.select(0)
+	await _settle(b)
+	assert_eq(b._cc, "XT")
+	assert_eq(b.lines_list.item_count, 3, "list filled once the load finished")
+
+
+func test_large_region_tree_is_fast() -> void:
+	var data := Fixture.testland()
+	var lines := []
+	for s in 40:
+		data.regions.append({"name": "Land %d" % s, "level": 4, "parent": -1, "osm": 0})
+		var state: int = data.regions.size() - 1
+		for m in 50:
+			data.regions.append({"name": "Gemeinde %d-%d" % [s, m], "level": 8, "parent": state, "osm": 0})
+			var line: Dictionary = data.lines[2].duplicate(true)
+			line.id = "r%d" % (10000 + lines.size())
+			line.region = data.regions.size() - 1
+			lines.append(line)
+	data.lines.append_array(lines)
+	var xt := Fixture.parsed_testland(data)
+	var t := Time.get_ticks_msec()
+	var n := 0
+	var stack := [-1]
+	while not stack.is_empty():
+		for r: Dictionary in LineQuery.children(xt, stack.pop_back()):
+			n += 1
+			stack.append(r.index)
+	assert_eq(n, 5 + 40 * 51, "Testland's 5 + 40 states with 50 municipalities")
+	assert_true(Time.get_ticks_msec() - t < 500, "2000 regions grouped in %d ms" % (Time.get_ticks_msec() - t))
+
+
 func test_broken_catalogue_shows_the_error() -> void:
 	var b := await _browser("user://no_catalogue_here")
 	assert_true(b.status.text.begins_with("Linienkatalog nicht verfügbar"))

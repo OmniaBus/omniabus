@@ -28,32 +28,40 @@ static func fold(s: String) -> String:
 	return out
 
 
-## The unfolded text a line is found by (the parser folds all lines' texts in one go into
-## line.search): ref, name, network, operator, termini, region and stop names.
-static func search_text(line: Dictionary, regions: Array, stops: Array) -> String:
-	var parts := PackedStringArray([line.ref, line.name, line.network, line.operator])
+## The texts a line is found by, unfolded: [ref, head (name, operator, network, termini),
+## rest (region and stop names)].
+static func search_parts(line: Dictionary, regions: Array, stops: Array) -> PackedStringArray:
+	var head := PackedStringArray([line.name, line.operator, line.network])
 	for v: Dictionary in line.variants:
-		parts.append(v.from)
-		parts.append(v.to)
+		head.append(v.from)
+		head.append(v.to)
+	var rest := PackedStringArray()
 	for r: int in line.regions:
-		parts.append(regions[r].name)
+		rest.append(regions[r].name)
 	var seen := {}
 	for v: Dictionary in line.variants:
 		for s in v.stops:
 			if not seen.has(s):
 				seen[s] = true
-				parts.append(stops[s].name)
-	return " ".join(parts).replace("\n", " ")
+				rest.append(stops[s].name)
+	return PackedStringArray([line.ref, " ".join(head), " ".join(rest)])
 
 
-## Sets line.search (folded search_text) for every line, folding all texts in one pass.
+## Sets the folded search fields of every line — search_ref, search_head and search (all text)
+## — folding all lines in one pass (the parser calls it on its worker thread).
 static func index_lines(lines: Array, regions: Array, stops: Array) -> void:
 	var texts := PackedStringArray()
 	for line: Dictionary in lines:
-		texts.append(search_text(line, regions, stops))
+		var parts := search_parts(line, regions, stops)
+		for k in parts.size():
+			parts[k] = parts[k].replace("\n", " ").replace("\t", " ")
+		texts.append("\t".join(parts))
 	var folded := fold("\n".join(texts)).split("\n")
 	for i in lines.size():
-		lines[i].search = folded[i]
+		var parts := folded[i].split("\t")
+		lines[i].search_ref = parts[0]
+		lines[i].search_head = parts[1]
+		lines[i].search = " ".join(parts)
 
 
 ## Lines of `country` under `region` (-1 = the whole country) matching `query`, best first:
@@ -62,48 +70,62 @@ static func index_lines(lines: Array, regions: Array, stops: Array) -> void:
 static func search(country: Dictionary, query: String, region := -1) -> Array:
 	var words := fold(query).split(" ", false)
 	var q := " ".join(words)
-	var scored := []
-	for line: Dictionary in country.lines:
+	var buckets := [[], [], [], []]  # by _score, each already in ref order
+	for line: Dictionary in by_ref(country):
 		if region >= 0 and not line.regions.has(region):
 			continue
-		if not words.is_empty() and not Array(words).all(func(w: String) -> bool: return line.search.contains(w)):
-			continue
-		scored.append([_score(line, q), line])
-	scored.sort_custom(func(a: Array, b: Array) -> bool:
-		if a[0] != b[0]:
-			return a[0] < b[0]
-		var c: int = a[1].ref.naturalnocasecmp_to(b[1].ref)
-		return c < 0 if c != 0 else a[1].id < b[1].id)
-	return scored.map(func(s: Array) -> Dictionary: return s[1])
+		var text: String = line.search
+		var hit := true
+		for w in words:
+			if not text.contains(w):
+				hit = false
+				break
+		if hit:
+			buckets[_score(line, q)].append(line)
+	return buckets[0] + buckets[1] + buckets[2] + buckets[3]
+
+
+## The country's lines by ref in natural order, then id (sorted once per country).
+static func by_ref(country: Dictionary) -> Array:
+	if not country.has("_by_ref"):
+		var lines: Array = country.lines.duplicate()
+		lines.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var c: int = a.ref.naturalnocasecmp_to(b.ref)
+			return c < 0 if c != 0 else a.id < b.id)
+		country._by_ref = lines
+	return country._by_ref
 
 
 static func _score(line: Dictionary, q: String) -> int:
 	if q.is_empty():
 		return 0
-	var ref := fold(line.ref)
-	if ref == q:
+	if line.search_ref == q:
 		return 0
-	if ref.begins_with(q):
+	if line.search_ref.begins_with(q):
 		return 1
-	var head := PackedStringArray([line.name, line.operator, line.network])
-	for v: Dictionary in line.variants:
-		head.append(v.from)
-		head.append(v.to)
-	return 2 if fold(" ".join(head)).contains(q) else 3
+	return 2 if line.search_head.contains(q) else 3
 
 
 ## Child regions of `parent` (-1 = the country's top level) that list at least one line,
-## sorted by name: [{index, name, lines}].
+## sorted by name: [{index, name, lines}]. Grouped once per country (Austria: ~2000 regions).
 static func children(country: Dictionary, parent: int) -> Array:
-	var counts := line_counts(country)
-	var out := []
-	for i in country.regions.size():
-		if country.regions[i].parent == parent and counts.get(i, 0) > 0:
-			out.append({"index": i, "name": country.regions[i].name, "lines": counts[i]})
-	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var c: int = fold(a.name).naturalnocasecmp_to(fold(b.name))
-		return c < 0 if c != 0 else a.index < b.index)
-	return out
+	if not country.has("_children"):
+		var counts := line_counts(country)
+		var groups := {}  # parent -> [{index, name, lines, key}]
+		for i in country.regions.size():
+			if counts.get(i, 0) > 0:
+				var r: Dictionary = country.regions[i]
+				if not groups.has(r.parent):
+					groups[r.parent] = []
+				groups[r.parent].append({"index": i, "name": r.name, "lines": counts[i], "key": fold(r.name)})
+		for g: Array in groups.values():
+			g.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				var c: int = a.key.naturalnocasecmp_to(b.key)
+				return c < 0 if c != 0 else a.index < b.index)
+			for e: Dictionary in g:
+				e.erase("key")
+		country._children = groups
+	return country._children.get(parent, [])
 
 
 ## Region index -> number of lines listed under it (directly or in a sub-region).

@@ -32,7 +32,7 @@ var _line := {}
 var _variant := {}
 var _available: Array[bool] = []
 var _local_relations := {}
-var _loading := false
+var _loading := 0  # catalogue fetches in flight
 
 
 func _ready() -> void:
@@ -122,7 +122,7 @@ func _ready() -> void:
 
 ## (Re)loads the catalogue index and lists its countries; opens the only country right away.
 func load_catalogue() -> void:
-	_loading = true
+	_loading += 1
 	_local_relations.clear()
 	for p: Dictionary in places:
 		if int(p.get("osm_relation", 0)) != 0:
@@ -131,7 +131,7 @@ func load_catalogue() -> void:
 	tree.create_item()
 	status.text = "Linienkatalog wird geladen …"
 	var err: String = await catalogue.load_index()
-	_loading = false
+	_loading -= 1
 	if not err.is_empty():
 		status.text = "Linienkatalog nicht verfügbar: " + err
 		return
@@ -141,7 +141,7 @@ func load_catalogue() -> void:
 		item.set_text(0, "%s  (%d)" % [c.name if c.cc != "ZZ" else "Ohne Land", c.lines])
 		item.set_metadata(0, {"cc": c.cc, "region": -1})
 		item.collapsed = true
-		tree.create_item(item)  # placeholder: children are added when the country is opened
+		_add_placeholder(item)  # children are added when the country is opened
 	# Open the only real country right away ("ZZ" = lines outside any country).
 	var real := catalogue.countries().filter(func(c: Dictionary) -> bool: return c.cc != "ZZ")
 	if real.size() == 1:
@@ -160,7 +160,7 @@ func select_region(cc: String, region := -1) -> void:
 	if item != null:
 		item.select(0)  # emits item_selected -> _on_region_selected
 		tree.scroll_to_item(item)
-	while _loading:
+	while _loading > 0:
 		await get_tree().process_frame
 
 
@@ -183,36 +183,53 @@ func _on_item_collapsed(item: TreeItem) -> void:
 
 func _on_region_selected() -> void:
 	var item := tree.get_selected()
-	var meta: Dictionary = item.get_metadata(0)
+	var meta: Variant = item.get_metadata(0) if item != null else null
+	if not meta is Dictionary:
+		return  # the "loading" placeholder
 	if meta.region == -1:
 		await _open_country(item)
+		if tree.get_selected() != item:
+			return  # the player picked something else while the country loaded
 	if _cc != meta.cc or _region != meta.region:
 		_cc = meta.cc
 		_region = meta.region
 		_refresh_lines()
 
 
-## Fetches the country of `item` (once) and adds its region tree below it.
+## Fetches the country of `item` (once) and adds its region tree below it. A second call while
+## the first still loads waits for it.
 func _open_country(item: TreeItem) -> void:
 	var meta: Dictionary = item.get_metadata(0)
+	while item.has_meta("loading"):
+		await get_tree().process_frame
 	if item.has_meta("opened"):
 		return
-	item.set_meta("opened", true)
-	_loading = true
+	item.set_meta("loading", true)
+	_loading += 1
 	status.text = "Linien werden geladen …"
 	var country: Dictionary = await catalogue.country(meta.cc)
-	_loading = false
+	_loading -= 1
+	item.remove_meta("loading")
 	for child in item.get_children():
 		item.remove_child(child)
 		child.free()
 	if country.is_empty():
-		item.remove_meta("opened")
-		tree.create_item(item)
+		_add_placeholder(item)
 		status.text = "Linien nicht verfügbar: " + catalogue.last_error
 		return
+	item.set_meta("opened", true)
 	status.text = "Stand der Daten: %s · © OpenStreetMap-Mitwirkende (ODbL)" % country.snapshot
 	_add_regions(item, country, -1)
 	item.collapsed = false
+	if _cc == meta.cc:
+		_refresh_lines()  # selected while it was loading (e.g. after expanding it)
+
+
+## The unselectable child of a country not loaded yet (makes the tree show it as expandable).
+func _add_placeholder(country_item: TreeItem) -> void:
+	var placeholder := tree.create_item(country_item)
+	placeholder.set_text(0, "wird geladen …")
+	placeholder.set_selectable(0, false)
 
 
 func _add_regions(parent_item: TreeItem, country: Dictionary, parent: int) -> void:
@@ -269,7 +286,7 @@ func _show_line(line: Dictionary) -> void:
 	direction.visible = not empty
 	info.visible = not empty
 	if empty:
-		title.text = "Wähle links ein Gebiet und eine Linie." if not _cc.is_empty() or _loading else "Wähle links ein Land."
+		title.text = "Wähle links ein Gebiet und eine Linie." if not _cc.is_empty() or _loading > 0 else "Wähle links ein Land."
 		warning.visible = false
 		stops_list.clear()
 		_variant = {}

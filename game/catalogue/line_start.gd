@@ -12,42 +12,38 @@ class_name LineStart
 static func resolve(country: Dictionary, variant: Dictionary, pos: int, places: Array) -> Dictionary:
 	if pos < 0 or pos >= variant.stops.size():
 		return {}
-	var on_route := _places_on_route(variant, places)
-	var stop: Dictionary = country.stops[variant.stops[pos]]
-	# A loop route can serve a stop twice: take the same occurrence.
-	var occurrence := 0
-	for k in pos:
-		if _same_stop(country.stops[variant.stops[k]], stop):
-			occurrence += 1
-	var found := _candidates(on_route, stop)
-	return found[occurrence] if occurrence < found.size() else {}
+	return _resolve(country, variant, pos, _places_on_route(variant, places))
 
 
-## For every stop of `variant`: true if it can be started from locally.
+## For every stop of `variant`: true if resolve() finds a start place for it.
 static func available(country: Dictionary, variant: Dictionary, places: Array) -> Array[bool]:
 	var out: Array[bool] = []
 	var on_route := _places_on_route(variant, places)
-	for s: int in variant.stops:
-		var stop: Dictionary = country.stops[s]
-		out.append(not _candidates(on_route, stop).is_empty())
+	for k in variant.stops.size():
+		out.append(not _resolve(country, variant, k, on_route).is_empty())
 	return out
+
+
+static func _resolve(country: Dictionary, variant: Dictionary, pos: int, on_route: Array) -> Dictionary:
+	var stop: Dictionary = country.stops[variant.stops[pos]]
+	# Places on the route that are this stop, in route order: by OSM id (the catalogue writes
+	# way ids negative, a tile may not), else by name.
+	var by_id: bool = stop.osm_id != 0
+	var found := on_route.filter(func(p: Dictionary) -> bool:
+		return absi(int(p.get("osm_stop", 0))) == absi(stop.osm_id)) if by_id else []
+	var name := LineQuery.fold(stop.name)
+	if found.is_empty():
+		by_id = false
+		found = on_route.filter(func(p: Dictionary) -> bool:
+			return not name.is_empty() and LineQuery.fold(str(p.get("name", ""))) == name)
+	# A loop route can serve a stop twice: take the same occurrence, counted the way it matched.
+	var occurrence := 0
+	for k in pos:
+		var other: Dictionary = country.stops[variant.stops[k]]
+		if (absi(other.osm_id) == absi(stop.osm_id)) if by_id else (LineQuery.fold(other.name) == name):
+			occurrence += 1
+	return found[occurrence] if occurrence < found.size() else {}
 
 
 static func _places_on_route(variant: Dictionary, places: Array) -> Array:
 	return places.filter(func(p: Dictionary) -> bool: return int(p.get("osm_relation", 0)) == variant.relation)
-
-
-## Places on the route that are `stop`, in route order: by OSM id (the catalogue writes way ids
-## negative, a tile may not), else by name.
-static func _candidates(on_route: Array, stop: Dictionary) -> Array:
-	var by_id := on_route.filter(func(p: Dictionary) -> bool:
-		return stop.osm_id != 0 and absi(int(p.get("osm_stop", 0))) == absi(stop.osm_id))
-	if not by_id.is_empty():
-		return by_id
-	var name := LineQuery.fold(stop.name)
-	return on_route.filter(func(p: Dictionary) -> bool:
-		return not name.is_empty() and LineQuery.fold(str(p.get("name", ""))) == name)
-
-
-static func _same_stop(a: Dictionary, b: Dictionary) -> bool:
-	return a.osm_id == b.osm_id and (a.osm_id != 0 or a.name == b.name)

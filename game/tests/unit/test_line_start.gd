@@ -75,5 +75,21 @@ func test_loop_route_takes_the_same_occurrence() -> void:
 	]
 	assert_eq(LineStart.resolve(xt, loop, 0, places).position, Vector3(0, 0, 1))
 	assert_eq(LineStart.resolve(xt, loop, 2, places).position, Vector3(0, 0, 2))
+	assert_eq(LineStart.available(xt, loop, places), [true, true, true] as Array[bool])
 	places.pop_back()
 	assert_eq(LineStart.resolve(xt, loop, 2, places), {}, "second visit not in the tile")
+	assert_eq(LineStart.available(xt, loop, places), [true, true, false] as Array[bool], "same answer as resolve")
+
+
+func test_loop_route_by_name_counts_same_named_platforms() -> void:
+	var data := Fixture.testland()
+	data.stops.append(["Testhausen Süd", 47999740, 14000010, 1009])  # other platform, same name
+	var xt := Fixture.parsed_testland(data)
+	var loop: Dictionary = xt.lines[0].variants[0].duplicate(true)
+	loop.stops = PackedInt32Array([0, 1, 5])
+	var places := [  # a tile without stop ids
+		{"name": "Testhausen Süd", "osm_relation": 3001, "position": Vector3(0, 0, 1)},
+		{"name": "Testhausen Nord", "osm_relation": 3001},
+		{"name": "Testhausen Süd", "osm_relation": 3001, "position": Vector3(0, 0, 2)},
+	]
+	assert_eq(LineStart.resolve(xt, loop, 2, places).position, Vector3(0, 0, 2), "second visit by name")
