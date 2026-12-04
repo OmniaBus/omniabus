@@ -71,6 +71,7 @@ var snow_cover := 0.0  ## 0 bare .. 1 closed snow cover on open ground (from sno
 var road_snow := 0.0
 ## 0 dry .. 1 wet roads: rain, plus salt slush and melt water whenever there is snow around.
 var road_wetness := 0.0
+var ice := 0.0  ## 0 open water .. 1 ponds frozen over (after days of frost)
 var wind := Vector3.ZERO  ## current wind including gusts, m/s, world space (x east, z south)
 var wind_direction := Vector2(1.0, 0.0)  ## unit vector the wind blows toward (world x, z)
 var wind_speed := 0.0  ## mean wind speed, m/s
@@ -254,6 +255,7 @@ func update(unix_utc: float, dt_game: float, dt_real: float) -> void:
 ## SETTLE_HOURS in fine steps (wetness, recent snow, the roads).
 func settle(unix_utc: float) -> void:
 	wetness = 0.0
+	ice = 0.0
 	snow_depth = 0.0
 	road_snow = 0.0
 	var t := unix_utc - SNOW_SETTLE_DAYS * 86400.0
@@ -323,6 +325,12 @@ func _accumulate(c: Dictionary, dt: float, unix_utc := NAN) -> void:
 	# about -8 °C, where salt stops working and the roads dry out white-grey).
 	var slush := maxf(snow_cover, smoothstep(0.05, 0.4, snow)) * smoothstep(-10.0, -6.0, temp)
 	road_wetness = maxf(maxf(wetness, slush * 0.85), road_snow)
+	# Ponds freeze over in about a day at -5 °C (two at -3 °C) and thaw in about a day at 3 °C.
+	if temp < -1.0:
+		ice += dt * (-1.0 - temp) / 345600.0
+	elif temp > 1.0:
+		ice -= dt * (temp - 1.0) / 172800.0
+	ice = clampf(ice, 0.0, 1.0)
 
 
 func _update_wind(unix_utc: float) -> void:

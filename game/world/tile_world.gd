@@ -6,11 +6,12 @@ extends Node3D
 ## Region directory: environment variable OMNIABUS_TILE, else the start place's, else
 ## ~/OmniaBus/data/tiles/linz38 (or the 0.4 tile linz38-dev while that is all there is).
 
-const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred2d"}
+const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred2d", "0.8": "int16-le-pred2d"}
 const GROUNDCOVER_ENCODING := "uint8"
 const LAMP_RECORD := 13  # floats per lamp in lamps.bin
 const GroundCover := preload("res://world/ground_cover.gd")
 const GroundMask := preload("res://world/ground_mask.gd")
+const Water := preload("res://world/water.gd")
 const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows the neighbours' roads
 
 @export var bus_path: NodePath
@@ -161,6 +162,12 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	if err != OK:
 		return err
 	t = _time("terrain meshes", t)
+	if region.has_part(id, "water.bin"):  # format 0.8
+		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node,
+			int(Game.settings.get("water_quality", 1)))
+		if ws.is_empty():
+			return ERR_FILE_CORRUPT
+		t = _time("water", t)
 	_assign_materials(scene)  # includes the flat building normals
 	t = _time("materials + building normals", t)
 	_add_collision_bodies(node)
@@ -380,7 +387,8 @@ func _build_terrain_meshes(id: String, meta: Dictionary, heights: PackedFloat32A
 		grid = t.duplicate()
 		grid.clip = meta.corners
 	var builder := TerrainBuilder.new()
-	var chunks := builder.build(heights, grid, classes, g, GroundCover.palette_colours(g.palette), heads)
+	var chunks := builder.build(heights, grid, classes, g,
+		GroundCover.palette_colours(g.palette, region.has_part(id, "water.bin")), heads)
 	if chunks.is_empty():
 		return ERR_FILE_CORRUPT
 	var union := chunk_aabbs(chunks)

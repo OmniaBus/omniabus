@@ -238,6 +238,30 @@ func test_snow_builds_up_and_melts() -> void:
 	assert_near(w.snow_cover, 0.0, 1e-6, "gone within another mild half day")
 
 
+func test_ponds_freeze_in_a_cold_spell_and_thaw() -> void:
+	var src := ScriptedSource.new()
+	src.temperature = -5.0
+	var w := Weather.new(src)
+	var t := 3000.0 * Weather.SLOT
+	w.settle(t)  # 72 h of -5 °C
+	assert_near(w.ice, 1.0, 1e-6, "frozen over after three days at -5 °C")
+	src.temperature = 0.0
+	w.settle(t)
+	assert_near(w.ice, 0.0, 1e-6, "no ice without frost")
+	src.temperature = -3.0
+	var w2 := Weather.new(src)
+	w2.update(t, 0.0, 0.0)
+	w2.ice = 0.0
+	for i in 24:  # 12 h at -3 °C
+		w2.update(t + (i + 1) * 1800.0, 1800.0, 0.0)
+	assert_between(w2.ice, 0.15, 0.35, "freezing slowly at -3 °C (%.2f)" % w2.ice)
+	src.temperature = 5.0
+	w2.ice = 1.0
+	for i in 48:  # 24 h at 5 °C
+		w2.update(t + 86400.0 + (i + 1) * 1800.0, 1800.0, 0.0)
+	assert_near(w2.ice, 0.0, 1e-6, "thawed within a day at 5 °C")
+
+
 ## A weather with `types` from slot 3000 on at `temperature`, settled `hours` after their start.
 func _scripted(types: Array[int], temperature: float, hours: float) -> Weather:
 	var src := ScriptedSource.new()

@@ -1,0 +1,166 @@
+{
+ "format": "omniabus-tile-manifest",
+ "format_version": "0.8",
+ "id": "mini-water",
+ "name": "Testhausen",
+ "grid": {
+  "scheme": "web-mercator-xyz",
+  "z": 18
+ },
+ "frame": "enu-v1",
+ "attribution": [
+  "Synthetic test data",
+  "No real map data"
+ ],
+ "spawn": {
+  "tile": "18/141475/90765",
+  "position": [
+   -33.2463,
+   295.7698,
+   1.5089
+  ],
+  "heading_deg": -90.0
+ },
+ "lines": [
+  {
+   "osm_relation": 3001,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen West => Testhausen Ost",
+   "stops": [
+    1001,
+    1002
+   ],
+   "tiles": [
+    "18/141475/90765",
+    "18/141476/90765"
+   ]
+  },
+  {
+   "osm_relation": 3002,
+   "ref": "T1",
+   "name": "Bus T1: Testhausen Ost => Testhausen West",
+   "stops": [
+    1002,
+    1001
+   ],
+   "tiles": [
+    "18/141476/90765",
+    "18/141475/90765"
+   ]
+  }
+ ],
+ "tiles": {
+  "18/141475/90765": {
+   "format_version": "0.8",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.287033081054688,
+    "lat": 48.32932175675534
+   },
+   "bounds_lonlat": [
+    14.286346435546875,
+    48.32886523970466,
+    14.2877197265625,
+    48.329778269719306
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "09b5fca5d37545f336db51c1e8f89b65b9cc9a7e9face0fbcabec398d11268fb",
+     "size": 3274,
+     "raw_size": 3262
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "f2affd34e5430e828ecbd8e3ce61c0f61ebd7a1292c3d7f6a82298767c36575e",
+     "size": 2190,
+     "raw_size": 2178
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "8de0db2cc6b4afffd87653a7a092e78ec201c01b05f8b5fb7ef4ae85a473cbb8",
+     "size": 853,
+     "raw_size": 841
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "f5afd53bddb8768701e7b558d839e7efa2ceac7e936c6f61480a94795dc64f2e",
+     "size": 2923,
+     "raw_size": 2911
+    },
+    "trees.bin": {
+     "file": "trees.bin.zst",
+     "sha256": "5e963818294d7a159f4ae4f335332f86f860a79a06cb34f8fa2e8ea0c055f38f",
+     "size": 32,
+     "raw_size": 20
+    },
+    "lamps.bin": {
+     "file": "lamps.bin.zst",
+     "sha256": "c8938e5ec257cda5d6603e8bad6cbca53c30bbb15cef0c93491104b103c14b09",
+     "size": 64,
+     "raw_size": 52
+    },
+    "water.bin": {
+     "file": "water.bin.zst",
+     "sha256": "44cc58dc2d6608eff92e52fa2ee015e02e1c187b52babf77e12f0850458cc847",
+     "size": 352,
+     "raw_size": 340,
+     "part_version": 1
+    }
+   }
+  },
+  "18/141476/90765": {
+   "format_version": "0.8",
+   "min_mesher": 1,
+   "origin": {
+    "lon": 14.288406372070312,
+    "lat": 48.32932175675534
+   },
+   "bounds_lonlat": [
+    14.2877197265625,
+    48.32886523970466,
+    14.289093017578125,
+    48.329778269719306
+   ],
+   "parts": {
+    "tile.json": {
+     "file": "tile.json.zst",
+     "sha256": "08f88794569f4fd4c912f4dd5974bb109e03b991e18bfdc7c2b29b134818a03f",
+     "size": 3271,
+     "raw_size": 3259
+    },
+    "terrain.bin": {
+     "file": "terrain.bin.zst",
+     "sha256": "1fef4b0d0c4405240ec00c4bd1c914617cdeabcfd6c2e7e5387a4e905ff2a9a5",
+     "size": 2190,
+     "raw_size": 2178
+    },
+    "groundcover.bin": {
+     "file": "groundcover.bin.zst",
+     "sha256": "3ed083ace719414f4d28aa196bed860c8f96c16c65b53cd50a1c93832f0bda8b",
+     "size": 853,
+     "raw_size": 841
+    },
+    "meshes.glb": {
+     "file": "meshes.glb.zst",
+     "sha256": "372a77952e1e3d01a5c3a1f91291eb94e56715ff416bf87f0df24f20a5d2caef",
+     "size": 5561,
+     "raw_size": 5549
+    },
+    "trees.bin": {
+     "file": "trees.bin.zst",
+     "sha256": "aa239ccbff261acf228fb807ac8dd36b666f9928414a986c11d85ff899c606a0",
+     "size": 32,
+     "raw_size": 20
+    },
+    "water.bin": {
+     "file": "water.bin.zst",
+     "sha256": "1ca30c182d39933023119ed5e22611831fdee93f7c01377814c0a8a046282a6d",
+     "size": 232,
+     "raw_size": 220,
+     "part_version": 1
+    }
+   }
+  }
+ }
+}

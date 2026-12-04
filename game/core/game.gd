@@ -12,18 +12,23 @@ const TEST_TRACK_SCENE := "res://main.tscn"
 ## Quality presets. msaa: 0 off, 2, 4. aa_post: off | fxaa | taa. upscaler: bilinear | fsr1 | fsr2
 ## (render_scale < 1 renders smaller and upscales; FSR 2 and TAA need Forward+). shadows: 0 off,
 ## 1 low, 2 high (atlas size + filter) up to shadow_distance (m). view_distance (m) = camera far +
-## fog. tree_quality / terrain_quality index TREE_QUALITY / TERRAIN_QUALITY. FSR 1/2 and TAA cost
+## fog. tree_quality / terrain_quality index TREE_QUALITY / TERRAIN_QUALITY, water_quality
+## world/water.gd QUALITY (0 opaque, sky reflection only; 1-2 screen-space reflections). FSR 1/2 and TAA cost
 ## 3-17 ms on an Intel UHD 630, so no preset uses them. Not part of a preset: window mode, vsync,
 ## fps_limit, renderer, time, audio.
 const PRESETS := {
 	"low": {"msaa": 0, "aa_post": "fxaa", "upscaler": "bilinear", "render_scale": 0.75, "shadows": 0,
-		"shadow_distance": 60.0, "ssao": false, "view_distance": 1200.0, "tree_quality": 0, "terrain_quality": 0},
+		"shadow_distance": 60.0, "ssao": false, "view_distance": 1200.0, "tree_quality": 0, "terrain_quality": 0,
+		"water_quality": 0},
 	"medium": {"msaa": 2, "aa_post": "off", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 1,
-		"shadow_distance": 60.0, "ssao": false, "view_distance": 2000.0, "tree_quality": 1, "terrain_quality": 1},
+		"shadow_distance": 60.0, "ssao": false, "view_distance": 2000.0, "tree_quality": 1, "terrain_quality": 1,
+		"water_quality": 0},
 	"high": {"msaa": 4, "aa_post": "off", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 2,
-		"shadow_distance": 120.0, "ssao": true, "view_distance": 3000.0, "tree_quality": 2, "terrain_quality": 2},
+		"shadow_distance": 120.0, "ssao": true, "view_distance": 3000.0, "tree_quality": 2, "terrain_quality": 2,
+		"water_quality": 1},
 	"ultra": {"msaa": 4, "aa_post": "fxaa", "upscaler": "bilinear", "render_scale": 1.0, "shadows": 2,
-		"shadow_distance": 250.0, "ssao": true, "view_distance": 5000.0, "tree_quality": 3, "terrain_quality": 3},
+		"shadow_distance": 250.0, "ssao": true, "view_distance": 5000.0, "tree_quality": 3, "terrain_quality": 3,
+		"water_quality": 2},
 }
 
 ## Tree LOD starts (m, LOD 0/1/2) and the distance beyond which trees fade out, per tree_quality.
@@ -48,7 +53,8 @@ const TERRAIN_QUALITY := [
 const RANGES := {
 	"render_scale": Vector2(0.5, 1.0), "shadow_distance": Vector2(30.0, 300.0),
 	"view_distance": Vector2(800.0, 5000.0), "fps_limit": Vector2(0, 1000),
-	"tree_quality": Vector2(0, 3), "terrain_quality": Vector2(0, 3), "shadows": Vector2(0, 2),
+	"tree_quality": Vector2(0, 3), "terrain_quality": Vector2(0, 3), "water_quality": Vector2(0, 2),
+	"shadows": Vector2(0, 2),
 	"master_volume": Vector2(0.0, 1.0),
 }
 const CHOICES := {
@@ -75,6 +81,7 @@ var settings := {
 	"view_distance": 3000.0,
 	"tree_quality": 2,
 	"terrain_quality": 2,
+	"water_quality": 1,
 	"time_mode": "real",  # real | fixed
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
@@ -374,6 +381,7 @@ func apply_world(scene: Node) -> void:
 		env_node.environment.ssao_enabled = effective_graphics().ssao
 	apply_tree_quality(scene)
 	apply_terrain_quality(scene)
+	preload("res://world/water.gd").apply_quality(scene, int(settings.water_quality))
 
 
 ## Distances at which the terrain chunks switch between their LODs.
@@ -388,6 +396,9 @@ func apply_terrain_quality(scene: Node) -> void:
 				node.visibility_range_begin = q.lod0
 				node.visibility_range_end = q.lod1
 			2: node.visibility_range_begin = q.lod1
+	# Water strips sit on the finest terrain LOD; a coarser one would cover them.
+	for node in scene.find_children("stream_*", "MeshInstance3D", true, false):
+		node.visibility_range_end = q.lod0
 
 
 ## Tree LOD distances and fade-out range of every tree chunk below `scene`.

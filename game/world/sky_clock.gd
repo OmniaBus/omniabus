@@ -41,6 +41,8 @@ var _cover_applied := -1.0
 var _gloom_applied := -1.0  # gloom at the last sky colour update
 var _wet_applied := -1.0
 var _snow_applied := -1.0
+var _rain_applied := -1.0
+var _ice_applied := -1.0
 var _road_snow_applied := -1.0
 var _road_wet_applied := -1.0
 var _flash_applied := 0.0
@@ -229,6 +231,12 @@ func _apply_weather() -> bool:
 	if _changed(snow, _snow_applied, 0.005):
 		_snow_applied = snow
 		RenderingServer.global_shader_parameter_set("weather_snow", _snow_applied)
+	if _changed(float(c.rain), _rain_applied, 0.02):  # rain ripples on water
+		_rain_applied = c.rain
+		RenderingServer.global_shader_parameter_set("weather_rain", _rain_applied)
+	if _changed(weather.ice, _ice_applied, 0.01):  # frozen ponds
+		_ice_applied = weather.ice
+		RenderingServer.global_shader_parameter_set("water_ice", _ice_applied)
 	if _changed(road_snow, _road_snow_applied, 0.005):
 		_road_snow_applied = road_snow
 		RenderingServer.global_shader_parameter_set("weather_road_snow", _road_snow_applied)

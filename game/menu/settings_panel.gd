@@ -53,6 +53,7 @@ func _ready() -> void:
 	_slider(box, "view_distance", "Sichtweite", 800.0, 5000.0, 100.0, func(v): return "%d m" % roundi(v))
 	_option(box, "tree_quality", "Baumqualität", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
 	_option(box, "terrain_quality", "Geländedetail", [[0, "Niedrig"], [1, "Mittel"], [2, "Hoch"], [3, "Sehr hoch"]])
+	_option(box, "water_quality", "Wasser", [[0, "Einfach"], [1, "Spiegelungen"], [2, "Spiegelungen, weit"]])
 
 	box.add_child(_section("Zeit"))
 	_option(box, "time_mode", "Startzeit", [["real", "Aktuelle Uhrzeit"], ["fixed", "Fest"]])

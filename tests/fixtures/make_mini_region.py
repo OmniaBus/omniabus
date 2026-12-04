@@ -10,6 +10,11 @@ not depend on them): zoom 18 and 33 x 33 height samples instead of zoom 14 and 1
 (stored) blocks (the standard library has no zstd compressor).
 Regenerate after a format change: python3 tests/fixtures/make_mini_region.py
 
+The same script writes tests/fixtures/tiles/mini-water (format 0.8): the same two tiles plus the
+optional part `water.bin` in both — a river piece south of the road across the shared edge (with
+a densified edge vertex and an IN_AREA centreline, flowing east), a pond with an island in W and a
+stream north of the road cut at the shared edge.
+
 Content (W = west tile, E = east tile; the shared edge is the meridian between them):
 - terrain: ellipsoidal height 300 m + 0.05 m per m east + 0.02 m per m north (a plane in a local
   map projection, so both tiles see the same ground at their shared edge)
@@ -21,13 +26,14 @@ Content (W = west tile, E = east tile; the shared edge is the meridian between t
 import hashlib
 import json
 import math
+import struct
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_mini_tile import Gltf, f32, zstd_stored  # noqa: E402
 
-OUT = Path(__file__).resolve().parent / "tiles" / "mini-region"
+TILES = Path(__file__).resolve().parent / "tiles"
 Z = 18
 LON, LAT = 14.2872, 48.3292  # a point in Linz; the west tile is the one containing it
 SAMPLES = 33  # per edge; index 16 is the tile origin
@@ -125,6 +131,7 @@ class Tile:
         self.spacing = math.ceil(e / (half - 1) * 1e4) / 1e4  # covers the quad + one sample
         self.min = -half * self.spacing
         self.stops, self.routes, self.lamps, self.trees = [], [], [], []
+        self.water_areas, self.water_lines = [], []
         self.gltf = Gltf()
 
     def godot(self, lon, lat, lift=0.0):
@@ -188,13 +195,68 @@ def add_building(tile: Tile, lon, lat):
                   uvs=[uv] * len(pos))
 
 
+# water.bin (format 0.8, docs/formats/tile-v0.md): kinds and flags.
+AREA_POND, AREA_RIVER = 1, 2
+LINE_RIVER, LINE_STREAM = 0, 1
+IN_AREA = 2
+
+
+def water_bin(areas, lines) -> bytes:
+    """areas: (kind, flags, osm_id, [ring of (x, y, z)]); lines: (kind, flags, osm_id, width, points)."""
+    out = bytearray(b"OBWT" + struct.pack("<III", 1, len(areas), len(lines)))
+    for kind, flags, osm_id, rings in areas:
+        out += struct.pack("<BBBBIQ", kind, flags, 1, 0, len(rings), osm_id)
+        for ring in rings:
+            out += struct.pack("<I", len(ring)) + f32([v for p in ring for v in p])
+    for kind, flags, osm_id, width, points in lines:
+        out += struct.pack("<BBBBIQf", kind, flags, 1, 0, len(points), osm_id, width) + f32([v for p in points for v in p])
+    return bytes(out)
+
+
+def add_water(west: "Tile", east: "Tile", edge: float, lat: float, m_per_deg_lon: float):
+    """Fills tile.water (areas, lines) of both tiles; see the module docstring."""
+    dlon = lambda m: m / m_per_deg_lon  # noqa: E731
+    dlat = lambda m: m / 110540.0  # noqa: E731
+    level = terrain_h(edge, lat - dlat(30.0)) + 0.2  # river surface (ellipsoidal), above the plane there
+    north, mid, south = lat - dlat(12.0), lat - dlat(27.0), lat - dlat(42.0)
+    pieces = {  # river polygon pieces as geodetic rings, the shared edge densified at `mid`
+        west: [(edge - dlon(40.0), north), (edge - dlon(40.0), south), (edge, south), (edge, mid), (edge, north)],
+        east: [(edge, north), (edge, mid), (edge, south), (edge + dlon(40.0), south), (edge + dlon(40.0), north)],
+    }
+    centre = lat - dlat(27.0)
+    for tile, ring in pieces.items():
+        pts = [tile.frame.to_godot(lo, la, level) for lo, la in ring]
+        tile.water_areas.append((AREA_RIVER, 0, 5001, [pts]))
+        a, b = (edge - dlon(40.0), edge) if tile is west else (edge, edge + dlon(40.0))
+        tile.water_lines.append((LINE_RIVER, IN_AREA, 5002, 30.0,
+                                 [tile.frame.to_godot(lo, centre, level) for lo in road_lons(a, b, 4)]))
+    # Pond 16 x 10 m with a 4 x 4 m island in the west tile, north-west of the river.
+    pond = terrain_h(edge - dlon(30.0), lat + dlat(25.0)) + 0.1
+    outer = [(-38.0, 20.0), (-22.0, 20.0), (-22.0, 30.0), (-38.0, 30.0)]
+    island = [(-32.0, 23.0), (-28.0, 23.0), (-28.0, 27.0), (-32.0, 27.0)]
+    west.water_areas.append((AREA_POND, 0, 5003, [
+        [west.frame.to_godot(edge + dlon(x), lat + dlat(z), pond) for x, z in ring] for ring in (outer, island)]))
+    # Stream north of the road from 35 m west to 35 m east of the edge, cut at the edge.
+    a, b = (edge - dlon(35.0), lat + dlat(8.0)), (edge + dlon(35.0), lat + dlat(16.0))
+    cut = (edge, (a[1] + b[1]) / 2.0)
+    for tile, pts in ((west, [a, cut]), (east, [cut, b])):
+        tile.water_lines.append((LINE_STREAM, 0, 5004, 2.0,
+                                 [tile.frame.to_godot(lo, la, terrain_h(lo, la) - 0.3) for lo, la in pts]))
+
+
 def part(data: bytes) -> tuple:
     stored = zstd_stored(data)
     return stored, {"sha256": hashlib.sha256(stored).hexdigest(), "size": len(stored), "raw_size": len(data)}
 
 
 def main():
+    write_region(TILES / "mini-region", "mini-region", water=False)
+    write_region(TILES / "mini-water", "mini-water", water=True)
+
+
+def write_region(out: Path, region_id: str, water: bool):
     global REF_LON, REF_LAT
+    fmt = "0.8" if water else "0.7"
     n = 2 ** Z
     x0 = int((LON + 180.0) / 360.0 * n)
     y0 = int((1.0 - math.log(math.tan(math.radians(LAT)) + 1.0 / math.cos(math.radians(LAT))) / math.pi) / 2.0 * n)
@@ -208,6 +270,8 @@ def main():
     add_road(west, road_w, lat)
     add_road(east, road_e, lat)
     add_building(east, edge + 30.0 / m_per_deg_lon, lat + 15.0 / 110540.0)
+    if water:
+        add_water(west, east, edge, lat, m_per_deg_lon)
 
     lane = 1.5 / 110540.0  # right-hand lane: south of the centre line driving east, north driving west
     stop_w = {"osm_id": 1001, "name": "Testhausen West", "position": west.godot(road_w[3], lat - lane)}
@@ -233,7 +297,7 @@ def main():
         tx, tz = dx, dz
         tile.trees.append((tx, ground_y(tile.frame, tx, tz), tz, h, kind))
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     manifest_tiles = {}
     for tile, forest in ((west, False), (east, True)):
         terrain = tile.terrain_bin()
@@ -248,7 +312,7 @@ def main():
         xs = [c[0] for c in tile.corners]
         zs = [c[1] for c in tile.corners]
         meta = {
-            "format": "omniabus-tile", "format_version": "0.7", "id": tile.id, "name": "Testhausen",
+            "format": "omniabus-tile", "format_version": fmt, "id": tile.id, "name": "Testhausen",
             "frame": "enu-v1", "origin": {"lon": tile.origin[0], "lat": tile.origin[1], "h": 0.0},
             "bounds": {"min_x": min(xs), "max_x": max(xs), "min_z": min(zs), "max_z": max(zs)},
             "corners": tile.corners,
@@ -271,7 +335,12 @@ def main():
         }
         if tile.lamps:
             data["lamps.bin"] = f32([v for lamp in tile.lamps for v in lamp])
-        tile_dir = OUT / str(Z) / str(tile.x) / str(tile.y)
+        if tile.water_areas or tile.water_lines:
+            meta["water"] = {"encoding": "omniabus-water-v1", "areas": len(tile.water_areas),
+                             "lines": len(tile.water_lines)}
+            data["tile.json"] = (json.dumps(meta, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+            data["water.bin"] = water_bin(tile.water_areas, tile.water_lines)
+        tile_dir = out / str(Z) / str(tile.x) / str(tile.y)
         tile_dir.mkdir(parents=True, exist_ok=True)
         for old in tile_dir.glob("*.zst"):
             old.unlink()
@@ -280,12 +349,14 @@ def main():
             stored, entry = part(raw)
             (tile_dir / (key + ".zst")).write_bytes(stored)
             parts[key] = {"file": key + ".zst", **entry}
-        manifest_tiles[tile.id] = {"format_version": "0.7", "min_mesher": 1,
+            if key == "water.bin":
+                parts[key]["part_version"] = 1
+        manifest_tiles[tile.id] = {"format_version": fmt, "min_mesher": 1,
                                    "origin": {"lon": tile.origin[0], "lat": tile.origin[1]},
                                    "bounds_lonlat": [tile.lon0, tile.lat1, tile.lon1, tile.lat0], "parts": parts}
     spawn_lon = road_w[1]
     manifest = {
-        "format": "omniabus-tile-manifest", "format_version": "0.7", "id": "mini-region", "name": "Testhausen",
+        "format": "omniabus-tile-manifest", "format_version": fmt, "id": region_id, "name": "Testhausen",
         "grid": {"scheme": "web-mercator-xyz", "z": Z}, "frame": "enu-v1",
         "attribution": ["Synthetic test data", "No real map data"],
         "spawn": {"tile": west.id, "position": west.godot(spawn_lon, lat - lane), "heading_deg": -90.0},
@@ -297,7 +368,7 @@ def main():
         ],
         "tiles": manifest_tiles,
     }
-    (OUT / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

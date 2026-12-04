@@ -70,6 +70,16 @@ weather_snow={
 "value": 0.0
 }
 
+weather_rain={
+"type": "float",
+"value": 0.0
+}
+
+water_ice={
+"type": "float",
+"value": 0.0
+}
+
 weather_road_snow={
 "type": "float",
 "value": 0.0

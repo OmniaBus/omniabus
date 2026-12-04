@@ -17,9 +17,15 @@ const COLOURS := {
 }
 
 
-## Colour per palette index; index 0 is always "default".
-static func palette_colours(palette: Array) -> PackedColorArray:
+## Riverbed under real water (tiles with a water part, format 0.8): the water surface shows the
+## water, the ground below it and the 4 m raster's fringe on the banks should look like mud.
+const RIVERBED := Color(0.30, 0.29, 0.22)
+
+
+## Colour per palette index; index 0 is always "default". `has_water`: the tile draws its water
+## as surfaces, so the class "water" becomes riverbed.
+static func palette_colours(palette: Array, has_water := false) -> PackedColorArray:
 	var out := PackedColorArray()
 	for name in palette:
-		out.append(COLOURS.get(str(name), DEFAULT))
+		out.append(RIVERBED if has_water and str(name) == "water" else COLOURS.get(str(name), DEFAULT))
 	return out

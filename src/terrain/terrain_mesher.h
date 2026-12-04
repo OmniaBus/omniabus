@@ -135,6 +135,11 @@ size_t estimate_vertices(const Heightfield &hf, const MeshParams &params);
 std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,
 		const MeshParams &params, int threads);
 
+// Height of the terrain mesh of LOD `lod` (as mesh_terrain builds it, without the clip at the
+// tile edge) at (x, z): the triangles between its grid vertices, not the bilinear raster.
+// Things drawn just above the ground (water strips) use it so the mesh never covers them.
+double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z);
+
 // Default ground colour (no land use), sRGB.
 constexpr std::array<float, 3> DEFAULT_GROUND = { 0.36f, 0.48f, 0.27f };
 

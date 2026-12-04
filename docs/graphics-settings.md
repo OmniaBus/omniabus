@@ -13,6 +13,7 @@ apply live (menu and pause menu share `menu/settings_panel.gd`), except the rend
 | `view_distance` | 800–5000 m | camera `far`, fog density |
 | `tree_quality` | 0–3 → `TREE_QUALITY` (LOD 1/2 start, fade-out range) | `visibility_range_*` of the tree MultiMeshInstance3Ds (meta `tree_lod`) |
 | `terrain_quality` | 0–3 → `TERRAIN_QUALITY` (end of LOD 0 / LOD 1 chunks) | `visibility_range_*` of the terrain meshes (meta `terrain_lod`) |
+| `water_quality` | 0 opaque, sky reflection only / 1 screen-space reflections (16 steps) / 2 (28 steps) → `world/water.gd` `QUALITY` | material of the water meshes (group `water_mesh`; shader variant `water_opaque` / `water`) |
 | `vsync`, `fps_limit` | on/off, 0 (unlimited) … 240 | `DisplayServer`, `Engine.max_fps` |
 | `renderer` | `forward_plus` / `mobile` | **needs a restart**, see below |
 
@@ -49,3 +50,18 @@ select the renderer for a run.
 Single measurements vary by about ±2 ms between runs. Optional extras on top of Low: **FSR 1 +3 ms** (up to +6 ms in other
 spots), **TAA +4…6 ms**, **FSR 2 +17 ms** — none is in a preset; bilinear upscaling at 75 % is cheap.
 The Mobile renderer saves up to 15 ms at High, and terrain + buildings + roads dominate what is left on Low (`perf_breakdown.sh`).
+
+### Water (`tools/water_perf.sh`, Danube next to line 38, region with water parts)
+
+Extra GPU ms against the same view without water, two views (bank level 6 m / 60 m up):
+
+| Preset (rest of the settings) | water off | `water_quality` 0 | 1 | 2 |
+|-------------------------------|----------:|------:|------:|------:|
+| Low | 11.2 / 12.4 | −0.5 / −0.8 | +4.9 / +7.2 | +5.9 / +8.1 |
+| Medium | 21.4 / 26.4 | −0.9 / −2.2 | +13.7 / +17.0 | +15.0 / +17.8 |
+| High | 40.0 / 52.0 | +0.6 / −3.9 | +16.8 / +20.6 | +19.5 / +19.5 |
+
+The opaque variant costs nothing (it hides the riverbed). The reflecting variant is transparent and
+reads the depth and screen textures — with MSAA the depth resolve alone cost 2–4 ms, receiving sun
+shadows ~3 ms (water receives none) — so the presets use it only from High up.
+

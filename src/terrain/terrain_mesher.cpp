@@ -352,6 +352,40 @@ size_t estimate_vertices(const Heightfield &hf, const MeshParams &params) {
 	return total;
 }
 
+double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z) {
+	if (hf.width < 2 || hf.depth < 2 || hf.h.size() != size_t(hf.width) * size_t(hf.depth) || lod < 0 ||
+			lod >= static_cast<int>(params.lod_spacing.size()) || !(hf.spacing > 0.0) || !std::isfinite(hf.spacing)) {
+		return 0.0;
+	}
+	if (!std::isfinite(x) || !std::isfinite(z)) {
+		x = hf.min_x;
+		z = hf.min_z;
+	}
+	const int limit = std::max(hf.width, hf.depth);
+	const int chunk = samples_for(params.chunk_size, hf.spacing, limit);
+	const int step = samples_for(params.lod_spacing[size_t(lod)], hf.spacing, limit);
+	// The grid lines of the chunk around a fractional sample position f (one axis): chunks start
+	// every `chunk` samples, their lines every `step` from there and always on the chunk's end.
+	auto cell = [&](double f, int n, int &lo, int &hi) {
+		f = std::clamp(f, 0.0, double(n - 1));
+		const int i0 = std::min(int(f) / chunk * chunk, (n - 2) / chunk * chunk);
+		const int i1 = std::min(i0 + chunk, n - 1);
+		lo = std::min(i0 + int((f - i0) / step) * step, i1 - 1);
+		lo = std::max(lo - (lo - i0) % step, i0);
+		hi = std::min(lo + step, i1);
+		return std::clamp((f - lo) / (hi - lo), 0.0, 1.0);
+	};
+	int ra, rb, ca, cb;
+	const double tz = cell((z - hf.min_z) / hf.spacing, hf.depth, ra, rb);
+	const double tx = cell((x - hf.min_x) / hf.spacing, hf.width, ca, cb);
+	// Cell a b / c d split along b-c, as mesh_chunk does.
+	const double a = hf.at(ra, ca), b = hf.at(ra, cb), c = hf.at(rb, ca), d = hf.at(rb, cb);
+	if (tx + tz <= 1.0) {
+		return a + tx * (b - a) + tz * (c - a);
+	}
+	return d + (1.0 - tx) * (c - d) + (1.0 - tz) * (b - d);
+}
+
 std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *ground, const LampLight *lamps,
 		const MeshParams &params, int threads) {
 	struct Job {

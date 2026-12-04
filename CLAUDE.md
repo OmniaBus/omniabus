@@ -163,6 +163,18 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `tile_world.gd` verifies every part's sha256 before loading and logs the load time split. Jolt
   heightfield collision: square 1025² grids build in ~80 ms; the non-square 0.4 grid (799×2275)
   took ~3.8 s.
+- Water (tile format 0.8, optional part `water.bin` with `part_version` 1; spec in `docs/formats/tile-v0.md`):
+  `src/water/water_mesher.*` (pure C++, tests `tests/sim/test_water.cpp`; earcut vendored in
+  `extern/earcut/`) parses the part, triangulates areas, refines flowing ones to 32 m edges (never on
+  the tile edge: the neighbour has the same vertices there), flow from in-area centrelines, streams as strips
+  lifted onto the LOD 0 terrain (`terrain::mesh_height`). GDExtension `WaterBuilder`, Godot side
+  `world/water.gd` (chunks `water_*`/`stream_*` under `Tile_*/Water`, no collision, no shadows).
+  Shaders `shaders/water.gdshaderinc`: `water_opaque.gdshader` (`water_quality` 0, free),
+  `water.gdshader` (screen-space reflections + refraction, 1-2; +5-21 ms on the UHD 630,
+  `tools/water_perf.sh`) and `water_simple.gdshader` (stream strips); waves from `wind`, rain
+  ripples from the global `weather_rain`, ponds freeze with `water_ice` (`Weather.ice`).
+  `WorldRegion` loads 0.7 and 0.8 regions, ignores unknown parts and skips parts whose
+  `part_version` is newer (`has_part`). Fixture `tests/fixtures/tiles/mini-water` (same generator).
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in
