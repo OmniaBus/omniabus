@@ -305,6 +305,18 @@ void test_clip_to_quad() {
 	bad = q;
 	bad.xz[5] = std::numeric_limits<double>::quiet_NaN();
 	check(!bad.valid(), "a non-finite corner is refused");
+	bad = q;
+	bad.xz[2] = 1e9;
+	check(!bad.valid(), "a corner farther than 10 000 km is refused");
+
+	// Edges that cross when extended (a strongly skewed quad): far points still land on the quad.
+	ClipQuad skew;
+	skew.xz = { -10.0, -10.0, 10.0, 10.0, 10.0, 11.0, -10.0, 10.0 };
+	check(skew.valid(), "skewed but ordered corners are valid");
+	double sx = 100.0, sz = 50.0;
+	skew.clamp(sx, sz, 0.0);
+	check(std::isfinite(sx) && std::isfinite(sz) && sx >= -10.0 && sx <= 10.0 && sz >= -10.0 && sz <= 11.0,
+			"a point beyond crossing edges ends inside the quad's bounds");
 
 	double x = 0.0, z = 0.0;
 	q.clamp(x, z, 0.0);

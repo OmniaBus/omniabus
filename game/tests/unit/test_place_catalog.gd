@@ -3,7 +3,7 @@ extends "res://tests/framework/test_case.gd"
 
 const USER_TILES := "user://tiles"
 ## Tile directories the tests create under user://tiles (only these are deleted afterwards).
-const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge", "copy", "linz.prev", "linz", "a", "b", "x.bak", "y.old"]
+const TEST_DIRS := ["good", "half.new", "empty", "bad", "edge", "copy", "linz.prev", "linz", "a", "b", "x.bak", "y.old", "other"]
 
 
 func before_each() -> void:
@@ -267,3 +267,41 @@ func test_old_tile_of_a_route_in_a_new_region_is_not_listed_twice() -> void:
 	var region := all.filter(func(p): return p.get("tile_dir", "") == fixture_tile_dir("mini-region"))
 	assert_eq(region.size(), 4, "the region keeps all its places")
 	assert_true(all.find(region[0]) < all.find(old[0]), "scan order kept (OMNIABUS_TILE first)")
+
+
+func test_format_versions_compare_by_number_not_as_decimals() -> void:
+	assert_true(PlaceCatalog.newer_format("0.10", "0.4"), "0.10 is newer than 0.4")
+	assert_true(PlaceCatalog.newer_format("0.7", "0.4"))
+	assert_false(PlaceCatalog.newer_format("0.4", "0.7"))
+	assert_false(PlaceCatalog.newer_format("0.7", "0.7"), "equal is not newer")
+	assert_true(PlaceCatalog.newer_format("1.0", "0.10"))
+
+
+## Copies a fixture region into user://tiles/<name> with another manifest id.
+func _copy_region(src: String, name: String, id: String) -> String:
+	var dst := USER_TILES.path_join(name)
+	var stack := [""]
+	while not stack.is_empty():
+		var rel: String = stack.pop_back()
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dst.path_join(rel)))
+		for d in DirAccess.get_directories_at(src.path_join(rel)):
+			stack.append(rel.path_join(d))
+		for f in DirAccess.get_files_at(src.path_join(rel)):
+			DirAccess.copy_absolute(src.path_join(rel).path_join(f), ProjectSettings.globalize_path(dst.path_join(rel).path_join(f)))
+	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dst.path_join("manifest.json")))
+	manifest.id = id
+	var out := FileAccess.open(dst.path_join("manifest.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(manifest))
+	out.close()
+	return dst
+
+
+func test_two_regions_of_one_format_sharing_a_line_list_it_once() -> void:
+	# E.g. linz38 and a smaller linz38-mini: the menu offers each stop of a line once, from the
+	# first region in scan order (OMNIABUS_TILE first); the other region's own lines stay.
+	var dir := fixture_tile_dir("mini-region")
+	var other := _copy_region(dir, "other", "other-region")
+	set_env("OMNIABUS_TILE", dir)
+	var all := PlaceCatalog.places()
+	assert_eq(all.filter(func(p): return p.get("tile_dir", "") == dir).size(), 4, "first region: all places")
+	assert_eq(all.filter(func(p): return p.get("tile_dir", "") == other).size(), 0, "same lines: not again")

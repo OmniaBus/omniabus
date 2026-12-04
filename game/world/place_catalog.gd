@@ -47,7 +47,8 @@ static func tile_dirs() -> PackedStringArray:
 ## Start places: one per stop and direction of every route, in the frame of the tile holding
 ## the stop ({name, region, detail, tile_dir, tile, position, heading, line, towards}), then the
 ## test track. A stop of a route offered by several regions (a 0.4 tile next to the 0.7 region
-## that replaces it) is listed once, from the newest format.
+## that replaces it, or two regions covering the same line) is listed once: from the newest
+## format, and among equal formats from the first region in scan order (OMNIABUS_TILE first).
 static func places() -> Array:
 	var regions := []
 	for dir in tile_dirs():
@@ -57,9 +58,9 @@ static func places() -> Array:
 	# Newest format first; equal formats keep the scan order.
 	var order := range(regions.size())
 	order.sort_custom(func(a: int, b: int) -> bool:
-		var fa := float(regions[a].format_version)
-		var fb := float(regions[b].format_version)
-		return fa > fb or (fa == fb and a < b))
+		var fa: String = regions[a].format_version
+		var fb: String = regions[b].format_version
+		return newer_format(fa, fb) or (not newer_format(fb, fa) and a < b))
 	var seen := {}  # "relation/stop osm id" -> true
 	var by_region := {}  # region index -> its places
 	for i: int in order:
@@ -69,6 +70,19 @@ static func places() -> Array:
 		out.append_array(by_region[i])
 	out.append({"name": "Teststrecke", "region": "Entwicklung", "detail": "Physik- und Funktionstests", "test_track": true})
 	return out
+
+
+## Whether format version `a` ("major.minor") is newer than `b`, comparing the numbers
+## ("0.10" is newer than "0.4").
+static func newer_format(a: String, b: String) -> bool:
+	var pa := a.split(".")
+	var pb := b.split(".")
+	for i in maxi(pa.size(), pb.size()):
+		var x := pa[i].to_int() if i < pa.size() else 0
+		var y := pb[i].to_int() if i < pb.size() else 0
+		if x != y:
+			return x > y
+	return false
 
 
 static func _region_places(r: WorldRegion, seen: Dictionary) -> Array:

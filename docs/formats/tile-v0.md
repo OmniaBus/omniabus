@@ -57,8 +57,10 @@ it before decompressing, then checks that the frame yields exactly `raw_size` by
 ```
 
 - Tile ids are `"z/x/y"`. `tile.json`, `terrain.bin`, `groundcover.bin` and `meshes.glb` are required,
-  `lamps.bin` and `trees.bin` optional. Each part needs `sha256` (lowercase hex) and `raw_size`
-  (≤ 512 MiB); `file` is optional and, if present, must be `"<part>.zst"`.
+  `lamps.bin` and `trees.bin` optional. Each part needs `sha256` (lowercase hex) and `raw_size`;
+  `file` is optional and, if present, must be `"<part>.zst"`. The game refuses parts whose
+  `raw_size` exceeds its limit: tile.json, groundcover.bin, lamps.bin 16 MiB; terrain.bin 32 MiB;
+  trees.bin 64 MiB; meshes.glb 256 MiB.
 - `min_mesher`: version of the game's terrain mesher the tile needs; the game (mesher 1) refuses
   tiles that need a newer one.
 - The game refuses the whole region on any broken entry, a missing or damaged part, a route piece

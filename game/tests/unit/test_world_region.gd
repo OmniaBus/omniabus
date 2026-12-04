@@ -169,6 +169,8 @@ func test_manifest_checks() -> void:
 		"has format 0.8": func(m: Dictionary) -> void: m.tiles[WEST].format_version = "0.8",
 		"region format 0.6": func(m: Dictionary) -> void: m.format_version = "0.6",
 		"frame must be enu-v1": func(m: Dictionary) -> void: m.frame = "flat-enu-v0",
+		"tile.json' raw_size above 16777216": func(m: Dictionary) -> void: m.tiles[WEST].parts["tile.json"].raw_size = 17 * 1024 * 1024,
+		"terrain.bin' raw_size above 33554432": func(m: Dictionary) -> void: m.tiles[EAST].parts["terrain.bin"].raw_size = 40 * 1024 * 1024,
 	}
 	for fragment: String in cases:
 		_copy(cases[fragment])

@@ -10,7 +10,12 @@ extends RefCounted
 const FORMAT := "0.7"
 const LEGACY_FORMAT := "0.4"
 const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a newer game
-const MAX_RAW_SIZE := 512 * 1024 * 1024  # bytes per decompressed part
+## Largest decompressed size per part (bytes), checked before anything is allocated: generous
+## for real tiles (Linz z14: tile.json < 0.1 MiB, terrain 2 MiB, meshes < 20 MiB), small enough
+## that a hostile manifest cannot make the game reserve gigabytes.
+const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 * 1024,
+	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
+	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024}
 const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin"]
 const OPTIONAL_PARTS := ["lamps.bin", "trees.bin"]
 ## 0.4: tile.json keys of the parts, by part name.
@@ -112,9 +117,11 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 			push_error("region %s: tile %s lacks part '%s'" % [id, key, part])
 			return ERR_FILE_CORRUPT
 		var p: Variant = entry.parts[part]
-		if not p is Dictionary or not p.get("sha256") is String or not _is_count(p.get("raw_size")) \
-				or float(p.raw_size) > MAX_RAW_SIZE:
-			push_error("region %s: tile %s part '%s' needs sha256 and raw_size (<= %d)" % [id, key, part, MAX_RAW_SIZE])
+		if not p is Dictionary or not p.get("sha256") is String or not _is_count(p.get("raw_size")):
+			push_error("region %s: tile %s part '%s' needs sha256 and raw_size" % [id, key, part])
+			return ERR_FILE_CORRUPT
+		if float(p.raw_size) > MAX_RAW_SIZE[part]:
+			push_error("region %s: tile %s part '%s' raw_size above %d" % [id, key, part, MAX_RAW_SIZE[part]])
 			return ERR_FILE_CORRUPT
 		if p.has("file") and p.file != part + ".zst":
 			push_error("region %s: tile %s part '%s' names file '%s', expected '%s.zst'" % [id, key, part, p.file, part])

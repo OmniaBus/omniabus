@@ -200,13 +200,6 @@ func test_tile_without_meshes_still_gets_terrain() -> void:
 	assert_false(is_nan(_ground_y(world, SEAM_X + 20.0, 0.0)), "ground collision on the empty tile")
 
 
-func test_ground_masks_start_next_to_the_bus() -> void:
-	var rects := [Rect2(-100, -100, 50, 50), Rect2(0, 0, 50, 50), Rect2(200, 0, 50, 50)]
-	assert_eq(TILE_WORLD.nearest_rect(rects, Vector2(30, 20)), 1, "the bus stands in the second rect")
-	assert_eq(TILE_WORLD.nearest_rect(rects, Vector2(400, 10)), 2, "closest edge, not the first one")
-	assert_eq(TILE_WORLD.nearest_rect([], Vector2.ZERO), -1)
-
-
 func test_ground_masks_finish() -> void:
 	var world := _world()
 	if DisplayServer.get_name() == "headless":
@@ -235,3 +228,34 @@ func test_far_tiles_get_road_collision_when_the_bus_comes_near() -> void:
 	for i in 40:
 		await tree.physics_frame
 	assert_true(_mesh_shapes(world, EAST) > 0, "built once the bus is near")
+
+
+func test_tiles_get_only_the_lamp_heads_near_them() -> void:
+	var lamps := PackedFloat32Array()
+	for x in [-500.0, -20.0, 40.0, 130.0, 900.0]:  # five lamps along x, records of 13 floats
+		var rec := PackedFloat32Array([x, 8, 0, 0, 0, x, 0, 0, 1, 0, 0, 0, 0])
+		lamps.append_array(rec)
+	var cells := TILE_WORLD.lamp_cells(lamps)
+	var xf := Transform3D(Basis.IDENTITY, Vector3(100.0, 0.0, 0.0))  # tile frame = scene - 100 m in x
+	var heads := TILE_WORLD.lamp_heads_near(lamps, cells, Rect2(0.0, -50.0, 100.0, 100.0), xf.affine_inverse())
+	var xs := []
+	for i in range(0, heads.size(), 3):
+		xs.append(heads[i])
+	xs.sort()
+	assert_eq(xs, [-120.0, -60.0, 30.0], "lamps within reach of the rect, in the tile frame")
+
+
+func test_ground_masks_follow_the_bus() -> void:
+	var rects := [Rect2(0, 0, 100, 100), Rect2(100, 0, 100, 100), Rect2(1000, 0, 100, 100)]
+	var plan: Dictionary = TILE_WORLD.mask_plan(rects, [false, false, false], Vector2(50, 50), 300.0)
+	assert_eq(plan.start, 0, "the bus's own tile first")
+	assert_eq(plan.release, [], "nothing to free yet")
+	plan = TILE_WORLD.mask_plan(rects, [true, false, false], Vector2(50, 50), 300.0)
+	assert_eq(plan.start, 1, "then the neighbour in reach")
+	plan = TILE_WORLD.mask_plan(rects, [true, true, false], Vector2(50, 50), 300.0)
+	assert_eq(plan.start, -1, "the far tile gets no mask")
+	plan = TILE_WORLD.mask_plan(rects, [true, true, false], Vector2(1050, 50), 300.0)
+	assert_eq(plan.start, 2, "until the bus gets there")
+	assert_eq(plan.release, [0, 1], "masks the bus left far behind are freed")
+	plan = TILE_WORLD.mask_plan(rects, [true, true, false], Vector2(450, 50), 300.0)
+	assert_eq(plan.release, [], "hysteresis: just out of reach keeps its mask")

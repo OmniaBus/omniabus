@@ -19,7 +19,8 @@ const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows 
 ## is always built at load.
 @export var collision_reach := 600.0
 
-## All ground masks are rendered (each takes a few frames with a GPU read-back; measure after this).
+## Every tile near the bus has its ground mask (each takes a few frames with a GPU read-back;
+## measure after this).
 signal ground_masks_done
 
 ## The region in the scene frame (WorldRegion.view): id, name, origin (anchor tile, for the sun),
@@ -29,11 +30,15 @@ var region: WorldRegion
 var anchor := ""  # id of the tile whose frame is the scene frame
 var _route_line: MeshInstance3D
 var _materials: Dictionary  # name prefix -> material, shared by all tiles
-var _mask_queue: Array = []  # [tile node, rect] still waiting for their ground mask
+var _mask_tiles: Array = []  # [tile node, world x/z rect, its ground materials with a mask or null]
 var _mask_running := false
+const MASK_REACH := 300.0  # m: tiles this close to the bus get a mask (verges fade out by ~260 m)
 var _collision_tiles: Array = []  # [rect in this node's x/z, mesh root, tile node] without road/building collision yet
 var _collision_jobs: Array = []  # [MeshInstance3D, body, tile node] waiting for their shape
 var _collision_tick := 0
+var _lamp_cells := {}  # lamp_cells() of the region's lamps in the scene frame
+const LAMP_CELL := 200.0  # m, grid for finding the lamps near a tile
+const LAMP_REACH := 40.0  # m around a tile whose lamps light its ground (mesher reach 30 m)
 const COLLISION_BUDGET_USEC := 3000  # per physics frame
 var _ms := {}  # load time per step, summed over the tiles
 
@@ -88,6 +93,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 		if records.size() > 0:
 			lamp_tiles += 1
 			lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
+	_lamp_cells = lamp_cells(lamps)
 	_materials = _make_materials()
 	for id in ids:
 		var err := _load_tile(id, lamps)
@@ -100,7 +106,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 		lights.setup(lamps)
 	_build_stops()
 	_build_route_line()
-	_next_ground_mask.call_deferred()  # once the bus stands at its start: masks begin there
+	_update_ground_masks.call_deferred()  # once the bus stands at its start: masks begin there
 	var steps := PackedStringArray()
 	for k: String in _ms:
 		steps.append("%s %d" % [k, _ms[k]])
@@ -147,11 +153,9 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	scene.name = "Meshes"
 	node.add_child(scene)
 	t = _time("meshes", t)
-	# Lamp heads near this tile, in its frame (the mesher keeps those within reach).
-	var to_tile := node.transform.affine_inverse()
-	var heads := PackedFloat32Array()
-	for i in range(0, lamps.size() - LAMP_RECORD + 1, LAMP_RECORD):
-		heads.append_array(_arr3(to_tile * Vector3(lamps[i], lamps[i + 1], lamps[i + 2])))
+	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
+	var heads := lamp_heads_near(lamps, _lamp_cells, _scene_rect(meta, node.transform),
+		node.transform.affine_inverse())
 	err = _build_terrain_meshes(id, meta, heights, heads, scene)
 	if err != OK:
 		return err
@@ -161,7 +165,7 @@ func _load_tile(id: String, lamps: PackedFloat32Array) -> Error:
 	_collision_tiles.append([_scene_rect(meta, node.transform), scene, node])
 	_apply_visibility_ranges(scene)
 	if DisplayServer.get_name() != "headless":
-		_mask_queue.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN)])
+		_mask_tiles.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN), null])
 	t = _time("collision", t)
 	if meta.has("trees"):
 		_load_trees(region.part(id, "trees.bin"), int(meta.trees.get("count", 0)), node)
@@ -180,47 +184,98 @@ static func _scene_rect(meta: Dictionary, xf: Transform3D) -> Rect2:
 
 
 ## Ground masks one after the other (each renders in strips over several frames; at once they
-## would hold many render targets), nearest to the bus first: every tile gets its own mask on its
-## own copies of the ground materials, covering the tile plus a margin with the roads of all tiles
-## there.
-func _next_ground_mask() -> void:
-	if _mask_queue.is_empty():
-		_mask_running = false
+## would hold many render targets), only for tiles within MASK_REACH of the bus, nearest first;
+## masks the bus left far behind are freed (a z14 mask is ~8 MB). Every masked tile has its own
+## copies of the ground materials, covering the tile plus a margin with the roads of all tiles
+## there; the others use the shared materials (no verges, invisible at that distance).
+func _update_ground_masks() -> void:
+	if _mask_running or _mask_tiles.is_empty():
+		return
+	var plan := mask_plan(_mask_tiles.map(func(j: Array) -> Rect2: return j[1]),
+		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _bus_xz(), MASK_REACH)
+	for i: int in plan.release:
+		_set_ground_materials(_mask_tiles[i][0], [_materials.terrain, _materials.roads])
+		_mask_tiles[i][2] = null
+	if plan.start < 0:
 		ground_masks_done.emit()
 		return
 	_mask_running = true
-	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
-	var at := Vector2(bus.global_position.x, bus.global_position.z) if bus else Vector2.ZERO
-	var job: Array = _mask_queue.pop_at(nearest_rect(_mask_queue.map(func(j: Array) -> Rect2: return j[1]), at))
-	var node: Node3D = job[0]
+	var job: Array = _mask_tiles[plan.start]
 	var ground: Array[ShaderMaterial] = []
 	for key in ["terrain", "roads"]:
-		var m: ShaderMaterial = (_materials[key] as ShaderMaterial).duplicate()
-		ground.append(m)
-		for mi: Node in node.find_children(key + "*", "MeshInstance3D", true, false):
-			(mi as MeshInstance3D).material_override = m
+		ground.append((_materials[key] as ShaderMaterial).duplicate())
+	_set_ground_materials(job[0], ground)
 	var mask := GroundMask.new(self, job[1], ground)
 	mask.name = "GroundMask"
-	mask.finished.connect(func(_tex: ImageTexture) -> void: _next_ground_mask.call_deferred(), CONNECT_ONE_SHOT)
+	mask.finished.connect(func(_tex: ImageTexture) -> void:
+		job[2] = ground
+		_mask_running = false
+		_update_ground_masks.call_deferred(), CONNECT_ONE_SHOT)
 	add_child(mask)
 
 
-## Whether ground masks are still waiting or rendering (none on the headless server).
-func ground_masks_pending() -> bool:
-	return _mask_running or not _mask_queue.is_empty()
+static func _set_ground_materials(node: Node3D, mats: Array) -> void:
+	for k in 2:
+		for mi: Node in node.find_children(["terrain", "roads"][k] + "*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = mats[k]
 
 
-## Index of the rect in `rects` closest to `p` (0 m inside it), -1 if there is none.
-static func nearest_rect(rects: Array, p: Vector2) -> int:
-	var best := -1
-	var best_d := INF
+## World x/z of the bus (no bus: the origin, and every tile counts as near).
+func _bus_xz() -> Variant:
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	return Vector2(bus.global_position.x, bus.global_position.z) if bus else null
+
+
+## Which ground mask to render next and which to free: {start: index of the nearest rect within
+## `reach` of `at` without a mask (-1: none), release: indices of masked rects farther than
+## 2 * reach}. `at` null: every rect is near.
+static func mask_plan(rects: Array, masked: Array, at: Variant, reach: float) -> Dictionary:
+	var start := -1
+	var best := INF
+	var release := []
 	for i in rects.size():
 		var r: Rect2 = rects[i]
-		var d := (p.clamp(r.position, r.end) - p).length()
-		if d < best_d:
-			best = i
-			best_d = d
-	return best
+		var d: float = 0.0 if at == null else ((at as Vector2).clamp(r.position, r.end) - at).length()
+		if masked[i]:
+			if d > 2.0 * reach:
+				release.append(i)
+		elif d <= reach and d < best:
+			start = i
+			best = d
+	return {"start": start, "release": release}
+
+
+## Record indices of `lamps` (scene frame) by grid cell (LAMP_CELL) of their head.
+static func lamp_cells(lamps: PackedFloat32Array) -> Dictionary:
+	var cells := {}
+	for i in range(0, lamps.size() - LAMP_RECORD + 1, LAMP_RECORD):
+		var key := Vector2i(floori(lamps[i] / LAMP_CELL), floori(lamps[i + 2] / LAMP_CELL))
+		if not cells.has(key):
+			cells[key] = PackedInt32Array()
+		cells[key].append(i)
+	return cells
+
+
+## Heads (x, y, z, moved by `xf`) of the lamps within LAMP_REACH of `rect` (scene x/z).
+static func lamp_heads_near(lamps: PackedFloat32Array, cells: Dictionary, rect: Rect2, xf: Transform3D) -> PackedFloat32Array:
+	var area := rect.grow(LAMP_REACH)
+	var heads := PackedFloat32Array()
+	for cx in range(floori(area.position.x / LAMP_CELL), floori(area.end.x / LAMP_CELL) + 1):
+		for cz in range(floori(area.position.y / LAMP_CELL), floori(area.end.y / LAMP_CELL) + 1):
+			for i: int in cells.get(Vector2i(cx, cz), PackedInt32Array()):
+				if area.has_point(Vector2(lamps[i], lamps[i + 2])):
+					heads.append_array(_arr3(xf * Vector3(lamps[i], lamps[i + 1], lamps[i + 2])))
+	return heads
+
+
+## Whether a tile near the bus still waits for its ground mask (none on the headless server).
+func ground_masks_pending() -> bool:
+	if _mask_running:
+		return true
+	if _mask_tiles.is_empty():
+		return false
+	return mask_plan(_mask_tiles.map(func(j: Array) -> Rect2: return j[1]),
+		_mask_tiles.map(func(j: Array) -> bool: return j[2] != null), _bus_xz(), MASK_REACH).start >= 0
 
 
 ## Lamp records (13 floats each, docs/formats/tile-v0.md) moved by `xf`: head and anchors
@@ -349,6 +404,7 @@ func _physics_process(_delta: float) -> void:
 	_collision_tick += 1
 	if _collision_tick % 15 == 0:
 		_queue_near_collision()
+		_update_ground_masks()
 	var t0 := Time.get_ticks_usec()
 	while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
 		_build_collision_job()

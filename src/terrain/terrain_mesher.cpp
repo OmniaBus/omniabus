@@ -189,7 +189,7 @@ double on_line(double a, double a0, double b0, double a1, double b1) {
 
 bool ClipQuad::valid() const {
 	for (double v : xz) {
-		if (!std::isfinite(v)) {
+		if (!std::isfinite(v) || std::fabs(v) > MAX_COORD) {
 			return false;
 		}
 	}
@@ -208,8 +208,9 @@ void ClipQuad::clamp(double &x, double &z, double y) const {
 	// Twice: clamping one axis moves the edge of the other only by a tiny amount (the edges
 	// are almost axis-aligned), the second pass catches that.
 	for (int pass = 0; pass < 2; ++pass) {
-		z = std::clamp(z, on_line(x, nw_x, nw_z, ne_x, ne_z), on_line(x, sw_x, sw_z, se_x, se_z));
-		x = std::clamp(x, on_line(z, nw_z, nw_x, sw_z, sw_x), on_line(z, ne_z, ne_x, se_z, se_x));
+		// max/min, not std::clamp: far outside a skewed quad the extended edges cross (lo > hi).
+		z = std::max(on_line(x, nw_x, nw_z, ne_x, ne_z), std::min(z, on_line(x, sw_x, sw_z, se_x, se_z)));
+		x = std::max(on_line(z, nw_z, nw_x, sw_z, sw_x), std::min(x, on_line(z, ne_z, ne_x, se_z, se_x)));
 	}
 	x *= scale;
 	z *= scale;
