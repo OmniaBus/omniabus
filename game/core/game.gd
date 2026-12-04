@@ -134,6 +134,7 @@ func _ready() -> void:
 	_save_timer.wait_time = 0.6
 	_save_timer.timeout.connect(save_settings)
 	add_child(_save_timer)
+	MenuStack.ensure_gamepad_actions()
 	load_settings()
 	apply_display()
 	get_tree().node_added.connect(_on_node_added)
