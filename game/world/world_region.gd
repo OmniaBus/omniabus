@@ -18,17 +18,20 @@ const MAX_RAW_SIZE := {"tile.json": 16 * 1024 * 1024, "terrain.bin": 32 * 1024 *
 	"groundcover.bin": 16 * 1024 * 1024, "meshes.glb": 256 * 1024 * 1024,
 	"lamps.bin": 16 * 1024 * 1024, "trees.bin": 64 * 1024 * 1024, "water.bin": 32 * 1024 * 1024,
 	"structures.bin": 32 * 1024 * 1024,
-	"surface.bin": 16 * 1024 * 1024, "rail.bin": 32 * 1024 * 1024, "objects.bin": 64 * 1024 * 1024}
+	"surface.bin": 16 * 1024 * 1024, "rail.bin": 32 * 1024 * 1024, "objects.bin": 64 * 1024 * 1024,
+	"ground.bin": 64 * 1024 * 1024}
 ## Tiles per region: the game loads a whole region at once (Linz: 24) until tiles stream
 ## (ADR 0017); also bounds what a hostile manifest makes the game validate and load.
 const MAX_TILES := 1024
 const MAX_EXTENT := 50000.0  # m from a tile's origin: bounds and corners beyond that are no tile
 const PARTS := ["tile.json", "terrain.bin", "groundcover.bin", "meshes.glb", "lamps.bin", "trees.bin", "water.bin",
-	"structures.bin", "surface.bin", "rail.bin", "objects.bin"]
-const OPTIONAL_PARTS := ["lamps.bin", "trees.bin", "water.bin", "structures.bin", "surface.bin", "rail.bin", "objects.bin"]
+	"structures.bin", "surface.bin", "rail.bin", "objects.bin", "ground.bin"]
+const OPTIONAL_PARTS := ["lamps.bin", "trees.bin", "water.bin", "structures.bin", "surface.bin", "rail.bin", "objects.bin",
+	"ground.bin"]
 ## Newest `part_version` this game reads per optional feature part (manifest parts entry; missing
 ## = 1). A tile with a newer one still loads, without that part (has_part() is false).
-const PART_VERSIONS := {"water.bin": 1, "structures.bin": 1, "surface.bin": 1, "rail.bin": 1, "objects.bin": 1}
+const PART_VERSIONS := {"water.bin": 1, "structures.bin": 1, "surface.bin": 1, "rail.bin": 1, "objects.bin": 1,
+	"ground.bin": 1}
 ## 0.4: tile.json keys of the parts, by part name.
 const LEGACY_KEYS := {"terrain.bin": "terrain", "groundcover.bin": "groundcover", "meshes.glb": "meshes",
 	"lamps.bin": "lamps", "trees.bin": "trees", "surface.bin": "surface"}

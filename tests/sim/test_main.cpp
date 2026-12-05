@@ -230,6 +230,7 @@ int main() {
 		{ "water", run_water_tests },
 		{ "structures", run_structures_tests },
 		{ "rail", run_rail_tests },
+		{ "ground", run_ground_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {

@@ -111,6 +111,48 @@ bool TerrainBuilder::check_grid(const Dictionary &terrain) {
 	return true;
 }
 
+bool TerrainBuilder::make_heightfield(const PackedFloat32Array &heights, const Dictionary &terrain, ot::Heightfield &hf) {
+	if (!check_grid(terrain)) {
+		return false;
+	}
+	hf.width = int(int64_t(terrain["width"]));
+	hf.depth = int(int64_t(terrain["depth"]));
+	hf.spacing = terrain["spacing"];
+	hf.min_x = terrain["min_x"];
+	hf.min_z = terrain["min_z"];
+	if (heights.size() != int64_t(hf.width) * hf.depth) {
+		UtilityFunctions::push_error(vformat("terrain: %d heights for a %d x %d grid", heights.size(), hf.width, hf.depth));
+		return false;
+	}
+	hf.h.assign(heights.ptr(), heights.ptr() + heights.size());
+	return true;
+}
+
+bool TerrainBuilder::make_ground_cover(const Dictionary &ground, const PackedByteArray &classes,
+		const PackedColorArray &palette, const ot::Heightfield &hf, ot::GroundCover &gc) {
+	if (!valid_grid(ground, "ground-cover")) {
+		return false;
+	}
+	gc.width = int(int64_t(ground["width"]));
+	gc.depth = int(int64_t(ground["depth"]));
+	gc.spacing = ground["spacing"];
+	gc.min_x = ground["min_x"];
+	gc.min_z = ground["min_z"];
+	gc.max_x = hf.min_x + (hf.width - 1) * hf.spacing; // last sample clamped onto the tile edge
+	gc.max_z = hf.min_z + (hf.depth - 1) * hf.spacing;
+	if (classes.size() != int64_t(gc.width) * gc.depth || palette.is_empty() || palette.size() > 256) {
+		UtilityFunctions::push_error(vformat("terrain: %d ground-cover classes for a %d x %d grid, palette of %d",
+				classes.size(), gc.width, gc.depth, palette.size()));
+		return false;
+	}
+	gc.classes.assign(classes.ptr(), classes.ptr() + classes.size());
+	for (int64_t i = 0; i < palette.size(); ++i) {
+		const Color c = palette[i];
+		gc.palette.push_back({ c.r, c.g, c.b });
+	}
+	return true;
+}
+
 PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,
 		double offset, double step) {
 	if (width < 2 || depth < 2 || width > MAX_SIDE || depth > MAX_SIDE || !(step > 0.0 && step <= 1.0) ||
@@ -141,44 +183,14 @@ PackedFloat32Array TerrainBuilder::decode_heights(const PackedByteArray &file, i
 Array TerrainBuilder::build(const PackedFloat32Array &heights, const Dictionary &terrain, const PackedByteArray &classes,
 		const Dictionary &ground, const PackedColorArray &palette, const PackedFloat32Array &lamp_heads) {
 	last_stats = Dictionary();
-	if (!check_grid(terrain)) {
-		return {};
-	}
 	ot::Heightfield hf;
-	hf.width = int(int64_t(terrain["width"]));
-	hf.depth = int(int64_t(terrain["depth"]));
-	hf.spacing = terrain["spacing"];
-	hf.min_x = terrain["min_x"];
-	hf.min_z = terrain["min_z"];
-	if (heights.size() != int64_t(hf.width) * hf.depth) {
-		UtilityFunctions::push_error(vformat("terrain: %d heights for a %d x %d grid", heights.size(), hf.width, hf.depth));
+	if (!make_heightfield(heights, terrain, hf)) {
 		return {};
 	}
-	hf.h.assign(heights.ptr(), heights.ptr() + heights.size());
-
 	ot::GroundCover gc;
 	const bool has_ground = !ground.is_empty();
-	if (has_ground) {
-		if (!valid_grid(ground, "ground-cover")) {
-			return {};
-		}
-		gc.width = int(int64_t(ground["width"]));
-		gc.depth = int(int64_t(ground["depth"]));
-		gc.spacing = ground["spacing"];
-		gc.min_x = ground["min_x"];
-		gc.min_z = ground["min_z"];
-		gc.max_x = hf.min_x + (hf.width - 1) * hf.spacing; // last sample clamped onto the tile edge
-		gc.max_z = hf.min_z + (hf.depth - 1) * hf.spacing;
-		if (classes.size() != int64_t(gc.width) * gc.depth || palette.is_empty() || palette.size() > 256) {
-			UtilityFunctions::push_error(vformat("terrain: %d ground-cover classes for a %d x %d grid, palette of %d",
-					classes.size(), gc.width, gc.depth, palette.size()));
-			return {};
-		}
-		gc.classes.assign(classes.ptr(), classes.ptr() + classes.size());
-		for (int64_t i = 0; i < palette.size(); ++i) {
-			const Color c = palette[i];
-			gc.palette.push_back({ c.r, c.g, c.b });
-		}
+	if (has_ground && !make_ground_cover(ground, classes, palette, hf, gc)) {
+		return {};
 	}
 	const double min_x = hf.min_x, min_z = hf.min_z; // finite, checked by valid_grid()
 	const ot::LampLight lamps(std::vector<float>(lamp_heads.ptr(), lamp_heads.ptr() + lamp_heads.size()), min_x, min_z,

@@ -35,6 +35,15 @@ public:
 	// Format 0.7 `corners` ([[x, z] NW, NE, SE, SW]) into `quad`; false with an error if invalid.
 	static bool parse_clip(const Variant &corners, omnia::terrain::ClipQuad &quad);
 
+	// The decoded heights and tile.json `terrain` as a Heightfield (checked); false with an error.
+	static bool make_heightfield(const PackedFloat32Array &heights, const Dictionary &terrain,
+			omnia::terrain::Heightfield &hf);
+
+	// The ground-cover raster (tile.json `groundcover` as `ground`, its classes and colours) over
+	// the heightfield `hf`; false with an error if it does not fit.
+	static bool make_ground_cover(const Dictionary &ground, const PackedByteArray &classes,
+			const PackedColorArray &palette, const omnia::terrain::Heightfield &hf, omnia::terrain::GroundCover &gc);
+
 	// `terrain.bin` (encoding int16-le-pred2d-zstd) -> heights in metres (offset + q * step),
 	// row-major. Empty with an error on a malformed file.
 	static PackedFloat32Array decode_heights(const PackedByteArray &file, int64_t width, int64_t depth,

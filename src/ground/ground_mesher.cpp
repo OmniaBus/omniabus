@@ -1,0 +1,862 @@
+#include "ground/ground_mesher.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <exception>
+#include <map>
+#include <thread>
+#include <unordered_map>
+
+#include <CDT.h>
+
+namespace omnia::ground {
+
+namespace {
+
+constexpr double MAX_COORD = 1e10; // mm: +-10 000 km, far beyond any tile frame
+
+uint32_t rd_u32(const uint8_t *p) {
+	return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+int32_t rd_i32(const uint8_t *p) {
+	const uint32_t u = rd_u32(p);
+	int32_t v;
+	std::memcpy(&v, &u, 4);
+	return v;
+}
+
+uint64_t edge_key(uint32_t a, uint32_t b) {
+	return a < b ? (uint64_t(a) << 32 | b) : (uint64_t(b) << 32 | a);
+}
+
+// One ring edge of a face: the edge from ring position `pos` to the next vertex of its ring.
+struct EdgeUse {
+	uint64_t key;
+	uint32_t face;
+	uint32_t pos;
+};
+
+struct Edges {
+	std::vector<EdgeUse> uses; // sorted by key, then face, then pos
+
+	std::pair<size_t, size_t> range(uint64_t key) const {
+		const auto lo = std::lower_bound(uses.begin(), uses.end(), key,
+				[](const EdgeUse &u, uint64_t k) { return u.key < k; });
+		auto hi = lo;
+		while (hi != uses.end() && hi->key == key) {
+			++hi;
+		}
+		return { size_t(lo - uses.begin()), size_t(hi - uses.begin()) };
+	}
+};
+
+size_t next_pos(const Face &f, size_t pos) {
+	size_t r = 0;
+	while (f.ring_start[r + 1] <= pos) {
+		++r;
+	}
+	return pos + 1 < f.ring_start[r + 1] ? pos + 1 : f.ring_start[r];
+}
+
+struct P2 {
+	double x, z;
+};
+
+// Points where the segment a-b crosses the grid lines of `step` samples (x = min_x + k * d,
+// z = min_z + k * d), strictly between its ends, ordered from a to b. Computed from the end with
+// the smaller vertex index so both faces along an edge get bit-identical points.
+void split_points(const P2 &a, const P2 &b, bool reversed, const terrain::Heightfield &hf, double d,
+		std::vector<P2> &out) {
+	out.clear();
+	const P2 &p = reversed ? b : a;
+	const P2 &q = reversed ? a : b;
+	std::vector<std::pair<double, P2>> cut;
+	const double dx = q.x - p.x, dz = q.z - p.z;
+	if (dx != 0.0) {
+		const double lo = std::min(p.x, q.x), hi = std::max(p.x, q.x);
+		for (double k = std::floor((lo - hf.min_x) / d) - 1;; k += 1.0) {
+			const double x = hf.min_x + k * d;
+			if (x >= hi) {
+				break;
+			}
+			if (x <= lo) {
+				continue;
+			}
+			const double t = (x - p.x) / dx;
+			cut.push_back({ t, { x, p.z + t * dz } });
+		}
+	}
+	if (dz != 0.0) {
+		const double lo = std::min(p.z, q.z), hi = std::max(p.z, q.z);
+		for (double k = std::floor((lo - hf.min_z) / d) - 1;; k += 1.0) {
+			const double z = hf.min_z + k * d;
+			if (z >= hi) {
+				break;
+			}
+			if (z <= lo) {
+				continue;
+			}
+			const double t = (z - p.z) / dz;
+			cut.push_back({ t, { p.x + t * dx, z } });
+		}
+	}
+	std::sort(cut.begin(), cut.end(), [](const auto &u, const auto &v) {
+		return u.first < v.first || (u.first == v.first && (u.second.x < v.second.x || (u.second.x == v.second.x && u.second.z < v.second.z)));
+	});
+	for (const auto &c : cut) {
+		// A grid corner on the segment is crossed by both families: keep it once. Points within
+		// 1 mm of an end or of each other would make slivers.
+		const double len = std::sqrt(dx * dx + dz * dz);
+		const double min_t = 1e-3 / std::max(len, 1e-9);
+		if (c.first < min_t || c.first > 1.0 - min_t) {
+			continue;
+		}
+		if (!out.empty()) {
+			const P2 &last = out.back();
+			if (std::hypot(c.second.x - last.x, c.second.z - last.z) < 1e-3) {
+				continue;
+			}
+		}
+		out.push_back(c.second);
+	}
+	if (reversed) {
+		std::reverse(out.begin(), out.end());
+	}
+}
+
+double seg_dist2(const P2 &p, const P2 &a, const P2 &b) {
+	const double dx = b.x - a.x, dz = b.z - a.z;
+	const double l2 = dx * dx + dz * dz;
+	double t = l2 > 0 ? ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2 : 0.0;
+	t = std::clamp(t, 0.0, 1.0);
+	const double ex = a.x + t * dx - p.x, ez = a.z + t * dz - p.z;
+	return ex * ex + ez * ez;
+}
+
+// Triangulated face: local vertices with heights, triangles (counter-clockwise in x/z = front
+// up in Godot) and the face's tile-edge sub-segments for the skirts.
+struct FaceMesh {
+	std::vector<P2> p;
+	std::vector<double> y;
+	std::vector<uint8_t> from_hf; // the height comes from the heightfield (gradient normal)
+	std::vector<uint32_t> tris;
+	std::vector<std::pair<uint32_t, uint32_t>> boundary;
+	bool resolved = false;
+};
+
+struct Key {
+	int64_t x, z, y;
+	bool operator==(const Key &o) const { return x == o.x && z == o.z && y == o.y; }
+};
+
+struct KeyHash {
+	size_t operator()(const Key &k) const {
+		uint64_t h = uint64_t(k.x) * 0x9E3779B97F4A7C15ull;
+		h ^= uint64_t(k.z) + 0x7F4A7C159E3779B9ull + (h << 6) + (h >> 2);
+		h ^= uint64_t(k.y) + 0x94D049BB133111EBull + (h << 6) + (h >> 2);
+		return size_t(h);
+	}
+};
+
+// Builder of one surface: welds vertices by position (0.1 mm) so normals are smooth within it.
+struct SurfaceBuilder {
+	Surface *s = nullptr;
+	double cx = 0, cz = 0;
+	std::unordered_map<Key, int32_t, KeyHash> weld;
+	std::vector<double> acc; // area-weighted normal sums
+	std::vector<uint8_t> grad; // gradient normal from the heightfield instead
+
+	int32_t vertex(double x, double y, double z, bool from_hf, const std::array<float, 4> &rgba) {
+		const Key k{ std::llround(x * 1e4), std::llround(z * 1e4), std::llround(y * 1e4) };
+		const auto it = weld.find(k);
+		if (it != weld.end()) {
+			if (!from_hf) {
+				grad[size_t(it->second)] = 0; // a pinned vertex takes the normal of its triangles
+			}
+			return it->second;
+		}
+		const int32_t i = int32_t(s->vertex_count());
+		weld.emplace(k, i);
+		push(x, y, z, rgba);
+		acc.insert(acc.end(), { 0.0, 0.0, 0.0 });
+		grad.push_back(from_hf ? 1 : 0);
+		return i;
+	}
+
+	// A vertex outside the weld (walls, skirts) with its own normal.
+	int32_t loose(double x, double y, double z, const std::array<double, 3> &n, const std::array<float, 4> &rgba) {
+		const int32_t i = int32_t(s->vertex_count());
+		push(x, y, z, rgba);
+		acc.insert(acc.end(), { n[0], n[1], n[2] });
+		grad.push_back(2); // fixed
+		return i;
+	}
+
+	void push(double x, double y, double z, const std::array<float, 4> &rgba) {
+		s->positions.insert(s->positions.end(), { float(x - cx), float(y), float(z - cz) });
+		s->normals.insert(s->normals.end(), { 0.0f, 1.0f, 0.0f });
+		s->colours.insert(s->colours.end(), rgba.begin(), rgba.end());
+	}
+
+	void triangle(int32_t a, int32_t b, int32_t c) {
+		if (a == b || b == c || a == c) {
+			return;
+		}
+		s->indices.insert(s->indices.end(), { a, b, c });
+		const float *pa = &s->positions[size_t(a) * 3], *pb = &s->positions[size_t(b) * 3],
+					*pc = &s->positions[size_t(c) * 3];
+		// Godot's front normal: (c - a) x (b - a).
+		const double ux = pc[0] - pa[0], uy = pc[1] - pa[1], uz = pc[2] - pa[2];
+		const double vx = pb[0] - pa[0], vy = pb[1] - pa[1], vz = pb[2] - pa[2];
+		const double n[3] = { uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx };
+		for (int32_t v : { a, b, c }) {
+			if (grad[size_t(v)] != 2) {
+				for (int k = 0; k < 3; ++k) {
+					acc[size_t(v) * 3 + k] += n[k];
+				}
+			}
+		}
+	}
+
+	void finish_normals(const terrain::Heightfield &hf, double d) {
+		for (size_t i = 0; i < grad.size(); ++i) {
+			double n[3] = { acc[i * 3], acc[i * 3 + 1], acc[i * 3 + 2] };
+			if (grad[i] == 1) {
+				const double x = s->positions[i * 3] + cx, z = s->positions[i * 3 + 2] + cz;
+				const double dhdx = (hf.sample(x + d, z) - hf.sample(x - d, z)) / (2 * d);
+				const double dhdz = (hf.sample(x, z + d) - hf.sample(x, z - d)) / (2 * d);
+				n[0] = -dhdx;
+				n[1] = 1.0;
+				n[2] = -dhdz;
+			}
+			const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+			if (len > 1e-12) {
+				for (int k = 0; k < 3; ++k) {
+					s->normals[i * 3 + k] = float(n[k] / len);
+				}
+			}
+		}
+	}
+};
+
+struct Job {
+	int row, col, lod;
+	std::vector<uint32_t> faces;
+};
+
+class Mesher {
+public:
+	Mesher(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
+			const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params) :
+			part_(part), classes_(classes), hf_(hf), ground_(ground), lamps_(lamps), params_(params) {
+		for (uint32_t f = 0; f < part.faces.size(); ++f) {
+			const Face &face = part.faces[f];
+			for (uint32_t pos = 0; pos < face.idx.size(); ++pos) {
+				edges_.uses.push_back({ edge_key(face.idx[pos], face.idx[next_pos(face, pos)]), f, pos });
+			}
+		}
+		std::sort(edges_.uses.begin(), edges_.uses.end(), [](const EdgeUse &a, const EdgeUse &b) {
+			return a.key < b.key || (a.key == b.key && (a.face < b.face || (a.face == b.face && a.pos < b.pos)));
+		});
+		for (size_t i = 0; i < edges_.uses.size();) {
+			size_t j = i;
+			while (j < edges_.uses.size() && edges_.uses[j].key == edges_.uses[i].key) {
+				++j;
+			}
+			global_.nonmanifold_edges += j - i > 2 ? 1 : 0;
+			global_.boundary_edges += j - i == 1 ? 1 : 0;
+			i = j;
+		}
+	}
+
+	const Stats &global() const { return global_; }
+
+	P2 vert(uint32_t i) const { return { part_.xz[size_t(i) * 2] * QUANT, part_.xz[size_t(i) * 2 + 1] * QUANT }; }
+
+	const ClassInfo &info(const Face &f) const { return classes_[f.cls]; }
+
+	// Height of face `f` at ring position `pos`.
+	double ring_height(const Face &f, size_t pos) const {
+		if (f.h[pos] == HEIGHTFIELD) {
+			const P2 p = vert(f.idx[pos]);
+			return hf_.sample(p.x, p.z);
+		}
+		return f.h[pos] * QUANT;
+	}
+
+	// The edge (uses `r`) is shared with a decided face (then it stays straight: no splits).
+	bool shared_with_decided(uint32_t face, std::pair<size_t, size_t> r) const {
+		for (size_t i = r.first; i < r.second; ++i) {
+			const EdgeUse &u = edges_.uses[i];
+			if (u.face != face && classes_[part_.faces[u.face].cls].role == Role::DECIDED) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool triangulate(uint32_t fi, int lod, FaceMesh &m, Stats &st) const {
+		const Face &f = part_.faces[fi];
+		const bool terrain = info(f).role == Role::TERRAIN;
+		const double d = params_.lod_step[size_t(lod)] * hf_.spacing;
+		std::vector<CDT::V2d<double>> verts;
+		std::vector<CDT::Edge> cons;
+		std::map<uint32_t, uint32_t> local; // global vertex -> local (a ring may touch another at a vertex)
+		std::vector<P2> splits;
+		auto add = [&](const P2 &p, double y, bool hf) {
+			m.p.push_back(p);
+			m.y.push_back(y);
+			m.from_hf.push_back(hf ? 1 : 0);
+			verts.push_back(CDT::V2d<double>(p.x, p.z));
+			return uint32_t(m.p.size() - 1);
+		};
+		auto ring_vertex = [&](size_t pos) {
+			const uint32_t g = f.idx[pos];
+			const auto it = local.find(g);
+			if (it != local.end()) {
+				return it->second;
+			}
+			const uint32_t l = add(vert(g), ring_height(f, pos), f.h[pos] == HEIGHTFIELD);
+			local.emplace(g, l);
+			return l;
+		};
+		for (size_t r = 0; r < f.rings(); ++r) {
+			const size_t begin = f.ring_start[r], end = f.ring_start[r + 1];
+			for (size_t pos = begin; pos < end; ++pos) {
+				const size_t nxt = pos + 1 < end ? pos + 1 : begin;
+				const uint32_t a = ring_vertex(pos);
+				const auto rng = edges_.range(edge_key(f.idx[pos], f.idx[nxt]));
+				const bool boundary = rng.second - rng.first == 1;
+				splits.clear();
+				if (terrain && !shared_with_decided(fi, rng)) {
+					split_points(vert(f.idx[pos]), vert(f.idx[nxt]), f.idx[pos] > f.idx[nxt], hf_, d, splits);
+				}
+				uint32_t prev = a;
+				for (const P2 &s : splits) {
+					const uint32_t l = add(s, hf_.sample(s.x, s.z), true);
+					cons.emplace_back(prev, l);
+					if (boundary) {
+						m.boundary.emplace_back(prev, l);
+					}
+					prev = l;
+				}
+				const uint32_t b = ring_vertex(nxt);
+				cons.emplace_back(prev, b);
+				if (boundary) {
+					m.boundary.emplace_back(prev, b);
+				}
+			}
+		}
+		if (terrain) {
+			steiner(f, lod, d, m, verts, st);
+		}
+		const size_t inputs = verts.size();
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			try {
+				CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
+						attempt == 0 ? CDT::IntersectingConstraintEdges::NotAllowed
+									 : CDT::IntersectingConstraintEdges::TryResolve,
+						0.0);
+				cdt.insertVertices(verts);
+				cdt.insertEdges(cons);
+				cdt.eraseOuterTrianglesAndHoles();
+				for (size_t i = inputs; i < cdt.vertices.size(); ++i) { // intersections the CDT resolved
+					const P2 p{ cdt.vertices[i].x, cdt.vertices[i].y };
+					m.p.push_back(p);
+					m.y.push_back(hf_.sample(p.x, p.z));
+					m.from_hf.push_back(1);
+				}
+				m.tris.reserve(cdt.triangles.size() * 3);
+				for (const CDT::Triangle &t : cdt.triangles) {
+					m.tris.insert(m.tris.end(), { uint32_t(t.vertices[0]), uint32_t(t.vertices[1]), uint32_t(t.vertices[2]) });
+				}
+				m.resolved = attempt == 1;
+				return true;
+			} catch (const std::exception &) {
+				m.p.resize(inputs);
+				m.y.resize(inputs);
+				m.from_hf.resize(inputs);
+				m.tris.clear();
+			}
+		}
+		return false;
+	}
+
+	// The heightfield samples of the LOD step strictly inside face `f` and farther than the margin
+	// from its rings.
+	void steiner(const Face &f, int lod, double d, FaceMesh &m, std::vector<CDT::V2d<double>> &verts, Stats &st) const {
+		const int step = params_.lod_step[size_t(lod)];
+		const double margin = params_.steiner_margin * d;
+		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		std::vector<std::pair<P2, P2>> segs;
+		segs.reserve(f.idx.size());
+		for (size_t r = 0; r < f.rings(); ++r) {
+			for (size_t pos = f.ring_start[r]; pos < f.ring_start[r + 1]; ++pos) {
+				const size_t nxt = pos + 1 < f.ring_start[r + 1] ? pos + 1 : f.ring_start[r];
+				const P2 a = vert(f.idx[pos]), b = vert(f.idx[nxt]);
+				segs.push_back({ a, b });
+				x0 = std::min(x0, a.x);
+				x1 = std::max(x1, a.x);
+				z0 = std::min(z0, a.z);
+				z1 = std::max(z1, a.z);
+			}
+		}
+		const double s = hf_.spacing;
+		const int r0 = std::max(0, int(std::ceil((z0 - hf_.min_z) / (s * step))) * step);
+		const int r1 = std::min(hf_.depth - 1, int(std::floor((z1 - hf_.min_z) / s)));
+		std::vector<double> cross;
+		std::vector<const std::pair<P2, P2> *> near;
+		for (int r = r0; r <= r1; r += step) {
+			const double z = hf_.min_z + r * s;
+			cross.clear();
+			near.clear();
+			for (const auto &e : segs) {
+				const double lo = std::min(e.first.z, e.second.z), hi = std::max(e.first.z, e.second.z);
+				if (z >= lo && z < hi) {
+					cross.push_back(e.first.x + (z - e.first.z) / (e.second.z - e.first.z) * (e.second.x - e.first.x));
+				}
+				if (z >= lo - margin && z <= hi + margin) {
+					near.push_back(&e);
+				}
+			}
+			std::sort(cross.begin(), cross.end());
+			for (size_t k = 0; k + 1 < cross.size(); k += 2) {
+				const int c0 = std::max(0, int(std::ceil((cross[k] - hf_.min_x) / (s * step))) * step);
+				for (int c = c0; c < hf_.width; c += step) {
+					const double x = hf_.min_x + c * s;
+					if (x >= cross[k + 1]) {
+						break;
+					}
+					if (x <= cross[k]) {
+						continue;
+					}
+					const P2 p{ x, z };
+					bool clear = true;
+					for (const auto *e : near) {
+						if (seg_dist2(p, e->first, e->second) < margin * margin) {
+							clear = false;
+							break;
+						}
+					}
+					if (!clear) {
+						continue;
+					}
+					m.p.push_back(p);
+					m.y.push_back(hf_.at(r, c));
+					m.from_hf.push_back(1);
+					verts.push_back(CDT::V2d<double>(x, z));
+					if (lod == 0) {
+						++st.steiner;
+					}
+				}
+			}
+		}
+	}
+
+	std::array<float, 4> colour(Kind kind, const ClassInfo &ci, bool merged, double x, double y, double z, int lod) const {
+		std::array<float, 4> c = { 1.0f, 1.0f, 1.0f, 0.0f };
+		if (kind == KIND_TERRAIN) {
+			std::array<float, 3> rgb = merged ? ci.far_colour : (ground_ ? ground_->colour_at(x, z) : terrain::DEFAULT_GROUND);
+			c = { rgb[0], rgb[1], rgb[2], 0.0f };
+		}
+		if (lamps_ && lod < params_.lit_lods) {
+			c[3] = lamps_->at(x, y, z);
+		}
+		return c;
+	}
+
+	Kind kind_at(const ClassInfo &ci, int lod) const {
+		return lod < params_.own_lods ? ci.kind : KIND_TERRAIN;
+	}
+
+	void run(const Job &job, Chunk &out, Stats &st) const {
+		out.row = job.row;
+		out.col = job.col;
+		out.lod = job.lod;
+		out.centre_x = (job.col + 0.5) * params_.chunk_size;
+		out.centre_z = (job.row + 0.5) * params_.chunk_size;
+		std::array<SurfaceBuilder, KIND_COUNT> sb;
+		for (int k = 0; k < KIND_COUNT; ++k) {
+			sb[size_t(k)].s = &out.surfaces[size_t(k)];
+			sb[size_t(k)].cx = out.centre_x;
+			sb[size_t(k)].cz = out.centre_z;
+		}
+		const double d = params_.lod_step[size_t(job.lod)] * hf_.spacing;
+		struct Skirt {
+			Kind kind;
+			P2 a, b;
+			double ya, yb;
+		};
+		std::vector<Skirt> skirts;
+		for (uint32_t fi : job.faces) {
+			const Face &f = part_.faces[fi];
+			const ClassInfo &ci = info(f);
+			FaceMesh m;
+			if (!triangulate(fi, job.lod, m, st)) {
+				if (job.lod == 0) {
+					++st.faces_failed;
+				}
+				continue;
+			}
+			if (job.lod == 0) {
+				++st.faces;
+				st.faces_resolved += m.resolved ? 1 : 0;
+			}
+			const Kind kind = kind_at(ci, job.lod);
+			const bool merged = ci.role == Role::DECIDED && kind == KIND_TERRAIN;
+			SurfaceBuilder &b = sb[kind];
+			std::vector<int32_t> ids(m.p.size(), -1);
+			auto id = [&](uint32_t l) {
+				if (ids[l] < 0) {
+					ids[l] = b.vertex(m.p[l].x, m.y[l], m.p[l].z, m.from_hf[l] != 0 && !merged,
+							colour(kind, ci, merged, m.p[l].x, m.y[l], m.p[l].z, job.lod));
+				}
+				return ids[l];
+			};
+			for (size_t t = 0; t + 2 < m.tris.size(); t += 3) {
+				b.triangle(id(m.tris[t]), id(m.tris[t + 1]), id(m.tris[t + 2]));
+			}
+			for (const auto &e : m.boundary) {
+				skirts.push_back({ kind, m.p[e.first], m.p[e.second], m.y[e.first], m.y[e.second] });
+			}
+		}
+		for (SurfaceBuilder &b : sb) {
+			b.finish_normals(hf_, d);
+		}
+		if (job.lod < params_.wall_lods) {
+			walls(job, sb[KIND_WALL], st);
+		}
+		if (job.lod == 0) {
+			for (const Surface &s : out.surfaces) {
+				for (int32_t i : s.indices) {
+					out.collision.insert(out.collision.end(), s.positions.begin() + size_t(i) * 3,
+							s.positions.begin() + size_t(i) * 3 + 3);
+				}
+			}
+		}
+		const double depth = params_.skirt_depth[size_t(job.lod)];
+		for (const Skirt &k : skirts) {
+			const double dx = k.b.x - k.a.x, dz = k.b.z - k.a.z;
+			const double len = std::sqrt(dx * dx + dz * dz);
+			if (len < 1e-6) {
+				continue;
+			}
+			// The face lies left of a -> b (x/z counter-clockwise): the skirt faces right, outwards.
+			const std::array<double, 3> n = { dz / len, 0.0, -dx / len };
+			SurfaceBuilder &b = sb[k.kind];
+			const std::array<float, 4> rgba = colour(k.kind, ClassInfo(), false, k.a.x, k.ya, k.a.z, job.lod);
+			const int32_t a0 = b.loose(k.a.x, k.ya, k.a.z, n, rgba), b0 = b.loose(k.b.x, k.yb, k.b.z, n, rgba);
+			const int32_t a1 = b.loose(k.a.x, k.ya - depth, k.a.z, n, rgba), b1 = b.loose(k.b.x, k.yb - depth, k.b.z, n, rgba);
+			quad(b, a0, b0, b1, a1, n);
+		}
+		for (SurfaceBuilder &b : sb) { // the fixed normals of walls and skirts
+			for (size_t i = 0; i < b.grad.size(); ++i) {
+				if (b.grad[i] == 2) {
+					for (int k = 0; k < 3; ++k) {
+						b.s->normals[i * 3 + k] = float(b.acc[i * 3 + k]);
+					}
+				}
+			}
+		}
+	}
+
+	// Two triangles a-b-c, a-c-d, wound so their front faces along `n`.
+	static void quad(SurfaceBuilder &b, int32_t a, int32_t bb, int32_t c, int32_t dd, const std::array<double, 3> &n) {
+		tri(b, a, bb, c, n);
+		tri(b, a, c, dd, n);
+	}
+
+	static void tri(SurfaceBuilder &b, int32_t a, int32_t c1, int32_t c2, const std::array<double, 3> &n) {
+		const float *pa = &b.s->positions[size_t(a) * 3], *pb = &b.s->positions[size_t(c1) * 3],
+					*pc = &b.s->positions[size_t(c2) * 3];
+		const double ux = pc[0] - pa[0], uy = pc[1] - pa[1], uz = pc[2] - pa[2];
+		const double vx = pb[0] - pa[0], vy = pb[1] - pa[1], vz = pb[2] - pa[2];
+		const double fn[3] = { uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx };
+		const double area2 = fn[0] * fn[0] + fn[1] * fn[1] + fn[2] * fn[2];
+		if (area2 < 1e-12) {
+			return; // zero height at this end
+		}
+		if (fn[0] * n[0] + fn[1] * n[1] + fn[2] * n[2] >= 0) {
+			b.triangle(a, c1, c2);
+		} else {
+			b.triangle(a, c2, c1);
+		}
+	}
+
+	// Vertical walls along the edges where this chunk's faces meet a neighbour at another height.
+	// Each edge is closed once, by the face with the smaller index.
+	void walls(const Job &job, SurfaceBuilder &b, Stats &st) const {
+		for (uint32_t fi : job.faces) {
+			const Face &f = part_.faces[fi];
+			if (info(f).role == Role::HOLE) {
+				continue;
+			}
+			for (size_t pos = 0; pos < f.idx.size(); ++pos) {
+				const size_t nxt = next_pos(f, pos);
+				const auto rng = edges_.range(edge_key(f.idx[pos], f.idx[nxt]));
+				if (rng.second - rng.first != 2) {
+					continue;
+				}
+				const EdgeUse &o = edges_.uses[edges_.uses[rng.first].face == fi && edges_.uses[rng.first].pos == pos
+								? rng.first + 1
+								: rng.first];
+				if (o.face <= fi) {
+					continue;
+				}
+				const Face &g = part_.faces[o.face];
+				const Role rf = info(f).role, rg = info(g).role;
+				if (rg == Role::HOLE) {
+					continue;
+				}
+				// The other face's heights at this edge's ends a (= f.idx[pos]) and b.
+				const size_t onext = next_pos(g, o.pos);
+				const bool same = g.idx[o.pos] == f.idx[pos];
+				const double fa = ring_height(f, pos), fb = ring_height(f, nxt);
+				const double ga = ring_height(g, same ? o.pos : onext), gb = ring_height(g, same ? onext : o.pos);
+				const double da = fa - ga, db = fb - gb;
+				if (std::abs(da) <= EPS_Y && std::abs(db) <= EPS_Y) {
+					continue;
+				}
+				if (rf != Role::DECIDED && rg != Role::DECIDED) {
+					++st.step_mismatches; // both follow the terrain along the edge: no straight wall
+					continue;
+				}
+				const P2 a = vert(f.idx[pos]), c = vert(f.idx[nxt]);
+				const double dx = c.x - a.x, dz = c.z - a.z;
+				const double len = std::sqrt(dx * dx + dz * dz);
+				if (len < 1e-6) {
+					continue;
+				}
+				// f lies left of a -> c: a wall facing g (lower f) faces left, else right.
+				const std::array<double, 3> left = { -dz / len, 0.0, dx / len };
+				const std::array<double, 3> right = { dz / len, 0.0, -dx / len };
+				const std::array<float, 4> rgba = colour(KIND_WALL, ClassInfo(), false, a.x, std::max(fa, ga), a.z, job.lod);
+				if (job.lod == 0) {
+					++st.walls;
+				}
+				if (da * db >= 0 || std::abs(da) <= EPS_Y || std::abs(db) <= EPS_Y) {
+					const auto &n = (da + db < 0) ? left : right; // f lower: face towards f
+					const int32_t ab = b.loose(a.x, std::min(fa, ga), a.z, n, rgba), at = b.loose(a.x, std::max(fa, ga), a.z, n, rgba);
+					const int32_t cb = b.loose(c.x, std::min(fb, gb), c.z, n, rgba), ct = b.loose(c.x, std::max(fb, gb), c.z, n, rgba);
+					quad(b, ab, cb, ct, at, n);
+				} else {
+					// The step changes sides along the edge: two triangles meeting where f = g.
+					const double t = da / (da - db);
+					const P2 m{ a.x + t * dx, a.z + t * dz };
+					const double ym = fa + t * (fb - fa);
+					const auto &na = da < 0 ? left : right;
+					const auto &nc = db < 0 ? left : right;
+					tri(b, b.loose(a.x, std::min(fa, ga), a.z, na, rgba), b.loose(m.x, ym, m.z, na, rgba),
+							b.loose(a.x, std::max(fa, ga), a.z, na, rgba), na);
+					tri(b, b.loose(m.x, ym, m.z, nc, rgba), b.loose(c.x, std::min(fb, gb), c.z, nc, rgba),
+							b.loose(c.x, std::max(fb, gb), c.z, nc, rgba), nc);
+				}
+			}
+		}
+	}
+
+private:
+	const Part &part_;
+	const std::vector<ClassInfo> &classes_;
+	const terrain::Heightfield &hf_;
+	const terrain::GroundCover *ground_;
+	const terrain::LampLight *lamps_;
+	const Params &params_;
+	Edges edges_;
+	Stats global_;
+};
+
+} // namespace
+
+ClassInfo class_info(const std::string &name) {
+	ClassInfo c;
+	if (name == "road") {
+		c = { Role::DECIDED, KIND_ROAD, { 0.30f, 0.30f, 0.31f } };
+	} else if (name == "sidewalk" || name == "path") {
+		c = { Role::DECIDED, KIND_SIDEWALK, { 0.50f, 0.49f, 0.47f } };
+	} else if (name == "paved") {
+		c = { Role::TERRAIN, KIND_ROAD, { 0.40f, 0.40f, 0.40f } };
+	} else if (name == "paving") {
+		c = { Role::TERRAIN, KIND_SIDEWALK, { 0.50f, 0.49f, 0.47f } };
+	} else if (name == "hole") {
+		c.role = Role::HOLE;
+	}
+	return c; // ground, gravel, sand, rail, water and unknown names: terrain
+}
+
+bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error) {
+	out = Part();
+	size_t off = 0;
+	auto need = [&](uint64_t n) {
+		if (uint64_t(off) + n > uint64_t(size)) {
+			error = "truncated ground part";
+			return false;
+		}
+		return true;
+	};
+	if (!need(16)) {
+		return false;
+	}
+	if (std::memcmp(data, "OBGD", 4) != 0) {
+		error = "not a ground part (magic)";
+		return false;
+	}
+	const uint32_t version = rd_u32(data + 4), nv = rd_u32(data + 8), nf = rd_u32(data + 12);
+	if (version != PART_VERSION) {
+		error = "ground part version " + std::to_string(version) + " is not supported";
+		return false;
+	}
+	off = 16;
+	if (!need(uint64_t(nv) * 8)) {
+		return false;
+	}
+	out.xz.resize(size_t(nv) * 2);
+	for (size_t i = 0; i < out.xz.size(); ++i) {
+		out.xz[i] = rd_i32(data + off + i * 4);
+		if (std::abs(double(out.xz[i])) > MAX_COORD) {
+			error = "ground vertex out of range";
+			return false;
+		}
+	}
+	off += size_t(nv) * 8;
+	// Every face takes at least 4 + 4 + 3 * 8 bytes: refuse absurd counts before reserving.
+	if (uint64_t(nf) * 32 > uint64_t(size - off)) {
+		error = "truncated ground part (face count)";
+		return false;
+	}
+	out.faces.reserve(nf);
+	for (uint32_t fi = 0; fi < nf; ++fi) {
+		if (!need(4)) {
+			return false;
+		}
+		Face f;
+		f.cls = data[off];
+		const uint32_t nr = uint32_t(data[off + 2]) | uint32_t(data[off + 3]) << 8;
+		off += 4;
+		if (f.cls >= classes.size() || nr == 0) {
+			error = "bad ground face " + std::to_string(fi) + " (class " + std::to_string(f.cls) + ", " +
+					std::to_string(nr) + " rings)";
+			return false;
+		}
+		if (!need(uint64_t(nr) * 4)) {
+			return false;
+		}
+		std::vector<uint32_t> sizes(nr);
+		uint64_t total = 0;
+		for (uint32_t r = 0; r < nr; ++r) {
+			sizes[r] = rd_u32(data + off + r * 4);
+			total += sizes[r];
+		}
+		off += size_t(nr) * 4;
+		if (!need(total * 8)) {
+			return false;
+		}
+		const bool decided = classes[f.cls].role == Role::DECIDED;
+		f.ring_start.push_back(0);
+		f.idx.reserve(size_t(total));
+		f.h.reserve(size_t(total));
+		for (uint32_t r = 0; r < nr; ++r) {
+			const uint32_t n = sizes[r];
+			if (n < 3) {
+				error = "ground ring with fewer than 3 vertices";
+				return false;
+			}
+			for (uint32_t k = 0; k < n; ++k) {
+				const uint32_t v = rd_u32(data + off + k * 4);
+				if (v >= nv) {
+					error = "ground vertex index out of range";
+					return false;
+				}
+				f.idx.push_back(v);
+			}
+			off += size_t(n) * 4;
+			for (uint32_t k = 0; k < n; ++k) {
+				const int32_t h = rd_i32(data + off + k * 4);
+				if (h == HEIGHTFIELD && decided) {
+					error = "decided ground face with a heightfield height";
+					return false;
+				}
+				f.h.push_back(h);
+			}
+			off += size_t(n) * 4;
+			f.ring_start.push_back(uint32_t(f.idx.size()));
+		}
+		out.faces.push_back(std::move(f));
+	}
+	if (off != size) {
+		error = "trailing bytes after the ground part";
+		return false;
+	}
+	return true;
+}
+
+std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
+		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
+		Stats *stats) {
+	const Mesher mesher(part, classes, hf, ground, lamps, params);
+	// Faces by chunk (the centre of the outer ring's bounds; faces never cross a chunk line).
+	std::map<std::pair<int, int>, std::vector<uint32_t>> by_chunk;
+	for (uint32_t fi = 0; fi < part.faces.size(); ++fi) {
+		const Face &f = part.faces[fi];
+		if (classes[f.cls].role == Role::HOLE) {
+			continue;
+		}
+		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		for (size_t pos = 0; pos < f.ring_start[1]; ++pos) {
+			const P2 p = mesher.vert(f.idx[pos]);
+			x0 = std::min(x0, p.x);
+			x1 = std::max(x1, p.x);
+			z0 = std::min(z0, p.z);
+			z1 = std::max(z1, p.z);
+		}
+		const int row = int(std::floor((z0 + z1) * 0.5 / params.chunk_size));
+		const int col = int(std::floor((x0 + x1) * 0.5 / params.chunk_size));
+		by_chunk[{ row, col }].push_back(fi);
+	}
+	std::vector<Job> jobs;
+	for (const auto &kv : by_chunk) {
+		for (int lod = 0; lod < std::clamp(params.lods, 1, 3); ++lod) {
+			jobs.push_back({ kv.first.first, kv.first.second, lod, kv.second });
+		}
+	}
+	std::vector<Chunk> out(jobs.size());
+	std::vector<Stats> st(jobs.size());
+	std::atomic<size_t> next{ 0 };
+	auto worker = [&]() {
+		for (size_t i = next++; i < jobs.size(); i = next++) {
+			mesher.run(jobs[i], out[i], st[i]);
+		}
+	};
+	const int n = std::clamp(threads, 1, 64);
+	if (n <= 1) {
+		worker();
+	} else {
+		std::vector<std::thread> pool;
+		for (int i = 0; i < n; ++i) {
+			pool.emplace_back(worker);
+		}
+		for (std::thread &t : pool) {
+			t.join();
+		}
+	}
+	if (stats) {
+		*stats = mesher.global();
+		for (size_t i = 0; i < jobs.size(); ++i) {
+			stats->faces += st[i].faces;
+			stats->faces_failed += st[i].faces_failed;
+			stats->faces_resolved += st[i].faces_resolved;
+			stats->steiner += st[i].steiner;
+			stats->walls += st[i].walls;
+			stats->step_mismatches += jobs[i].lod == 0 ? st[i].step_mismatches : 0;
+			for (const Surface &s : out[i].surfaces) {
+				stats->triangles[out[i].lod] += s.triangle_count();
+			}
+		}
+	}
+	return out;
+}
+
+} // namespace omnia::ground

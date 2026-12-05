@@ -12,6 +12,7 @@
 #include "rail_builder.h"
 #include "terrain_builder.h"
 #include "water_builder.h"
+#include "ground_builder.h"
 
 using namespace godot;
 
@@ -27,6 +28,7 @@ void initialize_omniabus_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(WaterBuilder);
 	GDREGISTER_CLASS(StructureBuilder);
 	GDREGISTER_CLASS(RailBuilder);
+	GDREGISTER_CLASS(GroundBuilder);
 }
 
 void uninitialize_omniabus_module(ModuleInitializationLevel p_level) {

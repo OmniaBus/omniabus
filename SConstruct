@@ -12,9 +12,14 @@ LUA_SOURCES = ["extern/lua/src/" + f + ".c" for f in [
     "lopcodes", "lparser", "lstate", "lstring", "ltable", "ltm", "lundump", "lvm", "lzio",
     "lauxlib", "lbaselib", "lmathlib", "lstrlib", "ltablib", "lutf8lib",
 ]]
-EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/", "extern/earcut/include/"]
+EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/", "extern/earcut/include/", "extern/CDT/include/"]
 OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp", "src/terrain/*.cpp", "src/water/*.cpp",
                "src/structures/*.cpp", "src/rail/*.cpp"]
+# The ground mesher (ADR 0018) uses the vendored CDT, which reports bad input by throwing: these
+# sources are built with exceptions (caught inside, nothing crosses into the rest of the
+# extension) and without FMA contraction, so every platform triangulates the same way.
+GROUND_SOURCES = ["src/ground/*.cpp"]
+GROUND_FLAGS = ["-fexceptions", "-ffp-contract=off"]
 
 # "scons tests" builds and runs the pure C++ simulation tests without Godot.
 if "tests" in COMMAND_LINE_TARGETS:
@@ -24,6 +29,11 @@ if "tests" in COMMAND_LINE_TARGETS:
     objs = [
         test_env.Object("build/tests/" + os.path.splitext(str(f))[0] + ".o", f)
         for f in cpp + LUA_SOURCES
+    ]
+    objs += [
+        test_env.Object("build/tests/" + os.path.splitext(f)[0] + ".o", f,
+                        CXXFLAGS=test_env["CXXFLAGS"] + GROUND_FLAGS)
+        for pattern in GROUND_SOURCES for f in Glob(pattern, strings=True)
     ]
     runner = test_env.Program("build/tests/sim_tests", objs)
     test_env.Alias("tests", runner, runner[0].abspath)
@@ -42,6 +52,13 @@ env = SConscript("extern/godot-cpp/SConstruct", {"api_version": GODOT_API_VERSIO
 
 env.Append(CPPPATH=EXTRA_CPPPATH)
 sources = Glob("src/*.cpp") + [Glob(p) for p in OWN_SOURCES] + LUA_SOURCES
+ground_env = env.Clone()
+if ground_env.get("is_msvc", False):
+    ground_env["CPPDEFINES"] = [d for d in ground_env["CPPDEFINES"] if d != ("_HAS_EXCEPTIONS", 0)]
+    ground_env.Append(CXXFLAGS=["/EHsc", "/fp:precise"])
+else:
+    ground_env["CXXFLAGS"] = [f for f in ground_env["CXXFLAGS"] if f != "-fno-exceptions"] + GROUND_FLAGS
+sources += [ground_env.SharedObject(f) for p in GROUND_SOURCES for f in Glob(p, strings=True)]
 
 # ".dev" and ".universal" do not affect compatibility, so keep file names stable.
 suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
