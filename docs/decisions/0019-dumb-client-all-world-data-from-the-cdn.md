@@ -51,6 +51,7 @@ index/1/shards/8/<x>/<y>/<sha256>.json.zst   later: index shards (§1.4)        
 tiles/1/<z>/<x>/<y>/<sha256>.<part>.zst      tile parts (unchanged from ADR 0016)     [immutable]
 catalogue/0/<sha256>.index.json              catalogue country list (contract/line-catalogue) [immutable]
 catalogue/0/<sha256>.<CC>.json.zst           one catalogue file per country           [immutable]
+overview/1/<sha256>.index.json               overview index, named by the head (§5.5) [immutable]
 overview/1/<z>/<x>/<y>/<sha256>.webp         coarse overview raster (§5.5)            [immutable]
 sources/world/1/b/<build id>/                ODbL inputs + release note of one build  [immutable]
 attribution/<sha256>.json                    attribution texts (attribution-v0)       [immutable]
@@ -80,11 +81,16 @@ migration (§8).
 - **`generation`** is a monotonic integer. It rises by one with every publish of the index
   or the catalogue. It is the cheap sync key: the client keeps the highest generation it
   has seen and its ETag. A conditional GET answers `304` when nothing changed, so a sync is
-  one tiny request. The client refuses a head whose generation is lower than the highest it
-  has seen (no rollback). It applies no upper bound in phase 1; phase 2 adds one together
-  with signing (ADR 0016).
-- **`min_game`**: a game older than this (SemVer, ADR 0015) shows "Update the game to get new
-  map data". It keeps playing the data it has.
+  one tiny request. The client never adopts a head whose generation is lower than the highest
+  it has seen (no rollback). Such a head is treated as "no change", not as an error: an edge
+  cache may serve the previous head for up to 60 s after a publish. It applies no upper bound
+  in phase 1; phase 2 adds one together with signing (ADR 0016).
+- **`min_game`**: the oldest game (SemVer, ADR 0015) that can parse this head, the tile index
+  and the catalogue. An older game does not adopt the head, keeps its local data and shows
+  "Update the game to get new map data". It is raised only when one of these formats changes
+  incompatibly. Which *tiles* a game can load is decided per tile by the tile's own
+  `min_game` (§1.2): a game that adopted the head skips (and the map hatches) the tiles it
+  cannot load.
 - `tiles` names the tile index. Later it may be replaced by `shards` (§1.4). `catalogue`
   names the catalogue country list and `overview` the overview index (§5.5). Unknown fields
   are ignored.
@@ -99,8 +105,15 @@ with the content size. It lists **only built tiles**.
   "format": "omniabus-tile-index", "format_version": 1, "major": 1,
   "generation": 7,
   "builds": {
-    "b20261212-0042": {"importer": "0.3.0+2cd2112", "osm": "20261211T205813Z",
-                       "sources": "sources/world/1/b/b20261212-0042/"}
+    "b20261212-0042": {
+      "importer": "0.3.0+2cd2112",
+      "sources": "sources/world/1/b/b20261212-0042/",
+      "inputs": {
+        "linz": {"osm": [{"url": "https://download.openstreetmap.fr/…/oberosterreich.osm.pbf",
+                          "sha256": "…", "snapshot": "20261211T205813Z"}],
+                 "dem": [{"url": "…", "sha256": "…"}], "geoid": {"name": "…", "sha256": "…"}}
+      }
+    }
   },
   "tiles": {
     "14/8842/5674": {
@@ -125,7 +138,7 @@ with the content size. It lists **only built tiles**.
 | `fmt` | Tile `format_version` (ADR 0012, `docs/formats/tile-v0.md`). |
 | `min_game` | Lowest game version that can load this tile. The importer derives it from `fmt` and the `part_version`s through `ci/compat.toml` (one table, reviewed in pull requests). |
 | `cc` | ISO 3166-1 alpha-2 country codes the tile overlaps (uppercase, sorted). A tile on a border is built whole and carries both codes. The UI filters by them. `ZZ` = no country (sea). |
-| `b` | Build id. `builds[b].sources` holds the ODbL inputs and release note of that build (ADR 0016 §7). |
+| `b` | Build id. `builds[b].sources` holds the ODbL inputs and release note of that build (ADR 0016 §7). `builds[b].inputs` maps each area the build used to its input hashes (OSM extracts with snapshot, DEM windows, geoid); the weekly plan compares them (§3.2). Builds no tile references any more are dropped from `builds` at the next publish. |
 | `parts` | Part name → `{sha256, size, raw_size, part_version?}` exactly as in today's manifest tile entry, without `file`: the object is always `tiles/1/<z>/<x>/<y>/<sha256>.<part>.zst`. Optional parts and unknown `part_version`s follow `contract/tile-parts` (skip). |
 
 Region-level manifest fields are no longer needed. `grid` and `frame` are fixed for major 1.
@@ -158,8 +171,11 @@ the importer repository, in concurrency group `cdn-publish-omniabus-cdn` (shared
 
 A run never removes tiles from the index. Removal is a manual `retire-tiles` dispatch with a
 tile range. GC (ADR 0016 §3) treats every head in `heads/1/` that was live within the last
-90 days, plus the live one, as a root. The index and the catalogue it names are its objects
-list, so no `.objects` file is needed.
+90 days, plus the live one, as a root, and keeps everything such a head names transitively:
+the index (or shards) and every part it lists, the `sources` prefix of every build in
+`builds`, the catalogue country list and its country files, the overview index and its
+rasters, and the attribution. The head is its own objects list, so no `.objects` file is
+needed; the GC planner walks it like `ci/verify_world.py`.
 
 #### 1.4 Sharding later (transparent to the client)
 
@@ -215,15 +231,16 @@ format = 1
 id = "linz"                       # [a-z0-9-]{1,32}, unique
 name = "Linz"
 bbox = [14.20, 48.24, 14.40, 48.37]
-osm = "https://download.openstreetmap.fr/extracts/europe/austria/oberosterreich.osm.pbf"
+osm = ["https://download.openstreetmap.fr/extracts/europe/austria/oberosterreich.osm.pbf"]
 dem = ["/vsicurl/https://data.bev.gv.at/download/ALS/DTM/20250915/ALS_DTM_CRS3035RES50000mN2800000E4600000.tif"]
 geoid = "at_bev_GEOID_GRS80_Oesterreich"
 weekly = true                     # include in the weekly rebuild
 ```
 
 The `[osm]` and `[geoid.*]` tables move over from `curated.toml`, with the same pinning
-rules. An area lists its extract, so a later Vienna area names `niederosterreich` and
-`wien`. A tile in two areas is built once, with the sources of the first area in file
+rules. `osm` is a list: a later Vienna area names `niederosterreich` and `wien`, and a chunk
+whose areas use several extracts is cut from each and merged (`osmium merge`, same day, as in
+ADR 0017 §5). A tile in two areas is built once, with the sources of the first area in file
 order. A pull request that adds an area runs the plan job (§3.2) and prints the tile count.
 It also lists the catalogue lines that touch the area but are not fully covered, so an area
 can be drawn with enough margin.
@@ -237,8 +254,8 @@ on: workflow_dispatch  { areas: "linz" | "all" | "",  range: "14/8838-8847/5670-
 
 plan      (no secrets)  tiles = ∪ areas ∪ range (range ≤ 5 000 tiles); drop tiles whose
                         sources are unchanged unless force; chunk; output the matrix
-sources   (no secrets)  one job per distinct extract: download, verify .md5, cut one
-                        osmium extract per chunk (chunk bbox + 2 km buffer), upload as artifacts
+sources   (no secrets)  download every distinct extract once, verify .md5, cut per chunk
+                        (chunk bbox + 2 km buffer) from each extract the chunk needs, merge, upload as artifacts
 build     (no secrets)  matrix over chunks, fail-fast: false, max-parallel 14 (dispatch) / 5 (weekly);
                         `omniabus-import build-tile` per tile → artifact per chunk
 publish   (env publish) if: always(); uploads the parts of every successful tile, merges into
@@ -254,8 +271,9 @@ publish   (env publish) if: always(); uploads the parts of every successful tile
 - **Throughput:** 14 parallel jobs × 120 tiles / 2 h ≈ **800 tiles/h**. Linz (90 tiles) takes
   ~1 chunk, ~1.5 h with setup. Austria (~32 000) takes 2 runs and ~40 h.
 - **Weekly rebuild = low priority:** `max-parallel: 5` leaves ≥ 15 of the organisation's 20
-  job slots to CI and dispatches. Its plan skips areas whose extract sha256 is unchanged
-  since the last build (recorded in the index's `builds`). A weekly run that is cancelled
+  job slots to CI and dispatches. Its plan skips a tile when the importer version and the
+  input hashes of its area (OSM extracts, DEM, geoid) equal `builds[b].inputs[area]` of the
+  tile's live entry. A weekly run that is cancelled
   as pending (concurrency rule) simply waits for the next week. A dropped manual publish is
   re-run with "Re-run failed jobs": the artifacts live 7 days and publishing is idempotent.
 - The `simulate` job of today's workflow stays. It publishes into a local rclone remote and
@@ -315,7 +333,8 @@ At start, the main menu appears at once and `WorldSync.sync()` runs in the backg
 | Sync OK | Silent. |
 | Network error / timeout / 5xx / 429 after retries, **local head + data present** | **Warning** banner on the home screen: "Offline — map data may be outdated (last update <date>)". Everything installed can be played. |
 | Same, **no local head or no installed tile** | **Error** screen: "Map data could not be downloaded. An internet connection is needed once." with Retry. Fahren / Karte are disabled. |
-| Hash mismatch, malformed object, rollback | Treated like offline (warning or error as above), and the old data stays. Logged with the URL. |
+| Head with a lower generation than seen | "No change" (stale edge cache, §1.1); silent. |
+| Hash mismatch, malformed object | Treated like offline (warning or error as above), and the old data stays. Logged with the URL. |
 | Head `min_game` > game version | Notice "Update the game for new map data". Installed data plays. |
 
 The catalogue countries default to every `cc` that occurs in the index. The settings
@@ -361,12 +380,21 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
   build).
 - A **corner indicator** (bottom right, HUD) shows "Karte ↓ 3 tiles · 12 MB" while it
   downloads and hides when idle.
-- **Early warning:** if a tile in the prefetch set or the corridor is unavailable (offline,
-  or not in the index), the HUD warns at once: "Map data ahead missing (~2 km)". The edge of
-  missing land is a soft barrier (ADR 0017 §8), and there are no flat placeholders.
+- **Early warning:** the HUD warns at once ("Map data ahead missing (~2 km)") if a tile of the
+  **corridor** (the selected variant's route + 1 ring) or of the current **load set** is
+  unavailable (offline, or not in the index). Unbuilt tiles of the 5×5 ring or the heading
+  cone outside the corridor are skipped silently: lines near an area edge or the coast are
+  fully drivable with only their corridor built. In free driving and fly mode only the load
+  set warns. The edge of missing land is a soft barrier (ADR 0017 §8), and there are no flat
+  placeholders.
 
-#### 4.6 Swap rule
+#### 4.6 Scene set and swap rule
 
+- The **loaded scene set** is owned by `TileWorld`: a tile enters it when its asynchronous
+  build starts (it must be in the load set, §4.4) and leaves it only when its nodes are freed.
+  `TileWorld` frees a tile once it is outside the 5×5 around the focus tile (hysteresis: a
+  tile leaving the 3×3 stays loaded until it leaves the 5×5). `TileWorld.scene_set()` returns
+  it; it is passed to `TileStore.promote_pending(loaded)` and `TileStore.evict(protect)`.
 - A tile in the **loaded scene set** is never replaced or deleted. A newer version is
   downloaded into `pending/<z>/<x>/<y>/` and stays there.
 - A pending version is promoted (rename `tiles/…` → `.old`, `pending/…` → `tiles/…`, delete
@@ -383,8 +411,8 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
   "unlimited" allowed. The heads, indexes, catalogue and overview do not count against it.
 - Eviction is least recently used by `lru.cfg` (a tile is "used" when it is loaded or
   downloaded). It runs after a session ends, after a sync, and before a download that would
-  exceed the cap. It **never** evicts the current load or prefetch set, pending versions of
-  loaded tiles, or pinned tiles.
+  exceed the cap. It **never** evicts the loaded scene set (§4.6), the current load or
+  prefetch set and the corridor of a running session, pending versions, or pinned tiles.
 - **"Make line available offline"** (line page): pins the union of the line's variant tiles
   in `pins.json` and downloads them. Pinned tiles are kept up to date in the background (§4.3).
   Unpinning lets them age normally. If the pins exceed the cap, the settings show
@@ -401,7 +429,7 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
 | `world/cdn/needed_set.gd` (`NeededSet`) | §4.4 |
 | `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes: int}` |
 
-`TileWorld` takes its tiles from `TileStore` and asks `TileDownloader` through `NeededSet`.
+`TileWorld` takes its tiles from `TileStore`, asks `TileDownloader` through `NeededSet` and exposes `scene_set()` (§4.6).
 The menus use only `WorldSync`, `TileStore`, `LineAvailability` and the existing `VehicleCatalog`
 and mod modules.
 
@@ -505,7 +533,7 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 |---|---|
 | CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). GC drops it 90 days after the first `index-1` head (it counts as "superseded" from then). |
 | `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). The first dispatch builds 90 tiles and publishes `latest/index-1.json` generation 1. Parts that are byte-identical with release 2 are not uploaded again (same keys). |
-| `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. On first start, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` whose part hashes equal an index entry into `user://world/1/tiles/…` (no re-download) and deletes the rest. |
+| `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. After the first **successful** sync, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` that is in the index into `user://world/1/tiles/…`: with `v` of the index entry if all part hashes match (current), else with `v: 0` (outdated but playable, updated by the normal rules). Only tiles the index does not list are deleted, and the region dir after it is emptied. Offline (no index yet) nothing is adopted or deleted: the old region dirs stay untouched until a sync succeeds, and since no index exists the start falls under the "no local head" error of §4.2. |
 | `PlaceCatalog` (start places from local tiles) | Start = line + stop from the catalogue. Developer region dirs (`OMNIABUS_TILE`, `~/OmniaBus/data/tiles`) keep a "Dev: Startorte" entry in debug builds only. |
 | Bundled Linz catalogue | Catalogue from the CDN (weekly). `OMNIABUS_CATALOGUE=<dir>` stays as an override. |
 | `official.toml` (Linz AG bus bundled) | Default bus only, Linz AG bus in the mod index (§7). |
