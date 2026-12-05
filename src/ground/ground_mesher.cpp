@@ -15,7 +15,6 @@ namespace omnia::ground {
 
 namespace {
 
-constexpr double MAX_COORD = 1e10; // mm: +-10 000 km, far beyond any tile frame
 
 uint32_t rd_u32(const uint8_t *p) {
 	return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -716,10 +715,6 @@ bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &clas
 	out.xz.resize(size_t(nv) * 2);
 	for (size_t i = 0; i < out.xz.size(); ++i) {
 		out.xz[i] = rd_i32(data + off + i * 4);
-		if (std::abs(double(out.xz[i])) > MAX_COORD) {
-			error = "ground vertex out of range";
-			return false;
-		}
 	}
 	off += size_t(nv) * 8;
 	// Every face takes at least 4 + 4 + 3 * 8 bytes: refuse absurd counts before reserving.
@@ -788,6 +783,37 @@ bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &clas
 	}
 	if (off != size) {
 		error = "trailing bytes after the ground part";
+		return false;
+	}
+	return true;
+}
+
+bool check(const Part &part, const terrain::Heightfield &hf, const Params &params, std::string &error) {
+	const double x0 = hf.min_x - EXTENT_MARGIN, z0 = hf.min_z - EXTENT_MARGIN;
+	const double x1 = hf.min_x + (hf.width - 1) * hf.spacing + EXTENT_MARGIN;
+	const double z1 = hf.min_z + (hf.depth - 1) * hf.spacing + EXTENT_MARGIN;
+	for (size_t i = 0; i < part.vertex_count(); ++i) {
+		const double x = part.xz[i * 2] * QUANT, z = part.xz[i * 2 + 1] * QUANT;
+		if (!(x >= x0 && x <= x1 && z >= z0 && z <= z1)) {
+			error = "ground vertex " + std::to_string(i) + " lies outside the terrain";
+			return false;
+		}
+	}
+	// LOD 0 estimate: every ring vertex and grid-line crossing (both faces of an edge count it),
+	// plus the heightfield samples of the step.
+	const double d = params.lod_step[0] * hf.spacing;
+	double points = double(hf.width) * hf.depth / (double(params.lod_step[0]) * params.lod_step[0]);
+	for (const Face &f : part.faces) {
+		for (size_t pos = 0; pos < f.idx.size(); ++pos) {
+			const size_t nxt = next_pos(f, pos);
+			const double dx = (part.xz[size_t(f.idx[nxt]) * 2] - part.xz[size_t(f.idx[pos]) * 2]) * QUANT;
+			const double dz = (part.xz[size_t(f.idx[nxt]) * 2 + 1] - part.xz[size_t(f.idx[pos]) * 2 + 1]) * QUANT;
+			points += 1.0 + (std::abs(dx) + std::abs(dz)) / d;
+		}
+	}
+	if (points > double(MAX_POINTS)) {
+		error = "ground part would need ~" + std::to_string(size_t(points)) + " points (limit " +
+				std::to_string(MAX_POINTS) + ")";
 		return false;
 	}
 	return true;

@@ -208,6 +208,20 @@ void test_decode() {
 	bad[14] = 0xff;
 	bad[15] = 0x7f;
 	refused(bad, "absurd face count");
+
+	// check(): vertices must lie on the terrain, and the point estimate stays bounded.
+	const ot::Heightfield hf = field();
+	Params params;
+	std::string e;
+	check(omnia::ground::check(part, hf, params, e), "the scene fits its terrain (" + e + ")");
+	Part far = part;
+	far.xz[0] = 2000000000; // 2000 km east
+	check(!omnia::ground::check(far, hf, params, e) && !e.empty(), "a vertex far off the terrain is refused (" + e + ")");
+	Params fine = params;
+	fine.lod_step[0] = 1;
+	ot::Heightfield big = hf;
+	big.width = big.depth = 4097;
+	check(!omnia::ground::check(part, big, fine, e), "a point budget beyond MAX_POINTS is refused (" + e + ")");
 }
 
 void test_mesh() {

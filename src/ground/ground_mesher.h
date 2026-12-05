@@ -68,7 +68,7 @@ struct Part {
 // Parses a decompressed `ground.bin` v1. Every count is checked against the bytes left; a bad
 // magic or version, a class >= classes.size(), a face without rings, a ring with fewer than 3
 // vertices, an index >= the vertex count, a HEIGHTFIELD height on a DECIDED face, a coordinate
-// beyond +-10 000 km or trailing bytes refuse the whole part (false, `error` says why).
+// or trailing bytes refuse the whole part (false, `error` says why).
 bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error);
 
 struct Params {
@@ -81,6 +81,16 @@ struct Params {
 	int own_lods = 2; // LODs below this draw decided faces as their own kind; above, they join the terrain surface
 	double steiner_margin = 0.1; // of the LOD step: samples closer to a ring edge are left out (no slivers)
 };
+
+// Upper bound of the points mesh_ground() creates at LOD 0 (ring vertices, edge splits at the grid
+// lines, heightfield samples); a tile is ~0.2-0.4 M.
+constexpr size_t MAX_POINTS = 8 * 1000 * 1000;
+constexpr double EXTENT_MARGIN = 16.0; // m around the heightfield a vertex may lie
+
+// Whether the part fits the heightfield: every vertex within EXTENT_MARGIN of it and the LOD 0
+// point estimate within MAX_POINTS (a hostile part cannot make the mesher split long edges into
+// millions of points). Call before mesh_ground(); false with `error`.
+bool check(const Part &part, const terrain::Heightfield &hf, const Params &params, std::string &error);
 
 // One render surface: positions relative to the chunk centre; triangles clockwise seen from
 // their front (Godot's convention).

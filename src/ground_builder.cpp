@@ -115,6 +115,10 @@ Dictionary GroundBuilder::build(const PackedByteArray &ground, const Dictionary 
 	if (!TerrainBuilder::make_heightfield(heights, terrain, hf)) {
 		return {};
 	}
+	if (!og::check(part, hf, params, error)) {
+		UtilityFunctions::push_error(String("ground.bin: ") + error.c_str());
+		return {};
+	}
 	ot::GroundCover gc;
 	const bool has_cover = !cover.is_empty();
 	if (has_cover && !TerrainBuilder::make_ground_cover(cover, classes, palette, hf, gc)) {
