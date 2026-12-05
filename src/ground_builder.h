@@ -27,12 +27,13 @@ public:
 	// the tile frame. Returns {meshes: [{name, kind, lod, position, mesh}], collision: [{name,
 	// position, faces}]} — mesh names terrain_<row>_<col>_lod<k>, roads_ground_…, sidewalks_ground_…,
 	// kerbs_ground_…; collision faces (three vertices per triangle, LOD 0) relative to `position`.
-	// Empty with an error on a malformed part.
+	// Empty with an error on a malformed part, and empty (stats faces_failed / outlines_failed set)
+	// if any face or chunk outline failed to triangulate.
 	Dictionary build(const PackedByteArray &ground, const Dictionary &meta, const PackedFloat32Array &heights,
 			const Dictionary &terrain, const PackedByteArray &classes, const Dictionary &cover,
 			const PackedColorArray &palette, const PackedFloat32Array &lamp_heads);
 
-	// Of the last build: mesh_ms, upload_ms, faces, faces_failed, faces_resolved, steiner, walls,
+	// Of the last build: mesh_ms, upload_ms, faces, faces_failed, outlines_failed, steiner, walls,
 	// boundary_edges, nonmanifold_edges, step_mismatches, triangles_lod0/1/2, collision_triangles,
 	// chunks.
 	Dictionary get_last_stats() const { return last_stats; }

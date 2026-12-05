@@ -206,3 +206,39 @@ func test_preview_part_is_left_to_meshes_glb() -> void:
 	var west := _tile(WEST)
 	assert_false(west.get_meta("ground_mesh", false), "a preview part is not meshed by the game")
 	assert_true(_meshes(west, "roads*").size() > 0, "meshes.glb draws the tile")
+
+
+## A ground part of one road face whose ring crosses itself (a bow tie with positive net area):
+## it decodes, but its triangulation fails.
+static func _bow_tie_part() -> PackedByteArray:
+	var b := StreamPeerBuffer.new()
+	b.put_data("OBGD".to_ascii_buffer())
+	b.put_u32(1)
+	b.put_u32(4)
+	b.put_u32(1)
+	for p: Vector2i in [Vector2i(10000, 10000), Vector2i(12000, 12000), Vector2i(12000, 10000), Vector2i(10000, 13000)]:
+		b.put_32(p.x)
+		b.put_32(p.y)
+	b.put_u8(1)  # road
+	b.put_u8(0)
+	b.put_u16(1)
+	b.put_u32(4)
+	for i in 4:
+		b.put_u32(i)
+	for i in 4:
+		b.put_32(300000)
+	return b.data_array
+
+
+func test_failed_face_keeps_the_old_terrain_and_roads() -> void:
+	set_env("OMNIABUS_TILE", _copy(func(_m: Dictionary) -> void: pass, _bow_tie_part(),
+		func(meta: Dictionary) -> void:
+			meta.ground.faces = 1
+			meta.ground.vertices = 4))
+	_load()
+	var west := _tile(WEST)
+	assert_false(west.get_meta("ground_mesh", false), "a part with a failed face is not used (it would leave a hole)")
+	assert_eq(_meshes(west, "roads_ground*").size(), 0)
+	assert_true(_meshes(west, "roads*").size() > 0, "meshes.glb's roads stay")
+	assert_true(_meshes(west, "terrain_*_lod0").size() > 0, "the heightfield terrain is drawn")
+

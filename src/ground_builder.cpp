@@ -137,6 +137,13 @@ Dictionary GroundBuilder::build(const PackedByteArray &ground, const Dictionary 
 		UtilityFunctions::push_error("ground.bin: meshing aborted (out of memory or no worker threads)");
 		return {};
 	}
+	if (st.faces_failed > 0 || st.outlines_failed > 0) {
+		// The caller falls back to the old terrain (a failed face would be a hole): no meshes to upload.
+		last_stats["mesh_ms"] = mesh_ms;
+		last_stats["faces_failed"] = int64_t(st.faces_failed);
+		last_stats["outlines_failed"] = int64_t(st.outlines_failed);
+		return {};
+	}
 
 	const auto upload = std::chrono::steady_clock::now();
 	Array meshes, collision;
@@ -179,7 +186,6 @@ Dictionary GroundBuilder::build(const PackedByteArray &ground, const Dictionary 
 	last_stats["vertices"] = vertices;
 	last_stats["faces"] = int64_t(st.faces);
 	last_stats["faces_failed"] = int64_t(st.faces_failed);
-	last_stats["faces_resolved"] = int64_t(st.faces_resolved);
 	last_stats["steiner"] = int64_t(st.steiner);
 	last_stats["walls"] = int64_t(st.walls);
 	last_stats["boundary_edges"] = int64_t(st.boundary_edges);

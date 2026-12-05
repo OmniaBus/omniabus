@@ -28,9 +28,6 @@ int32_t rd_i32(const uint8_t *p) {
 	return v;
 }
 
-// Faces with more constraint edges than this are not retried with intersection resolving.
-constexpr size_t MAX_RESOLVE_EDGES = 256;
-
 uint64_t edge_key(uint32_t a, uint32_t b) {
 	return a < b ? (uint64_t(a) << 32 | b) : (uint64_t(b) << 32 | a);
 }
@@ -147,7 +144,6 @@ struct FaceMesh {
 	std::vector<uint8_t> from_hf; // the height comes from the heightfield (gradient normal)
 	std::vector<uint32_t> tris;
 	std::vector<std::pair<uint32_t, uint32_t>> boundary;
-	bool resolved = false;
 };
 
 struct Key {
@@ -397,38 +393,24 @@ public:
 		if (terrain) {
 			steiner(f, lod, d, m, verts, st);
 		}
-		const size_t inputs = verts.size();
-		// Resolving intersecting constraints can add ~n²/4 vertices: only small faces get the retry.
-		const int attempts = cons.size() <= MAX_RESOLVE_EDGES ? 2 : 1;
-		for (int attempt = 0; attempt < attempts; ++attempt) {
-			try {
-				CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
-						attempt == 0 ? CDT::IntersectingConstraintEdges::NotAllowed
-									 : CDT::IntersectingConstraintEdges::TryResolve,
-						0.0);
-				cdt.insertVertices(verts);
-				cdt.insertEdges(cons);
-				cdt.eraseOuterTrianglesAndHoles();
-				for (size_t i = inputs; i < cdt.vertices.size(); ++i) { // intersections the CDT resolved
-					const P2 p{ cdt.vertices[i].x, cdt.vertices[i].y };
-					m.p.push_back(p);
-					m.y.push_back(hf_.sample(p.x, p.z));
-					m.from_hf.push_back(1);
-				}
-				m.tris.reserve(cdt.triangles.size() * 3);
-				for (const CDT::Triangle &t : cdt.triangles) {
-					m.tris.insert(m.tris.end(), { uint32_t(t.vertices[0]), uint32_t(t.vertices[1]), uint32_t(t.vertices[2]) });
-				}
-				m.resolved = attempt == 1;
-				return true;
-			} catch (const std::bad_alloc &) {
-				throw; // out of memory aborts the whole mesh (mesh_ground)
-			} catch (const std::exception &) {
-				m.p.resize(inputs);
-				m.y.resize(inputs);
-				m.from_hf.resize(inputs);
-				m.tris.clear();
+		// Constraint edges never cross in a valid part (the importer nodes the arrangement once):
+		// a face whose rings do fails (and the tile falls back) instead of being resolved, which
+		// could add ~n²/4 vertices per face.
+		try {
+			CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
+					CDT::IntersectingConstraintEdges::NotAllowed, 0.0);
+			cdt.insertVertices(verts);
+			cdt.insertEdges(cons);
+			cdt.eraseOuterTrianglesAndHoles();
+			m.tris.reserve(cdt.triangles.size() * 3);
+			for (const CDT::Triangle &t : cdt.triangles) {
+				m.tris.insert(m.tris.end(), { uint32_t(t.vertices[0]), uint32_t(t.vertices[1]), uint32_t(t.vertices[2]) });
 			}
+			return true;
+		} catch (const std::bad_alloc &) {
+			throw; // out of memory aborts the whole mesh (mesh_ground)
+		} catch (const std::exception &) {
+			m.tris.clear();
 		}
 		return false;
 	}
@@ -652,14 +634,11 @@ public:
 			const ClassInfo &ci = info(f);
 			FaceMesh m;
 			if (!triangulate(fi, job.lod, m, st)) {
-				if (job.lod == 0) {
-					++st.faces_failed;
-				}
+				++st.faces_failed; // at any LOD: a hole there too
 				continue;
 			}
 			if (job.lod == 0) {
 				++st.faces;
-				st.faces_resolved += m.resolved ? 1 : 0;
 			}
 			const Kind kind = ci.kind;
 			SurfaceBuilder &b = sb[kind];
@@ -1077,7 +1056,6 @@ std::vector<Chunk> mesh_all(const Part &part, const std::vector<ClassInfo> &clas
 		for (size_t i = 0; i < jobs.size(); ++i) {
 			stats->faces += st[i].faces;
 			stats->faces_failed += st[i].faces_failed;
-			stats->faces_resolved += st[i].faces_resolved;
 			stats->steiner += st[i].steiner;
 			stats->walls += st[i].walls;
 			stats->step_mismatches += jobs[i].lod == 0 ? st[i].step_mismatches : 0;

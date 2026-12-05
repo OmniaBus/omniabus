@@ -253,7 +253,7 @@ void test_mesh() {
 	}
 	check(chunks[0].row == 0 && chunks[0].col == 0 && chunks[0].lod == 0, "chunk 0/0 LOD 0 first");
 	check_near(chunks[0].centre_x, 128.0, 1e-9, "chunk centre x");
-	check(st.faces == 3 && st.faces_failed == 0 && st.faces_resolved == 0, "3 faces meshed, none failed");
+	check(st.faces == 3 && st.faces_failed == 0, "3 faces meshed, none failed");
 	check(st.nonmanifold_edges == 0 && st.boundary_edges == 4, "4 boundary edges (the quad), no non-manifold edge");
 	check(st.walls == 3, "3 walls: the kerb and the two road ends (" + std::to_string(st.walls) + ")");
 	check(st.steiner > 2000, "heightfield samples inside the ground face (" + std::to_string(st.steiner) + ")");
@@ -432,8 +432,8 @@ void test_chunks_and_bad_faces() {
 		check(skirt, "chunk " + std::to_string(ch.col) + " has a skirt on the chunk line");
 	}
 
-	// A self-intersecting road ring (a bow tie) is resolved or left out — never a crash.
-	const double Q[][2] = { { 0, 0 }, { 256, 0 }, { 256, 256 }, { 0, 256 }, { 100, 100 }, { 120, 120 }, { 120, 100 }, { 100, 120 } };
+	// A self-intersecting road ring (a bow tie) fails — never resolved, never a crash.
+	const double Q[][2] = { { 0, 0 }, { 256, 0 }, { 256, 256 }, { 0, 256 }, { 100, 100 }, { 120, 120 }, { 120, 100 }, { 100, 130 } };
 	xz.clear();
 	for (const auto &p : Q) {
 		xz.push_back(mm(p[0]));
@@ -442,15 +442,19 @@ void test_chunks_and_bad_faces() {
 	faces = { { cls("ground"), { { { 0, 1, 2, 3 }, { HF, HF, HF, HF } } } },
 		{ cls("road"), { { { 4, 5, 6, 7 }, { 300000, 300000, 300000, 300000 } } } } };
 	b = encode(xz, faces);
-	check(!decode(b.data(), b.size(), c, part, err), "a bow tie of zero area is refused (" + err + ")");
-	// A bow tie with a positive net area passes the orientation check: the mesher must cope.
-	xz[15] = mm(130.0); // vertex 7 (100, 120) -> (100, 130)
-	b = encode(xz, faces);
-	check(decode(b.data(), b.size(), c, part, err), "an uneven bow tie decodes (" + err + ")");
+	check(decode(b.data(), b.size(), c, part, err), "a bow tie with positive net area decodes (" + err + ")");
 	Stats bad;
 	const std::vector<Chunk> out = mesh_ground(part, c, hf, nullptr, nullptr, params, 1, &bad);
-	check(bad.faces + bad.faces_failed == 2, "both faces handled (" + std::to_string(bad.faces) + " meshed, " +
-					std::to_string(bad.faces_failed) + " failed, " + std::to_string(bad.faces_resolved) + " resolved)");
+	check(bad.faces == 1 && bad.faces_failed == 1, "the crossing ring fails, the other face meshes (" +
+					std::to_string(bad.faces) + " meshed, " + std::to_string(bad.faces_failed) + " failed)");
+	// Many crossing faces cost nothing extra: each fails at the first try.
+	std::vector<FaceSpec> stars(400, faces[1]);
+	stars.insert(stars.begin(), faces[0]);
+	b = encode(xz, stars);
+	check(decode(b.data(), b.size(), c, part, err), "400 crossing faces decode");
+	Stats many;
+	mesh_ground(part, c, hf, nullptr, nullptr, params, 1, &many);
+	check(many.faces_failed == 400, "all 400 crossing faces fail (" + std::to_string(many.faces_failed) + ")");
 }
 
 void test_class_info() {

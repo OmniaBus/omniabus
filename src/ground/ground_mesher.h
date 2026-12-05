@@ -116,8 +116,7 @@ struct Chunk {
 
 struct Stats {
 	size_t faces = 0; // meshed faces (all LODs count once)
-	size_t faces_failed = 0; // faces whose triangulation failed (left out, a hole in the ground)
-	size_t faces_resolved = 0; // faces with intersecting rings the CDT had to resolve
+	size_t faces_failed = 0; // face triangulations that failed at any LOD (e.g. crossing ring edges): a hole
 	size_t steiner = 0; // heightfield samples added (LOD 0)
 	size_t walls = 0; // wall quads (LOD 0)
 	size_t nonmanifold_edges = 0; // edges used by more than two face rings
