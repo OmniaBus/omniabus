@@ -335,6 +335,8 @@ void test_mesh() {
 	check(chunks[2].surfaces[KIND_ROAD].triangle_count() == 0 && chunks[2].surfaces[KIND_WALL].triangle_count() == 0,
 			"LOD 2 merges roads into the terrain, no walls");
 	check_near(up_area(chunks[2].surfaces[KIND_TERRAIN]), 256.0 * 256.0, 0.5, "LOD 2 terrain covers the whole quad");
+	check(chunks[2].surfaces[KIND_TERRAIN].triangle_count() < 200, "LOD 2 is the outline filled with 64 m samples (" +
+					std::to_string(chunks[2].surfaces[KIND_TERRAIN].triangle_count()) + " triangles)");
 
 	// Same result on several threads.
 	const std::vector<Chunk> again = mesh_ground(part, c, hf, nullptr, nullptr, params, 4);
@@ -408,6 +410,16 @@ void test_chunks_and_bad_faces() {
 	const auto l0 = on_line(chunks[0]), l1 = on_line(chunks[1]);
 	check(l0 == l1 && l0.size() > 50, "the chunk line has the same split points on both sides (" +
 					std::to_string(l0.size()) + " / " + std::to_string(l1.size()) + ")");
+	// Both chunks hang a skirt below the shared line (neighbours may be at another LOD).
+	for (const Chunk &ch : chunks) {
+		const Surface &sf = ch.surfaces[KIND_TERRAIN];
+		bool skirt = false;
+		for (size_t i = 0; i < sf.vertex_count(); ++i) {
+			skirt = skirt || (std::abs(sf.positions[i * 3] + ch.centre_x - 256.0) < 1e-4 &&
+									 sf.positions[i * 3 + 1] < plane(256.0, sf.positions[i * 3 + 2] + ch.centre_z) - 1.0);
+		}
+		check(skirt, "chunk " + std::to_string(ch.col) + " has a skirt on the chunk line");
+	}
 
 	// A self-intersecting road ring (a bow tie) is resolved or left out — never a crash.
 	const double Q[][2] = { { 0, 0 }, { 256, 0 }, { 256, 256 }, { 0, 256 }, { 100, 100 }, { 120, 120 }, { 120, 100 }, { 100, 120 } };

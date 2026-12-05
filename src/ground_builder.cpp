@@ -181,6 +181,7 @@ Dictionary GroundBuilder::build(const PackedByteArray &ground, const Dictionary 
 	last_stats["boundary_edges"] = int64_t(st.boundary_edges);
 	last_stats["nonmanifold_edges"] = int64_t(st.nonmanifold_edges);
 	last_stats["step_mismatches"] = int64_t(st.step_mismatches);
+	last_stats["outlines_failed"] = int64_t(st.outlines_failed);
 	last_stats["triangles_lod0"] = int64_t(st.triangles[0]);
 	last_stats["triangles_lod1"] = int64_t(st.triangles[1]);
 	last_stats["triangles_lod2"] = int64_t(st.triangles[2]);

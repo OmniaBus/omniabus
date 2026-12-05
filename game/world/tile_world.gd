@@ -923,9 +923,9 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 	ms["ground upload"] = ms.get("ground upload", 0.0) + float(st.upload_ms)
 	if int(st.faces_failed) > 0:
 		push_warning("tile %s: %d ground faces failed to triangulate" % [id, int(st.faces_failed)])
-	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0/1/2), %d walls, %d collision triangles, %.0f ms"
-		% [id, int(st.faces), int(st.triangles_lod0), int(st.triangles_lod1), int(st.triangles_lod2), int(st.walls),
-			int(st.collision_triangles), float(st.mesh_ms) + float(st.upload_ms)])
+	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0/1/2), %d vertices, %d walls, %d collision triangles, %.0f ms"
+		% [id, int(st.faces), int(st.triangles_lod0), int(st.triangles_lod1), int(st.triangles_lod2), int(st.vertices),
+			int(st.walls), int(st.collision_triangles), float(st.mesh_ms) + float(st.upload_ms)])
 	return {"collision": built.collision}
 
 

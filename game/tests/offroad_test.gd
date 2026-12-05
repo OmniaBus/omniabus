@@ -265,6 +265,11 @@ func _finish_run(status: String) -> void:
 
 
 func _report() -> void:
+	var status := FileAccess.open("/proc/self/status", FileAccess.READ)  # Linux: resident memory after loading
+	while status and not status.eof_reached():
+		var line := status.get_line()
+		if line.begins_with("VmRSS") or line.begins_with("VmHWM"):
+			print("offroad: %s" % line.replace("\t", " "))
 	var bad := _results.filter(func(r: Dictionary) -> bool: return r.status != "ok")
 	var worst_roll := 0.0
 	for r: Dictionary in _results:

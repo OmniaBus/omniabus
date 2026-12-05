@@ -269,6 +269,46 @@ public:
 			global_.boundary_edges += j - i == 1 ? 1 : 0;
 			i = j;
 		}
+		chunk_of_.reserve(part.faces.size());
+		for (const Face &f : part.faces) {
+			chunk_of_.push_back(chunk_key(f));
+		}
+	}
+
+	// Chunk (row, col) of a face: the centre of its outer ring's bounds (faces never cross a chunk line).
+	std::pair<int, int> chunk_of(const Face &f) const {
+		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		for (size_t pos = 0; pos < f.ring_start[1]; ++pos) {
+			const P2 p = vert(f.idx[pos]);
+			x0 = std::min(x0, p.x);
+			x1 = std::max(x1, p.x);
+			z0 = std::min(z0, p.z);
+			z1 = std::max(z1, p.z);
+		}
+		return { int(std::floor((z0 + z1) * 0.5 / params_.chunk_size)), int(std::floor((x0 + x1) * 0.5 / params_.chunk_size)) };
+	}
+
+	int64_t chunk_key(const Face &f) const {
+		const auto rc = chunk_of(f);
+		return int64_t(rc.first) * 0x100000000ll + int64_t(uint32_t(rc.second));
+	}
+
+	// Whether the ring edge with uses `r` of face `fi` ends the face's chunk region: a tile edge, a
+	// hole, or a face in another chunk. `hole` tells which.
+	bool outline_edge(uint32_t fi, std::pair<size_t, size_t> r, bool &hole) const {
+		hole = false;
+		if (r.second - r.first == 1) {
+			return true;
+		}
+		if (r.second - r.first != 2) {
+			return false;
+		}
+		const EdgeUse &o = edges_.uses[edges_.uses[r.first].face == fi ? r.first + 1 : r.first];
+		if (classes_[part_.faces[o.face].cls].role == Role::HOLE) {
+			hole = true;
+			return true;
+		}
+		return chunk_of_[o.face] != chunk_of_[fi];
 	}
 
 	const Stats &global() const { return global_; }
@@ -328,7 +368,8 @@ public:
 				const size_t nxt = pos + 1 < end ? pos + 1 : begin;
 				const uint32_t a = ring_vertex(pos);
 				const auto rng = edges_.range(edge_key(f.idx[pos], f.idx[nxt]));
-				const bool boundary = rng.second - rng.first == 1;
+				bool hole = false;
+				const bool boundary = outline_edge(fi, rng, hole) && !hole; // skirts against other tiles and chunks
 				splits.clear();
 				if (terrain && !shared_with_decided(fi, rng)) {
 					split_points(vert(f.idx[pos]), vert(f.idx[nxt]), f.idx[pos] > f.idx[nxt], hf_, d, splits);
@@ -384,25 +425,115 @@ public:
 		return false;
 	}
 
+	// Coarse LODs: the chunk's faces as one region (its outline: tile edges, holes, chunk lines)
+	// filled with the samples of the step, heights from the heightfield only — the decided
+	// faces are narrower than the step there. Skirts on the outline except at holes.
+	bool outline(const Job &job, FaceMesh &m, Stats &st) const {
+		const double d = params_.lod_step[size_t(job.lod)] * hf_.spacing;
+		std::vector<CDT::V2d<double>> verts;
+		std::vector<CDT::Edge> cons;
+		std::vector<std::pair<P2, P2>> segs;
+		std::map<uint32_t, uint32_t> local;
+		std::vector<P2> splits;
+		auto add = [&](const P2 &p) {
+			m.p.push_back(p);
+			m.y.push_back(hf_.sample(p.x, p.z));
+			m.from_hf.push_back(1);
+			verts.push_back(CDT::V2d<double>(p.x, p.z));
+			return uint32_t(m.p.size() - 1);
+		};
+		auto ring_vertex = [&](uint32_t g) {
+			const auto it = local.find(g);
+			if (it != local.end()) {
+				return it->second;
+			}
+			const uint32_t l = add(vert(g));
+			local.emplace(g, l);
+			return l;
+		};
+		for (uint32_t fi : job.faces) {
+			const Face &f = part_.faces[fi];
+			for (size_t pos = 0; pos < f.idx.size(); ++pos) {
+				const size_t nxt = next_pos(f, pos);
+				bool hole = false;
+				if (!outline_edge(fi, edges_.range(edge_key(f.idx[pos], f.idx[nxt])), hole)) {
+					continue;
+				}
+				const P2 a = vert(f.idx[pos]), b = vert(f.idx[nxt]);
+				segs.push_back({ a, b });
+				split_points(a, b, f.idx[pos] > f.idx[nxt], hf_, d, splits);
+				uint32_t prev = ring_vertex(f.idx[pos]);
+				for (const P2 &p : splits) {
+					const uint32_t l = add(p);
+					cons.emplace_back(prev, l);
+					if (!hole) {
+						m.boundary.emplace_back(prev, l);
+					}
+					prev = l;
+				}
+				const uint32_t l = ring_vertex(f.idx[nxt]);
+				cons.emplace_back(prev, l);
+				if (!hole) {
+					m.boundary.emplace_back(prev, l);
+				}
+			}
+		}
+		if (segs.empty()) {
+			return false;
+		}
+		steiner_in(segs, job.lod, d, m, verts, st);
+		const size_t inputs = verts.size();
+		try {
+			CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
+					CDT::IntersectingConstraintEdges::TryResolve, 0.0);
+			cdt.insertVertices(verts);
+			cdt.insertEdges(cons);
+			cdt.eraseOuterTrianglesAndHoles();
+			for (size_t i = inputs; i < cdt.vertices.size(); ++i) {
+				const P2 p{ cdt.vertices[i].x, cdt.vertices[i].y };
+				m.p.push_back(p);
+				m.y.push_back(hf_.sample(p.x, p.z));
+				m.from_hf.push_back(1);
+			}
+			for (const CDT::Triangle &t : cdt.triangles) {
+				m.tris.insert(m.tris.end(), { uint32_t(t.vertices[0]), uint32_t(t.vertices[1]), uint32_t(t.vertices[2]) });
+			}
+			return true;
+		} catch (const std::exception &) {
+			++st.outlines_failed;
+			m = FaceMesh();
+			return false;
+		}
+	}
+
 	// The heightfield samples of the LOD step strictly inside face `f` and farther than the margin
 	// from its rings.
 	void steiner(const Face &f, int lod, double d, FaceMesh &m, std::vector<CDT::V2d<double>> &verts, Stats &st) const {
-		const int step = params_.lod_step[size_t(lod)];
-		const double margin = params_.steiner_margin * d;
-		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
 		std::vector<std::pair<P2, P2>> segs;
 		segs.reserve(f.idx.size());
 		for (size_t r = 0; r < f.rings(); ++r) {
 			for (size_t pos = f.ring_start[r]; pos < f.ring_start[r + 1]; ++pos) {
 				const size_t nxt = pos + 1 < f.ring_start[r + 1] ? pos + 1 : f.ring_start[r];
-				const P2 a = vert(f.idx[pos]), b = vert(f.idx[nxt]);
-				segs.push_back({ a, b });
-				x0 = std::min(x0, a.x);
-				x1 = std::max(x1, a.x);
-				z0 = std::min(z0, a.z);
-				z1 = std::max(z1, a.z);
+				segs.push_back({ vert(f.idx[pos]), vert(f.idx[nxt]) });
 			}
 		}
+		steiner_in(segs, lod, d, m, verts, st);
+	}
+
+	// The samples strictly inside the region bounded by `segs` (even-odd), see steiner().
+	void steiner_in(const std::vector<std::pair<P2, P2>> &segs, int lod, double d, FaceMesh &m,
+			std::vector<CDT::V2d<double>> &verts, Stats &st) const {
+		const int step = params_.lod_step[size_t(lod)];
+		const double margin = params_.steiner_margin * d;
+		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		for (const auto &e : segs) {
+			x0 = std::min({ x0, e.first.x, e.second.x });
+			x1 = std::max({ x1, e.first.x, e.second.x });
+			z0 = std::min({ z0, e.first.z, e.second.z });
+			z1 = std::max({ z1, e.first.z, e.second.z });
+		}
+		(void)x0;
+		(void)x1;
 		const double s = hf_.spacing;
 		const int r0 = std::max(0, int(std::ceil((z0 - hf_.min_z) / (s * step))) * step);
 		const int r1 = std::min(hf_.depth - 1, int(std::floor((z1 - hf_.min_z) / s)));
@@ -490,7 +621,27 @@ public:
 			double ya, yb;
 		};
 		std::vector<Skirt> skirts;
-		for (uint32_t fi : job.faces) {
+		if (job.lod >= params_.own_lods) {
+			FaceMesh m;
+			if (outline(job, m, st)) {
+				SurfaceBuilder &b = sb[KIND_TERRAIN];
+				std::vector<int32_t> ids(m.p.size(), -1);
+				auto id = [&](uint32_t l) {
+					if (ids[l] < 0) {
+						ids[l] = b.vertex(m.p[l].x, m.y[l], m.p[l].z, true,
+								colour(KIND_TERRAIN, ClassInfo(), false, m.p[l].x, m.y[l], m.p[l].z, job.lod));
+					}
+					return ids[l];
+				};
+				for (size_t t = 0; t + 2 < m.tris.size(); t += 3) {
+					b.triangle(id(m.tris[t]), id(m.tris[t + 1]), id(m.tris[t + 2]));
+				}
+				for (const auto &e : m.boundary) {
+					skirts.push_back({ KIND_TERRAIN, m.p[e.first], m.p[e.second], m.y[e.first], m.y[e.second] });
+				}
+			}
+		}
+		for (uint32_t fi : job.lod >= params_.own_lods ? std::vector<uint32_t>() : job.faces) {
 			const Face &f = part_.faces[fi];
 			const ClassInfo &ci = info(f);
 			FaceMesh m;
@@ -666,6 +817,7 @@ private:
 	const Params &params_;
 	Edges edges_;
 	Stats global_;
+	std::vector<int64_t> chunk_of_;
 };
 
 } // namespace
@@ -830,17 +982,7 @@ std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &c
 		if (classes[f.cls].role == Role::HOLE) {
 			continue;
 		}
-		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
-		for (size_t pos = 0; pos < f.ring_start[1]; ++pos) {
-			const P2 p = mesher.vert(f.idx[pos]);
-			x0 = std::min(x0, p.x);
-			x1 = std::max(x1, p.x);
-			z0 = std::min(z0, p.z);
-			z1 = std::max(z1, p.z);
-		}
-		const int row = int(std::floor((z0 + z1) * 0.5 / params.chunk_size));
-		const int col = int(std::floor((x0 + x1) * 0.5 / params.chunk_size));
-		by_chunk[{ row, col }].push_back(fi);
+		by_chunk[mesher.chunk_of(f)].push_back(fi);
 	}
 	std::vector<Job> jobs;
 	for (const auto &kv : by_chunk) {
@@ -877,6 +1019,7 @@ std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &c
 			stats->steiner += st[i].steiner;
 			stats->walls += st[i].walls;
 			stats->step_mismatches += jobs[i].lod == 0 ? st[i].step_mismatches : 0;
+			stats->outlines_failed += st[i].outlines_failed;
 			for (const Surface &s : out[i].surfaces) {
 				stats->triangles[out[i].lod] += s.triangle_count();
 			}

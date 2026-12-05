@@ -78,7 +78,7 @@ struct Params {
 	std::array<double, 3> skirt_depth = { 2.0, 6.0, 15.0 }; // m below tile-edge rings (neighbours without the part)
 	int lit_lods = 2; // LODs below this get the street-light glow in the colour alpha
 	int wall_lods = 2; // LODs below this get the walls
-	int own_lods = 2; // LODs below this draw decided faces as their own kind; above, they join the terrain surface
+	int own_lods = 2; // LODs below this mesh every face; from this LOD on a chunk is its outline filled with samples
 	double steiner_margin = 0.1; // of the LOD step: samples closer to a ring edge are left out (no slivers)
 };
 
@@ -123,6 +123,7 @@ struct Stats {
 	size_t nonmanifold_edges = 0; // edges used by more than two face rings
 	size_t boundary_edges = 0; // edges used once (the tile quad: they get skirts)
 	size_t step_mismatches = 0; // terrain-terrain edges whose ends differ (no wall; should be 0)
+	size_t outlines_failed = 0; // coarse-LOD chunk outlines the CDT could not triangulate (chunk left empty)
 	size_t triangles[3] = { 0, 0, 0 }; // per LOD, all surfaces incl. walls and skirts
 };
 
