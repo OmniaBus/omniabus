@@ -27,7 +27,7 @@ static var _textures := {}
 ## `bytes`: the decompressed part, `heights`: its decoded heightfield. Returns stats (empty on
 ## error, with the error pushed).
 static func build(id: String, meta: Dictionary, bytes: PackedByteArray, heights: PackedFloat32Array,
-		parent: Node3D, quality: int) -> Dictionary:
+		parent: Node3D, quality: int, ground := false) -> Dictionary:
 	var w: Variant = meta.get("water")
 	if not w is Dictionary or w.get("encoding") != ENCODING or not _count(w.get("areas")) or not _count(w.get("lines")):
 		push_error("tile %s: tile.json \"water\" needs encoding %s and the counts areas, lines" % [id, ENCODING])
@@ -39,6 +39,9 @@ static func build(id: String, meta: Dictionary, bytes: PackedByteArray, heights:
 	var grid: Dictionary = meta.get("terrain", {}).duplicate()
 	if meta.has("corners"):
 		grid.clip = meta.corners  # area edges on the tile edge keep the importer's vertices
+	if ground:  # the constrained ground (GroundBuilder): LOD 0 samples every 3rd, flat ground every 6th within 5 cm
+		grid.ground_step = 3
+		grid.ground_tol = 0.05
 	var chunks := builder.build(bytes, int(w.areas), int(w.lines), heights, grid)
 	var stats := builder.get_last_stats()
 	if stats.is_empty():

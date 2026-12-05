@@ -145,6 +145,10 @@ std::vector<ChunkMesh> mesh_terrain(const Heightfield &hf, const GroundCover *gr
 // Things drawn just above the ground (water strips) use it so the mesh never covers them.
 double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z);
 
+// The higher of the two triangulations of the grid of every `step`-th sample (from the first) at
+// (x, z): whatever diagonal a mesh of those samples takes, it is not above this.
+double grid_envelope(const Heightfield &hf, int step, double x, double z);
+
 // Edges of a polygon (x, z per vertex) sorted for a scanline fill along increasing z.
 struct EdgeTable {
 	struct Edge {

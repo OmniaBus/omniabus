@@ -81,6 +81,11 @@ struct MeshParams {
 	// Finest terrain mesh, so strips stay above it (null: strips at their given height).
 	const terrain::Heightfield *terrain = nullptr;
 	terrain::MeshParams terrain_params;
+	// > 0: the tile's ground is the constrained ground mesh (ADR 0018) with heightfield samples
+	// every `ground_step` samples, triangulated either way: strips stay above both diagonals of
+	// that grid plus ground_tol (the coarse LOD 0 grid on flat ground) instead of the terrain mesh.
+	int ground_step = 0;
+	double ground_tol = 0.0;
 };
 
 // One chunk of water. Positions relative to (centre_x, 0, centre_z), triangles clockwise seen

@@ -242,3 +242,48 @@ func test_failed_face_keeps_the_old_terrain_and_roads() -> void:
 	assert_true(_meshes(west, "roads*").size() > 0, "meshes.glb's roads stay")
 	assert_true(_meshes(west, "terrain_*_lod0").size() > 0, "the heightfield terrain is drawn")
 
+
+
+func test_lod0_and_collision_stream_with_the_bus() -> void:
+	_load()
+	var west := _tile(WEST)
+	var col: Node = west.get_node("TerrainCollision")
+	assert_eq(_meshes(west, "terrain_*_lod0").size(), 4, "LOD 0 around the start")
+	assert_eq(col.get_child_count(), 4, "collision around the start")
+	var lod1: MeshInstance3D = _meshes(west, "terrain_*_lod1")[0]
+	assert_eq(lod1.visibility_range_begin, TILE_WORLD.LOD_RANGES.lod1.x, "LOD 1 starts where LOD 0 ends")
+	# The bus drives far away: LOD 0 and collision are freed, LOD 1 is drawn from 0 m.
+	var bus: Node3D = _world.get_node(_world.bus_path)
+	bus.position = Vector3(5000.0, 0.0, 0.0)
+	_world._ground_update(true)
+	await tree.process_frame
+	assert_eq(_meshes(west, "terrain_*_lod0").size(), 0, "LOD 0 freed far from the bus")
+	assert_eq(col.get_child_count(), 0, "collision freed far from the bus")
+	assert_eq(lod1.visibility_range_begin, 0.0, "without LOD 0, LOD 1 is drawn from 0 m")
+	assert_eq(_world.ground_stats().prepared, 0, "the tile's prepared ground is released")
+	# Back: prepared again on the way, LOD 0 and collision rebuilt, the same as before.
+	bus.position = Vector3.ZERO
+	_world._ground_update()  # urgent: the bus stands on a chunk without collision
+	assert_false(_world.ground_pending(), "nothing left to stream at the start")
+	assert_eq(_meshes(west, "terrain_*_lod0").size(), 4, "LOD 0 back")
+	assert_eq(col.get_child_count(), 4, "collision back")
+	assert_eq(lod1.visibility_range_begin, TILE_WORLD.LOD_RANGES.lod1.x, "LOD 1 starts at the LOD 0 distance again")
+	var road := _meshes(west, "roads_ground_*_lod0")[0] as MeshInstance3D
+	assert_eq(road.material_override, _world._materials.roads, "streamed roads take the asphalt material")
+	var road_y := _ground_y(-30.0, 1.5)
+	assert_false(is_nan(road_y), "the rebuilt collision is hit")
+
+
+func test_seamless_sides_follow_the_neighbours_with_ground() -> void:
+	var has := func(id: String) -> bool: return id in ["14/10/19", "14/11/20"]
+	# Sides: north (y - 1), east (x + 1), south (y + 1), west (x - 1).
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has), 0b0011, "north and east neighbours have ground")
+	assert_eq(TILE_WORLD.seamless_sides("14/0/0", func(_id: String) -> bool: return false), 0)
+	assert_eq(TILE_WORLD.seamless_sides("bad", has), 0)
+
+
+func test_ground_need() -> void:
+	var pts := [[Vector2(0, 0), 100.0]]
+	assert_true(TILE_WORLD.ground_need(Vector2(200, 0), 256.0, pts) < 0.0, "a chunk whose corner is within reach is needed")
+	assert_true(TILE_WORLD.ground_need(Vector2(600, 0), 256.0, pts) > 0.0, "a far chunk is not")
+	assert_eq(TILE_WORLD.ground_need(Vector2(0, 0), 256.0, []), INF, "nothing to follow: nothing needed")

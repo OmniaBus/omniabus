@@ -451,6 +451,26 @@ size_t estimate_vertices(const Heightfield &hf, const MeshParams &params) {
 	return total;
 }
 
+double grid_envelope(const Heightfield &hf, int step, double x, double z) {
+	if (hf.width < 2 || hf.depth < 2 || hf.h.size() != size_t(hf.width) * size_t(hf.depth) || step < 1 ||
+			!(hf.spacing > 0.0) || !std::isfinite(x) || !std::isfinite(z)) {
+		return 0.0;
+	}
+	auto cell = [&](double f, int n, int &lo, int &hi) {
+		f = std::clamp(f, 0.0, double(n - 1));
+		lo = std::min(int(f) / step * step, (n - 2) / step * step);
+		hi = std::min(lo + step, n - 1);
+		return std::clamp((f - lo) / (hi - lo), 0.0, 1.0);
+	};
+	int ra, rb, ca, cb;
+	const double tz = cell((z - hf.min_z) / hf.spacing, hf.depth, ra, rb);
+	const double tx = cell((x - hf.min_x) / hf.spacing, hf.width, ca, cb);
+	const double a = hf.at(ra, ca), b = hf.at(ra, cb), c = hf.at(rb, ca), d = hf.at(rb, cb);
+	const double bc = tx + tz <= 1.0 ? a + tx * (b - a) + tz * (c - a) : d + (1.0 - tx) * (c - d) + (1.0 - tz) * (b - d);
+	const double ad = tx >= tz ? a + tx * (b - a) + tz * (d - b) : a + tz * (c - a) + tx * (d - c);
+	return std::max(bc, ad);
+}
+
 double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z) {
 	if (hf.width < 2 || hf.depth < 2 || hf.h.size() != size_t(hf.width) * size_t(hf.depth) || lod < 0 ||
 			lod >= static_cast<int>(params.lod_spacing.size()) || !(hf.spacing > 0.0) || !std::isfinite(hf.spacing)) {

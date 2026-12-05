@@ -516,7 +516,10 @@ void mesh_strip(const Line &line, Builder &b) {
 			const double x = pts[i].x + rx * off, z = pts[i].z + rz * off;
 			double y = pts[i].y;
 			if (b.params.terrain != nullptr) {
-				y = std::max(y, terrain::mesh_height(*b.params.terrain, b.params.terrain_params, 0, x, z) + b.params.lift);
+				const double ground = b.params.ground_step > 0
+						? terrain::grid_envelope(*b.params.terrain, b.params.ground_step, x, z) + b.params.ground_tol
+						: terrain::mesh_height(*b.params.terrain, b.params.terrain_params, 0, x, z);
+				y = std::max(y, ground + b.params.lift);
 			}
 			row_pos[size_t(k)] = { x, y, z };
 		}

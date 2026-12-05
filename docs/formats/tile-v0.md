@@ -379,24 +379,47 @@ inside and without FMA contraction): decided faces from their ring vertices only
 inside); terrain faces plus the heightfield samples of the LOD step strictly inside (farther than
 a tenth of the step from the rings), their ring edges split where they cross a grid line of the
 step (bilinear heights there) unless the edge is shared with a decided face. LODs: every 3rd /
-10th / 40th sample (4.8 / 16 / 64 m at 1.6 m) with every face at LOD 0–1; LOD 2 is a chunk's
-outline (tile edges, holes, chunk lines) filled with the samples and heightfield heights only
-(roads are narrower than 64 m; beyond 1200 m they show only in the ground-cover colours). Where two faces meet with
-different heights a vertical wall faces the lower side (kerbs, `kerbs_ground_*`). Edges on the
-tile quad get skirts (2 / 6 / 15 m) against the neighbours' terrain. Meshes per 256 m chunk:
-`terrain_<row>_<col>_lod<k>` (ground-cover colours, street-light glow at LOD 0–1),
-`roads_ground_…` (road, paved), `sidewalks_ground_…` (sidewalk, path, paving),
-`kerbs_ground_…`; row/col = floor(z or x / 256) of the tile frame. All kinds of a chunk switch
-LOD at the same distance as the terrain. The LOD 0 triangles of a chunk (walls included, skirts
-not) are its collision (`ConcavePolygonShape3D` per chunk in `TerrainCollision`); the tile's
-heightfield collision is not built, nor the layer-0 `roads_*`, `sidewalks_*`, `kerbs_*` meshes of
-`meshes.glb` (drawn or collided) — the `*_elevated_*` ones (bridges, tunnels) stay.
-Crossing ring edges are not resolved: if any face or chunk outline fails to triangulate, the part
-is malformed or meshing aborts (out of memory), the whole tile ignores `ground.bin` and keeps its
-heightfield terrain, collision and `meshes.glb` roads. `OMNIABUS_DEBUG_NO_GROUND=1` ignores the
-part (before/after comparisons). Pilot: the collision of
-every chunk is built at load (the ghost camera of fly mode needs ground everywhere); stage 3 builds
-it near the bus and the ghost only, like road collision today.
+10th / 40th sample (4.8 / 16 / 64 m at 1.6 m). LOD 0 on flat ground: a sample off the 6th-sample
+grid farther than 10 m from the face's rings is left out where it lies within 5 cm of that coarse
+grid's bilinear height. LOD 1 meshes every face with **simplified outlines**: runs of ring edges
+between the same two faces (chains between junction vertices) are simplified by Douglas-Peucker
+(0.25 m across, 5 cm in decided height), the same way for both faces; tile edges, junctions and
+changes between decided and heightfield heights keep their vertices, and a simplified chain that
+would cross or touch another outline (exact test in millimetres) keeps all of its vertices. LOD 2
+is a chunk's outline (tile edges, holes, chunk lines; simplified like LOD 1) filled with the
+samples and heightfield heights only (roads are narrower than 64 m; beyond 1200 m they show only
+in the ground-cover colours). Where two faces meet with different heights a vertical wall faces
+the lower side (kerbs, `kerbs_ground_*`; LOD 0 only).
+
+**Tile edges (stage 3).** An edge used by one face only lies on the tile quad. If both its ends
+carry decided heights (the importer writes the same vertices and heights on both sides of a shared
+edge), it is never split and keeps its vertices and heights at every LOD (LOD 2 included), so
+neighbouring tiles meet exactly whatever LOD each shows; on a quad side whose neighbour tile has
+its own `ground.bin` it gets no skirt. Other tile-edge rings (heightfield ends, e.g. a pilot
+region) are split like any terrain edge and get skirts (2 / 6 / 15 m). Chunk lines inside a tile
+keep their skirts (neighbouring chunks may show different LODs).
+
+Meshes per 256 m chunk: `terrain_<row>_<col>_lod<k>` (ground-cover colours, street-light glow at
+LOD 0–1), `roads_ground_…` (road, paved), `sidewalks_ground_…` (sidewalk, path, paving),
+`kerbs_ground_…`; row/col = floor(z or x / 256) of the tile frame. All kinds of a chunk switch LOD
+at the same distance as the terrain. The tile's heightfield collision is not built, nor the
+layer-0 `roads_*`, `sidewalks_*`, `kerbs_*` meshes of `meshes.glb` (drawn or collided) — the
+`*_elevated_*` ones (bridges, tunnels) stay.
+
+**Streaming (stage 3).** At load every chunk gets LOD 1 and 2; LOD 0 and the collision (the LOD 0
+triangles of the chunk, walls included, skirts not, a `ConcavePolygonShape3D` per chunk in
+`TerrainCollision`) are built on a worker thread only for chunks within reach of the camera (LOD 0
+view distance + 150 m), the bus and the fly-mode ghost (250 m), and freed 200 m beyond that. Until
+a chunk has its LOD 0, its LOD 1 is drawn from 0 m. A chunk is meshed the same whether alone or
+with its whole tile. A tile's prepared part (decoded, outlines simplified) is kept only while it
+has chunks near, else prepared again on demand. Water strips on a ground tile stay above both
+diagonals of the LOD 0 sample grid plus 5 cm.
+
+Crossing ring edges are not resolved: if a face or chunk outline fails to triangulate at load
+(LOD 1/2, or LOD 0 near the start), the part is malformed or meshing aborts (out of memory), the
+whole tile ignores `ground.bin` and keeps its heightfield terrain, collision and `meshes.glb`
+roads; a chunk whose streamed LOD 0 fails keeps its LOD 1 from 0 m and collides with it.
+`OMNIABUS_DEBUG_NO_GROUND=1` ignores the part (before/after comparisons).
 
 ### Bridges and tunnels in the game (not part of the format)
 

@@ -71,6 +71,8 @@ Array WaterBuilder::build(const PackedByteArray &water, int64_t areas, int64_t l
 		}
 		hf.h.assign(heights.ptr(), heights.ptr() + heights.size());
 		params.terrain = &hf;
+		params.ground_step = int(int64_t(terrain.get("ground_step", 0)));
+		params.ground_tol = double(terrain.get("ground_tol", 0.0));
 	}
 	ow::MeshStats stats;
 	const std::vector<ow::WaterChunk> chunks = ow::mesh_water(data, params, &stats);
