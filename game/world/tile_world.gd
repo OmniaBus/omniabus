@@ -898,7 +898,7 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 	var st := builder.get_last_stats()
 	if built.is_empty() or int(st.get("faces_failed", 0)) > 0 or int(st.get("outlines_failed", 0)) > 0:
 		# A face that failed to triangulate would be a hole in the drawn ground and its collision.
-		push_warning("tile %s: ground.bin ignored (%d faces, %d chunk outlines failed), the tile keeps its terrain and road meshes"
+		push_warning("tile %s: ground.bin ignored (%d face triangulations over all LODs, %d chunk outlines failed), the tile keeps its terrain and road meshes"
 			% [id, int(st.get("faces_failed", 0)), int(st.get("outlines_failed", 0))])
 		return {}
 	for mi: Node in parent.find_children("*", "MeshInstance3D", true, false):

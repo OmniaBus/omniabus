@@ -391,7 +391,10 @@ LOD at the same distance as the terrain. The LOD 0 triangles of a chunk (walls i
 not) are its collision (`ConcavePolygonShape3D` per chunk in `TerrainCollision`); the tile's
 heightfield collision is not built, nor the layer-0 `roads_*`, `sidewalks_*`, `kerbs_*` meshes of
 `meshes.glb` (drawn or collided) — the `*_elevated_*` ones (bridges, tunnels) stay.
-`OMNIABUS_DEBUG_NO_GROUND=1` ignores the part (before/after comparisons). Pilot: the collision of
+Crossing ring edges are not resolved: if any face or chunk outline fails to triangulate, the part
+is malformed or meshing aborts (out of memory), the whole tile ignores `ground.bin` and keeps its
+heightfield terrain, collision and `meshes.glb` roads. `OMNIABUS_DEBUG_NO_GROUND=1` ignores the
+part (before/after comparisons). Pilot: the collision of
 every chunk is built at load (the ghost camera of fly mode needs ground everywhere); stage 3 builds
 it near the bus and the ghost only, like road collision today.
 
