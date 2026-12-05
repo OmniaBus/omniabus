@@ -3,6 +3,10 @@
 - **Status:** Accepted (2026-12-04, by the maintainer: all ten recommendations; see
   "Decisions" at the end). Open action for the maintainer: read GitHub's current Actions
   terms (§4, "GitHub terms").
+- **Partly superseded by [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)**
+  (proposed 2026-12-05): §2 (recipes, entries, folds, warming), §4 (build service,
+  client-triggered builds) and §5 (lazy shards) are replaced for now by one global tile index
+  and build areas; §1 is kept with a weekly cadence and its own CDN pointer; §3 and §6 stay.
 - **Date:** 2026-12-03 (accepted 2026-12-04)
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN), ADR 0012 (z14 grid,
   content-addressed parts, region manifests, releases, ODbL), ADR 0014 (regional styles,
