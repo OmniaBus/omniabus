@@ -39,9 +39,11 @@ static func build(id: String, meta: Dictionary, bytes: PackedByteArray, heights:
 	var grid: Dictionary = meta.get("terrain", {}).duplicate()
 	if meta.has("corners"):
 		grid.clip = meta.corners  # area edges on the tile edge keep the importer's vertices
-	if ground:  # the constrained ground (GroundBuilder): LOD 0 samples every 3rd, flat ground every 6th within 5 cm
-		grid.ground_step = 3
-		grid.ground_tol = 0.05
+	if ground:  # the constrained ground: strips stay above its LOD 0 sample grid (GroundBuilder.lod0_grid)
+		var g := GroundBuilder.lod0_grid()
+		grid.ground_step = g.step
+		grid.ground_coarse = g.coarse_step
+		grid.ground_tol = g.coarse_tol
 	var chunks := builder.build(bytes, int(w.areas), int(w.lines), heights, grid)
 	var stats := builder.get_last_stats()
 	if stats.is_empty():

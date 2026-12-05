@@ -517,7 +517,7 @@ void mesh_strip(const Line &line, Builder &b) {
 			double y = pts[i].y;
 			if (b.params.terrain != nullptr) {
 				const double ground = b.params.ground_step > 0
-						? terrain::ground_ceiling(*b.params.terrain, b.params.ground_step, b.params.ground_tol, x, z)
+						? terrain::ground_ceiling(*b.params.terrain, b.params.ground_step, b.params.ground_coarse, b.params.ground_tol, x, z)
 						: terrain::mesh_height(*b.params.terrain, b.params.terrain_params, 0, x, z);
 				y = std::max(y, ground + b.params.lift);
 			}

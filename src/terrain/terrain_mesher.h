@@ -150,11 +150,11 @@ double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, dou
 double grid_envelope(const Heightfield &hf, int step, double x, double z);
 
 // Upper bound for a constrained ground mesh of the heightfield (ADR 0018) around (x, z): the
-// highest of grid_envelope over the full sample grid and every `step`-th and 2 * `step`-th
-// sample (LOD 0 and its coarse grid on flat ground), plus `tol`. Things drawn just above the
+// highest of grid_envelope over the full sample grid and every `step`-th and `coarse`-th sample
+// (LOD 0 and its coarse grid on flat ground: ground::Params lod_step[0], coarse_step), plus `tol`. Things drawn just above the
 // ground (water strips) use it. Not covered: triangles at face rings (decided heights, and split
 // points on ring edges at fine heightfield heights between the LOD 0 samples).
-double ground_ceiling(const Heightfield &hf, int step, double tol, double x, double z);
+double ground_ceiling(const Heightfield &hf, int step, int coarse, double tol, double x, double z);
 
 // Edges of a polygon (x, z per vertex) sorted for a scanline fill along increasing z.
 struct EdgeTable {

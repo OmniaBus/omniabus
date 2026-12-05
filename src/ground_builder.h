@@ -57,6 +57,10 @@ public:
 	// Heap bytes the prepared state holds.
 	int64_t get_memory() const { return int64_t(mesher.memory()); }
 
+	// The LOD 0 sample grid the mesher uses: {step, coarse_step, coarse_tol} (things drawn just
+	// above the ground, e.g. water strips, bound themselves by it).
+	static Dictionary lod0_grid();
+
 	// prepare() + mesh() of every chunk and LOD + take(); empty on any failure (as before stage 3).
 	Dictionary build(const PackedByteArray &ground, const Dictionary &meta, const PackedFloat32Array &heights,
 			const Dictionary &terrain, const PackedByteArray &classes, const Dictionary &cover,

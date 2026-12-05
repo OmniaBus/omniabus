@@ -630,14 +630,14 @@ void test_stage3() {
 				near_decided = near_decided || (px[k] > 15 && px[k] < 235 && pz[k] > 95 && pz[k] < 125) || px[k] < 5 ||
 						px[k] > 251 || pz[k] < 5 || pz[k] > 251;
 			}
-			if (near_decided || py[0] < ot::ground_ceiling(rough, 3, 0.0, px[0], pz[0]) - 1.0) {
+			if (near_decided || py[0] < ot::ground_ceiling(rough, params.lod_step[0], params.coarse_step, 0.0, px[0], pz[0]) - 1.0) {
 				continue; // beside the road (decided heights), or a skirt
 			}
 			for (const double w : { 1.0 / 3.0, 0.5 }) { // centroid and an edge midpoint
 				const double x = w == 0.5 ? (px[0] + px[1]) * 0.5 : (px[0] + px[1] + px[2]) / 3.0;
 				const double y = w == 0.5 ? (py[0] + py[1]) * 0.5 : (py[0] + py[1] + py[2]) / 3.0;
 				const double z = w == 0.5 ? (pz[0] + pz[1]) * 0.5 : (pz[0] + pz[1] + pz[2]) / 3.0;
-				const double e = y - ot::ground_ceiling(rough, 3, 0.05, x, z);
+				const double e = y - ot::ground_ceiling(rough, params.lod_step[0], params.coarse_step, params.coarse_tol, x, z);
 				worst = std::max(worst, e);
 				++tested;
 			}

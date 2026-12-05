@@ -75,6 +75,7 @@ void GroundBuilder::_bind_methods() {
 								 "lamp_heads"),
 			&GroundBuilder::build);
 	ClassDB::bind_method(D_METHOD("get_last_stats"), &GroundBuilder::get_last_stats);
+	ClassDB::bind_static_method("GroundBuilder", D_METHOD("lod0_grid"), &GroundBuilder::lod0_grid);
 }
 
 bool GroundBuilder::prepare(const PackedByteArray &ground, const Dictionary &meta, const PackedFloat32Array &heights,
@@ -259,6 +260,15 @@ Dictionary GroundBuilder::take() {
 	out["collision"] = collision;
 	out["failed"] = failed;
 	return out;
+}
+
+Dictionary GroundBuilder::lod0_grid() {
+	const og::Params p;
+	Dictionary d;
+	d["step"] = p.lod_step[0];
+	d["coarse_step"] = p.coarse_step;
+	d["coarse_tol"] = p.coarse_tol;
+	return d;
 }
 
 void GroundBuilder::release() {

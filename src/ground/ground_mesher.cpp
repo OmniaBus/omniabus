@@ -361,6 +361,7 @@ public:
 	}
 
 	static constexpr size_t MAX_CELL_SEGMENTS = 4096; // simplified segments per 32 m cell tested pairwise
+	static constexpr size_t MAX_PAIR_TESTS = size_t(64) * 1000 * 1000; // per round; beyond it outlines stay whole
 	static constexpr double SIDE_TOL = 0.5; // m: a tile-edge segment this close to a quad side lies on it
 
 	size_t simplified_removed() const { return removed_; }
@@ -1115,7 +1116,9 @@ private:
 			// Unchanged segments are tested against the changed ones in the cells they touch.
 			std::vector<uint8_t> revert(chains.size(), 0);
 			bool any = false;
+			size_t tests = 0;
 			auto test = [&](uint32_t i, uint32_t j) {
+				++tests;
 				const Seg &s = segs[i], &t = segs[j];
 				if (s.chain >= 0 && s.chain == t.chain && (s.a == t.b || s.b == t.a) && !(s.a == t.b && s.b == t.a)) {
 					if (!collinear_overlap(s, t)) {
@@ -1166,6 +1169,14 @@ private:
 						}
 					}
 				}
+			}
+			if (tests > MAX_PAIR_TESTS) { // hostile or absurd density: no simplification at all
+				for (Chain &c : chains) {
+					c.kept.assign(c.v.size(), 1);
+					c.changed = false;
+				}
+				reverted_ = chains.size();
+				break;
 			}
 			if (!any) {
 				break;

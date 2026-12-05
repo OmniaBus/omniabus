@@ -471,8 +471,8 @@ double grid_envelope(const Heightfield &hf, int step, double x, double z) {
 	return std::max(bc, ad);
 }
 
-double ground_ceiling(const Heightfield &hf, int step, double tol, double x, double z) {
-	return std::max({ grid_envelope(hf, 1, x, z), grid_envelope(hf, step, x, z), grid_envelope(hf, 2 * step, x, z) }) + tol;
+double ground_ceiling(const Heightfield &hf, int step, int coarse, double tol, double x, double z) {
+	return std::max({ grid_envelope(hf, 1, x, z), grid_envelope(hf, step, x, z), grid_envelope(hf, std::max(coarse, 1), x, z) }) + tol;
 }
 
 double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z) {
