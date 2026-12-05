@@ -97,8 +97,10 @@ migration (§8).
 - **Required:** `format`, `format_version`, `major`, `generation`, `generated`, `min_game`,
   `tiles` (or `shards`) and `attribution`. **Optional:** `catalogue` (absent: the line picker
   says "Linien noch nicht verfügbar", and the map and fly mode work) and `overview` (absent:
-  the §5.5 fallback background). Work package 1 still publishes the catalogue before the
-  first `index-1` head.
+  the §5.5 fallback background). The first `index-1` head is published by a build run and
+  carries no `catalogue` unless catalogue files were already uploaded: a catalogue run that
+  finds no live head uploads its files only, and the first build publish puts the newest
+  uploaded country list into its head. Every later catalogue run publishes a head itself (§2).
 
 #### 1.2 Tile index `index/1/<sha256>.tiles.json.zst`
 
@@ -163,14 +165,14 @@ compress only to ~half, so an entry is ~0.45–0.5 KB zstd.
 
 #### 1.3 Publishing the head
 
-Only one writer touches `latest/index-1.json`: the publish job of a build or catalogue run in
-the importer repository, in concurrency group `cdn-publish-omniabus-cdn` (shared with today's
+Only one writer at a time touches `latest/index-1.json`: the publish job of a build,
+catalogue or `retire-tiles` run in the importer repository (retire runs steps 1 and 3–6), in concurrency group `cdn-publish-omniabus-cdn` (shared with today's
 `publish-world.yml`). It works in this order:
 
 1. Read the live head and index.
 2. Upload the new parts (`rclone copy --immutable`).
-3. Merge the built tiles into a copy of the index (apply the `v` rule, keep all other
-   entries).
+3. Merge the built tiles into a copy of the index: apply the `v` rule, continue a tile listed
+   in `retired` at `retired v + 1` and remove it from `retired`, and keep all other entries.
 4. Upload the index.
 5. Check that every object the new head names transitively exists.
 6. Upload `heads/1/<sha>.json`, then switch `latest/index-1.json` **last**.
@@ -178,8 +180,9 @@ the importer repository, in concurrency group `cdn-publish-omniabus-cdn` (shared
 A run never removes tiles from the index. Removal is a manual `retire-tiles` dispatch with a
 tile range. It moves the entries into `retired` (tile id → last `v`), and these stay there
 forever (a few bytes each). A tile built again continues at `retired v + 1` and leaves
-`retired`, so `v` never repeats for a tile id. A client treats an installed tile that is not
-in `tiles` as **RETIRED**: it is playable as installed and counts as local for a line (old
+`retired`, so `v` never repeats for a tile id. A client treats an installed tile as **RETIRED** only when its id is in the `retired` map of
+the index, or of the fetched shard that covers it. An installed tile in a shard the client
+did not fetch keeps its last known status. A RETIRED tile is playable as installed and counts as local for a line (old
 tiles are OK). It is never updated, is evicted first, and the map draws it green with a
 dashed outline. GC (ADR 0016 §3) treats every head in `heads/1/` that was live within the last
 90 days, plus the live one, as a root, and keeps everything such a head names transitively:
@@ -437,8 +440,8 @@ static func compute(bus_tile: Vector2i, focus_tile: Vector2i, heading_rad: float
 
 - Setting `world_cache_gb` defaults to **5 GB** (ADR 0012/0016), with a minimum of 0.5 GB and
   "unlimited" allowed. The heads, indexes, catalogue and overview do not count against it.
-- Eviction is least recently used by `lru.cfg` (a tile is "used" when it is loaded or
-  downloaded). It runs after a session ends, after a sync, and before a download that would
+- Eviction removes RETIRED tiles first, then the least recently used by `lru.cfg` (a tile
+  is "used" when it is loaded or downloaded). It runs after a session ends, after a sync, and before a download that would
   exceed the cap. It **never** evicts the loaded scene set (§4.6), the current load or
   prefetch set and the corridor of a running session, pending versions, or pinned tiles.
 - **"Make line available offline"** (line page): pins the union of the line's variant tiles
@@ -482,7 +485,7 @@ chunks, so the contract changes with the next tile format minor (`docs/formats/t
 |---|---|
 | `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {generation, last_sync, online: bool, error}`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
 | `world/cdn/tile_index.gd` (`TileIndex`) | `has(id)`, `entry(id) -> Dictionary`, `ids_in(rect, cc := [])`, `generation`; parses single-file and shard forms |
-| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/RETIRED/UNAVAILABLE` (RETIRED = installed, not in the index' `tiles` (§1.3); MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
+| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/RETIRED/UNAVAILABLE` (RETIRED = installed and listed in `retired` (§1.3); MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
 | `world/cdn/tile_downloader.gd` (`TileDownloader`) | `want(ids: Array, priority: int)`, `cancel_all()`, `progress() -> {tiles, bytes, total_bytes}`; *`tile_ready(id)`, `tile_failed(id, reason)`, `idle`* |
 | `world/cdn/needed_set.gd` (`NeededSet`) | §4.4 |
 | `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes: int}` |
@@ -506,6 +509,7 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
   - **green** = installed and current (also while a newer version waits in `pending/`);
   - **amber/orange** = installed, newer version in the index;
   - **grey** = in the index, not downloaded;
+  - green with a dashed outline = installed but retired from the index (RETIRED, §1.3);
   - no overlay = not built.
 
   Pinned tiles get a pin mark. Tiles excluded by `min_game` (`TOO_NEW`) are hatched.
