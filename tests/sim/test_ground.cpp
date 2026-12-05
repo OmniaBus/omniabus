@@ -217,11 +217,22 @@ void test_decode() {
 	Part far = part;
 	far.xz[0] = 2000000000; // 2000 km east
 	check(!omnia::ground::check(far, hf, params, e) && !e.empty(), "a vertex far off the terrain is refused (" + e + ")");
-	Params fine = params;
-	fine.lod_step[0] = 1;
-	ot::Heightfield big = hf;
-	big.width = big.depth = 4097;
-	check(!omnia::ground::check(part, big, fine, e), "a point budget beyond MAX_POINTS is refused (" + e + ")");
+	// Overlapping copies of a tile-sized face: each gets its own samples, so the estimate counts per face.
+	std::vector<FaceSpec> many(3000, s.faces[0]);
+	std::vector<uint8_t> big_part = encode(s.xz, many);
+	Part overlap;
+	check(decode(big_part.data(), big_part.size(), c, overlap, e), "3000 overlapping faces decode");
+	e.clear();
+	check(!omnia::ground::check(overlap, hf, params, e) && !e.empty(), "overlapping faces exceed the point budget (" + e + ")");
+	// Ring orientation: outer positive, holes negative.
+	std::vector<FaceSpec> f2 = s.faces;
+	std::reverse(f2[1].rings[0].idx.begin(), f2[1].rings[0].idx.end());
+	std::reverse(f2[1].rings[0].h.begin(), f2[1].rings[0].h.end());
+	refused(encode(s.xz, f2), "clockwise outer ring");
+	f2 = s.faces;
+	std::reverse(f2[0].rings[1].idx.begin(), f2[0].rings[1].idx.end());
+	std::reverse(f2[0].rings[1].h.begin(), f2[0].rings[1].h.end());
+	refused(encode(s.xz, f2), "counter-clockwise hole");
 }
 
 void test_mesh() {
@@ -431,7 +442,11 @@ void test_chunks_and_bad_faces() {
 	faces = { { cls("ground"), { { { 0, 1, 2, 3 }, { HF, HF, HF, HF } } } },
 		{ cls("road"), { { { 4, 5, 6, 7 }, { 300000, 300000, 300000, 300000 } } } } };
 	b = encode(xz, faces);
-	check(decode(b.data(), b.size(), c, part, err), "bow tie decodes (the format does not check geometry)");
+	check(!decode(b.data(), b.size(), c, part, err), "a bow tie of zero area is refused (" + err + ")");
+	// A bow tie with a positive net area passes the orientation check: the mesher must cope.
+	xz[15] = mm(130.0); // vertex 7 (100, 120) -> (100, 130)
+	b = encode(xz, faces);
+	check(decode(b.data(), b.size(), c, part, err), "an uneven bow tie decodes (" + err + ")");
 	Stats bad;
 	const std::vector<Chunk> out = mesh_ground(part, c, hf, nullptr, nullptr, params, 1, &bad);
 	check(bad.faces + bad.faces_failed == 2, "both faces handled (" + std::to_string(bad.faces) + " meshed, " +

@@ -42,7 +42,6 @@ enum Kind : uint8_t {
 struct ClassInfo {
 	Role role = Role::TERRAIN;
 	Kind kind = KIND_TERRAIN;
-	std::array<float, 3> far_colour = { 0.36f, 0.48f, 0.27f }; // vertex colour where the LOD merges it into terrain
 };
 
 // The game's look of the class names the importer writes (tile.json ground.classes). Unknown
@@ -67,7 +66,8 @@ struct Part {
 
 // Parses a decompressed `ground.bin` v1. Every count is checked against the bytes left; a bad
 // magic or version, a class >= classes.size(), a face without rings, a ring with fewer than 3
-// vertices, an index >= the vertex count, a HEIGHTFIELD height on a DECIDED face, a coordinate
+// vertices, an index >= the vertex count, an outer ring without positive or a hole without
+// negative x/z area, a HEIGHTFIELD height on a DECIDED face, a coordinate
 // or trailing bytes refuse the whole part (false, `error` says why).
 bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error);
 
@@ -123,13 +123,15 @@ struct Stats {
 	size_t nonmanifold_edges = 0; // edges used by more than two face rings
 	size_t boundary_edges = 0; // edges used once (the tile quad: they get skirts)
 	size_t step_mismatches = 0; // terrain-terrain edges whose ends differ (no wall; should be 0)
+	bool aborted = false; // out of memory or no threads: no chunks at all
 	size_t outlines_failed = 0; // coarse-LOD chunk outlines the CDT could not triangulate (chunk left empty)
 	size_t triangles[3] = { 0, 0, 0 }; // per LOD, all surfaces incl. walls and skirts
 };
 
 // Meshes every face in chunks of `params.chunk_size` and `params.lods` LODs. `ground` and
 // `lamps` may be null. Deterministic and independent of `threads` (<= 1: calling thread).
-// Chunks come ordered by row, column, LOD; chunks without any face are left out.
+// Chunks come ordered by row, column, LOD; chunks without any face are left out. Nothing is
+// thrown: if meshing aborts (out of memory, no threads) the result is empty and stats->aborted.
 std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
 		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
 		Stats *stats = nullptr);

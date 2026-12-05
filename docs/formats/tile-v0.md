@@ -368,7 +368,8 @@ F times: u8 class (index into tile.json ground.classes), u8 reserved, u16 R ring
 
 A reader refuses (skips) the part on a bad magic or version, a class ≥ the class count, a face
 without rings, a ring with fewer than 3 vertices, an index ≥ V, a heightfield height on a decided
-face, trailing bytes, a vertex more than 16 m off the terrain grid or more than 8 M points to mesh.
+face, an outer ring without positive or a hole without negative x/z area, trailing bytes, a vertex
+more than 16 m off the terrain grid or more than 8 M points to mesh (counted per face).
 
 ### The constrained ground in the game (not part of the format)
 
@@ -378,8 +379,9 @@ inside and without FMA contraction): decided faces from their ring vertices only
 inside); terrain faces plus the heightfield samples of the LOD step strictly inside (farther than
 a tenth of the step from the rings), their ring edges split where they cross a grid line of the
 step (bilinear heights there) unless the edge is shared with a decided face. LODs: every 3rd /
-10th / 40th sample (4.8 / 16 / 64 m at 1.6 m); LOD 2 draws the decided faces inside the terrain
-surface (grey vertex colour), LOD 0–1 keep them as their own meshes. Where two faces meet with
+10th / 40th sample (4.8 / 16 / 64 m at 1.6 m) with every face at LOD 0–1; LOD 2 is a chunk's
+outline (tile edges, holes, chunk lines) filled with the samples and heightfield heights only
+(roads are narrower than 64 m; beyond 1200 m they show only in the ground-cover colours). Where two faces meet with
 different heights a vertical wall faces the lower side (kerbs, `kerbs_ground_*`). Edges on the
 tile quad get skirts (2 / 6 / 15 m) against the neighbours' terrain. Meshes per 256 m chunk:
 `terrain_<row>_<col>_lod<k>` (ground-cover colours, street-light glow at LOD 0–1),
@@ -389,7 +391,9 @@ LOD at the same distance as the terrain. The LOD 0 triangles of a chunk (walls i
 not) are its collision (`ConcavePolygonShape3D` per chunk in `TerrainCollision`); the tile's
 heightfield collision is not built, nor the layer-0 `roads_*`, `sidewalks_*`, `kerbs_*` meshes of
 `meshes.glb` (drawn or collided) — the `*_elevated_*` ones (bridges, tunnels) stay.
-`OMNIABUS_DEBUG_NO_GROUND=1` ignores the part (before/after comparisons).
+`OMNIABUS_DEBUG_NO_GROUND=1` ignores the part (before/after comparisons). Pilot: the collision of
+every chunk is built at load (the ghost camera of fly mode needs ground everywhere); stage 3 builds
+it near the bus and the ghost only, like road collision today.
 
 ### Bridges and tunnels in the game (not part of the format)
 

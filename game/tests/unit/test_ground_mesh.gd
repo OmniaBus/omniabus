@@ -90,7 +90,16 @@ func test_ground_tile_draws_one_mesh_instead_of_terrain_and_roads() -> void:
 	var road: MeshInstance3D = _meshes(west, "roads_ground_*_lod0")[0]
 	assert_eq(road.material_override, _world._materials.roads, "roads take the asphalt material")
 	assert_eq(road.visibility_range_end, TILE_WORLD.LOD_RANGES.lod0.y, "road LOD 0 switches with the terrain")
-	assert_true(road.has_meta("terrain_lod"), "graphics settings move its LOD distance too")
+	var g := game()
+	var keep: int = g.settings.terrain_quality
+	g.settings.terrain_quality = 0
+	g.apply_terrain_quality(_world)
+	var q: Dictionary = g.TERRAIN_QUALITY[0]
+	assert_eq(road.visibility_range_end, float(q.lod0), "graphics settings move its LOD distance too")
+	var road1: MeshInstance3D = _meshes(west, "roads_ground_*_lod1")[0]
+	assert_eq(road1.visibility_range_begin, float(q.lod0), "LOD 1 roads follow the same setting")
+	g.settings.terrain_quality = keep
+	g.apply_terrain_quality(_world)
 
 
 func test_the_ground_collides_with_the_same_triangles() -> void:

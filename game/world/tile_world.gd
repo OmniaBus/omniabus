@@ -480,7 +480,7 @@ func _prepare_tile(id: String) -> Dictionary:
 		return p
 	var holes: Array = built.get_holes() if built else []
 	var heights := PackedFloat32Array()
-	p.error = _decode_terrain(meta, region.part(id, "terrain.bin", false), heights, holes, p)
+	p.error = _decode_terrain(meta, region.part(id, "terrain.bin", false), heights)
 	if p.error != OK:
 		return p
 	t = _time(ms, "terrain decode", t)
@@ -508,12 +508,13 @@ func _prepare_tile(id: String) -> Dictionary:
 	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
 	var ground := _build_ground(id, meta, heights, heads, scene, ms)
 	if ground.is_empty():
+		p.collision = terrain_collision_pieces(meta.terrain,
+			heights if holes.is_empty() else StructureBuilder.collision_heights(heights, meta.terrain, holes))
 		p.error = _build_terrain_meshes(id, meta, heights, heads, scene, holes, ms)
 		if p.error != OK:
 			return p
 		t = _time(ms, "terrain meshes", t)
 	else:
-		p.collision = []  # the ground's own triangles collide instead of the heightfield
 		p.ground_collision = ground.collision
 		node.set_meta("ground_mesh", true)
 		t = _time(ms, "ground mesh", t)
@@ -805,11 +806,8 @@ static func _arr3(v: Vector3) -> PackedFloat32Array:
 	return PackedFloat32Array([v.x, v.y, v.z])
 
 
-## Decodes `terrain.bin` into `heights` (resized in place) and puts its collision, open at the
-## terrain `holes` (tunnel portals, StructureLayer), into `out.collision` (terrain_collision_pieces).
-## Worker-thread safe.
-func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array, holes: Array,
-		out: Dictionary) -> Error:
+## Decodes `terrain.bin` into `heights` (resized in place). Worker-thread safe.
+func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array) -> Error:
 	var t: Dictionary = meta.get("terrain", {})
 	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
 	if t.get("encoding") != encoding:
@@ -826,8 +824,6 @@ func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedF
 	if decoded.size() != width * depth:
 		return ERR_FILE_CORRUPT
 	heights.append_array(decoded)  # packed arrays are passed by reference
-	out.collision = terrain_collision_pieces(t,
-		decoded if holes.is_empty() else StructureBuilder.collision_heights(decoded, t, holes))
 	return OK
 
 
@@ -917,6 +913,7 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 		mi.mesh = c.mesh
 		mi.position = c.position
 		mi.custom_aabb = union[c.position]
+		mi.set_meta("ground_lod", int(c.lod))  # visibility and collision tell the ground mesh by this
 		parent.add_child(mi)
 	var st := builder.get_last_stats()
 	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms)
@@ -1049,7 +1046,7 @@ func _queue_near_collision() -> void:
 			if name.begins_with("buildings"):
 				if not OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
 					_collision_jobs.append([n, node.get_node("BuildingCollision"), node])
-			elif name.contains("_ground_"):
+			elif n.has_meta("ground_lod"):
 				continue  # the constrained ground collides through TerrainCollision
 			elif name.begins_with("roads") or name.begins_with("sidewalks") or name.begins_with("kerbs"):
 				_collision_jobs.append([n, node.get_node("RoadCollision"), node])
@@ -1083,7 +1080,7 @@ func _apply_visibility_ranges(root: Node) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		var n := String(mi.name)
-		if n.begins_with("terrain") or n.contains("_ground_"):  # the constrained ground switches LODs with the terrain
+		if n.begins_with("terrain") or mi.has_meta("ground_lod"):  # the constrained ground switches LODs with the terrain
 			var lod := n.get_slice("_", n.get_slice_count("_") - 1)
 			var r: Vector2 = LOD_RANGES.get(lod, Vector2.ZERO)
 			if LOD_RANGES.has(lod):

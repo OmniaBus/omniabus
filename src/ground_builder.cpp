@@ -133,6 +133,10 @@ Dictionary GroundBuilder::build(const PackedByteArray &ground, const Dictionary 
 	const std::vector<og::Chunk> chunks =
 			og::mesh_ground(part, infos, hf, has_cover ? &gc : nullptr, &lamps, params, threads, &st);
 	const double mesh_ms = ms_since(start);
+	if (st.aborted) {
+		UtilityFunctions::push_error("ground.bin: meshing aborted (out of memory or no worker threads)");
+		return {};
+	}
 
 	const auto upload = std::chrono::steady_clock::now();
 	Array meshes, collision;

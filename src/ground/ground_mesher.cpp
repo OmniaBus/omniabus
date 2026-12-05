@@ -586,20 +586,16 @@ public:
 		}
 	}
 
-	std::array<float, 4> colour(Kind kind, const ClassInfo &ci, bool merged, double x, double y, double z, int lod) const {
+	std::array<float, 4> colour(Kind kind, double x, double y, double z, int lod) const {
 		std::array<float, 4> c = { 1.0f, 1.0f, 1.0f, 0.0f };
 		if (kind == KIND_TERRAIN) {
-			std::array<float, 3> rgb = merged ? ci.far_colour : (ground_ ? ground_->colour_at(x, z) : terrain::DEFAULT_GROUND);
+			const std::array<float, 3> rgb = ground_ ? ground_->colour_at(x, z) : terrain::DEFAULT_GROUND;
 			c = { rgb[0], rgb[1], rgb[2], 0.0f };
 		}
 		if (lamps_ && lod < params_.lit_lods) {
 			c[3] = lamps_->at(x, y, z);
 		}
 		return c;
-	}
-
-	Kind kind_at(const ClassInfo &ci, int lod) const {
-		return lod < params_.own_lods ? ci.kind : KIND_TERRAIN;
 	}
 
 	void run(const Job &job, Chunk &out, Stats &st) const {
@@ -629,7 +625,7 @@ public:
 				auto id = [&](uint32_t l) {
 					if (ids[l] < 0) {
 						ids[l] = b.vertex(m.p[l].x, m.y[l], m.p[l].z, true,
-								colour(KIND_TERRAIN, ClassInfo(), false, m.p[l].x, m.y[l], m.p[l].z, job.lod));
+								colour(KIND_TERRAIN, m.p[l].x, m.y[l], m.p[l].z, job.lod));
 					}
 					return ids[l];
 				};
@@ -655,14 +651,13 @@ public:
 				++st.faces;
 				st.faces_resolved += m.resolved ? 1 : 0;
 			}
-			const Kind kind = kind_at(ci, job.lod);
-			const bool merged = ci.role == Role::DECIDED && kind == KIND_TERRAIN;
+			const Kind kind = ci.kind;
 			SurfaceBuilder &b = sb[kind];
 			std::vector<int32_t> ids(m.p.size(), -1);
 			auto id = [&](uint32_t l) {
 				if (ids[l] < 0) {
-					ids[l] = b.vertex(m.p[l].x, m.y[l], m.p[l].z, m.from_hf[l] != 0 && !merged,
-							colour(kind, ci, merged, m.p[l].x, m.y[l], m.p[l].z, job.lod));
+					ids[l] = b.vertex(m.p[l].x, m.y[l], m.p[l].z, m.from_hf[l] != 0,
+							colour(kind, m.p[l].x, m.y[l], m.p[l].z, job.lod));
 				}
 				return ids[l];
 			};
@@ -697,7 +692,7 @@ public:
 			// The face lies left of a -> b (x/z counter-clockwise): the skirt faces right, outwards.
 			const std::array<double, 3> n = { dz / len, 0.0, -dx / len };
 			SurfaceBuilder &b = sb[k.kind];
-			const std::array<float, 4> rgba = colour(k.kind, ClassInfo(), false, k.a.x, k.ya, k.a.z, job.lod);
+			const std::array<float, 4> rgba = colour(k.kind, k.a.x, k.ya, k.a.z, job.lod);
 			const int32_t a0 = b.loose(k.a.x, k.ya, k.a.z, n, rgba), b0 = b.loose(k.b.x, k.yb, k.b.z, n, rgba);
 			const int32_t a1 = b.loose(k.a.x, k.ya - depth, k.a.z, n, rgba), b1 = b.loose(k.b.x, k.yb - depth, k.b.z, n, rgba);
 			quad(b, a0, b0, b1, a1, n);
@@ -783,7 +778,7 @@ public:
 				// f lies left of a -> c: a wall facing g (lower f) faces left, else right.
 				const std::array<double, 3> left = { -dz / len, 0.0, dx / len };
 				const std::array<double, 3> right = { dz / len, 0.0, -dx / len };
-				const std::array<float, 4> rgba = colour(KIND_WALL, ClassInfo(), false, a.x, std::max(fa, ga), a.z, job.lod);
+				const std::array<float, 4> rgba = colour(KIND_WALL, a.x, std::max(fa, ga), a.z, job.lod);
 				if (job.lod == 0) {
 					++st.walls;
 				}
@@ -825,13 +820,13 @@ private:
 ClassInfo class_info(const std::string &name) {
 	ClassInfo c;
 	if (name == "road") {
-		c = { Role::DECIDED, KIND_ROAD, { 0.30f, 0.30f, 0.31f } };
+		c = { Role::DECIDED, KIND_ROAD };
 	} else if (name == "sidewalk" || name == "path") {
-		c = { Role::DECIDED, KIND_SIDEWALK, { 0.50f, 0.49f, 0.47f } };
+		c = { Role::DECIDED, KIND_SIDEWALK };
 	} else if (name == "paved") {
-		c = { Role::TERRAIN, KIND_ROAD, { 0.40f, 0.40f, 0.40f } };
+		c = { Role::TERRAIN, KIND_ROAD };
 	} else if (name == "paving") {
-		c = { Role::TERRAIN, KIND_SIDEWALK, { 0.50f, 0.49f, 0.47f } };
+		c = { Role::TERRAIN, KIND_SIDEWALK };
 	} else if (name == "hole") {
 		c.role = Role::HOLE;
 	}
@@ -920,6 +915,17 @@ bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &clas
 				f.idx.push_back(v);
 			}
 			off += size_t(n) * 4;
+			// Outer ring: positive shoelace area in x/z, holes negative (walls and skirts face by it).
+			double area = 0.0;
+			const size_t first = f.idx.size() - n;
+			for (size_t k = 0; k < n; ++k) {
+				const size_t a = f.idx[first + k], b = f.idx[first + (k + 1) % n];
+				area += double(out.xz[a * 2]) * double(out.xz[b * 2 + 1]) - double(out.xz[b * 2]) * double(out.xz[a * 2 + 1]);
+			}
+			if (r == 0 ? !(area > 0.0) : !(area < 0.0)) {
+				error = "ground face " + std::to_string(fi) + " ring " + std::to_string(r) + " has the wrong orientation";
+				return false;
+			}
 			for (uint32_t k = 0; k < n; ++k) {
 				const int32_t h = rd_i32(data + off + k * 4);
 				if (h == HEIGHTFIELD && decided) {
@@ -952,10 +958,20 @@ bool check(const Part &part, const terrain::Heightfield &hf, const Params &param
 		}
 	}
 	// LOD 0 estimate: every ring vertex and grid-line crossing (both faces of an edge count it),
-	// plus the heightfield samples of the step.
+	// plus the samples of the step inside each face's bounds (per face: overlapping faces in a
+	// hostile part each get their own samples).
 	const double d = params.lod_step[0] * hf.spacing;
-	double points = double(hf.width) * hf.depth / (double(params.lod_step[0]) * params.lod_step[0]);
+	double points = 0.0;
 	for (const Face &f : part.faces) {
+		double fx0 = 1e300, fx1 = -1e300, fz0 = 1e300, fz1 = -1e300;
+		for (size_t pos = 0; pos < f.ring_start[1]; ++pos) {
+			const double x = part.xz[size_t(f.idx[pos]) * 2] * QUANT, z = part.xz[size_t(f.idx[pos]) * 2 + 1] * QUANT;
+			fx0 = std::min(fx0, x);
+			fx1 = std::max(fx1, x);
+			fz0 = std::min(fz0, z);
+			fz1 = std::max(fz1, z);
+		}
+		points += (std::floor((fx1 - fx0) / d) + 1.0) * (std::floor((fz1 - fz0) / d) + 1.0);
 		for (size_t pos = 0; pos < f.idx.size(); ++pos) {
 			const size_t nxt = next_pos(f, pos);
 			const double dx = (part.xz[size_t(f.idx[nxt]) * 2] - part.xz[size_t(f.idx[pos]) * 2]) * QUANT;
@@ -993,9 +1009,16 @@ std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &c
 	std::vector<Chunk> out(jobs.size());
 	std::vector<Stats> st(jobs.size());
 	std::atomic<size_t> next{ 0 };
+	std::atomic<bool> aborted{ false };
+	// Nothing may escape into the extension (built without exceptions): out of memory or a failed
+	// thread start abort the whole mesh, and the caller falls back to the old terrain.
 	auto worker = [&]() {
-		for (size_t i = next++; i < jobs.size(); i = next++) {
-			mesher.run(jobs[i], out[i], st[i]);
+		try {
+			for (size_t i = next++; i < jobs.size() && !aborted; i = next++) {
+				mesher.run(jobs[i], out[i], st[i]);
+			}
+		} catch (...) {
+			aborted = true;
 		}
 	};
 	const int n = std::clamp(threads, 1, 64);
@@ -1003,12 +1026,23 @@ std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &c
 		worker();
 	} else {
 		std::vector<std::thread> pool;
-		for (int i = 0; i < n; ++i) {
-			pool.emplace_back(worker);
+		try {
+			for (int i = 0; i < n; ++i) {
+				pool.emplace_back(worker);
+			}
+		} catch (...) {
+			aborted = true;
 		}
 		for (std::thread &t : pool) {
 			t.join();
 		}
+	}
+	if (aborted) {
+		if (stats) {
+			*stats = Stats();
+			stats->aborted = true;
+		}
+		return {};
 	}
 	if (stats) {
 		*stats = mesher.global();
