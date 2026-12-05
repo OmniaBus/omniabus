@@ -87,7 +87,7 @@ struct Params {
 	double simplify_xz = 0.25; // m
 	double simplify_y = 0.05; // m
 	// Bounds of the crossing check on untrusted data: a 32 m cell with more simplified segments
-	// keeps its chains whole; beyond this many pair tests in a round nothing is simplified.
+	// keeps its chains whole; beyond this many pair tests (all rounds) nothing is simplified.
 	size_t simplify_max_cell = 4096;
 	size_t simplify_max_tests = size_t(64) * 1000 * 1000;
 	// LOD 0 on flat ground: a sample off the coarse grid (every coarse_step samples) farther than

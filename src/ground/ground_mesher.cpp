@@ -1079,6 +1079,7 @@ private:
 			uint32_t a, b;
 			int32_t chain; // -1: a loop edge
 		};
+		size_t tests = 0; // pair tests over all rounds (Params::simplify_max_tests)
 		for (int round = 0; round < 64; ++round) {
 			std::vector<Seg> segs;
 			for (int32_t ci = 0; ci < int32_t(chains.size()); ++ci) {
@@ -1114,7 +1115,6 @@ private:
 			// Unchanged segments are tested against the changed ones in the cells they touch.
 			std::vector<uint8_t> revert(chains.size(), 0);
 			bool any = false;
-			size_t tests = 0;
 			const size_t max_tests = params_.simplify_max_tests;
 			auto test = [&](uint32_t i, uint32_t j) {
 				if (++tests > max_tests) {
@@ -1176,10 +1176,10 @@ private:
 			}
 			if (tests > max_tests) { // hostile or absurd density: no simplification at all
 				for (Chain &c : chains) {
+					reverted_ += c.changed ? 1 : 0;
 					c.kept.assign(c.v.size(), 1);
 					c.changed = false;
 				}
-				reverted_ = chains.size();
 				break;
 			}
 			if (!any) {
