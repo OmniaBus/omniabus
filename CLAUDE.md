@@ -238,6 +238,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE` formula gave sub-pixel dashes). Flush rails/crossing panels:
   `shaders/rail_inset.gdshader` (view-ray depth bias). Fixture `tests/fixtures/tiles/rail-region`
   (`make_rail_region.py`, run after `make_mini_region.py`); views: `tools/rail_views.sh <dir> "name:x:z:h:yaw:pitch[:fov]"`.
+- Constrained ground (optional tile part `ground.bin`, ADR 0018 stage 2 pilot, spec in `docs/formats/tile-v0.md`):
+  `src/ground/` (pure C++: decode, per-face CDT with vendored `extern/CDT` (MPL-2.0, built with exceptions +
+  `-ffp-contract=off`), Steiner grid samples, walls at height steps, skirts on the quad, LOD 4.8/16/64 m, LOD 0 = collision;
+  tests `tests/sim/test_ground.cpp`) behind `GroundBuilder`; `tile_world._build_ground` replaces the tile's terrain meshes,
+  heightfield collision and layer-0 `roads_*`/`sidewalks_*`/`kerbs_*` (not `*_elevated_*`) by `terrain_*`,
+  `roads_ground_*`, `sidewalks_ground_*`, `kerbs_ground_*` + `ConcavePolygonShape3D` per chunk. Broken part = old terrain.
+  `OMNIABUS_DEBUG_NO_GROUND=1` for before/after. Fixture `tests/fixtures/tiles/ground-region` (`make_ground_region.py`,
+  after `make_mini_region.py`), test `game/tests/unit/test_ground_mesh.gd`. `tools/offroad_test.sh` swerves the bus off the
+  carriageway (roll, step under the wheels; `OFFROAD_RUNS`, `OFFROAD_TRACE`).
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in
