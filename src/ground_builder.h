@@ -30,7 +30,7 @@ public:
 	// heightfield and tile.json `terrain`; `classes` / `cover` / `palette`: the ground-cover raster
 	// as for TerrainBuilder.build (empty `cover`: default grass); `lamp_heads`: x, y, z per lamp in
 	// the tile frame. `options`: {corners: tile.json corners (NW, NE, SE, SW), seamless: bit k = the
-	// quad side from corner k to k + 1 meets a neighbour with its own ground part (no skirt there)}.
+	// quad side from corner k to k + 1 meets a neighbour with its own ground part (no skirt there at LOD 0)}.
 	// Decodes and checks the part and keeps everything the chunk jobs need (see mesh()); false with
 	// an error on a malformed part.
 	bool prepare(const PackedByteArray &ground, const Dictionary &meta, const PackedFloat32Array &heights,
@@ -39,12 +39,13 @@ public:
 	bool is_prepared() const { return mesher.ready(); }
 	// Chunks with ground, as Vector2i(col, row) (x, z of the tile frame in chunks).
 	Array chunks() const;
-	// Meshes chunk jobs: `jobs` holds col, row, lod per job. Pure C++ (no Godot resources): may run
+	// Meshes chunk jobs: `jobs` holds col, row, lod per job, on `threads` threads (0: all cores;
+	// streaming inside a WorkerThreadPool task passes fewer). Pure C++ (no Godot resources): may run
 	// on a worker thread while nothing else uses this builder. The results wait for take(). False if
 	// meshing aborted (out of memory). A chunk with a face or outline that failed to triangulate
 	// (stats faces_failed / outlines_failed) would have a hole: take() lists it under `failed`
 	// instead of returning its meshes.
-	bool mesh(const PackedInt32Array &jobs);
+	bool mesh(const PackedInt32Array &jobs, int threads = 0);
 	// The results of mesh() so far as Godot resources (create them on the main thread where the
 	// renderer requires it): {meshes: [{name, kind, lod, col, row, position, mesh}], collision:
 	// [{name, col, row, position, faces}], failed: [Vector3i(col, row, lod)]} — mesh names terrain_<row>_<col>_lod<k>, roads_ground_…,

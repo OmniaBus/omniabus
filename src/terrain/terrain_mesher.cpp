@@ -471,6 +471,10 @@ double grid_envelope(const Heightfield &hf, int step, double x, double z) {
 	return std::max(bc, ad);
 }
 
+double ground_ceiling(const Heightfield &hf, int step, double tol, double x, double z) {
+	return std::max({ grid_envelope(hf, 1, x, z), grid_envelope(hf, step, x, z), grid_envelope(hf, 2 * step, x, z) }) + tol;
+}
+
 double mesh_height(const Heightfield &hf, const MeshParams &params, int lod, double x, double z) {
 	if (hf.width < 2 || hf.depth < 2 || hf.h.size() != size_t(hf.width) * size_t(hf.depth) || lod < 0 ||
 			lod >= static_cast<int>(params.lod_spacing.size()) || !(hf.spacing > 0.0) || !std::isfinite(hf.spacing)) {

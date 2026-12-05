@@ -155,7 +155,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	if err != OK:
 		return err
 	for id in region.tile_ids():
-		err = _finish_tile(_prepare_tile(id))
+		err = _finish_tile(_prepare_tile(id, _ground_focus))
 		if err != OK:
 			return err
 	_end_region()
@@ -332,8 +332,9 @@ func _start_prepare(id: String) -> void:
 	_set_worker_step(0.0, "Gelände")
 	# What _finish_jobs sees if the task dies on a script error before it assigns its result.
 	_prepared = {"error": ERR_BUG, "id": id, "ms": {}}
+	var focus := _ground_focus.duplicate(true)  # the worker gets its own copy
 	_task = WorkerThreadPool.add_task(func() -> void:
-		var p := _prepare_tile(id)
+		var p := _prepare_tile(id, focus)
 		if p.has("error"):  # a function aborted by a script error returns an empty Dictionary
 			_prepared = p, false, "prepare tile " + id)
 
@@ -466,7 +467,8 @@ static func _time(ms: Dictionary, step: String, since: int) -> int:
 ## rail) built below a new tile node outside the tree. Runs on a worker thread in the background
 ## load, so it must only read shared state (region, materials, layers, lamps). Returns what
 ## _finish_jobs needs: {error, id, node, meta, built, collision, surface, ms}.
-func _prepare_tile(id: String) -> Dictionary:
+## `focus`: where the ground's LOD 0 is wanted now (_ground_points; empty: nowhere yet).
+func _prepare_tile(id: String, focus: Array = []) -> Dictionary:
 	var ms := {}
 	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "ground_collision": [], "surface": {}}
 	var t := Time.get_ticks_usec()
@@ -512,7 +514,7 @@ func _prepare_tile(id: String) -> Dictionary:
 	_set_worker_step(0.45, "Gelände")
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
 	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
-	var ground := _build_ground(id, meta, heights, heads, scene, ms)
+	var ground := _build_ground(id, meta, heights, heads, scene, ms, focus)
 	if ground.is_empty():
 		p.collision = terrain_collision_pieces(meta.terrain,
 			heights if holes.is_empty() else StructureBuilder.collision_heights(heights, meta.terrain, holes))
@@ -895,7 +897,7 @@ static func _add_ground_piece(body: Node, piece: Dictionary) -> CollisionShape3D
 ## or {} without the part or if it is broken: then the tile keeps today's heightfield terrain and
 ## road meshes. Worker-thread safe.
 func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
-		parent: Node3D, ms := _ms) -> Dictionary:
+		parent: Node3D, ms := _ms, focus: Array = []) -> Dictionary:
 	if region.legacy or not region.has_part(id, "ground.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"):
 		return {}
 	var g: Variant = meta.get("ground")
@@ -915,7 +917,7 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 		var c := xf * Vector3((key.x + 0.5) * size, 0.0, (key.y + 0.5) * size)
 		state.centres[key] = Vector2(c.x, c.z)
 		jobs.append_array([key.x, key.y, 1, key.x, key.y, 2])
-		if ground_need(state.centres[key], size, _ground_focus) < 0.0:
+		if ground_need(state.centres[key], size, focus) < 0.0:
 			near.append(key)
 			jobs.append_array([key.x, key.y, 0])
 	var ok := builder.mesh(jobs)
@@ -953,8 +955,8 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 	for key in near:
 		if not state.lod0.has(key):
 			state.lod0[key] = []  # meshed (an empty LOD 0 is still done)
-	if near.is_empty():
-		builder.release()  # prepared again when the bus comes near (_ground_job)
+	if near.is_empty() and not focus.is_empty():
+		builder.release()  # prepared again when the bus comes near (_ground_job); without a focus yet the first update decides
 		state.builder = null
 	st = builder.get_last_stats()
 	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms) + float(st.get("prepare_ms", 0.0))
@@ -1034,7 +1036,7 @@ const GROUND_KEEP := 200.0  # m of hysteresis before a chunk's LOD 0 is freed
 const GROUND_BATCH := 4  # chunks per worker job
 const GROUND_URGENT_REACH := 40.0  # m: a wanted chunk this close to the bus is meshed at once
 var _ground := {}  # tile id -> state ({id, node, builder, centres, aabb, lod1, lod0, col, failed, gen, chunk})
-var _ground_focus: Array = []  # [[x/z, reach], …] the chunks are wanted for (main thread sets it, workers read)
+var _ground_focus: Array = []  # [[x/z, reach], …] the chunks are wanted for (main thread only; prepare jobs get a copy)
 var _ground_task := -1
 var _ground_result := {}
 var _ground_col_jobs: Array = []  # [state, key, gen, piece] waiting for their collision shape
@@ -1091,9 +1093,17 @@ func _ground_update(sync := false) -> void:
 				g.builder = null
 		if wanted.is_empty():
 			break
-		if not sync and _ground_urgent(wanted):
-			_ground_update(true)  # the bus stands on a chunk without collision (teleport): now
-			return
+		if not sync:
+			var urgent := _ground_urgent(wanted)
+			if not urgent.is_empty():
+				# The bus stands on chunks without collision (teleport): those now, the rest later.
+				for id: String in urgent:
+					var keys: Array[Vector2i] = []
+					keys.assign(urgent[id])
+					_ground_take(_ground_job(id, _ground[id].builder, keys))
+				while not _ground_col_jobs.is_empty():
+					_ground_collision_job()
+				continue
 		wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		var id: String = wanted[0][1]
 		var keys: Array[Vector2i] = []
@@ -1103,8 +1113,9 @@ func _ground_update(sync := false) -> void:
 		var g: Dictionary = _ground[id]
 		var builder: GroundBuilder = g.builder
 		if not sync:
+			var threads := maxi(1, OS.get_processor_count() / 2)  # beside the renderer and Godot's pool
 			_ground_task = WorkerThreadPool.add_task(func() -> void:
-				_ground_result = _ground_job(id, builder, keys), false, "ground LOD 0 " + id)
+				_ground_result = _ground_job(id, builder, keys, threads), false, "ground LOD 0 " + id)
 			return
 		_ground_take(_ground_job(id, builder, keys))
 	if sync:
@@ -1112,23 +1123,26 @@ func _ground_update(sync := false) -> void:
 			_ground_collision_job()
 
 
-## Whether one of the wanted chunks ([need, id, key]) lies under the bus (within URGENT_REACH).
-func _ground_urgent(wanted: Array) -> bool:
+## The wanted chunks ([need, id, key]) under the bus (within GROUND_URGENT_REACH): {id: [key, …]}.
+func _ground_urgent(wanted: Array) -> Dictionary:
+	var out := {}
 	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 	if bus == null:
-		return false
+		return out
 	var p := to_local(bus.global_position)
 	var at := [[Vector2(p.x, p.z), GROUND_URGENT_REACH]]
 	for w: Array in wanted:
 		var g: Dictionary = _ground[w[1]]
 		if ground_need(g.centres[w[2]], g.chunk, at) < 0.0:
-			return true
-	return false
+			if not out.has(w[1]):
+				out[w[1]] = []
+			out[w[1]].append(w[2])
+	return out
 
 
 ## Worker part of a streaming step: LOD 0 (with collision) of `keys` of tile `id`, the tile's
 ## ground prepared again first if it was released. Touches no scene state.
-func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i]) -> Dictionary:
+func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i], threads := 0) -> Dictionary:
 	var t := Time.get_ticks_usec()
 	if builder == null or not builder.is_prepared():
 		var meta := region.meta(id)
@@ -1140,7 +1154,7 @@ func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i]) -> D
 	var jobs := PackedInt32Array()
 	for key in keys:
 		jobs.append_array([key.x, key.y, 0])
-	var ok := builder != null and builder.mesh(jobs)
+	var ok := builder != null and builder.mesh(jobs, threads)
 	return {"id": id, "builder": builder, "keys": keys, "ok": ok, "ms": (Time.get_ticks_usec() - t) / 1000.0}
 
 
@@ -1357,7 +1371,7 @@ func _physics_process(_delta: float) -> void:
 	if _collision_tick % 15 == 0:
 		_queue_near_collision()
 		_update_ground_masks()
-	if _collision_tick % 5 == 0:
+	if _collision_tick % 5 == 0 and not loading:
 		_ground_update()
 	var t0 := Time.get_ticks_usec()
 	while not _ground_col_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:

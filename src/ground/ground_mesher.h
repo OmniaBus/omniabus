@@ -93,7 +93,7 @@ struct Params {
 	double coarse_near = 10.0; // m
 	double coarse_tol = 0.05; // m
 	// The tile quad (tile.json corners NW, NE, SE, SW) and which of its sides (bit k: corner k to
-	// k + 1) meet a neighbour with its own ground part: tile-edge rings there get no skirt.
+	// k + 1) meet a neighbour with its own ground part: tile-edge rings there get no skirt at LOD 0.
 	bool has_quad = false;
 	std::array<std::array<double, 2>, 4> quad = {};
 	uint8_t seamless = 0;

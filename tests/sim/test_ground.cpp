@@ -399,6 +399,29 @@ void test_chunks_and_bad_faces() {
 	Stats st;
 	const std::vector<Chunk> chunks = mesh_ground(part, c, hf, nullptr, nullptr, params, 2, &st);
 	check(chunks.size() == 2 && chunks[0].col == 0 && chunks[1].col == 1, "two chunks side by side");
+	{
+		// Chunk jobs one by one, in another order and on several threads, equal the whole tile.
+		TileMesher tm;
+		Params p3 = params;
+		p3.lods = 3;
+		const std::vector<Chunk> all = mesh_ground(part, c, hf, nullptr, nullptr, p3, 2);
+		check(tm.init(part, c, hf, nullptr, nullptr, p3), "TileMesher prepares the two chunks");
+		const std::vector<Chunk> shuffled = tm.mesh({ { 0, 1, 2 }, { 0, 0, 0 }, { 0, 1, 0 }, { 0, 0, 2 }, { 0, 1, 1 }, { 0, 0, 1 } }, 3);
+		bool same = all.size() == 6 && shuffled.size() == 6;
+		for (const Chunk &a : shuffled) {
+			for (const Chunk &b : all) {
+				if (a.col == b.col && a.lod == b.lod) {
+					same = same && a.collision == b.collision;
+					for (int k = 0; k < KIND_COUNT; ++k) {
+						same = same && a.surfaces[size_t(k)].positions == b.surfaces[size_t(k)].positions &&
+								a.surfaces[size_t(k)].indices == b.surfaces[size_t(k)].indices &&
+								a.surfaces[size_t(k)].normals == b.surfaces[size_t(k)].normals;
+					}
+				}
+			}
+		}
+		check(same, "two chunks x three LODs meshed as shuffled single jobs on 3 threads equal mesh_ground");
+	}
 	check(st.boundary_edges == 6, "the outer edges only are boundary (" + std::to_string(st.boundary_edges) + ")");
 	if (chunks.size() != 2) {
 		return;
@@ -577,6 +600,52 @@ void test_stage3() {
 	}
 	check(above && touches, "grid_envelope lies on the higher of both diagonals of the sample grid");
 
+	// ... and the meshed LOD 0 ground never rises above ground_ceiling (bumps and twisted cells:
+	// a saddle), away from rings (decided heights; edge split points at fine heightfield heights).
+	ot::Heightfield rough = bumpy;
+	for (int r = 0; r < rough.depth; ++r) {
+		for (int cc = 0; cc < rough.width; ++cc) {
+			const double x = rough.min_x + cc * rough.spacing, z = rough.min_z + r * rough.spacing;
+			rough.h[size_t(r) * rough.width + cc] += float(0.0004 * (x - 128.0) * (z - 60.0)); // saddle: every cell twisted
+		}
+	}
+	Stats rs;
+	const std::vector<Chunk> rc = mesh_ground(part, c, rough, nullptr, nullptr, params, 1, &rs);
+	double worst = -1e9;
+	size_t tested = 0;
+	for (const Chunk &ch : rc) {
+		if (ch.lod != 0) {
+			continue;
+		}
+		const Surface &t = ch.surfaces[KIND_TERRAIN];
+		for (size_t tri = 0; tri + 2 < t.indices.size(); tri += 3) {
+			double px[3], py[3], pz[3];
+			bool near_decided = false;
+			for (int k = 0; k < 3; ++k) {
+				const size_t i = size_t(t.indices[tri + k]) * 3;
+				px[k] = t.positions[i] + ch.centre_x;
+				py[k] = t.positions[i + 1];
+				pz[k] = t.positions[i + 2] + ch.centre_z;
+				// Beside the road (decided heights) or on the tile edge (split points at fine heights).
+				near_decided = near_decided || (px[k] > 15 && px[k] < 235 && pz[k] > 95 && pz[k] < 125) || px[k] < 5 ||
+						px[k] > 251 || pz[k] < 5 || pz[k] > 251;
+			}
+			if (near_decided || py[0] < ot::ground_ceiling(rough, 3, 0.0, px[0], pz[0]) - 1.0) {
+				continue; // beside the road (decided heights), or a skirt
+			}
+			for (const double w : { 1.0 / 3.0, 0.5 }) { // centroid and an edge midpoint
+				const double x = w == 0.5 ? (px[0] + px[1]) * 0.5 : (px[0] + px[1] + px[2]) / 3.0;
+				const double y = w == 0.5 ? (py[0] + py[1]) * 0.5 : (py[0] + py[1] + py[2]) / 3.0;
+				const double z = w == 0.5 ? (pz[0] + pz[1]) * 0.5 : (pz[0] + pz[1] + pz[2]) / 3.0;
+				const double e = y - ot::ground_ceiling(rough, 3, 0.05, x, z);
+				worst = std::max(worst, e);
+				++tested;
+			}
+		}
+	}
+	check(tested > 1000 && worst <= 1e-4, "the meshed LOD 0 ground stays below ground_ceiling (" + std::to_string(tested) +
+					" points, worst " + std::to_string(worst) + " m)");
+
 	// Shared tile edges: the north side (z = 0) carries decided heights every 32 m (as the importer
 	// writes them when both tiles have the part), 0.5 m above the terrain to tell them apart.
 	xz.clear();
@@ -620,7 +689,9 @@ void test_stage3() {
 		check(on >= 9 && bad_x == 0, lod + ": the shared edge keeps exactly its own vertices, no grid splits (" +
 						std::to_string(on) + " on it, " + std::to_string(bad_x) + " extra)");
 		check(bad_y == 0, lod + ": the shared edge keeps its decided heights (" + std::to_string(bad_y) + " off)");
-		check(skirt_n == 0 && skirt_s > 0, lod + ": no skirt on the seamless side, a skirt on the others (" +
+		// LOD 0 meets the neighbour exactly; coarser LODs drop the walls and keep a skirt everywhere.
+		check((ch.lod == 0 ? skirt_n == 0 : skirt_n > 0) && skirt_s > 0,
+				lod + (ch.lod == 0 ? ": no skirt on the seamless side at LOD 0" : ": skirts on every side") + " (" +
 						std::to_string(skirt_n) + " / " + std::to_string(skirt_s) + ")");
 	}
 }

@@ -287,3 +287,31 @@ func test_ground_need() -> void:
 	assert_true(TILE_WORLD.ground_need(Vector2(200, 0), 256.0, pts) < 0.0, "a chunk whose corner is within reach is needed")
 	assert_true(TILE_WORLD.ground_need(Vector2(600, 0), 256.0, pts) > 0.0, "a far chunk is not")
 	assert_eq(TILE_WORLD.ground_need(Vector2(0, 0), 256.0, []), INF, "nothing to follow: nothing needed")
+
+
+func test_lod0_streams_on_a_worker_when_not_under_the_bus() -> void:
+	_load()
+	var west := _tile(WEST)
+	var bus: Node3D = _world.get_node(_world.bus_path)
+	bus.position = Vector3(5000.0, 0.0, 0.0)
+	_world._ground_update(true)
+	await tree.process_frame
+	assert_eq(_meshes(west, "terrain_*_lod0").size(), 0, "LOD 0 freed")
+	# 60 m beyond the chunks' west edge: wanted (collision reach), not under the bus (no sync meshing).
+	var west_edge := INF
+	for key: Vector2i in _world._ground[WEST].centres:
+		west_edge = minf(west_edge, (_world._ground[WEST].centres[key] as Vector2).x - 128.0)
+	bus.position = Vector3(west_edge - 60.0, 0.0, 0.0)
+	_world._ground_update()
+	assert_true(_world._ground_task >= 0, "a worker job meshes the chunks")
+	assert_eq(_meshes(west, "terrain_*_lod0").size(), 0, "nothing meshed on the main thread yet")
+	var frames := 0
+	while _world.ground_pending() and frames < 600:
+		_world._ground_update()
+		while not _world._ground_col_jobs.is_empty():
+			_world._ground_collision_job()
+		await tree.process_frame
+		frames += 1
+	assert_false(_world.ground_pending(), "the worker finished (%d frames)" % frames)
+	assert_true(_meshes(west, "terrain_*_lod0").size() > 0, "LOD 0 arrived from the worker")
+	assert_true(west.get_node("TerrainCollision").get_child_count() > 0, "with its collision")

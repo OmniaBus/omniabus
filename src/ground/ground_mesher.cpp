@@ -360,6 +360,7 @@ public:
 		return false;
 	}
 
+	static constexpr size_t MAX_CELL_SEGMENTS = 4096; // simplified segments per 32 m cell tested pairwise
 	static constexpr double SIDE_TOL = 0.5; // m: a tile-edge segment this close to a quad side lies on it
 
 	size_t simplified_removed() const { return removed_; }
@@ -464,7 +465,9 @@ public:
 				bool hole = false;
 				const P2 pa = vert(f.idx[s.a]), pb = vert(f.idx[s.b]);
 				// Skirts against other tiles and chunks, not where a neighbour tile meets this one exactly.
-				const bool boundary = outline_edge(fi, s.rng, hole) && !hole && !(fixed_edge(f, s) && seamless(pa, pb));
+				// At LOD 0 both neighbours have the same vertices and walls; coarser LODs drop the walls
+				// and may meet another LOD, so they keep a skirt.
+				const bool boundary = outline_edge(fi, s.rng, hole) && !hole && !(lod == 0 && fixed_edge(f, s) && seamless(pa, pb));
 				splits.clear();
 				if (terrain && !fixed_edge(f, s) && !shared_with_decided(fi, s.rng)) {
 					split_points(pa, pb, f.idx[s.a] > f.idx[s.b], hf_, d, splits);
@@ -552,7 +555,7 @@ public:
 					}
 					const P2 a = vert(f.idx[s.a]), b = vert(f.idx[s.b]);
 					const bool fixed = fixed_edge(f, s);
-					const bool skirt = !hole && !(fixed && seamless(a, b));
+					const bool skirt = !hole; // LOD 2: see triangulate(), skirts at coarse LODs stay
 					segs.push_back({ a, b });
 					splits.clear();
 					if (!fixed) {
@@ -629,22 +632,51 @@ public:
 		coarse = coarse && cs > step && cs % step == 0;
 		const double far = params_.coarse_near;
 		std::vector<const std::pair<P2, P2> *> near_far;
-		// Height of the coarse grid's bilinear surface at sample (r, c).
-		auto coarse_h = [&](int r, int c) {
-			const int ra = r / cs * cs, ca = c / cs * cs;
-			const int rb = std::min(ra + cs, hf_.depth - 1), cb = std::min(ca + cs, hf_.width - 1);
-			const double tr = rb > ra ? double(r - ra) / (rb - ra) : 0.0, tc = cb > ca ? double(c - ca) / (cb - ca) : 0.0;
-			return (1 - tr) * ((1 - tc) * hf_.at(ra, ca) + tc * hf_.at(ra, cb)) + tr * ((1 - tc) * hf_.at(rb, ca) + tc * hf_.at(rb, cb));
+		// Whether coarse cell (R, C) is flat: every sample of the step in it (edges included) lies
+		// within coarse_tol of both diagonal planes of its corners (a twisted cell is not flat).
+		std::unordered_map<int64_t, bool> flat_cells;
+		auto cell_flat = [&](int R, int C) {
+			if (R < 0 || C < 0 || (R + 1) * cs > hf_.depth - 1 || (C + 1) * cs > hf_.width - 1) {
+				return false; // the grid's last partial cell keeps its samples
+			}
+			const int64_t key = int64_t(R) * 0x100000 + C;
+			const auto it = flat_cells.find(key);
+			if (it != flat_cells.end()) {
+				return it->second;
+			}
+			const int ra = R * cs, ca = C * cs, rb = ra + cs, cb = ca + cs;
+			const double a = hf_.at(ra, ca), b = hf_.at(ra, cb), cc = hf_.at(rb, ca), d = hf_.at(rb, cb);
+			bool flat = true;
+			for (int r = ra; r <= rb && flat; r += step) {
+				for (int c = ca; c <= cb && flat; c += step) {
+					const double tz = double(r - ra) / cs, tx = double(c - ca) / cs;
+					const double bc = tx + tz <= 1.0 ? a + tx * (b - a) + tz * (cc - a) : d + (1.0 - tx) * (cc - d) + (1.0 - tz) * (b - d);
+					const double ad = tx >= tz ? a + tx * (b - a) + tz * (d - b) : a + tz * (cc - a) + tx * (d - cc);
+					const double h = hf_.at(r, c);
+					flat = std::abs(h - bc) < params_.coarse_tol && std::abs(h - ad) < params_.coarse_tol;
+				}
+			}
+			flat_cells.emplace(key, flat);
+			return flat;
 		};
-		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		// A sample off the coarse grid may go if every coarse cell it belongs to is flat.
+		auto coarse_flat = [&](int r, int c) {
+			const int R0 = (r % cs == 0) ? r / cs - 1 : r / cs, R1 = r / cs;
+			const int C0 = (c % cs == 0) ? c / cs - 1 : c / cs, C1 = c / cs;
+			for (int R = R0; R <= R1; ++R) {
+				for (int C = C0; C <= C1; ++C) {
+					if (!cell_flat(R, C)) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		double z0 = 1e300, z1 = -1e300;
 		for (const auto &e : segs) {
-			x0 = std::min({ x0, e.first.x, e.second.x });
-			x1 = std::max({ x1, e.first.x, e.second.x });
 			z0 = std::min({ z0, e.first.z, e.second.z });
 			z1 = std::max({ z1, e.first.z, e.second.z });
 		}
-		(void)x0;
-		(void)x1;
 		const double s = hf_.spacing;
 		const int r0 = std::max(0, int(std::ceil((z0 - hf_.min_z) / (s * step))) * step);
 		const int r1 = std::min(hf_.depth - 1, int(std::floor((z1 - hf_.min_z) / s)));
@@ -679,7 +711,7 @@ public:
 						continue;
 					}
 					const P2 p{ x, z };
-					if (coarse && (r % cs != 0 || c % cs != 0) && std::abs(hf_.at(r, c) - coarse_h(r, c)) < params_.coarse_tol) {
+					if (coarse && (r % cs != 0 || c % cs != 0) && coarse_flat(r, c)) {
 						bool close = false;
 						for (const auto *e : near_far) {
 							if (seg_dist2(p, e->first, e->second) < far * far) {
@@ -1101,6 +1133,13 @@ private:
 			};
 			for (const auto &kv : grid) {
 				const auto &ids = kv.second;
+				if (ids.size() > MAX_CELL_SEGMENTS) { // a hostile or absurdly dense cell: keep its chains whole
+					for (uint32_t i : ids) {
+						revert[size_t(segs[i].chain)] = 1;
+						any = true;
+					}
+					continue;
+				}
 				for (size_t i = 0; i < ids.size(); ++i) {
 					for (size_t j = i + 1; j < ids.size(); ++j) {
 						test(ids[i], ids[j]);
@@ -1119,8 +1158,8 @@ private:
 				for (int64_t cx = floordiv(x0, cell); cx <= floordiv(x1, cell); ++cx) {
 					for (int64_t cz = floordiv(z0, cell); cz <= floordiv(z1, cell); ++cz) {
 						const auto it = grid.find(cx * 0x100000ll + cz);
-						if (it == grid.end()) {
-							continue;
+						if (it == grid.end() || it->second.size() > MAX_CELL_SEGMENTS) {
+							continue; // none, or reverted whole above
 						}
 						for (uint32_t j : it->second) {
 							test(i, j);
@@ -1158,7 +1197,8 @@ private:
 	int64_t iz(uint32_t v) const { return part_.xz[size_t(v) * 2 + 1]; }
 
 	int orient(uint32_t a, uint32_t b, uint32_t c) const {
-		const int64_t o = (ix(b) - ix(a)) * (iz(c) - iz(a)) - (iz(b) - iz(a)) * (ix(c) - ix(a));
+		// 128-bit: millimetre differences reach 2^32 and their products overflow 64 bits.
+		const __int128 o = __int128(ix(b) - ix(a)) * (iz(c) - iz(a)) - __int128(iz(b) - iz(a)) * (ix(c) - ix(a));
 		return o > 0 ? 1 : (o < 0 ? -1 : 0);
 	}
 

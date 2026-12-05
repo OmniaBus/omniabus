@@ -394,8 +394,8 @@ the lower side (kerbs, `kerbs_ground_*`; LOD 0 only).
 **Tile edges (stage 3).** An edge used by one face only lies on the tile quad. If both its ends
 carry decided heights (the importer writes the same vertices and heights on both sides of a shared
 edge), it is never split and keeps its vertices and heights at every LOD (LOD 2 included), so
-neighbouring tiles meet exactly whatever LOD each shows; on a quad side whose neighbour tile has
-its own `ground.bin` it gets no skirt. Other tile-edge rings (heightfield ends, e.g. a pilot
+neighbouring tiles meet exactly whatever LOD each shows; at LOD 0 on a quad side whose neighbour
+tile has its own `ground.bin` it gets no skirt (coarser LODs drop the walls, so they keep one). Other tile-edge rings (heightfield ends, e.g. a pilot
 region) are split like any terrain edge and get skirts (2 / 6 / 15 m). Chunk lines inside a tile
 keep their skirts (neighbouring chunks may show different LODs).
 

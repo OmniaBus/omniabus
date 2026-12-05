@@ -67,7 +67,7 @@ void GroundBuilder::_bind_methods() {
 			&GroundBuilder::prepare);
 	ClassDB::bind_method(D_METHOD("is_prepared"), &GroundBuilder::is_prepared);
 	ClassDB::bind_method(D_METHOD("chunks"), &GroundBuilder::chunks);
-	ClassDB::bind_method(D_METHOD("mesh", "jobs"), &GroundBuilder::mesh);
+	ClassDB::bind_method(D_METHOD("mesh", "jobs", "threads"), &GroundBuilder::mesh, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("take"), &GroundBuilder::take);
 	ClassDB::bind_method(D_METHOD("release"), &GroundBuilder::release);
 	ClassDB::bind_method(D_METHOD("get_memory"), &GroundBuilder::get_memory);
@@ -174,7 +174,7 @@ Array GroundBuilder::chunks() const {
 	return out;
 }
 
-bool GroundBuilder::mesh(const PackedInt32Array &jobs) {
+bool GroundBuilder::mesh(const PackedInt32Array &jobs, int threads) {
 	if (!mesher.ready()) {
 		return false;
 	}
@@ -183,9 +183,9 @@ bool GroundBuilder::mesh(const PackedInt32Array &jobs) {
 		want.push_back({ int(jobs[i + 1]), int(jobs[i]), int(jobs[i + 2]) });
 	}
 	const auto start = std::chrono::steady_clock::now();
-	const int threads = int(std::max(1u, std::thread::hardware_concurrency()));
+	const int cores = int(std::max(1u, std::thread::hardware_concurrency()));
 	og::Stats st;
-	std::vector<og::Chunk> out = mesher.mesh(want, threads, &st);
+	std::vector<og::Chunk> out = mesher.mesh(want, threads > 0 ? std::min(threads, cores) : cores, &st);
 	mesh_ms += ms_since(start);
 	stats.faces += st.faces;
 	stats.faces_failed += st.faces_failed;
