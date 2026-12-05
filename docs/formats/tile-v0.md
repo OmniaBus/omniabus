@@ -395,7 +395,10 @@ the lower side (kerbs, `kerbs_ground_*`; LOD 0 only).
 carry decided heights (the importer writes the same vertices and heights on both sides of a shared
 edge), it is never split and keeps its vertices and heights at every LOD (LOD 2 included), so
 neighbouring tiles meet exactly whatever LOD each shows; at LOD 0 on a quad side whose neighbour
-tile has its own `ground.bin` it gets no skirt (coarser LODs drop the walls, so they keep one). Other tile-edge rings (heightfield ends, e.g. a pilot
+tile has its own `ground.bin` (and `tile.json` `ground.shared_edges` marks that side as decided
+with the tile beyond) it gets no skirt (coarser LODs drop the walls, so they keep one). A ring
+edge counts as lying on a quad side within 0.5 m plus its lean at height (y · d / R: the corners are
+at ellipsoidal height 0). Other tile-edge rings (heightfield ends, e.g. a pilot
 region) are split like any terrain edge and get skirts (2 / 6 / 15 m). Chunk lines inside a tile
 keep their skirts (neighbouring chunks may show different LODs).
 

@@ -280,6 +280,9 @@ func test_seamless_sides_follow_the_neighbours_with_ground() -> void:
 	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has), 0b0011, "north and east neighbours have ground")
 	assert_eq(TILE_WORLD.seamless_sides("14/0/0", func(_id: String) -> bool: return false), 0)
 	assert_eq(TILE_WORLD.seamless_sides("bad", has), 0)
+	# tile.json ground.shared_edges: a side not decided with the tile beyond keeps its skirt.
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, [false, true, true, true]), 0b0010, "shared_edges NW-NE false")
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, [true, true]), 0b0011, "a malformed shared_edges is ignored")
 
 
 func test_ground_need() -> void:

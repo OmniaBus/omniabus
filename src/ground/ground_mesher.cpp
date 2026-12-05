@@ -344,23 +344,28 @@ public:
 		return s.rng.second - s.rng.first == 1 && f.h[s.a] != HEIGHTFIELD && f.h[s.b] != HEIGHTFIELD;
 	}
 
-	// Whether the tile-edge segment a-b lies on a side of the quad whose neighbour has its own
-	// ground part (no skirt there).
-	bool seamless(const P2 &a, const P2 &b) const {
+	// Whether the tile-edge segment a-b (heights ya, yb in the tile frame) lies on a side of the
+	// quad whose neighbour has its own ground part (no skirt there). The quad's corners are at
+	// ellipsoidal height 0; at height y the shared edge leans outwards by about y * d / R (d: the
+	// distance from the tile centre), so the tolerance grows with height.
+	bool seamless(const P2 &a, const P2 &b, double ya, double yb) const {
 		if (!params_.has_quad || params_.seamless == 0) {
 			return false;
 		}
+		const double lean = std::max(std::abs(ya) * std::hypot(a.x, a.z), std::abs(yb) * std::hypot(b.x, b.z)) /
+				terrain::ClipQuad::EARTH_RADIUS;
+		const double tol = SIDE_TOL + lean;
 		for (int k = 0; k < 4; ++k) {
 			const P2 p{ params_.quad[size_t(k)][0], params_.quad[size_t(k)][1] };
 			const P2 q{ params_.quad[size_t(k + 1) % 4][0], params_.quad[size_t(k + 1) % 4][1] };
-			if (seg_dist2(a, p, q) < SIDE_TOL * SIDE_TOL && seg_dist2(b, p, q) < SIDE_TOL * SIDE_TOL) {
+			if (seg_dist2(a, p, q) < tol * tol && seg_dist2(b, p, q) < tol * tol) {
 				return (params_.seamless >> k) & 1;
 			}
 		}
 		return false;
 	}
 
-	static constexpr double SIDE_TOL = 0.5; // m: a tile-edge segment this close to a quad side lies on it
+	static constexpr double SIDE_TOL = 0.5; // m, plus the lean at height: a tile-edge segment this close to a quad side lies on it
 
 	size_t simplified_removed() const { return removed_; }
 	size_t simplified_reverted() const { return reverted_; }
@@ -466,7 +471,7 @@ public:
 				// Skirts against other tiles and chunks, not where a neighbour tile meets this one exactly.
 				// At LOD 0 both neighbours have the same vertices and walls; coarser LODs drop the walls
 				// and may meet another LOD, so they keep a skirt.
-				const bool boundary = outline_edge(fi, s.rng, hole) && !hole && !(lod == 0 && fixed_edge(f, s) && seamless(pa, pb));
+				const bool boundary = outline_edge(fi, s.rng, hole) && !hole && !(lod == 0 && fixed_edge(f, s) && seamless(pa, pb, ring_height(f, s.a), ring_height(f, s.b)));
 				splits.clear();
 				if (terrain && !fixed_edge(f, s) && !shared_with_decided(fi, s.rng)) {
 					split_points(pa, pb, f.idx[s.a] > f.idx[s.b], hf_, d, splits);

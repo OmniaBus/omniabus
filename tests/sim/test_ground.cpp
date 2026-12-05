@@ -670,6 +670,55 @@ void test_stage3() {
 	check(tested > 1000 && worst <= 1e-4, "the meshed LOD 0 ground stays below ground_ceiling (" + std::to_string(tested) +
 					" points, worst " + std::to_string(worst) + " m)");
 
+	{
+		// A high tile far from its frame origin: at 4000 m the shared edge leans ~1 m off the
+		// quad's corner lines (y * d / R), more than the 0.5 m base tolerance. It is still
+		// recognised as the seamless north side (no skirt at LOD 0).
+		const double R = 6371000.0, H = 4000.0, X0 = 1000.0;
+		ot::Heightfield high;
+		high.spacing = 1.6;
+		high.min_x = high.min_z = X0 - 16.0;
+		high.width = high.depth = 181;
+		high.h.assign(size_t(high.width) * high.depth, float(H));
+		std::vector<int32_t> hx;
+		auto hv = [&](double x, double z) {
+			hx.push_back(mm(x));
+			hx.push_back(mm(z));
+			return uint32_t(hx.size() / 2 - 1);
+		};
+		RingSpec ring;
+		for (int x = 0; x <= 256; x += 32) {
+			const double px = X0 + x, d = std::hypot(px, X0);
+			ring.idx.push_back(hv(px, X0 - 0.3 - H * d / R)); // outside the corner line by 0.3 m + the lean
+			ring.h.push_back(mm(H));
+		}
+		ring.idx.push_back(hv(X0 + 256, X0 + 256));
+		ring.h.push_back(HF);
+		ring.idx.push_back(hv(X0, X0 + 256));
+		ring.h.push_back(HF);
+		std::vector<uint8_t> hb = encode(hx, { { cls("ground"), { ring } } });
+		Part hp;
+		check(decode(hb.data(), hb.size(), c, hp, err), "high tile decodes (" + err + ")");
+		Params ph;
+		ph.chunk_size = 2048.0; // one chunk
+		ph.lods = 1;
+		ph.has_quad = true;
+		ph.quad = { { { X0, X0 }, { X0 + 256, X0 }, { X0 + 256, X0 + 256 }, { X0, X0 + 256 } } };
+		ph.seamless = 1;
+		Stats hs;
+		const std::vector<Chunk> hc = mesh_ground(hp, c, high, nullptr, nullptr, ph, 1, &hs);
+		size_t north_skirt = 0;
+		if (hc.size() == 1) {
+			const Surface &t = hc[0].surfaces[KIND_TERRAIN];
+			for (size_t i = 0; i < t.vertex_count(); ++i) {
+				const double x = t.positions[i * 3] + hc[0].centre_x, y = t.positions[i * 3 + 1], z = t.positions[i * 3 + 2] + hc[0].centre_z;
+				north_skirt += (y < H - 1.0 && z < X0 + 1.0 && x > X0 + 1.0 && x < X0 + 255.0) ? 1 : 0;
+			}
+		}
+		check(hc.size() == 1 && hs.faces_failed == 0 && north_skirt == 0,
+				"a high tile's leaning shared edge is still seamless (" + std::to_string(north_skirt) + " skirt vertices)");
+	}
+
 	// Shared tile edges: the north side (z = 0) carries decided heights every 32 m (as the importer
 	// writes them when both tiles have the part), 0.5 m above the terrain to tell them apart.
 	xz.clear();

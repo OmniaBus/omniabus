@@ -979,7 +979,8 @@ func _ground_builder(id: String, meta: Dictionary, heights: PackedFloat32Array, 
 		return null
 	var builder := GroundBuilder.new()
 	var options := {"corners": meta.get("corners", []), "seamless": seamless_sides(id, func(n: String) -> bool:
-		return region.has_part(n, "ground.bin") and not OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"))}
+		return region.has_part(n, "ground.bin") and not OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"),
+		g.get("shared_edges"))}
 	if not builder.prepare(region.part(id, "ground.bin"), g, heights, meta.terrain, region.part(id, "groundcover.bin"),
 			cover, GroundCover.palette_colours(cover.palette, region.has_part(id, "water.bin")), heads, options):
 		push_warning("tile %s: ground.bin ignored (malformed), the tile keeps its terrain and road meshes" % id)
@@ -989,7 +990,9 @@ func _ground_builder(id: String, meta: Dictionary, heights: PackedFloat32Array, 
 
 ## Which sides of tile `id` ("z/x/y") meet a neighbour with its own ground: bit k for the quad side
 ## from corner k to k + 1 (tile.json corners NW, NE, SE, SW: north, east, south, west).
-static func seamless_sides(id: String, has_ground: Callable) -> int:
+## `shared`: tile.json ground.shared_edges (4 booleans in that order: the importer decided the edge
+## together with the tile beyond it); a side it marks false keeps its skirt.
+static func seamless_sides(id: String, has_ground: Callable, shared: Variant = null) -> int:
 	var p := id.split("/")
 	if p.size() != 3:
 		return 0
@@ -998,8 +1001,9 @@ static func seamless_sides(id: String, has_ground: Callable) -> int:
 	var y := int(p[2])
 	var mask := 0
 	var neighbours := [[x, y - 1], [x + 1, y], [x, y + 1], [x - 1, y]]
+	var flags: Array = shared if shared is Array and (shared as Array).size() == 4 else [true, true, true, true]
 	for k in 4:
-		if has_ground.call("%s/%d/%d" % [z, neighbours[k][0], neighbours[k][1]]):
+		if flags[k] == true and has_ground.call("%s/%d/%d" % [z, neighbours[k][0], neighbours[k][1]]):
 			mask |= 1 << k
 	return mask
 
