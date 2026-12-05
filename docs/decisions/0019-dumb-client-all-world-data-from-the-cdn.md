@@ -94,6 +94,11 @@ migration (§8).
 - `tiles` names the tile index. Later it may be replaced by `shards` (§1.4). `catalogue`
   names the catalogue country list and `overview` the overview index (§5.5). Unknown fields
   are ignored.
+- **Required:** `format`, `format_version`, `major`, `generation`, `generated`, `min_game`,
+  `tiles` (or `shards`) and `attribution`. **Optional:** `catalogue` (absent: the line picker
+  says "Linien noch nicht verfügbar", and the map and fly mode work) and `overview` (absent:
+  the §5.5 fallback background). Work package 1 still publishes the catalogue before the
+  first `index-1` head.
 
 #### 1.2 Tile index `index/1/<sha256>.tiles.json.zst`
 
@@ -115,6 +120,7 @@ with the content size. It lists **only built tiles**.
       }
     }
   },
+  "retired": {"14/8850/5680": 4},
   "tiles": {
     "14/8842/5674": {
       "v": 3,
@@ -170,7 +176,12 @@ the importer repository, in concurrency group `cdn-publish-omniabus-cdn` (shared
 6. Upload `heads/1/<sha>.json`, then switch `latest/index-1.json` **last**.
 
 A run never removes tiles from the index. Removal is a manual `retire-tiles` dispatch with a
-tile range. GC (ADR 0016 §3) treats every head in `heads/1/` that was live within the last
+tile range. It moves the entries into `retired` (tile id → last `v`), and these stay there
+forever (a few bytes each). A tile built again continues at `retired v + 1` and leaves
+`retired`, so `v` never repeats for a tile id. A client treats an installed tile that is not
+in `tiles` as **RETIRED**: it is playable as installed and counts as local for a line (old
+tiles are OK). It is never updated, is evicted first, and the map draws it green with a
+dashed outline. GC (ADR 0016 §3) treats every head in `heads/1/` that was live within the last
 90 days, plus the live one, as a root, and keeps everything such a head names transitively:
 the index (or shards) and every part it lists, the `sources` prefix of every build in
 `builds`, the catalogue country list and its country files, the overview index and its
@@ -471,7 +482,7 @@ chunks, so the contract changes with the next tile format minor (`docs/formats/t
 |---|---|
 | `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {generation, last_sync, online: bool, error}`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
 | `world/cdn/tile_index.gd` (`TileIndex`) | `has(id)`, `entry(id) -> Dictionary`, `ids_in(rect, cc := [])`, `generation`; parses single-file and shard forms |
-| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/UNAVAILABLE` (MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
+| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/RETIRED/UNAVAILABLE` (RETIRED = installed, not in the index' `tiles` (§1.3); MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
 | `world/cdn/tile_downloader.gd` (`TileDownloader`) | `want(ids: Array, priority: int)`, `cancel_all()`, `progress() -> {tiles, bytes, total_bytes}`; *`tile_ready(id)`, `tile_failed(id, reason)`, `idle`* |
 | `world/cdn/needed_set.gd` (`NeededSet`) | §4.4 |
 | `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes: int}` |
@@ -548,7 +559,9 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
   z10 level.
 - Style and extent are **[OPEN]** (proposal: Austria + neighbours at z10, the world at z6). It
   is the lowest priority of work package 1. Until the overview index exists, the client
-  draws a plain background with country outlines from the catalogue `regions` bboxes.
+  draws a plain background with one rectangle per country: the extent of the index tiles
+  with that `cc`, merged with the `bbox` of that country's catalogue lines. The catalogue
+  `regions` have no geometry.
 
 ### 6. Line, bus → session
 
