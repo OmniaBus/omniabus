@@ -134,7 +134,7 @@ with the content size. It lists **only built tiles**.
 | Field | Meaning |
 |---|---|
 | key `z/x/y` | Web-Mercator XYZ tile id (ADR 0012), z = 14 today. |
-| `v` | **Per-tile version**, an integer starting at 1. The publish job raises it only when at least one part's sha256 differs from the live entry, or a part was added or removed. A byte-identical rebuild keeps `v`, so clients download nothing. "Outdated locally" means local `v` < index `v`. |
+| `v` | **Per-tile version**, an integer starting at 1. The publish job raises it only when at least one part's sha256 differs from the live entry, or a part was added or removed. A byte-identical rebuild keeps `v`, so clients download nothing. "Outdated locally" means local `v` < index `v` **and** the index entry's `min_game` ≤ the game version. An installed tile whose newer version needs a newer game stays CURRENT for this game: it is never updated, replaced or promoted, and plays as installed. |
 | `fmt` | Tile `format_version` (ADR 0012, `docs/formats/tile-v0.md`). |
 | `min_game` | Lowest game version that can load this tile. The importer derives it from `fmt` and the `part_version`s through `ci/compat.toml` (one table, reviewed in pull requests). |
 | `cc` | ISO 3166-1 alpha-2 country codes the tile overlaps (uppercase, sorted). A tile on a border is built whole and carries both codes. The UI filters by them. `ZZ` = no country (sea). |
@@ -371,6 +371,11 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
 - **prefetch** = 5×5 + a 3-tile-wide heading cone reaching `max(2, ceil(speed × 300 s / tile
   size))` tiles + the next corridor tiles within 5 km ahead of `route_index`, sorted by
   distance.
+- **`route_index`** is an index into `corridor`. At the start it is the first corridor entry
+  equal to the start stop's tile. On every tile change it advances to the first entry at or
+  after the previous `route_index` that equals the bus tile, and stays put if there is none
+  (the bus left the route). "5 km ahead" means the next `ceil(5000 m / tile size)` corridor
+  entries after `route_index` (4 at Linz, 1.63 km tiles); the catalogue holds no distances.
 - **corridor_rest** = the rest of the selected variant, downloaded in the background after
   the prefetch set, so an early warning (§4.5) is possible for the whole line.
 - Missing tiles are fetched in the order load → prefetch → corridor_rest. Outdated tiles come
@@ -511,8 +516,8 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 ### 6. Line, bus → session
 
 1. The player picks a line variant, a start stop and a bus.
-2. `NeededSet.compute(start tile, heading of the first route segment, 0, corridor, index of
-   the start stop)` runs.
+2. `NeededSet.compute(start tile, heading of the first route segment, 0, corridor, route_index
+   of the start stop's tile (§4.4))` runs.
 3. The loading screen waits until **load** is installed: promote pending, download missing.
    Outdated tiles in load are updated first only if online and they are under 50 MB;
    otherwise the old version plays.
@@ -536,7 +541,7 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 
 | Today | After |
 |---|---|
-| CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). It is **frozen** when work package 2 is merged (the game no longer reads it); until then GC keeps the newest `world-1` release regardless of age. The 90-day retention clock starts at the freeze, not at the first `index-1` head. |
+| CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). It is **frozen** when work package 2 is merged. No game build that reads it has been released (0.1.x exists only as developer builds from `main`), so nothing outside development depends on it after the freeze; until then GC keeps the newest `world-1` release regardless of age. The 90-day retention clock starts at the freeze, not at the first `index-1` head. |
 | `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). The first dispatch builds 90 tiles and publishes `latest/index-1.json` generation 1. Parts that are byte-identical with release 2 are not uploaded again (same keys). |
 | `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. After the first **successful** sync, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` that is in the index into `user://world/1/tiles/…`: with `v` of the index entry if all part hashes match (current), else with `v: 0` (outdated but playable, updated by the normal rules). Only tiles the index does not list are deleted, and the region dir after it is emptied. Offline (no index yet) nothing is adopted or deleted: the old region dirs stay untouched until a sync succeeds, and since no index exists the start falls under the "no local head" error of §4.2. |
 | `PlaceCatalog` (start places from local tiles) | Start = line + stop from the catalogue. Developer region dirs (`OMNIABUS_TILE`, `~/OmniaBus/data/tiles`) keep a "Dev: Startorte" entry in debug builds only. |
