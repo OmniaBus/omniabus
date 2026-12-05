@@ -551,6 +551,30 @@ void test_stage3() {
 				256.0 * 256.0, 0.5, "LOD 1 still covers the chunk exactly");
 	}
 
+	// The crossing check's bounds: past them nothing is simplified (the output is full detail).
+	for (int bound = 0; bound < 2; ++bound) {
+		Params tight = params;
+		Params none = params;
+		none.simplify_from = 3; // no simplification at all
+		if (bound == 0) {
+			tight.simplify_max_tests = 1;
+		} else {
+			tight.simplify_max_cell = 1;
+		}
+		Stats ts2, ns;
+		const std::vector<Chunk> t2 = mesh_ground(part, c, hf, nullptr, nullptr, tight, 1, &ts2);
+		const std::vector<Chunk> n2 = mesh_ground(part, c, hf, nullptr, nullptr, none, 1, &ns);
+		const std::string what = bound == 0 ? "pair-test budget" : "per-cell cap";
+		bool same = t2.size() == n2.size();
+		for (size_t i = 0; same && i < t2.size(); ++i) {
+			for (int k = 0; k < KIND_COUNT; ++k) {
+				same = same && t2[i].surfaces[size_t(k)].positions == n2[i].surfaces[size_t(k)].positions;
+			}
+		}
+		check(ts2.simplified_removed == 0 && ts2.faces_failed == 0 && same,
+				what + " exceeded: nothing simplified, output equals full detail (removed " + std::to_string(ts2.simplified_removed) + ")");
+	}
+
 	// Chunk jobs: one chunk meshed alone equals the same chunk of the whole tile.
 	TileMesher tm;
 	Stats ts;

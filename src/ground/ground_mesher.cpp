@@ -360,8 +360,6 @@ public:
 		return false;
 	}
 
-	static constexpr size_t MAX_CELL_SEGMENTS = 4096; // simplified segments per 32 m cell tested pairwise
-	static constexpr size_t MAX_PAIR_TESTS = size_t(64) * 1000 * 1000; // per round; beyond it outlines stay whole
 	static constexpr double SIDE_TOL = 0.5; // m: a tile-edge segment this close to a quad side lies on it
 
 	size_t simplified_removed() const { return removed_; }
@@ -1117,8 +1115,11 @@ private:
 			std::vector<uint8_t> revert(chains.size(), 0);
 			bool any = false;
 			size_t tests = 0;
+			const size_t max_tests = params_.simplify_max_tests;
 			auto test = [&](uint32_t i, uint32_t j) {
-				++tests;
+				if (++tests > max_tests) {
+					return; // over budget: the round ends below and nothing is simplified
+				}
 				const Seg &s = segs[i], &t = segs[j];
 				if (s.chain >= 0 && s.chain == t.chain && (s.a == t.b || s.b == t.a) && !(s.a == t.b && s.b == t.a)) {
 					if (!collinear_overlap(s, t)) {
@@ -1135,21 +1136,24 @@ private:
 				}
 			};
 			for (const auto &kv : grid) {
+				if (tests > max_tests) {
+					break;
+				}
 				const auto &ids = kv.second;
-				if (ids.size() > MAX_CELL_SEGMENTS) { // a hostile or absurdly dense cell: keep its chains whole
+				if (ids.size() > params_.simplify_max_cell) { // a hostile or absurdly dense cell: keep its chains whole
 					for (uint32_t i : ids) {
 						revert[size_t(segs[i].chain)] = 1;
 						any = true;
 					}
 					continue;
 				}
-				for (size_t i = 0; i < ids.size(); ++i) {
+				for (size_t i = 0; i < ids.size() && tests <= max_tests; ++i) {
 					for (size_t j = i + 1; j < ids.size(); ++j) {
 						test(ids[i], ids[j]);
 					}
 				}
 			}
-			for (uint32_t i = 0; i < segs.size(); ++i) {
+			for (uint32_t i = 0; i < segs.size() && tests <= max_tests; ++i) {
 				const Seg &s = segs[i];
 				if (s.chain >= 0 && chains[size_t(s.chain)].changed) {
 					continue;
@@ -1161,7 +1165,7 @@ private:
 				for (int64_t cx = floordiv(x0, cell); cx <= floordiv(x1, cell); ++cx) {
 					for (int64_t cz = floordiv(z0, cell); cz <= floordiv(z1, cell); ++cz) {
 						const auto it = grid.find(cx * 0x100000ll + cz);
-						if (it == grid.end() || it->second.size() > MAX_CELL_SEGMENTS) {
+						if (it == grid.end() || it->second.size() > params_.simplify_max_cell) {
 							continue; // none, or reverted whole above
 						}
 						for (uint32_t j : it->second) {
@@ -1170,7 +1174,7 @@ private:
 					}
 				}
 			}
-			if (tests > MAX_PAIR_TESTS) { // hostile or absurd density: no simplification at all
+			if (tests > max_tests) { // hostile or absurd density: no simplification at all
 				for (Chain &c : chains) {
 					c.kept.assign(c.v.size(), 1);
 					c.changed = false;
