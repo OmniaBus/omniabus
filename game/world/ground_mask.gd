@@ -59,6 +59,8 @@ func _init(meshes: Node, rect: Rect2, materials: Array, covers := PackedFloat32A
 		var mat: Material = road if n.begins_with("roads") else (walk if n.begins_with("sidewalks") else null)
 		if mat == null:
 			continue
+		if int(src.get_meta("ground_lod", 0)) > 0:
+			continue  # the ground mesh's coarser copies of the same roads
 		var box := src.global_transform * src.mesh.get_aabb()
 		if not Rect2(box.position.x, box.position.z, box.size.x, box.size.z).intersects(_rect, true):
 			continue  # outside this mask (a region holds many tiles)

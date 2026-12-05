@@ -339,6 +339,65 @@ warning). `tile.json` carries `"surface": { "encoding": "uint8", "spacing": 2.0,
   The game reads one cell per pixel (no blending between types; diagonal edges are smoothed by
   the coverage of the four nearest cells) and decides the look (`game/world/surface_map.gd`).
 
+### `ground.bin` (optional, `part_version` 1, ADR 0018 stage 2: the constrained ground)
+
+One ground surface per tile instead of terrain + road meshes on top (pilot: only the tiles the
+importer's `--ground-tile` names carry it; design note and reference mesher in the importer's
+`docs/ground.md`). A game that does not know the part, or a newer `part_version`, skips it and
+draws the heightfield terrain and the `meshes.glb` roads as before. `raw_size` ≤ 64 MiB.
+`tile.json` carries `"ground": {"encoding": "ground-v1", "classes": [...], "chunk": 256.0,
+"faces": F, "vertices": V}` (the counts must match the part).
+
+The importer decides a planar **arrangement** of faces covering the tile quad exactly once; every
+face has a class: `road`, `sidewalk`, `path` (**decided**: every ring vertex carries its height),
+`paved`, `paving`, `gravel`, `sand`, `rail`, `water`, `ground` (**terrain**: ring vertices shared
+with a decided face are pinned to its height, the highest if several meet, the others follow the
+heightfield) and `hole` (tunnel portals, not meshed). Faces never cross the lines x, z = k · chunk
+of the tile frame; shared edges have identical vertices; coordinates and heights are millimetres.
+Little-endian:
+
+```
+char[4]  "OBGD"
+u32      version (1), V vertex count, F face count
+i32[V][2]  x, z (tile frame, mm; sorted by (x, z))
+F times: u8 class (index into tile.json ground.classes), u8 reserved, u16 R rings,
+         u32[R] ring sizes, then per ring: u32[n] vertex indices (outer ring positive shoelace
+         area in x/z, holes negative, each starting at its smallest index),
+         i32[n] heights (mm, or -2^31 = follow the heightfield)
+```
+
+A reader refuses (skips) the part on a bad magic or version, a class ≥ the class count, a face
+without rings, a ring with fewer than 3 vertices, an index ≥ V, a heightfield height on a decided
+face, an outer ring without positive or a hole without negative x/z area, trailing bytes, a vertex
+more than 16 m off the terrain grid or more than 8 M points to mesh (counted per face).
+
+### The constrained ground in the game (not part of the format)
+
+The C++ `GroundBuilder` (`src/ground/`) triangulates every face with a constrained Delaunay
+triangulation (vendored `extern/CDT`, artem-ogre/CDT 2.1.0, MPL-2.0; built with exceptions caught
+inside and without FMA contraction): decided faces from their ring vertices only (heights linear
+inside); terrain faces plus the heightfield samples of the LOD step strictly inside (farther than
+a tenth of the step from the rings), their ring edges split where they cross a grid line of the
+step (bilinear heights there) unless the edge is shared with a decided face. LODs: every 3rd /
+10th / 40th sample (4.8 / 16 / 64 m at 1.6 m) with every face at LOD 0–1; LOD 2 is a chunk's
+outline (tile edges, holes, chunk lines) filled with the samples and heightfield heights only
+(roads are narrower than 64 m; beyond 1200 m they show only in the ground-cover colours). Where two faces meet with
+different heights a vertical wall faces the lower side (kerbs, `kerbs_ground_*`). Edges on the
+tile quad get skirts (2 / 6 / 15 m) against the neighbours' terrain. Meshes per 256 m chunk:
+`terrain_<row>_<col>_lod<k>` (ground-cover colours, street-light glow at LOD 0–1),
+`roads_ground_…` (road, paved), `sidewalks_ground_…` (sidewalk, path, paving),
+`kerbs_ground_…`; row/col = floor(z or x / 256) of the tile frame. All kinds of a chunk switch
+LOD at the same distance as the terrain. The LOD 0 triangles of a chunk (walls included, skirts
+not) are its collision (`ConcavePolygonShape3D` per chunk in `TerrainCollision`); the tile's
+heightfield collision is not built, nor the layer-0 `roads_*`, `sidewalks_*`, `kerbs_*` meshes of
+`meshes.glb` (drawn or collided) — the `*_elevated_*` ones (bridges, tunnels) stay.
+Crossing ring edges are not resolved: if any face or chunk outline fails to triangulate, the part
+is malformed or meshing aborts (out of memory), the whole tile ignores `ground.bin` and keeps its
+heightfield terrain, collision and `meshes.glb` roads. `OMNIABUS_DEBUG_NO_GROUND=1` ignores the
+part (before/after comparisons). Pilot: the collision of
+every chunk is built at load (the ghost camera of fly mode needs ground everywhere); stage 3 builds
+it near the bus and the ghost only, like road collision today.
+
 ### Bridges and tunnels in the game (not part of the format)
 
 The C++ `StructureBuilder` (`src/structures/`) meshes every deck (slab on a narrower girder, or a
@@ -414,6 +473,10 @@ sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
 ## Changelog
 
+- Optional part `ground.bin` (part_version 1, ADR 0018 stage 2 pilot): the constrained ground —
+  one arrangement of road, sidewalk, path, hard-surface, rail, water, ground and hole faces per
+  tile; the game meshes it (CDT) and uses it for drawing and collision instead of the heightfield
+  terrain and the ground-level road meshes.
 - Optional part `structures.bin` (part_version 1, contract/structures): bridge decks, parapets,
   supports, tunnel tubes, portals, culverts and terrain holes; the game meshes them.
 - 0.8 + `objects.bin` part 1 (ADR 0014 §2–4): generic placed objects (traffic lights with

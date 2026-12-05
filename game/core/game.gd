@@ -411,7 +411,7 @@ func apply_world(scene: Node) -> void:
 ## Distances at which the terrain chunks switch between their LODs.
 func apply_terrain_quality(scene: Node) -> void:
 	var q: Dictionary = TERRAIN_QUALITY[clampi(int(settings.terrain_quality), 0, TERRAIN_QUALITY.size() - 1)]
-	for node in scene.find_children("terrain*", "MeshInstance3D", true, false):
+	for node in scene.find_children("*", "MeshInstance3D", true, false):  # terrain and the ground mesh (tile_world.gd)
 		if not node.has_meta("terrain_lod"):
 			continue
 		match int(node.get_meta("terrain_lod")):

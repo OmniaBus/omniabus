@@ -462,7 +462,7 @@ static func _time(ms: Dictionary, step: String, since: int) -> int:
 ## _finish_jobs needs: {error, id, node, meta, built, collision, surface, ms}.
 func _prepare_tile(id: String) -> Dictionary:
 	var ms := {}
-	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "surface": {}}
+	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "ground_collision": [], "surface": {}}
 	var t := Time.get_ticks_usec()
 	var meta := region.meta(id)
 	p.meta = meta
@@ -480,7 +480,7 @@ func _prepare_tile(id: String) -> Dictionary:
 		return p
 	var holes: Array = built.get_holes() if built else []
 	var heights := PackedFloat32Array()
-	p.error = _decode_terrain(meta, region.part(id, "terrain.bin", false), heights, holes, p)
+	p.error = _decode_terrain(meta, region.part(id, "terrain.bin", false), heights)
 	if p.error != OK:
 		return p
 	t = _time(ms, "terrain decode", t)
@@ -506,10 +506,18 @@ func _prepare_tile(id: String) -> Dictionary:
 	_set_worker_step(0.45, "Gelände")
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
 	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
-	p.error = _build_terrain_meshes(id, meta, heights, heads, scene, holes, ms)
-	if p.error != OK:
-		return p
-	t = _time(ms, "terrain meshes", t)
+	var ground := _build_ground(id, meta, heights, heads, scene, ms)
+	if ground.is_empty():
+		p.collision = terrain_collision_pieces(meta.terrain,
+			heights if holes.is_empty() else StructureBuilder.collision_heights(heights, meta.terrain, holes))
+		p.error = _build_terrain_meshes(id, meta, heights, heads, scene, holes, ms)
+		if p.error != OK:
+			return p
+		t = _time(ms, "terrain meshes", t)
+	else:
+		p.ground_collision = ground.collision
+		node.set_meta("ground_mesh", true)
+		t = _time(ms, "ground mesh", t)
 	if region.has_part(id, "water.bin"):  # format 0.8
 		_set_worker_step(0.6, "Wasser")
 		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node, _water_quality)
@@ -578,6 +586,12 @@ func _finish_jobs(p: Dictionary) -> Array:
 			var t := Time.get_ticks_usec()
 			_add_terrain_piece(node.get_node("TerrainCollision"), piece)
 			_time(p.ms, "terrain collision", t)
+			return OK, "Gelände"])
+	for piece: Dictionary in p.ground_collision:
+		jobs.append([func() -> Error:
+			var t := Time.get_ticks_usec()
+			_add_ground_piece(node.get_node("TerrainCollision"), piece)
+			_time(p.ms, "ground collision", t)
 			return OK, "Gelände"])
 	jobs.append([func() -> Error:
 		var t := Time.get_ticks_usec()
@@ -792,11 +806,8 @@ static func _arr3(v: Vector3) -> PackedFloat32Array:
 	return PackedFloat32Array([v.x, v.y, v.z])
 
 
-## Decodes `terrain.bin` into `heights` (resized in place) and puts its collision, open at the
-## terrain `holes` (tunnel portals, StructureLayer), into `out.collision` (terrain_collision_pieces).
-## Worker-thread safe.
-func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array, holes: Array,
-		out: Dictionary) -> Error:
+## Decodes `terrain.bin` into `heights` (resized in place). Worker-thread safe.
+func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array) -> Error:
 	var t: Dictionary = meta.get("terrain", {})
 	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
 	if t.get("encoding") != encoding:
@@ -813,8 +824,6 @@ func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedF
 	if decoded.size() != width * depth:
 		return ERR_FILE_CORRUPT
 	heights.append_array(decoded)  # packed arrays are passed by reference
-	out.collision = terrain_collision_pieces(t,
-		decoded if holes.is_empty() else StructureBuilder.collision_heights(decoded, t, holes))
 	return OK
 
 
@@ -851,6 +860,72 @@ static func _add_terrain_piece(body: Node, piece: Dictionary) -> void:
 	col.position = piece.position
 	col.scale = piece.scale
 	body.add_child(col)
+
+
+## One chunk of the constrained ground's collision below `body` (main thread, like the terrain
+## pieces): the same LOD 0 triangles that are drawn, walls (kerbs) included.
+static func _add_ground_piece(body: Node, piece: Dictionary) -> void:
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(piece.faces)
+	var col := CollisionShape3D.new()
+	col.name = piece.name
+	col.shape = shape
+	col.position = piece.position
+	body.add_child(col)
+
+
+## The constrained ground of a tile (optional part ground.bin, ADR 0018; C++ GroundBuilder): one
+## mesh for terrain, roads, sidewalks and kerbs, added below `parent` as terrain_<row>_<col>_lod<k>,
+## roads_ground_…, sidewalks_ground_…, kerbs_ground_… The layer-0 road, sidewalk and kerb meshes of
+## meshes.glb are dropped (the `*_elevated_*` ones on bridges and in tunnels stay). Returns
+## {collision} (GroundBuilder pieces), or {} without the part or if it is broken: then the tile
+## keeps today's heightfield terrain and road meshes. Worker-thread safe.
+func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
+		parent: Node3D, ms := _ms) -> Dictionary:
+	if region.legacy or not region.has_part(id, "ground.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"):
+		return {}
+	var g: Variant = meta.get("ground")
+	var cover: Dictionary = meta.get("groundcover", {})
+	if not g is Dictionary or cover.get("encoding") != GROUNDCOVER_ENCODING or not cover.get("palette") is Array:
+		push_warning("tile %s: ground.bin without a usable tile.json ground / groundcover entry: ignored" % id)
+		return {}
+	if g.get("preview", false):
+		return {}  # importer --ground-preview: its meshes.glb already draws the reference mesh over a sunk heightfield
+	var builder := GroundBuilder.new()
+	var t: Dictionary = meta.terrain
+	var built := builder.build(region.part(id, "ground.bin"), g, heights, t, region.part(id, "groundcover.bin"), cover,
+		GroundCover.palette_colours(cover.palette, region.has_part(id, "water.bin")), heads)
+	var st := builder.get_last_stats()
+	if built.is_empty() or int(st.get("faces_failed", 0)) > 0 or int(st.get("outlines_failed", 0)) > 0:
+		# A face that failed to triangulate would be a hole in the drawn ground and its collision.
+		push_warning("tile %s: ground.bin ignored (%d face triangulations over all LODs, %d chunk outlines failed), the tile keeps its terrain and road meshes"
+			% [id, int(st.get("faces_failed", 0)), int(st.get("outlines_failed", 0))])
+		return {}
+	for mi: Node in parent.find_children("*", "MeshInstance3D", true, false):
+		var n := String(mi.name)
+		if (n.begins_with("roads") or n.begins_with("sidewalks") or n.begins_with("kerbs")) and not n.contains("_elevated"):
+			mi.get_parent().remove_child(mi)
+			mi.free()
+	# One AABB per chunk for every kind and LOD (see chunk_aabbs): LOD 2 draws the roads inside
+	# the terrain, so roads and terrain must switch at the same distance.
+	var union := {}
+	for c: Dictionary in built.meshes:
+		var box: AABB = (c.mesh as Mesh).get_aabb()
+		union[c.position] = union[c.position].merge(box) if union.has(c.position) else box
+	for c: Dictionary in built.meshes:
+		var mi := MeshInstance3D.new()
+		mi.name = c.name
+		mi.mesh = c.mesh
+		mi.position = c.position
+		mi.custom_aabb = union[c.position]
+		mi.set_meta("ground_lod", int(c.lod))  # visibility and collision tell the ground mesh by this
+		parent.add_child(mi)
+	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms)
+	ms["ground upload"] = ms.get("ground upload", 0.0) + float(st.upload_ms)
+	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0/1/2), %d vertices, %d walls, %d collision triangles, %.0f ms"
+		% [id, int(st.faces), int(st.triangles_lod0), int(st.triangles_lod1), int(st.triangles_lod2), int(st.vertices),
+			int(st.walls), int(st.collision_triangles), float(st.mesh_ms) + float(st.upload_ms)])
+	return {"collision": built.collision}
 
 
 ## lamps.bin of a tile as floats (13 per lamp), empty if the tile has none.
@@ -973,6 +1048,8 @@ func _queue_near_collision() -> void:
 			if name.begins_with("buildings"):
 				if not OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
 					_collision_jobs.append([n, node.get_node("BuildingCollision"), node])
+			elif n.has_meta("ground_lod"):
+				continue  # the constrained ground collides through TerrainCollision
 			elif name.begins_with("roads") or name.begins_with("sidewalks") or name.begins_with("kerbs"):
 				_collision_jobs.append([n, node.get_node("RoadCollision"), node])
 
@@ -1005,10 +1082,11 @@ func _apply_visibility_ranges(root: Node) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		var n := String(mi.name)
-		if n.begins_with("terrain"):
-			var r: Vector2 = LOD_RANGES.get(n.get_slice("_", 3), Vector2.ZERO)
-			if LOD_RANGES.has(n.get_slice("_", 3)):
-				mi.set_meta("terrain_lod", int(n.get_slice("_", 3).trim_prefix("lod")))  # see Game.apply_terrain_quality
+		if n.begins_with("terrain") or mi.has_meta("ground_lod"):  # the constrained ground switches LODs with the terrain
+			var lod := n.get_slice("_", n.get_slice_count("_") - 1)
+			var r: Vector2 = LOD_RANGES.get(lod, Vector2.ZERO)
+			if LOD_RANGES.has(lod):
+				mi.set_meta("terrain_lod", int(lod.trim_prefix("lod")))  # see Game.apply_terrain_quality
 			mi.visibility_range_begin = r.x
 			mi.visibility_range_end = r.y
 		else:
