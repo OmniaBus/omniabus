@@ -889,12 +889,17 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 	if not g is Dictionary or cover.get("encoding") != GROUNDCOVER_ENCODING or not cover.get("palette") is Array:
 		push_warning("tile %s: ground.bin without a usable tile.json ground / groundcover entry: ignored" % id)
 		return {}
+	if g.get("preview", false):
+		return {}  # importer --ground-preview: its meshes.glb already draws the reference mesh over a sunk heightfield
 	var builder := GroundBuilder.new()
 	var t: Dictionary = meta.terrain
 	var built := builder.build(region.part(id, "ground.bin"), g, heights, t, region.part(id, "groundcover.bin"), cover,
 		GroundCover.palette_colours(cover.palette, region.has_part(id, "water.bin")), heads)
-	if built.is_empty():
-		push_warning("tile %s: ground.bin ignored, the tile keeps its terrain and road meshes" % id)
+	var st := builder.get_last_stats()
+	if built.is_empty() or int(st.get("faces_failed", 0)) > 0 or int(st.get("outlines_failed", 0)) > 0:
+		# A face that failed to triangulate would be a hole in the drawn ground and its collision.
+		push_warning("tile %s: ground.bin ignored (%d faces, %d chunk outlines failed), the tile keeps its terrain and road meshes"
+			% [id, int(st.get("faces_failed", 0)), int(st.get("outlines_failed", 0))])
 		return {}
 	for mi: Node in parent.find_children("*", "MeshInstance3D", true, false):
 		var n := String(mi.name)
@@ -915,11 +920,8 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 		mi.custom_aabb = union[c.position]
 		mi.set_meta("ground_lod", int(c.lod))  # visibility and collision tell the ground mesh by this
 		parent.add_child(mi)
-	var st := builder.get_last_stats()
 	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms)
 	ms["ground upload"] = ms.get("ground upload", 0.0) + float(st.upload_ms)
-	if int(st.faces_failed) > 0:
-		push_warning("tile %s: %d ground faces failed to triangulate" % [id, int(st.faces_failed)])
 	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0/1/2), %d vertices, %d walls, %d collision triangles, %.0f ms"
 		% [id, int(st.faces), int(st.triangles_lod0), int(st.triangles_lod1), int(st.triangles_lod2), int(st.vertices),
 			int(st.walls), int(st.collision_triangles), float(st.mesh_ms) + float(st.upload_ms)])

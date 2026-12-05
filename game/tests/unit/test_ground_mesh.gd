@@ -134,8 +134,8 @@ func _slope_z() -> float:
 
 
 ## Copies the fixture to COPY; `edit_manifest` changes the manifest, `ground` replaces the west
-## tile's ground.bin (raw bytes; empty: keep it).
-func _copy(edit_manifest: Callable, ground := PackedByteArray()) -> String:
+## tile's ground.bin (raw bytes; empty: keep it), `edit_meta` changes the west tile.json.
+func _copy(edit_manifest: Callable, ground := PackedByteArray(), edit_meta := Callable()) -> String:
 	var src := fixture_tile_dir("ground-region")
 	for id in [WEST, EAST]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(COPY.path_join(id)))
@@ -153,6 +153,20 @@ func _copy(edit_manifest: Callable, ground := PackedByteArray()) -> String:
 		p.sha256 = FileAccess.get_sha256(path)
 		p.size = stored.size()
 		p.raw_size = ground.size()
+	if edit_meta.is_valid():
+		var path := COPY.path_join(WEST).path_join("tile.json.zst")
+		var tp: Dictionary = manifest.tiles[WEST].parts["tile.json"]
+		var meta: Dictionary = JSON.parse_string(FileAccess.get_file_as_bytes(path).decompress(int(tp.raw_size),
+			FileAccess.COMPRESSION_ZSTD).get_string_from_utf8())
+		edit_meta.call(meta)
+		var raw := JSON.stringify(meta).to_utf8_buffer()
+		var stored := raw.compress(FileAccess.COMPRESSION_ZSTD)
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		f.store_buffer(stored)
+		f.close()
+		tp.sha256 = FileAccess.get_sha256(path)
+		tp.size = stored.size()
+		tp.raw_size = raw.size()
 	var out := FileAccess.open(COPY.path_join("manifest.json"), FileAccess.WRITE)
 	out.store_string(JSON.stringify(manifest))
 	out.close()
@@ -182,3 +196,13 @@ func test_debug_switch_turns_the_ground_off() -> void:
 	set_env("OMNIABUS_DEBUG_NO_GROUND", "1")
 	_load()
 	assert_false(_tile(WEST).get_meta("ground_mesh", false))
+
+
+func test_preview_part_is_left_to_meshes_glb() -> void:
+	# importer --ground-preview: meshes.glb draws the reference mesh over a sunk heightfield.
+	set_env("OMNIABUS_TILE", _copy(func(_m: Dictionary) -> void: pass, PackedByteArray(),
+		func(meta: Dictionary) -> void: meta.ground.preview = true))
+	_load()
+	var west := _tile(WEST)
+	assert_false(west.get_meta("ground_mesh", false), "a preview part is not meshed by the game")
+	assert_true(_meshes(west, "roads*").size() > 0, "meshes.glb draws the tile")

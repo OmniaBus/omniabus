@@ -6,6 +6,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <new>
 #include <thread>
 #include <unordered_map>
 
@@ -26,6 +27,9 @@ int32_t rd_i32(const uint8_t *p) {
 	std::memcpy(&v, &u, 4);
 	return v;
 }
+
+// Faces with more constraint edges than this are not retried with intersection resolving.
+constexpr size_t MAX_RESOLVE_EDGES = 256;
 
 uint64_t edge_key(uint32_t a, uint32_t b) {
 	return a < b ? (uint64_t(a) << 32 | b) : (uint64_t(b) << 32 | a);
@@ -394,7 +398,9 @@ public:
 			steiner(f, lod, d, m, verts, st);
 		}
 		const size_t inputs = verts.size();
-		for (int attempt = 0; attempt < 2; ++attempt) {
+		// Resolving intersecting constraints can add ~n²/4 vertices: only small faces get the retry.
+		const int attempts = cons.size() <= MAX_RESOLVE_EDGES ? 2 : 1;
+		for (int attempt = 0; attempt < attempts; ++attempt) {
 			try {
 				CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
 						attempt == 0 ? CDT::IntersectingConstraintEdges::NotAllowed
@@ -415,6 +421,8 @@ public:
 				}
 				m.resolved = attempt == 1;
 				return true;
+			} catch (const std::bad_alloc &) {
+				throw; // out of memory aborts the whole mesh (mesh_ground)
 			} catch (const std::exception &) {
 				m.p.resize(inputs);
 				m.y.resize(inputs);
@@ -485,7 +493,7 @@ public:
 		const size_t inputs = verts.size();
 		try {
 			CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto,
-					CDT::IntersectingConstraintEdges::TryResolve, 0.0);
+					CDT::IntersectingConstraintEdges::NotAllowed, 0.0);
 			cdt.insertVertices(verts);
 			cdt.insertEdges(cons);
 			cdt.eraseOuterTrianglesAndHoles();
@@ -499,6 +507,8 @@ public:
 				m.tris.insert(m.tris.end(), { uint32_t(t.vertices[0]), uint32_t(t.vertices[1]), uint32_t(t.vertices[2]) });
 			}
 			return true;
+		} catch (const std::bad_alloc &) {
+			throw;
 		} catch (const std::exception &) {
 			++st.outlines_failed;
 			m = FaceMesh();
@@ -833,7 +843,9 @@ ClassInfo class_info(const std::string &name) {
 	return c; // ground, gravel, sand, rail, water and unknown names: terrain
 }
 
-bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error) {
+namespace {
+
+bool decode_part(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error) {
 	out = Part();
 	size_t off = 0;
 	auto need = [&](uint64_t n) {
@@ -946,6 +958,20 @@ bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &clas
 	return true;
 }
 
+} // namespace
+
+// The public entry points throw nothing (callers are built without exceptions): out of memory
+// is reported as a refused part / an aborted mesh.
+bool decode(const uint8_t *data, size_t size, const std::vector<ClassInfo> &classes, Part &out, std::string &error) {
+	try {
+		return decode_part(data, size, classes, out, error);
+	} catch (...) {
+		out = Part();
+		error = "out of memory while decoding the ground part";
+		return false;
+	}
+}
+
 bool check(const Part &part, const terrain::Heightfield &hf, const Params &params, std::string &error) {
 	const double x0 = hf.min_x - EXTENT_MARGIN, z0 = hf.min_z - EXTENT_MARGIN;
 	const double x1 = hf.min_x + (hf.width - 1) * hf.spacing + EXTENT_MARGIN;
@@ -987,7 +1013,9 @@ bool check(const Part &part, const terrain::Heightfield &hf, const Params &param
 	return true;
 }
 
-std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
+namespace {
+
+std::vector<Chunk> mesh_all(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
 		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
 		Stats *stats) {
 	const Mesher mesher(part, classes, hf, ground, lamps, params);
@@ -1060,6 +1088,22 @@ std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &c
 		}
 	}
 	return out;
+}
+
+} // namespace
+
+std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
+		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
+		Stats *stats) {
+	try {
+		return mesh_all(part, classes, hf, ground, lamps, params, threads, stats);
+	} catch (...) {
+		if (stats) {
+			*stats = Stats();
+			stats->aborted = true;
+		}
+		return {};
+	}
 }
 
 } // namespace omnia::ground
