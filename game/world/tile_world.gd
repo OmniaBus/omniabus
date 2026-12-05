@@ -106,6 +106,7 @@ func _ready() -> void:
 		return
 	_place_bus()
 	var t := Time.get_ticks_usec()
+	_ground_update(true)  # LOD 0 and collision around the start before the first physics step
 	_queue_near_collision()
 	var near := _collision_jobs.size()
 	while not _collision_jobs.is_empty():  # around the start: before the first physics step
@@ -121,6 +122,9 @@ func _exit_tree() -> void:
 	if _task >= 0:  # a tile still being prepared: it refers to this node's layers
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
+	if _ground_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_ground_task)
+		_ground_task = -1
 	for path in _texture_requests:  # a threaded request keeps its token until it is collected
 		ResourceLoader.load_threaded_get(path)
 	_texture_requests = PackedStringArray()
@@ -151,7 +155,7 @@ func load_region(dir: String, anchor_tile := "") -> Error:
 	if err != OK:
 		return err
 	for id in region.tile_ids():
-		err = _finish_tile(_prepare_tile(id))
+		err = _finish_tile(_prepare_tile(id, _ground_focus))
 		if err != OK:
 			return err
 	_end_region()
@@ -202,6 +206,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 		step.call()
 		if await _next_frame(): return
 	_place_bus()
+	_ground_focus = _ground_points()  # the tiles mesh their LOD 0 around the start right away
 	var overlap := DisplayServer.get_name() != "headless" \
 		and RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]
 	var ids := region.tile_ids()
@@ -260,6 +265,7 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 	_report(TILES_TO, "Haltestellen und Straßenbeleuchtung")
 	if await _next_frame(): return
 	_end_region()
+	_ground_update(true)  # whatever the start still lacks (normally nothing)
 	_queue_near_collision()
 	var left := _collision_jobs.size()
 	var t := Time.get_ticks_usec()
@@ -326,8 +332,9 @@ func _start_prepare(id: String) -> void:
 	_set_worker_step(0.0, "Gelände")
 	# What _finish_jobs sees if the task dies on a script error before it assigns its result.
 	_prepared = {"error": ERR_BUG, "id": id, "ms": {}}
+	var focus := _ground_focus.duplicate(true)  # the worker gets its own copy
 	_task = WorkerThreadPool.add_task(func() -> void:
-		var p := _prepare_tile(id)
+		var p := _prepare_tile(id, focus)
 		if p.has("error"):  # a function aborted by a script error returns an empty Dictionary
 			_prepared = p, false, "prepare tile " + id)
 
@@ -460,7 +467,8 @@ static func _time(ms: Dictionary, step: String, since: int) -> int:
 ## rail) built below a new tile node outside the tree. Runs on a worker thread in the background
 ## load, so it must only read shared state (region, materials, layers, lamps). Returns what
 ## _finish_jobs needs: {error, id, node, meta, built, collision, surface, ms}.
-func _prepare_tile(id: String) -> Dictionary:
+## `focus`: where the ground's LOD 0 is wanted now (_ground_points; empty: nowhere yet).
+func _prepare_tile(id: String, focus: Array = []) -> Dictionary:
 	var ms := {}
 	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "ground_collision": [], "surface": {}}
 	var t := Time.get_ticks_usec()
@@ -506,7 +514,7 @@ func _prepare_tile(id: String) -> Dictionary:
 	_set_worker_step(0.45, "Gelände")
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
 	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
-	var ground := _build_ground(id, meta, heights, heads, scene, ms)
+	var ground := _build_ground(id, meta, heights, heads, scene, ms, focus)
 	if ground.is_empty():
 		p.collision = terrain_collision_pieces(meta.terrain,
 			heights if holes.is_empty() else StructureBuilder.collision_heights(heights, meta.terrain, holes))
@@ -516,11 +524,13 @@ func _prepare_tile(id: String) -> Dictionary:
 		t = _time(ms, "terrain meshes", t)
 	else:
 		p.ground_collision = ground.collision
+		p.ground_state = ground.state
 		node.set_meta("ground_mesh", true)
 		t = _time(ms, "ground mesh", t)
 	if region.has_part(id, "water.bin"):  # format 0.8
 		_set_worker_step(0.6, "Wasser")
-		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node, _water_quality)
+		var ws := Water.build(id, meta, region.part(id, "water.bin"), heights, node, _water_quality,
+			node.get_meta("ground_mesh", false))
 		if ws.is_empty():
 			p.error = ERR_FILE_CORRUPT
 			return p
@@ -576,6 +586,9 @@ func _finish_jobs(p: Dictionary) -> Array:
 		if p.built:
 			structures.register_tile(node, p.built, node.global_transform)
 		_add_collision_bodies(node)
+		if p.has("ground_state"):
+			p.ground_state.node = node
+			_ground[id] = p.ground_state
 		_collision_tiles.append([_scene_rect(meta, node.transform), node.get_node("Meshes"), node])
 		if DisplayServer.get_name() != "headless":
 			_mask_tiles.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN), null])
@@ -590,7 +603,7 @@ func _finish_jobs(p: Dictionary) -> Array:
 	for piece: Dictionary in p.ground_collision:
 		jobs.append([func() -> Error:
 			var t := Time.get_ticks_usec()
-			_add_ground_piece(node.get_node("TerrainCollision"), piece)
+			_ground_add_collision(p.ground_state, Vector2i(piece.col, piece.row), piece)
 			_time(p.ms, "ground collision", t)
 			return OK, "Gelände"])
 	jobs.append([func() -> Error:
@@ -864,7 +877,7 @@ static func _add_terrain_piece(body: Node, piece: Dictionary) -> void:
 
 ## One chunk of the constrained ground's collision below `body` (main thread, like the terrain
 ## pieces): the same LOD 0 triangles that are drawn, walls (kerbs) included.
-static func _add_ground_piece(body: Node, piece: Dictionary) -> void:
+static func _add_ground_piece(body: Node, piece: Dictionary) -> CollisionShape3D:
 	var shape := ConcavePolygonShape3D.new()
 	shape.set_faces(piece.faces)
 	var col := CollisionShape3D.new()
@@ -872,35 +885,49 @@ static func _add_ground_piece(body: Node, piece: Dictionary) -> void:
 	col.shape = shape
 	col.position = piece.position
 	body.add_child(col)
+	return col
 
 
 ## The constrained ground of a tile (optional part ground.bin, ADR 0018; C++ GroundBuilder): one
 ## mesh for terrain, roads, sidewalks and kerbs, added below `parent` as terrain_<row>_<col>_lod<k>,
 ## roads_ground_…, sidewalks_ground_…, kerbs_ground_… The layer-0 road, sidewalk and kerb meshes of
-## meshes.glb are dropped (the `*_elevated_*` ones on bridges and in tunnels stay). Returns
-## {collision} (GroundBuilder pieces), or {} without the part or if it is broken: then the tile
-## keeps today's heightfield terrain and road meshes. Worker-thread safe.
+## meshes.glb are dropped (the `*_elevated_*` ones on bridges and in tunnels stay). LOD 1 and 2 of
+## every chunk are built here; LOD 0 and the collision only for the chunks near the start (the rest
+## streams in later, _ground_update). Returns {collision (GroundBuilder pieces), state (for _ground)},
+## or {} without the part or if it is broken: then the tile keeps today's heightfield terrain and
+## road meshes. Worker-thread safe.
 func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array,
-		parent: Node3D, ms := _ms) -> Dictionary:
+		parent: Node3D, ms := _ms, focus: Array = []) -> Dictionary:
 	if region.legacy or not region.has_part(id, "ground.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"):
 		return {}
 	var g: Variant = meta.get("ground")
-	var cover: Dictionary = meta.get("groundcover", {})
-	if not g is Dictionary or cover.get("encoding") != GROUNDCOVER_ENCODING or not cover.get("palette") is Array:
-		push_warning("tile %s: ground.bin without a usable tile.json ground / groundcover entry: ignored" % id)
-		return {}
-	if g.get("preview", false):
+	if g is Dictionary and g.get("preview", false):
 		return {}  # importer --ground-preview: its meshes.glb already draws the reference mesh over a sunk heightfield
-	var builder := GroundBuilder.new()
-	var t: Dictionary = meta.terrain
-	var built := builder.build(region.part(id, "ground.bin"), g, heights, t, region.part(id, "groundcover.bin"), cover,
-		GroundCover.palette_colours(cover.palette, region.has_part(id, "water.bin")), heads)
+	var builder := _ground_builder(id, meta, heights, heads)
+	if builder == null:
+		return {}
 	var st := builder.get_last_stats()
-	if built.is_empty() or int(st.get("faces_failed", 0)) > 0 or int(st.get("outlines_failed", 0)) > 0:
+	var xf := region.transform(anchor, id)
+	var size := float(g.get("chunk", 256.0))
+	var state := {"id": id, "builder": builder, "centres": {}, "aabb": {}, "lod1": {}, "lod0": {}, "col": {},
+		"failed": {}, "gen": {}, "chunk": size}
+	var jobs := PackedInt32Array()
+	var near: Array[Vector2i] = []
+	for key: Vector2i in builder.chunks():
+		var c := xf * Vector3((key.x + 0.5) * size, 0.0, (key.y + 0.5) * size)
+		state.centres[key] = Vector2(c.x, c.z)
+		jobs.append_array([key.x, key.y, 1, key.x, key.y, 2])
+		if ground_need(state.centres[key], size, focus) < 0.0:
+			near.append(key)
+			jobs.append_array([key.x, key.y, 0])
+	var ok := builder.mesh(jobs)
+	st = builder.get_last_stats()
+	if not ok or int(st.get("faces_failed", 0)) > 0 or int(st.get("outlines_failed", 0)) > 0:
 		# A face that failed to triangulate would be a hole in the drawn ground and its collision.
-		push_warning("tile %s: ground.bin ignored (%d face triangulations over all LODs, %d chunk outlines failed), the tile keeps its terrain and road meshes"
+		push_warning("tile %s: ground.bin ignored (%d face triangulations, %d chunk outlines failed), the tile keeps its terrain and road meshes"
 			% [id, int(st.get("faces_failed", 0)), int(st.get("outlines_failed", 0))])
 		return {}
+	var built := builder.take()
 	for mi: Node in parent.find_children("*", "MeshInstance3D", true, false):
 		var n := String(mi.name)
 		if (n.begins_with("roads") or n.begins_with("sidewalks") or n.begins_with("kerbs")) and not n.contains("_elevated"):
@@ -908,24 +935,351 @@ func _build_ground(id: String, meta: Dictionary, heights: PackedFloat32Array, he
 			mi.free()
 	# One AABB per chunk for every kind and LOD (see chunk_aabbs): LOD 2 draws the roads inside
 	# the terrain, so roads and terrain must switch at the same distance.
-	var union := {}
 	for c: Dictionary in built.meshes:
+		var key := Vector2i(c.col, c.row)
 		var box: AABB = (c.mesh as Mesh).get_aabb()
-		union[c.position] = union[c.position].merge(box) if union.has(c.position) else box
+		state.aabb[key] = state.aabb[key].merge(box) if state.aabb.has(key) else box
 	for c: Dictionary in built.meshes:
-		var mi := MeshInstance3D.new()
-		mi.name = c.name
-		mi.mesh = c.mesh
-		mi.position = c.position
-		mi.custom_aabb = union[c.position]
-		mi.set_meta("ground_lod", int(c.lod))  # visibility and collision tell the ground mesh by this
+		var key := Vector2i(c.col, c.row)
+		var mi := _ground_instance(c, state.aabb[key])
+		if int(c.lod) == 1:
+			mi.set_meta("ground_lod0", key in near)  # without LOD 0 yet, LOD 1 is drawn from 0 m (_apply_visibility_ranges)
+			if not state.lod1.has(key):
+				state.lod1[key] = []
+			state.lod1[key].append(mi)
+		elif int(c.lod) == 0:
+			if not state.lod0.has(key):
+				state.lod0[key] = []
+			state.lod0[key].append(mi)
 		parent.add_child(mi)
-	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms)
+	for key in near:
+		if not state.lod0.has(key):
+			state.lod0[key] = []  # meshed (an empty LOD 0 is still done)
+	if near.is_empty() and not focus.is_empty():
+		builder.release()  # prepared again when the bus comes near (_ground_job); without a focus yet the first update decides
+		state.builder = null
+	st = builder.get_last_stats()
+	ms["ground meshing (C++)"] = ms.get("ground meshing (C++)", 0.0) + float(st.mesh_ms) + float(st.get("prepare_ms", 0.0))
 	ms["ground upload"] = ms.get("ground upload", 0.0) + float(st.upload_ms)
-	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0/1/2), %d vertices, %d walls, %d collision triangles, %.0f ms"
+	print("tile %s: ground mesh %d faces, %d / %d / %d triangles (LOD 0 near the start / 1 / 2), %d vertices, %d collision triangles, %d of %d chunks with LOD 0, %.0f ms (prepare %.0f, LOD 0/1/2 %.0f/%.0f/%.0f CPU, upload %.0f), %.1f MB prepared"
 		% [id, int(st.faces), int(st.triangles_lod0), int(st.triangles_lod1), int(st.triangles_lod2), int(st.vertices),
-			int(st.walls), int(st.collision_triangles), float(st.mesh_ms) + float(st.upload_ms)])
-	return {"collision": built.collision}
+			int(st.collision_triangles), near.size(), state.centres.size(), float(st.mesh_ms) + float(st.upload_ms) + float(st.get("prepare_ms", 0.0)),
+			float(st.get("prepare_ms", 0.0)), float(st.mesh_ms_lod0), float(st.mesh_ms_lod1), float(st.mesh_ms_lod2),
+			float(st.upload_ms), float(st.memory) / 1048576.0])
+	return {"collision": built.collision, "state": state}
+
+
+## A GroundBuilder with the tile's ground part prepared (decoded, checked, outlines simplified),
+## or null without a usable part. Worker-thread safe.
+func _ground_builder(id: String, meta: Dictionary, heights: PackedFloat32Array, heads: PackedFloat32Array) -> GroundBuilder:
+	var g: Variant = meta.get("ground")
+	var cover: Dictionary = meta.get("groundcover", {})
+	if not g is Dictionary or cover.get("encoding") != GROUNDCOVER_ENCODING or not cover.get("palette") is Array:
+		push_warning("tile %s: ground.bin without a usable tile.json ground / groundcover entry: ignored" % id)
+		return null
+	var builder := GroundBuilder.new()
+	var options := {"corners": meta.get("corners", []), "seamless": seamless_sides(id, func(n: String) -> bool:
+		return region.has_part(n, "ground.bin") and not OS.has_environment("OMNIABUS_DEBUG_NO_GROUND"),
+		g.get("shared_edges"))}
+	if not builder.prepare(region.part(id, "ground.bin"), g, heights, meta.terrain, region.part(id, "groundcover.bin"),
+			cover, GroundCover.palette_colours(cover.palette, region.has_part(id, "water.bin")), heads, options):
+		push_warning("tile %s: ground.bin ignored (malformed), the tile keeps its terrain and road meshes" % id)
+		return null
+	return builder
+
+
+## Which sides of tile `id` ("z/x/y") meet a neighbour with its own ground: bit k for the quad side
+## from corner k to k + 1 (tile.json corners NW, NE, SE, SW: north, east, south, west).
+## `shared`: tile.json ground.shared_edges (4 booleans in that order: the importer decided the edge
+## together with the tile beyond it); a side it marks false keeps its skirt.
+static func seamless_sides(id: String, has_ground: Callable, shared: Variant = null) -> int:
+	var p := id.split("/")
+	if p.size() != 3:
+		return 0
+	var z := p[0]
+	var x := int(p[1])
+	var y := int(p[2])
+	var mask := 0
+	var neighbours := [[x, y - 1], [x + 1, y], [x, y + 1], [x - 1, y]]
+	var flags: Array = shared if shared is Array and (shared as Array).size() == 4 else [true, true, true, true]
+	for k in 4:
+		if flags[k] == true and has_ground.call("%s/%d/%d" % [z, neighbours[k][0], neighbours[k][1]]):
+			mask |= 1 << k
+	return mask
+
+
+## A MeshInstance3D for a GroundBuilder mesh entry.
+static func _ground_instance(c: Dictionary, aabb: AABB) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = c.name
+	mi.mesh = c.mesh
+	mi.position = c.position
+	mi.custom_aabb = aabb
+	mi.set_meta("ground_lod", int(c.lod))  # visibility and collision tell the ground mesh by this
+	return mi
+
+
+## How far (m) a chunk centred at `centre` (scene x/z, `size` m square) is from being needed by
+## `points` ([[x/z, reach], …]): negative = within the reach of one of them.
+static func ground_need(centre: Vector2, size: float, points: Array) -> float:
+	var need := INF
+	for p: Array in points:
+		need = minf(need, (centre - (p[0] as Vector2)).length() - size * 0.7072 - float(p[1]))
+	return need
+
+
+## Streaming of the constrained ground (ADR 0018 stage 3): LOD 1 and 2 of every chunk exist from
+## the load on; LOD 0 (the finest render mesh) and the collision (its triangles) are built on a
+## worker thread for the chunks within reach of the camera (the LOD 0 view distance plus a margin),
+## the bus and the fly-mode ghost, and freed again once they are left far behind. Until a chunk
+## has its LOD 0, its LOD 1 is drawn from 0 m. A tile's prepared ground (GroundBuilder) is kept
+## only while it has chunks near; else it is prepared again on demand.
+const GROUND_COLLIDE_REACH := 250.0  # m around the bus and the ghost: LOD 0 with collision
+const GROUND_VIEW_MARGIN := 150.0  # m beyond the LOD 0 view distance (camera)
+const GROUND_KEEP := 200.0  # m of hysteresis before a chunk's LOD 0 is freed
+const GROUND_BATCH := 4  # chunks per worker job
+const GROUND_URGENT_REACH := 40.0  # m: a wanted chunk this close to the bus is meshed at once
+var _ground := {}  # tile id -> state ({id, node, builder, centres, aabb, lod1, lod0, col, failed, gen, chunk})
+var _ground_focus: Array = []  # [[x/z, reach], …] the chunks are wanted for (main thread only; prepare jobs get a copy)
+var _ground_task := -1
+var _ground_result := {}
+var _ground_col_jobs: Array = []  # [state, key, gen, piece] waiting for their collision shape
+
+
+## [[x/z in this node's frame, reach], …]: the camera (LOD 0 view distance + margin), the bus and
+## the ghost (collision reach, at least the camera's).
+func _ground_points() -> Array:
+	var view := float(Game.terrain_lod_ranges().lod0) + GROUND_VIEW_MARGIN
+	var pts := []
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam:
+		var c := to_local(cam.global_position)
+		pts.append([Vector2(c.x, c.z), view])
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() and is_inside_tree() else null
+	for n: Node3D in [bus, focus if is_instance_valid(focus) else null]:
+		if n:
+			var p := to_local(n.global_position)
+			pts.append([Vector2(p.x, p.z), maxf(GROUND_COLLIDE_REACH, view if cam == null else 0.0)])
+	return pts
+
+
+## One streaming step (main thread): collects a finished worker job, frees LOD 0 far behind,
+## starts the next job for the nearest wanted chunks. `sync`: everything wanted is meshed now, on
+## this thread, collision included (load end, tests).
+func _ground_update(sync := false) -> void:
+	if _ground.is_empty():
+		return
+	if _ground_task >= 0:
+		if not sync and not WorkerThreadPool.is_task_completed(_ground_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_ground_task)
+		_ground_task = -1
+		_ground_take(_ground_result)
+		_ground_result = {}
+	_ground_focus = _ground_points()
+	var rounds := 0
+	while rounds < 10000:  # a script error in a step must not hang the sync loop
+		rounds += 1
+		var wanted := []  # [need, id, key]
+		for id: String in _ground:
+			var g: Dictionary = _ground[id]
+			var nearest := INF
+			for key: Vector2i in g.centres:
+				var need := ground_need(g.centres[key], g.chunk, _ground_focus)
+				nearest = minf(nearest, need)
+				if g.lod0.has(key) or g.failed.has(key):
+					if need > GROUND_KEEP:
+						_ground_evict(g, key)
+				elif need < 0.0:
+					wanted.append([need, id, key])
+			if g.builder != null and g.lod0.is_empty() and nearest > GROUND_KEEP:
+				(g.builder as GroundBuilder).release()  # nothing near: prepared again on demand
+				g.builder = null
+		if wanted.is_empty():
+			break
+		if not sync:
+			var urgent := _ground_urgent(wanted)
+			if not urgent.is_empty():
+				# The bus stands on chunks without collision (teleport): those now, the rest later.
+				for id: String in urgent:
+					var keys: Array[Vector2i] = []
+					keys.assign(urgent[id])
+					_ground_take(_ground_job(id, _ground[id].builder, keys))
+				while not _ground_col_jobs.is_empty():
+					_ground_collision_job()
+				continue
+		wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		var id: String = wanted[0][1]
+		var keys: Array[Vector2i] = []
+		for w: Array in wanted:
+			if w[1] == id and keys.size() < GROUND_BATCH:
+				keys.append(w[2])
+		var g: Dictionary = _ground[id]
+		var builder: GroundBuilder = g.builder
+		if not sync:
+			var threads := maxi(1, OS.get_processor_count() / 2)  # beside the renderer and Godot's pool
+			_ground_task = WorkerThreadPool.add_task(func() -> void:
+				_ground_result = _ground_job(id, builder, keys, threads), false, "ground LOD 0 " + id)
+			return
+		_ground_take(_ground_job(id, builder, keys))
+	if sync:
+		while not _ground_col_jobs.is_empty():
+			_ground_collision_job()
+
+
+## The wanted chunks ([need, id, key]) under the bus (within GROUND_URGENT_REACH): {id: [key, …]}.
+func _ground_urgent(wanted: Array) -> Dictionary:
+	var out := {}
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	if bus == null:
+		return out
+	var p := to_local(bus.global_position)
+	var at := [[Vector2(p.x, p.z), GROUND_URGENT_REACH]]
+	for w: Array in wanted:
+		var g: Dictionary = _ground[w[1]]
+		if ground_need(g.centres[w[2]], g.chunk, at) < 0.0:
+			if not out.has(w[1]):
+				out[w[1]] = []
+			out[w[1]].append(w[2])
+	return out
+
+
+## Worker part of a streaming step: LOD 0 (with collision) of `keys` of tile `id`, the tile's
+## ground prepared again first if it was released. Touches no scene state.
+func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i], threads := 0) -> Dictionary:
+	var t := Time.get_ticks_usec()
+	if builder == null or not builder.is_prepared():
+		var meta := region.meta(id)
+		var heights := PackedFloat32Array()
+		var xf := region.transform(anchor, id)
+		if _decode_terrain(meta, region.part(id, "terrain.bin", false), heights) == OK:
+			builder = _ground_builder(id, meta, heights,
+				lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse()))
+	var jobs := PackedInt32Array()
+	for key in keys:
+		jobs.append_array([key.x, key.y, 0])
+	var ok := builder != null and builder.mesh(jobs, threads)
+	return {"id": id, "builder": builder, "keys": keys, "ok": ok, "ms": (Time.get_ticks_usec() - t) / 1000.0}
+
+
+## Main-thread part: the LOD 0 meshes of a finished _ground_job into the tree, their LOD 1 drawn
+## from the LOD 0 distance on, collision queued (built within the physics frame budget).
+func _ground_take(r: Dictionary) -> void:
+	var g: Dictionary = _ground.get(r.get("id", ""), {})
+	if g.is_empty() or not is_instance_valid(g.get("node")):
+		return
+	g.builder = r.builder
+	var built: Dictionary = (r.builder as GroundBuilder).take() if r.ok else {"meshes": [], "collision": [], "failed": []}
+	var failed := {}
+	if not r.ok:
+		for key: Vector2i in r.keys:
+			failed[key] = true
+	for f: Vector3i in built.get("failed", []):
+		failed[Vector2i(f.x, f.y)] = true
+	var meshes: Node3D = g.node.get_node("Meshes")
+	for key: Vector2i in r.keys:
+		if failed.has(key):
+			# Keep LOD 1 from 0 m and collide with it (a hole in LOD 0 must not drop the bus).
+			push_error("tile %s: ground LOD 0 of chunk %s failed to triangulate; LOD 1 stands in" % [r.id, key])
+			g.failed[key] = true
+			for mi: MeshInstance3D in g.lod1.get(key, []):
+				_ground_col_jobs.append([g, key, g.gen.get(key, 0), {"name": "groundcol_lod1_" + mi.name,
+					"position": mi.position, "faces": mi.mesh.get_faces()}])
+		else:
+			g.lod0[key] = []
+	for c: Dictionary in built.meshes:
+		var key := Vector2i(c.col, c.row)
+		var mi := _ground_instance(c, g.aabb.get(key, (c.mesh as Mesh).get_aabb()))
+		mi.material_override = _ground_material(meshes, String(c.name))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if String(c.name).begins_with("terrain") \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.set_meta("terrain_lod", 0)
+		mi.visibility_range_end = float(Game.terrain_lod_ranges().lod0)
+		meshes.add_child(mi)
+		g.lod0[key].append(mi)
+	for key: Vector2i in r.keys:
+		if not failed.has(key):
+			_set_lod0_present(g, key, true)
+	for piece: Dictionary in built.collision:
+		_ground_col_jobs.append([g, Vector2i(piece.col, piece.row), g.gen.get(Vector2i(piece.col, piece.row), 0), piece])
+
+
+## The material a streamed ground mesh `name` takes: that of a mesh of the same kind already in
+## the tile (the tile may have its own copies for the ground mask and the surface raster), else
+## the shared one.
+func _ground_material(meshes: Node, name: String) -> Material:
+	var prefix := name.get_slice("_", 0)
+	for mi: Node in meshes.get_children():
+		if mi is MeshInstance3D and String(mi.name).begins_with(prefix) and (mi as MeshInstance3D).material_override:
+			return (mi as MeshInstance3D).material_override
+	return _materials.get(prefix)
+
+
+## LOD 1 of a chunk starts where LOD 0 ends while LOD 0 is there, else at 0 m.
+func _set_lod0_present(g: Dictionary, key: Vector2i, present: bool) -> void:
+	for mi: MeshInstance3D in g.lod1.get(key, []):
+		mi.set_meta("ground_lod0", present)
+		mi.visibility_range_begin = float(Game.terrain_lod_ranges().lod0) if present else 0.0
+
+
+## Frees a chunk's LOD 0 and collision (queued collision of it is dropped by its generation).
+func _ground_evict(g: Dictionary, key: Vector2i) -> void:
+	_set_lod0_present(g, key, false)
+	for mi: MeshInstance3D in g.lod0.get(key, []):
+		if is_instance_valid(mi):
+			mi.queue_free()
+	for col: Node in g.col.get(key, []):
+		if is_instance_valid(col):
+			col.queue_free()
+	g.lod0.erase(key)
+	g.col.erase(key)
+	g.failed.erase(key)
+	g.gen[key] = int(g.gen.get(key, 0)) + 1
+
+
+## Builds one queued ground collision piece (main thread).
+func _ground_collision_job() -> void:
+	var job: Array = _ground_col_jobs.pop_front()
+	var g: Dictionary = job[0]
+	var key: Vector2i = job[1]
+	if int(g.gen.get(key, 0)) != int(job[2]) or not is_instance_valid(g.get("node")):
+		return  # evicted meanwhile
+	_ground_add_collision(g, key, job[3])
+
+
+func _ground_add_collision(g: Dictionary, key: Vector2i, piece: Dictionary) -> void:
+	var col := _add_ground_piece(g.node.get_node("TerrainCollision"), piece)
+	if not g.col.has(key):
+		g.col[key] = []
+	g.col[key].append(col)
+
+
+## Whether ground streaming still has work for the current focus (wanted chunks without LOD 0, a
+## running job, queued collision). Tools wait for false before measuring.
+func ground_pending() -> bool:
+	if _ground_task >= 0 or not _ground_col_jobs.is_empty():
+		return true
+	var pts := _ground_points()
+	for id: String in _ground:
+		var g: Dictionary = _ground[id]
+		for key: Vector2i in g.centres:
+			if not (g.lod0.has(key) or g.failed.has(key)) and ground_need(g.centres[key], g.chunk, pts) < 0.0:
+				return true
+	return false
+
+
+## {chunks: all, lod0: with LOD 0, collision: with collision, prepared: tiles with a prepared builder}.
+func ground_stats() -> Dictionary:
+	var out := {"chunks": 0, "lod0": 0, "collision": 0, "prepared": 0, "tiles": _ground.size()}
+	for id: String in _ground:
+		var g: Dictionary = _ground[id]
+		out.chunks += g.centres.size()
+		out.lod0 += g.lod0.size()
+		out.collision += g.col.size()
+		out.prepared += 1 if g.builder != null else 0
+	return out
 
 
 ## lamps.bin of a tile as floats (13 per lamp), empty if the tile has none.
@@ -1021,7 +1375,11 @@ func _physics_process(_delta: float) -> void:
 	if _collision_tick % 15 == 0:
 		_queue_near_collision()
 		_update_ground_masks()
+	if _collision_tick % 5 == 0 and not loading:
+		_ground_update()
 	var t0 := Time.get_ticks_usec()
+	while not _ground_col_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
+		_ground_collision_job()
 	while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
 		_build_collision_job()
 
@@ -1087,7 +1445,7 @@ func _apply_visibility_ranges(root: Node) -> void:
 			var r: Vector2 = LOD_RANGES.get(lod, Vector2.ZERO)
 			if LOD_RANGES.has(lod):
 				mi.set_meta("terrain_lod", int(lod.trim_prefix("lod")))  # see Game.apply_terrain_quality
-			mi.visibility_range_begin = r.x
+			mi.visibility_range_begin = r.x if mi.get_meta("ground_lod0", true) else 0.0  # ground chunk without LOD 0 yet
 			mi.visibility_range_end = r.y
 		else:
 			for prefix in DETAIL_RANGES:
