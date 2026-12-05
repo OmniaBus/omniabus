@@ -360,13 +360,15 @@ category "Karte" lets the player narrow them.
 ```gdscript
 class_name NeededSet   # pure logic, unit-tested
 # corridor: the variant's tile list in route order (catalogue), may be empty (free driving / fly)
-static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
+static func compute(bus_tile: Vector2i, focus_tile: Vector2i, heading_rad: float, speed_mps: float,
         corridor: Array[Vector2i], route_index: int) -> Dictionary
 # → {load: Array[Vector2i], prefetch: Array[Vector2i], corridor_rest: Array[Vector2i]}
 #    each sorted by priority; disjoint; z = 14
 ```
 
-- **load** = 3×3 around the bus tile (ADR 0017 §3). The start waits for it behind the
+- **load** = 3×3 around the bus tile ∪ 3×3 around `focus_tile` (ADR 0017 §3; the focus is
+  the fly-mode ghost, otherwise the bus tile, §4.6). Prefetch, the cone and `heading_rad` /
+  `speed_mps` refer to the focus. The start waits for it behind the
   loading screen.
 - **prefetch** = 5×5 + a 3-tile-wide heading cone reaching `max(2, ceil(speed × 300 s / tile
   size))` tiles + the next corridor tiles within 5 km ahead of `route_index`, sorted by
@@ -450,11 +452,18 @@ chunks, so the contract changes with the next tile format minor (`docs/formats/t
   `variant.relation` in the start stop's tile that is nearest the stop. From each piece's end
   point it continues with the piece of the same relation whose start point is within 0.05 m
   in a neighbouring tile, transformed into the anchor frame. Stops follow the variant's
-  `stops` order, matched by OSM id.
-- If no matching piece is found, the route ends there: neighbours from different snapshots,
-  a missing tile, or a relation edited between builds. Route guidance and the autopilot stop
-  at that point. The HUD says "Route data inconsistent ahead", and the downloader moves both
-  tiles' updates to the front of the queue.
+  `stops` order, matched by OSM id. If the catalogue `osm_id` is 0 (unknown) or no tile stop
+  has it, the stop matches by name within 50 m of its catalogue position (as `line_start.gd`
+  does today). An unmatched stop is skipped with a log warning.
+- The route is built **incrementally**. If the next tile is not installed or not loaded yet
+  (MISSING, PENDING, or still downloading), the route stays **open** at that end. There is no
+  message, and guidance continues up to the open end. When `TileDownloader.tile_ready` or the
+  tile's load completes, `TileWorld` extends the route from the open end and keeps the route
+  distance already driven.
+- Only when the next tile **is installed and loaded** and has no matching piece does the
+  route end there (neighbours from different snapshots, or a relation edited between builds).
+  Route guidance and the autopilot stop at that point. The HUD says "Route data inconsistent
+  ahead", and the downloader moves both tiles' updates to the front of the queue.
 
 #### 4.9 Contracts between the game modules
 
@@ -544,7 +553,7 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 ### 6. Line, bus → session
 
 1. The player picks a line variant, a start stop and a bus.
-2. `NeededSet.compute(start tile, heading of the first route segment, 0, corridor, route_index
+2. `NeededSet.compute(start tile, start tile, heading of the first route segment, 0, corridor, route_index
    of the start stop's tile (§4.4))` runs.
 3. The loading screen waits until **load** is installed: promote pending, download missing.
    Outdated tiles in load are updated first only if online and they are under 50 MB;
