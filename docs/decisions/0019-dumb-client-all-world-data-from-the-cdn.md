@@ -316,9 +316,9 @@ user://profile/driven.cfg   line id → {count, last}  ("driven before"), last-s
 - A download writes to `tmp/`, is streamed into sha256, and is moved to `pending/` or
   `tiles/` only on a match. Unchanged parts of a new version are copied from the installed
   version (same sha256), so only changed parts are downloaded.
-- `WorldRegion` gets a second source: `WorldRegion.from_store(store, tile_ids)` builds the
-  same stitched `view(anchor)` from installed tiles plus the catalogue variant (relation,
-  stops, tiles) instead of manifest `lines`. Region dirs (`OMNIABUS_TILE`,
+- `WorldRegion` gets a second source: `WorldRegion.from_store(store, tile_ids, variant)`
+  builds the same `view(anchor)` from installed tiles plus the catalogue variant, using the
+  per-tile route contract of §4.8 instead of manifest `lines`. Region dirs (`OMNIABUS_TILE`,
   `~/OmniaBus/data/tiles/*`) stay as a **developer override** and bypass the data layer.
 
 #### 4.2 Start sync and offline rules
@@ -374,8 +374,11 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
 - **`route_index`** is an index into `corridor`. At the start it is the first corridor entry
   equal to the start stop's tile. On every tile change it advances to the first entry at or
   after the previous `route_index` that equals the bus tile, and stays put if there is none
-  (the bus left the route). "5 km ahead" means the next `ceil(5000 m / tile size)` corridor
-  entries after `route_index` (4 at Linz, 1.63 km tiles); the catalogue holds no distances.
+  (the bus left the route). If the route revisits a tile (loops; the catalogue lists a tile
+  once), the fallback is the nearest entry equal to the bus tile anywhere in the corridor.
+  The corridor interleaves route tiles and their ring (~3 entries per route step), so "5 km
+  ahead" means the next `3 × ceil(5000 m / tile size)` entries after `route_index` (12 at
+  Linz, 1.63 km tiles); the catalogue holds no distances.
 - **corridor_rest** = the rest of the selected variant, downloaded in the background after
   the prefetch set, so an early warning (§4.5) is possible for the whole line.
 - Missing tiles are fetched in the order load → prefetch → corridor_rest. Outdated tiles come
@@ -402,8 +405,10 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
 
 - The **loaded scene set** is owned by `TileWorld`: a tile enters it when its asynchronous
   build starts (it must be in the load set, §4.4) and leaves it only when its nodes are freed.
-  `TileWorld` frees a tile once it is outside the 5×5 around the focus tile (hysteresis: a
-  tile leaving the 3×3 stays loaded until it leaves the 5×5). `TileWorld.scene_set()` returns
+  The load set is the union of the 3×3 around the bus tile and the 3×3 around the focus tile
+  (they are the same except in fly mode, where the held bus keeps its collision).
+  `TileWorld` frees a tile once it is outside both 5×5 rings (hysteresis: a tile leaving the
+  3×3 stays loaded until it leaves the 5×5). `TileWorld.scene_set()` returns
   it; it is passed to `TileStore.promote_pending(loaded)` and `TileStore.evict(protect)`.
 - A tile in the **loaded scene set** is never replaced or deleted. A newer version is
   downloaded into `pending/<z>/<x>/<y>/` and stays there.
@@ -428,7 +433,30 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
   Unpinning lets them age normally. If the pins exceed the cap, the settings show
   "Offline lines use X GB, more than the limit" and nothing pinned is evicted.
 
-#### 4.8 Contracts between the game modules
+#### 4.8 Per-tile routes and stops (tile format contract)
+
+Region builds today emit route pieces only for the lines named in `curated.toml` and number
+them per region (manifest `lines[].tiles`). Area builds have no line list and are built in
+chunks, so the contract changes with the next tile format minor (`docs/formats/tile-v0.md`):
+
+- `build-tile` writes into `tile.json` a piece for **every** `route=bus|trolleybus|tram`
+  relation with a way in the tile: `{osm_relation, ref, name, seq, points, lane_offsets}`.
+  `seq` numbers the relation's separate passes through this tile in the relation's way order,
+  so it is local to the tile. Points that leave the tile end exactly on the tile edge,
+  quantised as in ADR 0012, so the two pieces of a crossing share their end point.
+- The tile owns every stop and platform of those relations that lies inside it (by position,
+  as today), keyed by OSM id.
+- `from_store` stitches one variant without a global index. It starts at the piece of
+  `variant.relation` in the start stop's tile that is nearest the stop. From each piece's end
+  point it continues with the piece of the same relation whose start point is within 0.05 m
+  in a neighbouring tile, transformed into the anchor frame. Stops follow the variant's
+  `stops` order, matched by OSM id.
+- If no matching piece is found, the route ends there: neighbours from different snapshots,
+  a missing tile, or a relation edited between builds. Route guidance and the autopilot stop
+  at that point. The HUD says "Route data inconsistent ahead", and the downloader moves both
+  tiles' updates to the front of the queue.
+
+#### 4.9 Contracts between the game modules
 
 | Module | API (signals in *italics*) |
 |---|---|
@@ -561,20 +589,20 @@ packages 2 and 3 independent of a live CDN.
    - `retire-tiles`, GC update (heads as roots), overview rasters (last).
    - Deliverables: the live `latest/index-1.json` with Linz, and a fixture generator that
      writes a mini CDN tree (head + index + parts + catalogue) for the game tests.
-   - Contract: §1, §2, §3.
+   - Contract: §1, §2, §3, and the per-tile route pieces of §4.8 (next tile format minor).
 2. **Game data layer**
    - `WorldSync`, `TileIndex` (single + shard form), `TileStore` (layout §4.1, swap rule,
      LRU, pins, `adopt_regions`), `TileDownloader`, `NeededSet`, `LineAvailability`.
    - `WorldRegion.from_store`, and `TileWorld` streaming via the needed set, the corner
      indicator and early warning.
    - Tests against the fixture CDN (`OMNIABUS_CDN_URL`, http://localhost in debug builds).
-   - Contract: §4.8 APIs, the §1 formats.
+   - Contract: §4.9 APIs, the §1 formats, §4.8 stitching.
 3. **Game menus**
    - Home entries, Karte (§5.1, with the overview fallback), the line picker and line page
      (§5.2), the bus page with turntable (§5.3), and mod actions plus updates (§5.4).
    - Settings for cache size and countries, the offline warning/error screens (§4.2), and
      bundling cleanup (§7).
-   - Builds against stubs of the §4.8 APIs, then the real ones.
+   - Builds against stubs of the §4.9 APIs, then the real ones.
 
 Order of merging: (1) can go live first. Release 2 stays until (2) is merged, and (3) merges
 after or together with (2).
