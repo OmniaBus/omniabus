@@ -109,7 +109,7 @@ with the content size. It lists **only built tiles**.
       "importer": "0.3.0+2cd2112",
       "sources": "sources/world/1/b/b20261212-0042/",
       "inputs": {
-        "linz": {"osm": [{"url": "https://download.openstreetmap.fr/…/oberosterreich.osm.pbf",
+        "linz": {"osm": [{"url": "https://download.openstreetmap.fr/…/oberosterreich.osm.pbf", "md5": "…",
                           "sha256": "…", "snapshot": "20261211T205813Z"}],
                  "dem": [{"url": "…", "sha256": "…"}], "geoid": {"name": "…", "sha256": "…"}}
       }
@@ -196,10 +196,13 @@ weekly rebuild of Linz re-downloads one ~2 MB shard instead of 15 MB.
 ### 2. Line catalogue on the CDN
 
 - **Format:** `contract/line-catalogue` v0.1 unchanged (`omniabus-line-catalogue-index` +
-  per-country `omniabus-line-catalogue`, `catalogue/0/…` keys, deterministic bytes). Version
-  0.2 adds an optional `climb_m` per variant: the sum of positive height differences along the
-  route, sampled every 100 m from the DEM the build uses (Copernicus GLO-30 is enough). A 0.1
-  parser ignores it, and the game shows "—" without it. The per-line objects
+  per-country `omniabus-line-catalogue`, `catalogue/0/…` keys, deterministic bytes). One
+  **additive** field joins it while `format_version` stays `"0.1"`: an optional `climb_m`
+  per variant, the sum of positive height differences along the route, sampled every 100 m
+  from the DEM the build uses (Copernicus GLO-30 is enough). Today's parser
+  (`line_catalogue.gd`) checks `format_version` exactly but reads only the fields it knows,
+  so it keeps working; the game shows "—" without the field. A real version bump would need
+  head `min_game` raised to the first game that accepts it (§1.1). The per-line objects
   (`<snapshot>/lines/`) are **not** uploaded: their only consumer was ADR 0017's Worker.
 - **Cadence:** weekly. `publish-catalogue.yml` in the importer runs on `schedule` (Mondays
   03:00 UTC) and on dispatch. It reads the extracts listed in `ci/catalogue.toml` (first:
@@ -271,9 +274,11 @@ publish   (env publish) if: always(); uploads the parts of every successful tile
 - **Throughput:** 14 parallel jobs × 120 tiles / 2 h ≈ **800 tiles/h**. Linz (90 tiles) takes
   ~1 chunk, ~1.5 h with setup. Austria (~32 000) takes 2 runs and ~40 h.
 - **Weekly rebuild = low priority:** `max-parallel: 5` leaves ≥ 15 of the organisation's 20
-  job slots to CI and dispatches. Its plan skips a tile when the importer version and the
-  input hashes of its area (OSM extracts, DEM, geoid) equal `builds[b].inputs[area]` of the
-  tile's live entry. A weekly run that is cancelled
+  job slots to CI and dispatches. Its plan fetches only the published `.md5` of each extract
+  (openstreetmap.fr publishes no sha256) and skips a tile when the importer version, the
+  extract md5s, the DEM URLs (BEV paths carry their date) and the pinned geoid sha256 of its
+  area equal `builds[b].inputs[area]` of the tile's live entry. The sha256 and snapshot in
+  `inputs` are recorded by the sources job for the ODbL release note. A weekly run that is cancelled
   as pending (concurrency rule) simply waits for the next week. A dropped manual publish is
   re-run with "Re-run failed jobs": the artifacts live 7 days and publishing is idempotent.
 - The `simulate` job of today's workflow stays. It publishes into a local rclone remote and
@@ -424,7 +429,7 @@ static func compute(bus_tile: Vector2i, heading_rad: float, speed_mps: float,
 |---|---|
 | `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {generation, last_sync, online: bool, error}`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
 | `world/cdn/tile_index.gd` (`TileIndex`) | `has(id)`, `entry(id) -> Dictionary`, `ids_in(rect, cc := [])`, `generation`; parses single-file and shard forms |
-| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/MISSING/UNAVAILABLE/PENDING`, `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
+| `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/UNAVAILABLE` (MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
 | `world/cdn/tile_downloader.gd` (`TileDownloader`) | `want(ids: Array, priority: int)`, `cancel_all()`, `progress() -> {tiles, bytes, total_bytes}`; *`tile_ready(id)`, `tile_failed(id, reason)`, `idle`* |
 | `world/cdn/needed_set.gd` (`NeededSet`) | §4.4 |
 | `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes: int}` |
@@ -445,12 +450,12 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
   field for places and lines.
 - The background is the coarse overview layer (§5.5). z14 tiles from the index and the store
   are drawn over it with status colours:
-  - **green** = installed and current;
+  - **green** = installed and current (also while a newer version waits in `pending/`);
   - **amber/orange** = installed, newer version in the index;
   - **grey** = in the index, not downloaded;
   - no overlay = not built.
 
-  Pinned tiles get a pin mark. Tiles excluded by `min_game` are hatched.
+  Pinned tiles get a pin mark. Tiles excluded by `min_game` (`TOO_NEW`) are hatched.
 - A tap or click on a tile opens a panel: tile status, size, countries, lines through it.
   Actions: **"Hier umsehen"** (download the 3×3 if needed, then start fly mode at the tile
   centre; the default bus waits at the nearest stop of the tile, as today's "Welt ansehen")
@@ -525,13 +530,13 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
   default bus with the notice "Bus nicht installiert — unter Mods herunterladen".
 - No tiles and no catalogue are bundled. `game/catalogue/bundled/` and
   `tools/catalogue/make_bundled_catalogue.py` are removed, and tests use fixtures under
-  `game/tests/fixtures/` only.
+  `tests/fixtures/` only (e.g. a new `tests/fixtures/catalogue/`).
 
 ### 8. Migration
 
 | Today | After |
 |---|---|
-| CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). GC drops it 90 days after the first `index-1` head (it counts as "superseded" from then). |
+| CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). It is **frozen** when work package 2 is merged (the game no longer reads it); until then GC keeps the newest `world-1` release regardless of age. The 90-day retention clock starts at the freeze, not at the first `index-1` head. |
 | `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). The first dispatch builds 90 tiles and publishes `latest/index-1.json` generation 1. Parts that are byte-identical with release 2 are not uploaded again (same keys). |
 | `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. After the first **successful** sync, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` that is in the index into `user://world/1/tiles/…`: with `v` of the index entry if all part hashes match (current), else with `v: 0` (outdated but playable, updated by the normal rules). Only tiles the index does not list are deleted, and the region dir after it is emptied. Offline (no index yet) nothing is adopted or deleted: the old region dirs stay untouched until a sync succeeds, and since no index exists the start falls under the "no local head" error of §4.2. |
 | `PlaceCatalog` (start places from local tiles) | Start = line + stop from the catalogue. Developer region dirs (`OMNIABUS_TILE`, `~/OmniaBus/data/tiles`) keep a "Dev: Startorte" entry in debug builds only. |
@@ -547,7 +552,7 @@ packages 2 and 3 independent of a live CDN.
 1. **CDN + jobs [importer]**
    - `ci/build-areas.toml`, `build-tiles.yml` (plan / sources / build / publish /
      simulate), the index merge and `v` rule, `ci/compat.toml`.
-   - `publish-catalogue.yml` (weekly), catalogue 0.2 `climb_m`.
+   - `publish-catalogue.yml` (weekly), the additive catalogue field `climb_m`.
    - `retire-tiles`, GC update (heads as roots), overview rasters (last).
    - Deliverables: the live `latest/index-1.json` with Linz, and a fixture generator that
      writes a mini CDN tree (head + index + parts + catalogue) for the game tests.
