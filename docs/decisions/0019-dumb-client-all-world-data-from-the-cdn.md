@@ -97,10 +97,9 @@ migration (§8).
 - **Required:** `format`, `format_version`, `major`, `generation`, `generated`, `min_game`,
   `tiles` (or `shards`) and `attribution`. **Optional:** `catalogue` (absent: the line picker
   says "Linien noch nicht verfügbar", and the map and fly mode work) and `overview` (absent:
-  the §5.5 fallback background). The first `index-1` head is published by a build run and
-  carries no `catalogue` unless catalogue files were already uploaded: a catalogue run that
-  finds no live head uploads its files only, and the first build publish puts the newest
-  uploaded country list into its head. Every later catalogue run publishes a head itself (§2).
+  the §5.5 fallback background). The first `index-1` head comes from a build run and has no
+  `catalogue`. The maintainer then dispatches `publish-catalogue.yml` once, which adds it
+  (§2). A catalogue run that finds no live head uploads nothing and fails with "no head yet".
 
 #### 1.2 Tile index `index/1/<sha256>.tiles.json.zst`
 
@@ -222,7 +221,8 @@ weekly rebuild of Linz re-downloads one ~2 MB shard instead of 15 MB.
   03:00 UTC) and on dispatch. It reads the extracts listed in `ci/catalogue.toml` (first:
   Austria, from openstreetmap.fr like `curated.toml` today; cross-border union as in the
   contract). It uploads the files and publishes a new head (§1.3) with the new `catalogue`
-  and the unchanged `tiles`. If the snapshot did not change, it publishes nothing.
+  and the unchanged `tiles`. If the snapshot equals the one in the live head's catalogue, it
+  publishes nothing. Without a live head it stops before uploading (§1.1).
 - The catalogue and the tiles may come from **different OSM snapshots**. That is accepted:
   the catalogue says which lines exist, the tiles say what the world looks like.
 - **Drivable** (computed by the client, `LineAvailability`). A variant is
