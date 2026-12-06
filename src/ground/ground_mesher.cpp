@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <exception>
 #include <map>
+#include <memory>
 #include <new>
 #include <thread>
 #include <unordered_map>
@@ -273,6 +275,103 @@ public:
 		for (const Face &f : part.faces) {
 			chunk_of_.push_back(chunk_key(f));
 		}
+		// Per vertex: the highest explicit height of the faces using it, and whether it lies on a
+		// tile edge (an edge used once).
+		vmax_h_.assign(part.vertex_count(), HEIGHTFIELD);
+		for (const Face &f : part.faces) {
+			for (size_t pos = 0; pos < f.idx.size(); ++pos) {
+				if (f.h[pos] != HEIGHTFIELD) {
+					vmax_h_[f.idx[pos]] = std::max(vmax_h_[f.idx[pos]], f.h[pos]);
+				}
+			}
+		}
+		on_edge_.assign(part.vertex_count(), 0);
+		for (size_t i = 0; i < edges_.uses.size();) {
+			const auto r = edges_.range(edges_.uses[i].key);
+			if (r.second - r.first == 1) {
+				on_edge_[size_t(edges_.uses[i].key >> 32)] = 1;
+				on_edge_[size_t(edges_.uses[i].key & 0xffffffffu)] = 1;
+			}
+			i = r.second;
+		}
+		if (params.simplify_from < params.lods) {
+			simplify();
+		}
+	}
+
+	// One edge of a ring at some LOD: from ring position `a` to ring position `b` (consecutive at
+	// full detail; with simplified outlines the vertices between them are left out). `rng`: the
+	// uses of the first original edge after `a` — every edge of a simplified run has the same faces.
+	struct Step {
+		size_t a, b;
+		std::pair<size_t, size_t> rng;
+	};
+
+	void lod_rings(const Face &f, int lod, std::vector<std::vector<Step>> &rings) const {
+		rings.assign(f.rings(), {});
+		const bool simplified = lod >= params_.simplify_from && !keep_.empty();
+		for (size_t r = 0; r < f.rings(); ++r) {
+			const size_t begin = f.ring_start[r], end = f.ring_start[r + 1];
+			auto nxt = [&](size_t pos) { return pos + 1 < end ? pos + 1 : begin; };
+			size_t first = begin;
+			if (simplified) {
+				while (first < end && !keep_[f.idx[first]]) {
+					++first;
+				}
+			}
+			if (!simplified || first == end) {
+				for (size_t pos = begin; pos < end; ++pos) {
+					rings[r].push_back({ pos, nxt(pos), edges_.range(edge_key(f.idx[pos], f.idx[nxt(pos)])) });
+				}
+				continue;
+			}
+			size_t a = first;
+			do {
+				size_t b = nxt(a);
+				const auto rng = edges_.range(edge_key(f.idx[a], f.idx[b]));
+				while (!keep_[f.idx[b]]) {
+					b = nxt(b);
+				}
+				rings[r].push_back({ a, b, rng });
+				a = b;
+			} while (a != first);
+		}
+	}
+
+	// A tile-edge ring edge whose ends both carry decided heights (stage 3: both neighbours have
+	// the same vertices there): kept straight at every LOD, so the tiles meet exactly.
+	bool fixed_edge(const Face &f, const Step &s) const {
+		return s.rng.second - s.rng.first == 1 && f.h[s.a] != HEIGHTFIELD && f.h[s.b] != HEIGHTFIELD;
+	}
+
+	// Whether the tile-edge segment a-b (heights ya, yb in the tile frame) lies on a side of the
+	// quad whose neighbour has its own ground part (no skirt there). The quad's corners are at
+	// ellipsoidal height 0; at height y the shared edge leans outwards by about y * d / R (d: the
+	// distance from the tile centre), so the tolerance grows with height.
+	bool seamless(const P2 &a, const P2 &b, double ya, double yb) const {
+		if (!params_.has_quad || params_.seamless == 0) {
+			return false;
+		}
+		const double lean = std::max(std::abs(ya) * std::hypot(a.x, a.z), std::abs(yb) * std::hypot(b.x, b.z)) /
+				terrain::ClipQuad::EARTH_RADIUS;
+		const double tol = SIDE_TOL + lean;
+		for (int k = 0; k < 4; ++k) {
+			const P2 p{ params_.quad[size_t(k)][0], params_.quad[size_t(k)][1] };
+			const P2 q{ params_.quad[size_t(k + 1) % 4][0], params_.quad[size_t(k + 1) % 4][1] };
+			if (seg_dist2(a, p, q) < tol * tol && seg_dist2(b, p, q) < tol * tol) {
+				return (params_.seamless >> k) & 1;
+			}
+		}
+		return false;
+	}
+
+	static constexpr double SIDE_TOL = 0.5; // m, plus the lean at height: a tile-edge segment this close to a quad side lies on it
+
+	size_t simplified_removed() const { return removed_; }
+	size_t simplified_reverted() const { return reverted_; }
+	size_t memory() const {
+		return edges_.uses.capacity() * sizeof(EdgeUse) + chunk_of_.capacity() * 8 + vmax_h_.capacity() * 4 +
+				on_edge_.capacity() + keep_.capacity();
 	}
 
 	// Chunk (row, col) of a face: the centre of its outer ring's bounds (faces never cross a chunk line).
@@ -362,28 +461,31 @@ public:
 			local.emplace(g, l);
 			return l;
 		};
-		for (size_t r = 0; r < f.rings(); ++r) {
-			const size_t begin = f.ring_start[r], end = f.ring_start[r + 1];
-			for (size_t pos = begin; pos < end; ++pos) {
-				const size_t nxt = pos + 1 < end ? pos + 1 : begin;
-				const uint32_t a = ring_vertex(pos);
-				const auto rng = edges_.range(edge_key(f.idx[pos], f.idx[nxt]));
+		std::vector<std::vector<Step>> rings;
+		lod_rings(f, lod, rings);
+		for (const auto &ring : rings) {
+			for (const Step &s : ring) {
+				const uint32_t a = ring_vertex(s.a);
 				bool hole = false;
-				const bool boundary = outline_edge(fi, rng, hole) && !hole; // skirts against other tiles and chunks
+				const P2 pa = vert(f.idx[s.a]), pb = vert(f.idx[s.b]);
+				// Skirts against other tiles and chunks, not where a neighbour tile meets this one exactly.
+				// At LOD 0 both neighbours have the same vertices and walls; coarser LODs drop the walls
+				// and may meet another LOD, so they keep a skirt.
+				const bool boundary = outline_edge(fi, s.rng, hole) && !hole && !(lod == 0 && fixed_edge(f, s) && seamless(pa, pb, ring_height(f, s.a), ring_height(f, s.b)));
 				splits.clear();
-				if (terrain && !shared_with_decided(fi, rng)) {
-					split_points(vert(f.idx[pos]), vert(f.idx[nxt]), f.idx[pos] > f.idx[nxt], hf_, d, splits);
+				if (terrain && !fixed_edge(f, s) && !shared_with_decided(fi, s.rng)) {
+					split_points(pa, pb, f.idx[s.a] > f.idx[s.b], hf_, d, splits);
 				}
 				uint32_t prev = a;
-				for (const P2 &s : splits) {
-					const uint32_t l = add(s, hf_.sample(s.x, s.z), true);
+				for (const P2 &q : splits) {
+					const uint32_t l = add(q, hf_.sample(q.x, q.z), true);
 					cons.emplace_back(prev, l);
 					if (boundary) {
 						m.boundary.emplace_back(prev, l);
 					}
 					prev = l;
 				}
-				const uint32_t b = ring_vertex(nxt);
+				const uint32_t b = ring_vertex(s.b);
 				cons.emplace_back(prev, b);
 				if (boundary) {
 					m.boundary.emplace_back(prev, b);
@@ -391,7 +493,7 @@ public:
 			}
 		}
 		if (terrain) {
-			steiner(f, lod, d, m, verts, st);
+			steiner(f, rings, lod, d, m, verts, st);
 		}
 		// Constraint edges never cross in a valid part (the importer nodes the arrangement once):
 		// a face whose rings do fails (and the tile falls back) instead of being resolved, which
@@ -438,33 +540,45 @@ public:
 				return it->second;
 			}
 			const uint32_t l = add(vert(g));
+			if (on_edge_[g] && vmax_h_[g] != HEIGHTFIELD) {
+				m.y[l] = vmax_h_[g] * QUANT; // as the neighbour tile has it
+				m.from_hf[l] = 0;
+			}
 			local.emplace(g, l);
 			return l;
 		};
+		std::vector<std::vector<Step>> rings;
 		for (uint32_t fi : job.faces) {
 			const Face &f = part_.faces[fi];
-			for (size_t pos = 0; pos < f.idx.size(); ++pos) {
-				const size_t nxt = next_pos(f, pos);
-				bool hole = false;
-				if (!outline_edge(fi, edges_.range(edge_key(f.idx[pos], f.idx[nxt])), hole)) {
-					continue;
-				}
-				const P2 a = vert(f.idx[pos]), b = vert(f.idx[nxt]);
-				segs.push_back({ a, b });
-				split_points(a, b, f.idx[pos] > f.idx[nxt], hf_, d, splits);
-				uint32_t prev = ring_vertex(f.idx[pos]);
-				for (const P2 &p : splits) {
-					const uint32_t l = add(p);
+			lod_rings(f, job.lod, rings);
+			for (const auto &ring : rings) {
+				for (const Step &s : ring) {
+					bool hole = false;
+					if (!outline_edge(fi, s.rng, hole)) {
+						continue;
+					}
+					const P2 a = vert(f.idx[s.a]), b = vert(f.idx[s.b]);
+					const bool fixed = fixed_edge(f, s);
+					const bool skirt = !hole; // LOD 2: see triangulate(), skirts at coarse LODs stay
+					segs.push_back({ a, b });
+					splits.clear();
+					if (!fixed) {
+						split_points(a, b, f.idx[s.a] > f.idx[s.b], hf_, d, splits);
+					}
+					uint32_t prev = ring_vertex(f.idx[s.a]);
+					for (const P2 &p : splits) {
+						const uint32_t l = add(p);
+						cons.emplace_back(prev, l);
+						if (skirt) {
+							m.boundary.emplace_back(prev, l);
+						}
+						prev = l;
+					}
+					const uint32_t l = ring_vertex(f.idx[s.b]);
 					cons.emplace_back(prev, l);
-					if (!hole) {
+					if (skirt) {
 						m.boundary.emplace_back(prev, l);
 					}
-					prev = l;
-				}
-				const uint32_t l = ring_vertex(f.idx[nxt]);
-				cons.emplace_back(prev, l);
-				if (!hole) {
-					m.boundary.emplace_back(prev, l);
 				}
 			}
 		}
@@ -500,32 +614,73 @@ public:
 
 	// The heightfield samples of the LOD step strictly inside face `f` and farther than the margin
 	// from its rings.
-	void steiner(const Face &f, int lod, double d, FaceMesh &m, std::vector<CDT::V2d<double>> &verts, Stats &st) const {
+	void steiner(const Face &f, const std::vector<std::vector<Step>> &rings, int lod, double d, FaceMesh &m,
+			std::vector<CDT::V2d<double>> &verts, Stats &st) const {
 		std::vector<std::pair<P2, P2>> segs;
 		segs.reserve(f.idx.size());
-		for (size_t r = 0; r < f.rings(); ++r) {
-			for (size_t pos = f.ring_start[r]; pos < f.ring_start[r + 1]; ++pos) {
-				const size_t nxt = pos + 1 < f.ring_start[r + 1] ? pos + 1 : f.ring_start[r];
-				segs.push_back({ vert(f.idx[pos]), vert(f.idx[nxt]) });
+		for (const auto &ring : rings) {
+			for (const Step &s : ring) {
+				segs.push_back({ vert(f.idx[s.a]), vert(f.idx[s.b]) });
 			}
 		}
-		steiner_in(segs, lod, d, m, verts, st);
+		steiner_in(segs, lod, d, m, verts, st, lod == 0);
 	}
 
-	// The samples strictly inside the region bounded by `segs` (even-odd), see steiner().
+	// The samples strictly inside the region bounded by `segs` (even-odd), see steiner(). With
+	// `coarse`, flat ground away from the rings takes only the coarse grid (Params::coarse_step).
 	void steiner_in(const std::vector<std::pair<P2, P2>> &segs, int lod, double d, FaceMesh &m,
-			std::vector<CDT::V2d<double>> &verts, Stats &st) const {
+			std::vector<CDT::V2d<double>> &verts, Stats &st, bool coarse = false) const {
 		const int step = params_.lod_step[size_t(lod)];
 		const double margin = params_.steiner_margin * d;
-		double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+		const int cs = params_.coarse_step;
+		coarse = coarse && cs > step && cs % step == 0;
+		const double far = params_.coarse_near;
+		std::vector<const std::pair<P2, P2> *> near_far;
+		// Whether coarse cell (R, C) is flat: every sample of the step in it (edges included) lies
+		// within coarse_tol of both diagonal planes of its corners (a twisted cell is not flat).
+		std::unordered_map<int64_t, bool> flat_cells;
+		auto cell_flat = [&](int R, int C) {
+			if (R < 0 || C < 0 || (R + 1) * cs > hf_.depth - 1 || (C + 1) * cs > hf_.width - 1) {
+				return false; // the grid's last partial cell keeps its samples
+			}
+			const int64_t key = int64_t(R) * 0x100000 + C;
+			const auto it = flat_cells.find(key);
+			if (it != flat_cells.end()) {
+				return it->second;
+			}
+			const int ra = R * cs, ca = C * cs, rb = ra + cs, cb = ca + cs;
+			const double a = hf_.at(ra, ca), b = hf_.at(ra, cb), cc = hf_.at(rb, ca), d = hf_.at(rb, cb);
+			bool flat = true;
+			for (int r = ra; r <= rb && flat; r += step) {
+				for (int c = ca; c <= cb && flat; c += step) {
+					const double tz = double(r - ra) / cs, tx = double(c - ca) / cs;
+					const double bc = tx + tz <= 1.0 ? a + tx * (b - a) + tz * (cc - a) : d + (1.0 - tx) * (cc - d) + (1.0 - tz) * (b - d);
+					const double ad = tx >= tz ? a + tx * (b - a) + tz * (d - b) : a + tz * (cc - a) + tx * (d - cc);
+					const double h = hf_.at(r, c);
+					flat = std::abs(h - bc) < params_.coarse_tol && std::abs(h - ad) < params_.coarse_tol;
+				}
+			}
+			flat_cells.emplace(key, flat);
+			return flat;
+		};
+		// A sample off the coarse grid may go if every coarse cell it belongs to is flat.
+		auto coarse_flat = [&](int r, int c) {
+			const int R0 = (r % cs == 0) ? r / cs - 1 : r / cs, R1 = r / cs;
+			const int C0 = (c % cs == 0) ? c / cs - 1 : c / cs, C1 = c / cs;
+			for (int R = R0; R <= R1; ++R) {
+				for (int C = C0; C <= C1; ++C) {
+					if (!cell_flat(R, C)) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		double z0 = 1e300, z1 = -1e300;
 		for (const auto &e : segs) {
-			x0 = std::min({ x0, e.first.x, e.second.x });
-			x1 = std::max({ x1, e.first.x, e.second.x });
 			z0 = std::min({ z0, e.first.z, e.second.z });
 			z1 = std::max({ z1, e.first.z, e.second.z });
 		}
-		(void)x0;
-		(void)x1;
 		const double s = hf_.spacing;
 		const int r0 = std::max(0, int(std::ceil((z0 - hf_.min_z) / (s * step))) * step);
 		const int r1 = std::min(hf_.depth - 1, int(std::floor((z1 - hf_.min_z) / s)));
@@ -535,6 +690,7 @@ public:
 			const double z = hf_.min_z + r * s;
 			cross.clear();
 			near.clear();
+			near_far.clear();
 			for (const auto &e : segs) {
 				const double lo = std::min(e.first.z, e.second.z), hi = std::max(e.first.z, e.second.z);
 				if (z >= lo && z < hi) {
@@ -542,6 +698,9 @@ public:
 				}
 				if (z >= lo - margin && z <= hi + margin) {
 					near.push_back(&e);
+				}
+				if (coarse && z >= lo - far && z <= hi + far) {
+					near_far.push_back(&e);
 				}
 			}
 			std::sort(cross.begin(), cross.end());
@@ -556,6 +715,18 @@ public:
 						continue;
 					}
 					const P2 p{ x, z };
+					if (coarse && (r % cs != 0 || c % cs != 0) && coarse_flat(r, c)) {
+						bool close = false;
+						for (const auto *e : near_far) {
+							if (seg_dist2(p, e->first, e->second) < far * far) {
+								close = true;
+								break;
+							}
+						}
+						if (!close) {
+							continue; // flat and away from the outlines: the coarse grid carries it
+						}
+					}
 					bool clear = true;
 					for (const auto *e : near) {
 						if (seg_dist2(p, e->first, e->second) < margin * margin) {
@@ -793,6 +964,361 @@ public:
 	}
 
 private:
+	// Outline simplification for the coarse LODs (Params::simplify_from): keep_[v] says whether
+	// vertex v stays. Runs of edges between kept vertices with the same faces on both sides
+	// (chains) are simplified by Douglas-Peucker, the same way for both faces; tile edges,
+	// junctions, nonmanifold and one-face edges, and changes between decided and heightfield
+	// heights keep their vertices. A simplified chain that would cross or touch another outline
+	// (or itself) is reverted to its full detail, until no crossing is left.
+	void simplify() {
+		const size_t nv = part_.vertex_count();
+		keep_.assign(nv, 0);
+		struct UEdge {
+			uint32_t a, b;
+			size_t lo, hi;
+		};
+		std::vector<UEdge> ue;
+		for (size_t i = 0; i < edges_.uses.size();) {
+			const auto r = edges_.range(edges_.uses[i].key);
+			ue.push_back({ uint32_t(edges_.uses[i].key >> 32), uint32_t(edges_.uses[i].key & 0xffffffffu), r.first, r.second });
+			i = r.second;
+		}
+		std::vector<uint32_t> start(nv + 1, 0);
+		for (const UEdge &e : ue) {
+			++start[e.a + 1];
+			++start[e.b + 1];
+		}
+		for (size_t v = 0; v < nv; ++v) {
+			start[v + 1] += start[v];
+		}
+		std::vector<uint32_t> adj(start[nv]);
+		{
+			std::vector<uint32_t> fill(start.begin(), start.end() - 1);
+			for (uint32_t i = 0; i < ue.size(); ++i) {
+				adj[fill[ue[i].a]++] = i;
+				adj[fill[ue[i].b]++] = i;
+			}
+		}
+		auto two_faces = [&](const UEdge &e) {
+			return e.hi - e.lo == 2 && edges_.uses[e.lo].face != edges_.uses[e.lo + 1].face;
+		};
+		auto same_faces = [&](const UEdge &x, const UEdge &y) {
+			return edges_.uses[x.lo].face == edges_.uses[y.lo].face && edges_.uses[x.lo + 1].face == edges_.uses[y.lo + 1].face;
+		};
+		for (size_t v = 0; v < nv; ++v) {
+			if (start[v + 1] - start[v] != 2) {
+				keep_[v] = 1;
+				continue;
+			}
+			const UEdge &e0 = ue[adj[start[v]]], &e1 = ue[adj[start[v] + 1]];
+			if (!two_faces(e0) || !two_faces(e1) || !same_faces(e0, e1)) {
+				keep_[v] = 1;
+			}
+		}
+		for (const Face &f : part_.faces) {
+			for (size_t r = 0; r < f.rings(); ++r) {
+				const size_t begin = f.ring_start[r], end = f.ring_start[r + 1];
+				for (size_t pos = begin; pos < end; ++pos) {
+					const size_t prev = pos > begin ? pos - 1 : end - 1;
+					const size_t nxt = pos + 1 < end ? pos + 1 : begin;
+					const bool hf = f.h[pos] == HEIGHTFIELD;
+					if (hf != (f.h[prev] == HEIGHTFIELD) || hf != (f.h[nxt] == HEIGHTFIELD)) {
+						keep_[f.idx[pos]] = 1;
+					}
+				}
+			}
+		}
+		// Chains from every kept vertex; edges left over form closed loops without a kept vertex:
+		// those stay whole.
+		struct Chain {
+			std::vector<uint32_t> v;
+			std::vector<uint8_t> kept;
+			bool changed = false;
+		};
+		std::vector<Chain> chains;
+		std::vector<uint8_t> done(ue.size(), 0);
+		for (uint32_t v = 0; v < nv; ++v) {
+			if (!keep_[v]) {
+				continue;
+			}
+			for (uint32_t k = start[v]; k < start[v + 1]; ++k) {
+				uint32_t e = adj[k];
+				if (done[e]) {
+					continue;
+				}
+				Chain c;
+				c.v.push_back(v);
+				std::vector<uint32_t> ce;
+				uint32_t cur = v;
+				while (true) {
+					done[e] = 1;
+					ce.push_back(e);
+					const uint32_t n = ue[e].a == cur ? ue[e].b : ue[e].a;
+					c.v.push_back(n);
+					if (keep_[n]) {
+						break;
+					}
+					e = adj[start[n]] == e ? adj[start[n] + 1] : adj[start[n]];
+					cur = n;
+				}
+				c.kept.assign(c.v.size(), 1);
+				if (c.v.size() > 2 && two_faces(ue[ce[0]])) {
+					dp(c.v, ce, ue.data(), c.kept);
+					for (uint8_t kk : c.kept) {
+						c.changed |= kk == 0;
+					}
+				}
+				chains.push_back(std::move(c));
+			}
+		}
+		std::vector<std::pair<uint32_t, uint32_t>> loose; // edges of whole loops (never simplified)
+		for (uint32_t i = 0; i < ue.size(); ++i) {
+			if (!done[i]) {
+				keep_[ue[i].a] = 1;
+				keep_[ue[i].b] = 1;
+				loose.push_back({ ue[i].a, ue[i].b });
+			}
+		}
+		// Crossing check on the simplified outlines (exact, integer millimetres).
+		struct Seg {
+			uint32_t a, b;
+			int32_t chain; // -1: a loop edge
+		};
+		size_t tests = 0; // pair tests over all rounds (Params::simplify_max_tests)
+		for (int round = 0; round < 64; ++round) {
+			std::vector<Seg> segs;
+			for (int32_t ci = 0; ci < int32_t(chains.size()); ++ci) {
+				const Chain &c = chains[size_t(ci)];
+				size_t last = 0;
+				for (size_t i = 1; i < c.v.size(); ++i) {
+					if (c.kept[i]) {
+						segs.push_back({ c.v[last], c.v[i], ci });
+						last = i;
+					}
+				}
+			}
+			for (const auto &e : loose) {
+				segs.push_back({ e.first, e.second, -1 });
+			}
+			const int64_t cell = 32000; // mm
+			std::unordered_map<int64_t, std::vector<uint32_t>> grid;
+			for (uint32_t i = 0; i < segs.size(); ++i) {
+				const Seg &s = segs[i];
+				if (s.chain < 0 || !chains[size_t(s.chain)].changed) {
+					continue; // unchanged outlines never cross each other (the importer nodes them)
+				}
+				const int64_t x0 = std::min(part_.xz[size_t(s.a) * 2], part_.xz[size_t(s.b) * 2]);
+				const int64_t x1 = std::max(part_.xz[size_t(s.a) * 2], part_.xz[size_t(s.b) * 2]);
+				const int64_t z0 = std::min(part_.xz[size_t(s.a) * 2 + 1], part_.xz[size_t(s.b) * 2 + 1]);
+				const int64_t z1 = std::max(part_.xz[size_t(s.a) * 2 + 1], part_.xz[size_t(s.b) * 2 + 1]);
+				for (int64_t cx = floordiv(x0, cell); cx <= floordiv(x1, cell); ++cx) {
+					for (int64_t cz = floordiv(z0, cell); cz <= floordiv(z1, cell); ++cz) {
+						grid[cx * 0x100000ll + cz].push_back(i);
+					}
+				}
+			}
+			// Unchanged segments are tested against the changed ones in the cells they touch.
+			std::vector<uint8_t> revert(chains.size(), 0);
+			bool any = false;
+			const size_t max_tests = params_.simplify_max_tests;
+			auto test = [&](uint32_t i, uint32_t j) {
+				if (++tests > max_tests) {
+					return; // over budget: the round ends below and nothing is simplified
+				}
+				const Seg &s = segs[i], &t = segs[j];
+				if (s.chain >= 0 && s.chain == t.chain && (s.a == t.b || s.b == t.a) && !(s.a == t.b && s.b == t.a)) {
+					if (!collinear_overlap(s, t)) {
+						return; // neighbours along one chain
+					}
+				} else if (!cross(s.a, s.b, t.a, t.b)) {
+					return;
+				}
+				for (const Seg *x : { &s, &t }) {
+					if (x->chain >= 0 && chains[size_t(x->chain)].changed) {
+						revert[size_t(x->chain)] = 1;
+						any = true;
+					}
+				}
+			};
+			for (const auto &kv : grid) {
+				if (tests > max_tests) {
+					break;
+				}
+				const auto &ids = kv.second;
+				if (ids.size() > params_.simplify_max_cell) { // a hostile or absurdly dense cell: keep its chains whole
+					for (uint32_t i : ids) {
+						revert[size_t(segs[i].chain)] = 1;
+						any = true;
+					}
+					continue;
+				}
+				for (size_t i = 0; i < ids.size() && tests <= max_tests; ++i) {
+					for (size_t j = i + 1; j < ids.size(); ++j) {
+						test(ids[i], ids[j]);
+					}
+				}
+			}
+			for (uint32_t i = 0; i < segs.size() && tests <= max_tests; ++i) {
+				const Seg &s = segs[i];
+				if (s.chain >= 0 && chains[size_t(s.chain)].changed) {
+					continue;
+				}
+				const int64_t x0 = std::min(part_.xz[size_t(s.a) * 2], part_.xz[size_t(s.b) * 2]);
+				const int64_t x1 = std::max(part_.xz[size_t(s.a) * 2], part_.xz[size_t(s.b) * 2]);
+				const int64_t z0 = std::min(part_.xz[size_t(s.a) * 2 + 1], part_.xz[size_t(s.b) * 2 + 1]);
+				const int64_t z1 = std::max(part_.xz[size_t(s.a) * 2 + 1], part_.xz[size_t(s.b) * 2 + 1]);
+				for (int64_t cx = floordiv(x0, cell); cx <= floordiv(x1, cell); ++cx) {
+					for (int64_t cz = floordiv(z0, cell); cz <= floordiv(z1, cell); ++cz) {
+						const auto it = grid.find(cx * 0x100000ll + cz);
+						if (it == grid.end() || it->second.size() > params_.simplify_max_cell) {
+							continue; // none, or reverted whole above
+						}
+						for (uint32_t j : it->second) {
+							test(i, j);
+						}
+					}
+				}
+			}
+			if (tests > max_tests) { // hostile or absurd density: no simplification at all
+				for (Chain &c : chains) {
+					reverted_ += c.changed ? 1 : 0;
+					c.kept.assign(c.v.size(), 1);
+					c.changed = false;
+				}
+				break;
+			}
+			if (!any) {
+				break;
+			}
+			for (size_t ci = 0; ci < chains.size(); ++ci) {
+				if (revert[ci]) {
+					chains[ci].kept.assign(chains[ci].v.size(), 1);
+					chains[ci].changed = false;
+					++reverted_;
+				}
+			}
+			if (round == 63) { // not settled: keep every vertex
+				for (Chain &c : chains) {
+					c.kept.assign(c.v.size(), 1);
+				}
+			}
+		}
+		for (const Chain &c : chains) {
+			for (size_t i = 1; i + 1 < c.v.size(); ++i) {
+				keep_[c.v[i]] = c.kept[i];
+				removed_ += c.kept[i] ? 0 : 1;
+			}
+		}
+	}
+
+	static int64_t floordiv(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+	int64_t ix(uint32_t v) const { return part_.xz[size_t(v) * 2]; }
+	int64_t iz(uint32_t v) const { return part_.xz[size_t(v) * 2 + 1]; }
+
+	int orient(uint32_t a, uint32_t b, uint32_t c) const {
+		// 128-bit: millimetre differences reach 2^32 and their products overflow 64 bits.
+		const __int128 o = __int128(ix(b) - ix(a)) * (iz(c) - iz(a)) - __int128(iz(b) - iz(a)) * (ix(c) - ix(a));
+		return o > 0 ? 1 : (o < 0 ? -1 : 0);
+	}
+
+	// c lies on segment a-b (collinear, within its bounds).
+	bool on_segment(uint32_t a, uint32_t b, uint32_t c) const {
+		return orient(a, b, c) == 0 && std::min(ix(a), ix(b)) <= ix(c) && ix(c) <= std::max(ix(a), ix(b)) &&
+				std::min(iz(a), iz(b)) <= iz(c) && iz(c) <= std::max(iz(a), iz(b));
+	}
+
+	template <typename S>
+	bool collinear_overlap(const S &s, const S &t) const {
+		// Two segments sharing one end overlap if the other end of one lies on the other.
+		const uint32_t shared = (s.a == t.a || s.a == t.b) ? s.a : s.b;
+		const uint32_t so = s.a == shared ? s.b : s.a, to = t.a == shared ? t.b : t.a;
+		return (so != shared && on_segment(shared, so, to)) || (to != shared && on_segment(shared, to, so));
+	}
+
+	// Whether segments a-b and c-d intersect anywhere except a shared end (by vertex index):
+	// proper crossings, an end on the other segment, collinear overlaps, identical segments.
+	bool cross(uint32_t a, uint32_t b, uint32_t c, uint32_t d) const {
+		const int shared = int(a == c) + int(a == d) + int(b == c) + int(b == d);
+		if (shared >= 2) {
+			return true; // the same segment twice (two chains collapsed onto one chord)
+		}
+		if (shared == 1) {
+			struct S {
+				uint32_t a, b;
+			};
+			return collinear_overlap(S{ a, b }, S{ c, d });
+		}
+		const int o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+		if (o1 * o2 < 0 && o3 * o4 < 0) {
+			return true;
+		}
+		return on_segment(a, b, c) || on_segment(a, b, d) || on_segment(c, d, a) || on_segment(c, d, b);
+	}
+
+	// Douglas-Peucker over chain vertices `v` (edges `ce`, each with the same two faces): marks the
+	// vertices to drop in `kept` (0). Error of a vertex against the chord of its run: the distance
+	// across (x/z) over simplify_xz and the height difference of each face with decided heights
+	// over simplify_y; heightfield vertices follow the terrain anyway.
+	template <typename UE>
+	void dp(const std::vector<uint32_t> &v, const std::vector<uint32_t> &ce, const UE *ue, std::vector<uint8_t> &kept) const {
+		const size_t n = v.size();
+		const uint32_t f0 = edges_.uses[ue[ce[0]].lo].face, f1 = edges_.uses[ue[ce[0]].lo + 1].face;
+		std::vector<int32_t> h[2] = { std::vector<int32_t>(n, HEIGHTFIELD), std::vector<int32_t>(n, HEIGHTFIELD) };
+		for (size_t k = 0; k < ce.size(); ++k) {
+			for (size_t u = ue[ce[k]].lo; u < ue[ce[k]].hi; ++u) {
+				const EdgeUse &use = edges_.uses[u];
+				const Face &f = part_.faces[use.face];
+				const int j = use.face == f0 ? 0 : (use.face == f1 ? 1 : -1);
+				if (j < 0) {
+					continue;
+				}
+				const int32_t ha = f.h[use.pos], hb = f.h[next_pos(f, use.pos)];
+				if (f.idx[use.pos] == v[k]) {
+					h[j][k] = ha;
+					h[j][k + 1] = hb;
+				} else {
+					h[j][k] = hb;
+					h[j][k + 1] = ha;
+				}
+			}
+		}
+		std::fill(kept.begin(), kept.end(), 0);
+		kept[0] = kept[n - 1] = 1;
+		std::vector<std::pair<size_t, size_t>> stack = { { 0, n - 1 } };
+		while (!stack.empty()) {
+			const auto [lo, hi] = stack.back();
+			stack.pop_back();
+			if (hi - lo < 2) {
+				continue;
+			}
+			const P2 a = vert(v[lo]), b = vert(v[hi]);
+			const double dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+			double worst = 0.0;
+			size_t at = lo;
+			for (size_t i = lo + 1; i < hi; ++i) {
+				const P2 p = vert(v[i]);
+				const double t = l2 > 0 ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / l2, 0.0, 1.0) : 0.0;
+				double e = std::sqrt(seg_dist2(p, a, b)) / params_.simplify_xz;
+				for (int j = 0; j < 2; ++j) {
+					if (h[j][i] != HEIGHTFIELD && h[j][lo] != HEIGHTFIELD && h[j][hi] != HEIGHTFIELD) {
+						const double y = h[j][lo] + t * double(h[j][hi] - h[j][lo]);
+						e = std::max(e, std::abs(h[j][i] - y) * QUANT / params_.simplify_y);
+					}
+				}
+				if (e > worst) {
+					worst = e;
+					at = i;
+				}
+			}
+			if (worst > 1.0) {
+				kept[at] = 1;
+				stack.push_back({ lo, at });
+				stack.push_back({ at, hi });
+			}
+		}
+	}
+
 	const Part &part_;
 	const std::vector<ClassInfo> &classes_;
 	const terrain::Heightfield &hf_;
@@ -802,6 +1328,10 @@ private:
 	Edges edges_;
 	Stats global_;
 	std::vector<int64_t> chunk_of_;
+	std::vector<int32_t> vmax_h_;
+	std::vector<uint8_t> on_edge_;
+	std::vector<uint8_t> keep_;
+	size_t removed_ = 0, reverted_ = 0;
 };
 
 } // namespace
@@ -992,96 +1522,211 @@ bool check(const Part &part, const terrain::Heightfield &hf, const Params &param
 	return true;
 }
 
-namespace {
+// The shared state of TileMesher: copies of the inputs (the mesher keeps references to them).
+struct TileMesher::Impl {
+	Part part;
+	std::vector<ClassInfo> classes;
+	terrain::Heightfield hf;
+	bool has_ground = false;
+	terrain::GroundCover ground;
+	std::unique_ptr<terrain::LampLight> lamps;
+	Params params;
+	std::unique_ptr<Mesher> mesher;
+	std::map<std::pair<int, int>, std::vector<uint32_t>> by_chunk; // faces per chunk (row, col)
+};
 
-std::vector<Chunk> mesh_all(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
-		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
-		Stats *stats) {
-	const Mesher mesher(part, classes, hf, ground, lamps, params);
-	// Faces by chunk (the centre of the outer ring's bounds; faces never cross a chunk line).
-	std::map<std::pair<int, int>, std::vector<uint32_t>> by_chunk;
-	for (uint32_t fi = 0; fi < part.faces.size(); ++fi) {
-		const Face &f = part.faces[fi];
-		if (classes[f.cls].role == Role::HOLE) {
-			continue;
-		}
-		by_chunk[mesher.chunk_of(f)].push_back(fi);
-	}
-	std::vector<Job> jobs;
-	for (const auto &kv : by_chunk) {
-		for (int lod = 0; lod < std::clamp(params.lods, 1, 3); ++lod) {
-			jobs.push_back({ kv.first.first, kv.first.second, lod, kv.second });
-		}
-	}
-	std::vector<Chunk> out(jobs.size());
-	std::vector<Stats> st(jobs.size());
-	std::atomic<size_t> next{ 0 };
-	std::atomic<bool> aborted{ false };
-	// Nothing may escape into the extension (built without exceptions): out of memory or a failed
-	// thread start abort the whole mesh, and the caller falls back to the old terrain.
-	auto worker = [&]() {
-		try {
-			for (size_t i = next++; i < jobs.size() && !aborted; i = next++) {
-				mesher.run(jobs[i], out[i], st[i]);
-			}
-		} catch (...) {
-			aborted = true;
-		}
-	};
-	const int n = std::clamp(threads, 1, 64);
-	if (n <= 1) {
-		worker();
-	} else {
-		std::vector<std::thread> pool;
-		try {
-			for (int i = 0; i < n; ++i) {
-				pool.emplace_back(worker);
-			}
-		} catch (...) {
-			aborted = true;
-		}
-		for (std::thread &t : pool) {
-			t.join();
-		}
-	}
-	if (aborted) {
-		if (stats) {
-			*stats = Stats();
-			stats->aborted = true;
-		}
-		return {};
-	}
-	if (stats) {
-		*stats = mesher.global();
-		for (size_t i = 0; i < jobs.size(); ++i) {
-			stats->faces += st[i].faces;
-			stats->faces_failed += st[i].faces_failed;
-			stats->steiner += st[i].steiner;
-			stats->walls += st[i].walls;
-			stats->step_mismatches += jobs[i].lod == 0 ? st[i].step_mismatches : 0;
-			stats->outlines_failed += st[i].outlines_failed;
-			for (const Surface &s : out[i].surfaces) {
-				stats->triangles[out[i].lod] += s.triangle_count();
-			}
-		}
-	}
-	return out;
+TileMesher::TileMesher() = default;
+
+TileMesher::~TileMesher() {
+	delete impl_;
 }
 
-} // namespace
-
-std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
-		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
-		Stats *stats) {
+bool TileMesher::init(Part part, std::vector<ClassInfo> classes, terrain::Heightfield hf, const terrain::GroundCover *ground,
+		const terrain::LampLight *lamps, const Params &params, Stats *stats) {
+	delete impl_;
+	impl_ = nullptr;
 	try {
-		return mesh_all(part, classes, hf, ground, lamps, params, threads, stats);
+		std::unique_ptr<Impl> im(new Impl());
+		im->part = std::move(part);
+		im->classes = std::move(classes);
+		im->hf = std::move(hf);
+		if (ground) {
+			im->has_ground = true;
+			im->ground = *ground;
+		}
+		if (lamps) {
+			im->lamps.reset(new terrain::LampLight(*lamps));
+		}
+		im->params = params;
+		im->params.lods = std::clamp(params.lods, 1, 3);
+		im->mesher.reset(new Mesher(im->part, im->classes, im->hf, im->has_ground ? &im->ground : nullptr, im->lamps.get(),
+				im->params));
+		for (uint32_t fi = 0; fi < im->part.faces.size(); ++fi) {
+			const Face &f = im->part.faces[fi];
+			if (im->classes[f.cls].role != Role::HOLE) {
+				im->by_chunk[im->mesher->chunk_of(f)].push_back(fi);
+			}
+		}
+		if (stats) {
+			*stats = im->mesher->global();
+			stats->simplified_removed = im->mesher->simplified_removed();
+			stats->simplified_reverted = im->mesher->simplified_reverted();
+		}
+		impl_ = im.release();
+		return true;
 	} catch (...) {
 		if (stats) {
 			*stats = Stats();
 			stats->aborted = true;
 		}
+		return false;
+	}
+}
+
+bool TileMesher::ready() const {
+	return impl_ != nullptr;
+}
+
+void TileMesher::reset() {
+	delete impl_;
+	impl_ = nullptr;
+}
+
+std::vector<std::array<int, 2>> TileMesher::chunks() const {
+	std::vector<std::array<int, 2>> out;
+	if (impl_) {
+		for (const auto &kv : impl_->by_chunk) {
+			out.push_back({ kv.first.first, kv.first.second });
+		}
+	}
+	return out;
+}
+
+size_t TileMesher::memory() const {
+	if (!impl_) {
+		return 0;
+	}
+	size_t n = impl_->part.xz.capacity() * 4 + impl_->hf.h.capacity() * 4 + impl_->ground.classes.capacity() +
+			impl_->mesher->memory();
+	for (const Face &f : impl_->part.faces) {
+		n += sizeof(Face) + f.idx.capacity() * 4 + f.h.capacity() * 4 + f.ring_start.capacity() * 4;
+	}
+	for (const auto &kv : impl_->by_chunk) {
+		n += 64 + kv.second.capacity() * 4;
+	}
+	return n;
+}
+
+std::vector<Chunk> TileMesher::mesh(const std::vector<std::array<int, 3>> &want, int threads, Stats *stats) const {
+	if (!impl_) {
+		if (stats) {
+			stats->aborted = true;
+		}
 		return {};
 	}
+	try {
+		const Mesher &mesher = *impl_->mesher;
+		std::vector<Job> jobs;
+		for (const auto &w : want) {
+			const auto it = impl_->by_chunk.find({ w[0], w[1] });
+			if (it != impl_->by_chunk.end() && w[2] >= 0 && w[2] < impl_->params.lods) {
+				jobs.push_back({ w[0], w[1], w[2], it->second });
+			}
+		}
+		std::vector<Chunk> out(jobs.size());
+		std::vector<Stats> st(jobs.size());
+		std::atomic<size_t> next{ 0 };
+		std::atomic<bool> aborted{ false };
+		// Nothing may escape into the extension (built without exceptions): out of memory or a failed
+		// thread start abort the whole mesh, and the caller falls back to the old terrain.
+		auto worker = [&]() {
+			try {
+				for (size_t i = next++; i < jobs.size() && !aborted; i = next++) {
+					const auto t0 = std::chrono::steady_clock::now();
+					mesher.run(jobs[i], out[i], st[i]);
+					out[i].failed = st[i].faces_failed > 0 || st[i].outlines_failed > 0;
+					st[i].ms[jobs[i].lod] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+				}
+			} catch (...) {
+				aborted = true;
+			}
+		};
+		const int n = std::clamp(threads, 1, 64);
+		if (n <= 1 || jobs.size() <= 1) {
+			worker();
+		} else {
+			std::vector<std::thread> pool;
+			try {
+				for (int i = 0; i < std::min<int>(n, int(jobs.size())); ++i) {
+					pool.emplace_back(worker);
+				}
+			} catch (...) {
+				aborted = true;
+			}
+			for (std::thread &t : pool) {
+				t.join();
+			}
+		}
+		if (aborted) {
+			if (stats) {
+				stats->aborted = true;
+			}
+			return {};
+		}
+		if (stats) {
+			for (size_t i = 0; i < jobs.size(); ++i) {
+				stats->faces += st[i].faces;
+				stats->faces_failed += st[i].faces_failed;
+				stats->steiner += st[i].steiner;
+				stats->walls += st[i].walls;
+				stats->step_mismatches += jobs[i].lod == 0 ? st[i].step_mismatches : 0;
+				stats->outlines_failed += st[i].outlines_failed;
+				for (int k = 0; k < 3; ++k) {
+					stats->ms[k] += st[i].ms[k];
+				}
+				for (const Surface &s : out[i].surfaces) {
+					stats->triangles[out[i].lod] += s.triangle_count();
+				}
+			}
+		}
+		return out;
+	} catch (...) {
+		if (stats) {
+			stats->aborted = true;
+		}
+		return {};
+	}
+}
+
+std::vector<Chunk> mesh_ground(const Part &part, const std::vector<ClassInfo> &classes, const terrain::Heightfield &hf,
+		const terrain::GroundCover *ground, const terrain::LampLight *lamps, const Params &params, int threads,
+		Stats *stats) {
+	Stats local;
+	Stats *st = stats ? stats : &local;
+	TileMesher tm;
+	try {
+		if (!tm.init(part, classes, hf, ground, lamps, params, st)) {
+			return {};
+		}
+	} catch (...) { // copying the inputs ran out of memory
+		*st = Stats();
+		st->aborted = true;
+		return {};
+	}
+	std::vector<std::array<int, 3>> jobs;
+	for (const auto &c : tm.chunks()) {
+		for (int lod = 0; lod < std::clamp(params.lods, 1, 3); ++lod) {
+			jobs.push_back({ c[0], c[1], lod });
+		}
+	}
+	std::vector<Chunk> out = tm.mesh(jobs, threads, st);
+	if (st->aborted) {
+		const bool a = true;
+		*st = Stats();
+		st->aborted = a;
+		return {};
+	}
+	return out;
 }
 
 } // namespace omnia::ground

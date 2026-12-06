@@ -409,15 +409,21 @@ func apply_world(scene: Node) -> void:
 
 
 ## Distances at which the terrain chunks switch between their LODs.
+## The LOD end distances of the current terrain_quality ({lod0, lod1}).
+func terrain_lod_ranges() -> Dictionary:
+	return TERRAIN_QUALITY[clampi(int(settings.get("terrain_quality", 2)), 0, TERRAIN_QUALITY.size() - 1)]
+
+
 func apply_terrain_quality(scene: Node) -> void:
-	var q: Dictionary = TERRAIN_QUALITY[clampi(int(settings.terrain_quality), 0, TERRAIN_QUALITY.size() - 1)]
+	var q := terrain_lod_ranges()
 	for node in scene.find_children("*", "MeshInstance3D", true, false):  # terrain and the ground mesh (tile_world.gd)
 		if not node.has_meta("terrain_lod"):
 			continue
 		match int(node.get_meta("terrain_lod")):
 			0: node.visibility_range_end = q.lod0
 			1:
-				node.visibility_range_begin = q.lod0
+				# A ground chunk whose LOD 0 is not built (tile_world.gd streams it) starts at 0 m.
+				node.visibility_range_begin = q.lod0 if node.get_meta("ground_lod0", true) else 0.0
 				node.visibility_range_end = q.lod1
 			2: node.visibility_range_begin = q.lod1
 	# Water strips sit on the finest terrain LOD; a coarser one would cover them.
