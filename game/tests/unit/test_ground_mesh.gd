@@ -277,12 +277,14 @@ func test_lod0_and_collision_stream_with_the_bus() -> void:
 func test_seamless_sides_follow_the_neighbours_with_ground() -> void:
 	var has := func(id: String) -> bool: return id in ["14/10/19", "14/11/20"]
 	# Sides: north (y - 1), east (x + 1), south (y + 1), west (x - 1).
-	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has), 0b0011, "north and east neighbours have ground")
-	assert_eq(TILE_WORLD.seamless_sides("14/0/0", func(_id: String) -> bool: return false), 0)
-	assert_eq(TILE_WORLD.seamless_sides("bad", has), 0)
+	var all := [true, true, true, true]
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, all), 0b0011, "north and east neighbours have ground")
+	assert_eq(TILE_WORLD.seamless_sides("14/0/0", func(_id: String) -> bool: return false, all), 0)
+	assert_eq(TILE_WORLD.seamless_sides("bad", has, all), 0)
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has), 0, "without shared_edges every side keeps its skirt")
 	# tile.json ground.shared_edges: a side not decided with the tile beyond keeps its skirt.
 	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, [false, true, true, true]), 0b0010, "shared_edges NW-NE false")
-	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, [true, true]), 0b0011, "a malformed shared_edges is ignored")
+	assert_eq(TILE_WORLD.seamless_sides("14/10/20", has, [true, true]), 0, "a malformed shared_edges counts as not decided")
 
 
 func test_ground_need() -> void:

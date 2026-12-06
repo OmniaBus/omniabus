@@ -991,7 +991,8 @@ func _ground_builder(id: String, meta: Dictionary, heights: PackedFloat32Array, 
 ## Which sides of tile `id` ("z/x/y") meet a neighbour with its own ground: bit k for the quad side
 ## from corner k to k + 1 (tile.json corners NW, NE, SE, SW: north, east, south, west).
 ## `shared`: tile.json ground.shared_edges (4 booleans in that order: the importer decided the edge
-## together with the tile beyond it); a side it marks false keeps its skirt.
+## together with the tile beyond it); a side it marks false keeps its skirt, and so does every side
+## of a tile without a well-formed shared_edges (an older build: not decided with its neighbour).
 static func seamless_sides(id: String, has_ground: Callable, shared: Variant = null) -> int:
 	var p := id.split("/")
 	if p.size() != 3:
@@ -1001,7 +1002,7 @@ static func seamless_sides(id: String, has_ground: Callable, shared: Variant = n
 	var y := int(p[2])
 	var mask := 0
 	var neighbours := [[x, y - 1], [x + 1, y], [x, y + 1], [x - 1, y]]
-	var flags: Array = shared if shared is Array and (shared as Array).size() == 4 else [true, true, true, true]
+	var flags: Array = shared if shared is Array and (shared as Array).size() == 4 else [false, false, false, false]
 	for k in 4:
 		if flags[k] == true and has_ground.call("%s/%d/%d" % [z, neighbours[k][0], neighbours[k][1]]):
 			mask |= 1 << k
