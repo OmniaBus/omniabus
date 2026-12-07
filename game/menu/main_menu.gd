@@ -1,14 +1,14 @@
 extends Control
 ## Main menu scene: a MenuStack with the home screen at its root (docs/ui/menu-guidelines.md).
-## Home → start place, lines, map (tiles, fly mode), mods, settings, quit. Every screen is a
-## MenuScreen; Esc / gamepad B go back one screen everywhere.
+## Home → Fahren (line picker → line page → bus page), Karte (tiles, fly mode), mods,
+## settings, quit (ADR 0019 §5). Every screen is a MenuScreen; Esc / gamepad B go back one
+## screen everywhere.
 ## Map data (ADR 0019 §4.2/4.3): the menu shows at once while the data layer syncs in the
 ## background; on entering the menu an older check than RECHECK_S is repeated. Without any map
 ## data a failed sync opens the "Kartendaten fehlen" screen.
 
 const HomeScreen := preload("res://menu/home_screen.gd")
-const StartPlaceScreen := preload("res://menu/start_place_screen.gd")
-const LineBrowser := preload("res://menu/line_browser.gd")
+const LinePicker := preload("res://menu/line_picker.gd")
 const ModBrowser := preload("res://menu/mod_browser.gd")
 const SettingsScreen := preload("res://menu/settings_screen.gd")
 const MapScreen := preload("res://menu/map_screen.gd")
@@ -17,8 +17,6 @@ const RECHECK_S := 15 * 60
 
 var stack: MenuStack
 var home: MenuScreen
-## Start places of all local tiles (PlaceCatalog.places()), read once per menu visit.
-var places := []
 var _lines: MenuScreen  # kept between visits: the catalogue is slow to load
 var data: WorldData
 
@@ -29,15 +27,13 @@ func _ready() -> void:
 	ModInstaller.recover()  # an install interrupted by a crash
 	RegionDownload.recover()  # a region swap interrupted by a crash
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	places = PlaceCatalog.places()
 	stack = MenuStack.new()
 	add_child(stack)
 	if data == null:
 		data = WorldData.current()
 	home = HomeScreen.new()
 	home.data = data
-	home.add_entry("Fahren", open_start_place, "Startort und Bus wählen")
-	home.add_entry("Linien", open_lines, "Eine Linie suchen und an einer Haltestelle starten")
+	home.require_data(home.add_entry("Fahren", open_lines, "Linie, Richtung und Bus wählen"))
 	home.require_data(home.add_entry("Karte", open_map, "Kacheln ansehen, herunterladen und im Flugmodus umsehen"))
 	home.add_entry("Mods", open_mods, "Busse und Erweiterungen installieren")
 	home.add_entry("Einstellungen", open_settings, "Anzeige, Grafik, Zeit, Wetter und Kartendaten")
@@ -87,19 +83,17 @@ func _exit_tree() -> void:
 		_lines.free()
 
 
-func open_start_place() -> MenuScreen:
-	var s := StartPlaceScreen.new()
-	# Curated regions not on this computer: starting one downloads it first (Game.start_at).
-	s.places = places + RegionDownload.offers()
-	return stack.push(s)
-
-
+## Fahren: the line picker (kept between visits: the catalogue is slow to load). A new picker is
+## made after a sync brought another catalogue.
 func open_lines() -> MenuScreen:
+	var source := data.catalogue_source()
+	if _lines != null and _lines.catalogue != null and source != null and _lines.catalogue.source.describe() != source.describe():
+		_lines.free()
+		_lines = null
 	if _lines == null:
-		_lines = LineBrowser.new()
-		_lines.places = places
+		_lines = LinePicker.new()
+		_lines.data = data
 		_lines.free_on_pop = false
-		_lines.start_requested.connect(func(place: Dictionary): Game.start_at(place))
 	return stack.push(_lines)
 
 

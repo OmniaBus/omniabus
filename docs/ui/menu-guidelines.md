@@ -21,7 +21,7 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
   After a pop the control that opened the screen gets the focus back.
 - No popups or modal dialogs of our own: a sub-dialog (date and time, confirmation) is a pushed
   screen with its own primary action; back cancels it. Confirmations use `confirm_screen.gd`. Dropdowns (`OptionButton`) are fine.
-- Screens that are slow to build (line browser: catalogue loading) set `free_on_pop = false` and
+- Screens that are slow to build (line picker: catalogue loading) set `free_on_pop = false` and
   are kept by their owner.
 
 ## Screen map
@@ -29,11 +29,13 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 ```
 Main menu (menu/main_menu.gd)               Pause menu (menu/pause_menu.gd, Esc / Start)
 Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
-├─ Fahren (start_place_screen.gd)           ├─ Einstellungen (settings_screen.gd, no "Mods",
-├─ Linien (line_browser.gd, kept)           │  no "Diagnose")
-├─ Karte (map_screen.gd: tiles, "Hier       │  └─ Datum und Uhrzeit (date_time_screen.gd)
-│  umsehen" = fly mode)                     ├─ Hauptmenü
-├─ Mods (mod_browser.gd)                    └─ Beenden
+├─ Fahren (line_picker.gd, kept)            ├─ Einstellungen (settings_screen.gd, no "Mods",
+│  └─ Linie (line_page.gd)                  │  no "Diagnose")
+│     └─ Bus wählen (bus_page.gd)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
+│        └─ Mods (mod_browser.gd)           ├─ Hauptmenü
+├─ Karte (map_screen.gd: tiles, "Hier       └─ Beenden
+│  umsehen" = fly mode)
+├─ Mods (mod_browser.gd)
 ├─ Einstellungen (settings_screen.gd)
 │  ├─ Datum und Uhrzeit (date_time_screen.gd)
 │  └─ Diagnose (diagnostics_screen.gd, category "Karte")

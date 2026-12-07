@@ -67,6 +67,25 @@ func _run() -> void:
 	await _shot("06-cache-leeren")
 	menu.stack.pop_to_root()
 
+	var picker: MenuScreen = menu.open_lines()
+	for i in 600:
+		if picker._loading == 0 and not picker.shown.is_empty():
+			break
+		await process_frame
+	await _shot("09-fahren")
+	picker.only_drivable.button_pressed = false
+	picker.search.text = "38"
+	picker.refresh_lines()
+	picker.lines_list.select(0)
+	await _shot("10-fahren-suche")
+	var page: MenuScreen = picker.open_selected()
+	await _shot("11-linie")
+	var bus: MenuScreen = page.go_on()
+	for i in 40:
+		await process_frame
+	await _shot("12-bus")
+	menu.stack.pop_to_root()
+
 	# Offline with data: warning banner. No data: error screen.
 	w.st.online = false
 	w.st.error = "Zeitüberschreitung"

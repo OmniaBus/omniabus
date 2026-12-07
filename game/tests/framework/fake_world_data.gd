@@ -193,6 +193,8 @@ func variant_status(variant: Dictionary) -> Dictionary:
 			else:
 				downloadable = false
 	var state := LOCAL if missing.is_empty() else (DOWNLOADABLE if downloadable else UNAVAILABLE)
+	if variant.tiles.is_empty():
+		state = UNAVAILABLE  # no tiles known: nothing to load
 	return {"state": state, "missing": missing, "bytes_total": total, "bytes_local": local}
 
 

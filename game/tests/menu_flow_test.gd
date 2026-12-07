@@ -1,4 +1,5 @@
-# Menu flow: search a place, start there, open the pause menu. On a display it saves
+# Menu flow: Fahren → line 38 → first direction → bus page → Losfahren, then the pause menu.
+# Needs the map data layer with line 38 (ADR 0019: OMNIABUS_WORLD_SOURCE). On a display it saves
 # screenshots to /tmp/ob_menu_*.png. Run: godot --path game --script res://tests/menu_flow_test.gd
 extends SceneTree
 
@@ -20,18 +21,27 @@ func _process(_d: float) -> bool:
 		0:
 			if _t == 30:
 				var menu := current_scene
-				var places := PlaceCatalog.places()
-				_ok(places.size() >= 20, "catalog has the Linz stops and the test track (%d places)" % places.size())
-				var screen: Control = menu.open_start_place()
-				var search: LineEdit = screen.search
-				search.text = "Gründberg"
-				search.text_changed.emit(search.text)
-				_ok(screen.shown.size() == 2, "search 'Gründberg' finds both directions")
-				_target = screen.shown[0]
-				_shot("1_menu")
-				screen.go()
-				_go_msec = Time.get_ticks_msec()
-				_next()
+				menu.open_lines()
+				_step = 10
+				_t = 0
+		10:
+			# The catalogue loads in the background.
+			if menu_picker().shown.is_empty() and _t < 600:
+				return false
+			var picker: Control = menu_picker()
+			picker.search.text = "Jäger im Tal"
+			picker.refresh_lines()
+			_ok(not picker.shown.is_empty() and picker.shown[0].ref == "38", "search finds line 38")
+			picker.lines_list.select(0)
+			var page: Control = picker.open_selected()
+			_target = page.start_place()
+			_ok(_target.kind == "line" and _target.ref == "38", "line 38 start place")
+			_shot("1_menu")
+			var bus_page: Control = page.go_on()
+			_ok(bus_page != null, "line 38 is drivable")
+			bus_page.go()
+			_go_msec = Time.get_ticks_msec()
+			_next()
 		1:
 			# The world loads in the background behind the loading screen.
 			if _t == 3:
@@ -48,9 +58,7 @@ func _process(_d: float) -> bool:
 				_ok(not root.has_node("LoadingScreen") or root.get_node("LoadingScreen").is_queued_for_deletion(),
 					"loading screen gone")
 				_ok(not paused, "running after the load")
-				var bus: Node3D = current_scene.get_node("Bus")
-				var d := Vector2(bus.global_position.x - _target.position.x, bus.global_position.z - _target.position.z).length()
-				_ok(d < 3.0, "bus starts at Gründberg (%.1f m)" % d)
+				_ok(root.get_node("Game").start_place.get("variant", 0) == _target.variant, "started on the chosen direction")
 				_ok(current_scene.has_node("PauseMenu"), "pause menu installed")
 				_shot("2_world")
 				var esc := InputEventKey.new()
@@ -75,8 +83,12 @@ func _process(_d: float) -> bool:
 
 
 func _next() -> void:
-	_step += 1
+	_step = 1 if _step == 10 else _step + 1
 	_t = 0
+
+
+func menu_picker() -> Control:
+	return current_scene._lines
 
 
 func _ok(c: bool, what: String) -> void:
