@@ -21,6 +21,7 @@ signal failed(reason: String)
 signal offline_warning(last_sync: int)
 signal update_required
 signal overview_updated
+signal local_loaded  ## the local head and index are read (index() is valid from here on)
 
 const HEAD_PATH := "latest/index-%d.json" % WorldSource.MAJOR
 const HEAD_FORMAT := "omniabus-world-head"
@@ -54,6 +55,7 @@ var _overview_fetch: CdnFetch
 var _overview := {}
 var _overview_sha := ""
 var _overview_running := false
+var _overview_again := false
 var _local_ready := false  # the local head and index are read (on a worker thread)
 var _config_gen := 0  # bumped by configure(): a local load of an older configuration is dropped
 
@@ -152,7 +154,7 @@ func catalogue() -> CatalogueSource:
 
 ## True after a sync attempt failed to reach the source (cleared by the next good one).
 func is_offline() -> bool:
-	return _offline
+	return _offline or _downloader.offline
 
 
 ## Whether there is something to play: a local head, an index and at least one installed tile.
@@ -215,8 +217,10 @@ func _overview_levels() -> Dictionary:
 ## Downloads the overview rasters the cache lacks, one at a time (lowest priority).
 func _fetch_overview() -> void:
 	if _overview_running:
+		_overview_again = true  # a newer head may name other rasters: run again afterwards
 		return
 	_overview_running = true
+	_overview_again = false
 	var got := 0
 	var levels := _overview_levels()
 	for level: String in levels:
@@ -232,6 +236,8 @@ func _fetch_overview() -> void:
 	_overview_running = false
 	if got > 0:
 		overview_updated.emit()
+	if _overview_again:
+		_fetch_overview()
 
 
 ## One head request: {ok, ms, error}.
@@ -428,9 +434,8 @@ func _ensure_with(fetcher: CdnFetch, remote: String, rel: String, ref: Dictionar
 	if not ref.get("sha256", "") is String or not _match(_SHA_RE, ref.sha256) or not _is_count(ref.get("size")):
 		return "ungültiger Verweis auf " + remote
 	var path := _path(rel)
-	if FileAccess.file_exists(path) and FileAccess.get_file_as_bytes(path).size() == int(ref.size) \
-			and FileAccess.get_sha256(path) == ref.sha256:
-		return ""
+	if FileAccess.file_exists(path) and (await fetcher.check_file(ProjectSettings.globalize_path(path), ref)).is_empty():
+		return ""  # already here and intact (size first, sha256 on a worker thread)
 	var r: Dictionary = await fetcher.fetch_verified(remote, ref, cap)
 	if r.has("error"):
 		if fetcher == _fetch:
@@ -531,12 +536,12 @@ func _load_local() -> void:
 	_config_gen += 1
 	var gen := _config_gen
 	if not FileAccess.file_exists(_path("head.json")):
-		_local_ready = true
+		_set_local_ready.call_deferred(gen)
 		return
 	var head := parse_head(FileAccess.get_file_as_bytes(_path("head.json")))
 	if head.has("error"):
 		push_warning("WorldSync: local head unreadable: " + str(head.error))
-		_local_ready = true
+		_set_local_ready.call_deferred(gen)
 		return
 	var idx: TileIndex = null
 	if head.has("shards"):
@@ -562,7 +567,20 @@ func _load_local() -> void:
 		_head = head
 		_index = idx
 		_store.index = idx
+	_set_local_ready(gen)
+
+
+func _set_local_ready(gen: int) -> void:
+	if gen != _config_gen:
+		return  # configured again meanwhile
 	_local_ready = true
+	local_loaded.emit()
+
+
+## Whether the local head and index have been read (before that index() is null and every tile
+## reads UNAVAILABLE; wait for local_loaded or wait_local()).
+func is_local_ready() -> bool:
+	return _local_ready
 
 
 func _save_state() -> void:
@@ -607,7 +625,7 @@ static func _prune_dir(dir: String, keep: Dictionary) -> void:
 	for sub in DirAccess.get_directories_at(dir):
 		_prune_dir(dir.path_join(sub), keep)
 	for f in DirAccess.get_files_at(dir):
-		if not keep.has(dir.path_join(f)):
+		if not keep.has(dir.path_join(f)) and not f.ends_with(".tmp"):  # .tmp: a download in flight
 			DirAccess.remove_absolute(dir.path_join(f))
 
 

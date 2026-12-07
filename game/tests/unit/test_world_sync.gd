@@ -106,7 +106,9 @@ func test_first_sync_and_download_through_the_developer_source() -> void:
 	# The local state survives a restart without network.
 	var again := _sync_node("file:///nonexistent/")
 	assert_eq(again.index(), null, "the local index is decoded on a worker thread")
-	await again.wait_local()
+	assert_false(again.is_local_ready())
+	await again.local_loaded
+	assert_true(again.is_local_ready())
 	assert_eq(again.index().generation, 1)
 	assert_true(again.has_data())
 
@@ -366,6 +368,22 @@ func test_downloader_priorities_and_cancel() -> void:
 	assert_true(failed.has(T0), "the running tile ends with tile_failed")
 	assert_eq(s.store().status(T0), TileStore.Status.MISSING, "nothing half installed")
 	assert_eq(d.progress().tiles, 0)
+	# Wanted again right after cancel_all(), while the cancelled run still winds down: re-queued.
+	server.routes["/tiles/1/%s/%s.meshes.glb.zst" % [T0, hang_part.sha256]] = {"hang": true}
+	d.want([T0], TileDownloader.PRIO_LOAD)
+	for i in 20:
+		await tree.process_frame
+	d.cancel_all()
+	server.routes = cdn.routes()
+	d.want([T0], TileDownloader.PRIO_LOAD)
+	for i in 600:
+		if s.store().status(T0) == TileStore.Status.CURRENT:
+			break
+		await tree.process_frame
+	assert_eq(s.store().status(T0), TileStore.Status.CURRENT, "re-queued and installed")
+	# A transport failure of the downloader counts as offline too.
+	d.offline = true
+	assert_true(s.is_offline())
 
 
 func test_maybe_resync_checks_again_after_15_minutes() -> void:

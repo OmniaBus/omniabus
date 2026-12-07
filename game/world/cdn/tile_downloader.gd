@@ -44,6 +44,8 @@ var _seq := 0
 var _batch_total := 0
 var _batch_done := 0
 var _ran := false
+var _active_gen := {}  # id -> _generation when its download started
+var _requeue := {}  # id -> priority: wanted again while its cancelled download winds down
 var _generation := 0  # bumped by cancel_all(): running downloads of an older one give up
 
 
@@ -61,6 +63,8 @@ func _init() -> void:
 func want(ids: Array, priority: int) -> void:
 	for id: String in ids:
 		if _active.has(id):
+			if _active_gen.get(id, _generation) != _generation:  # cancelled, still winding down
+				_requeue[id] = mini(priority, int(_requeue.get(id, priority)))
 			continue
 		if _queue.has(id):
 			if priority < _queue[id][0]:
@@ -102,6 +106,7 @@ func busy() -> bool:
 func cancel_all() -> void:
 	_generation += 1
 	_queue.clear()
+	_requeue.clear()
 	_batch_total = _batch_done
 	for w: CdnFetch in _active.values():
 		w.cancel()
@@ -144,6 +149,7 @@ func _pump() -> void:
 		_queue.erase(best)
 		var w: CdnFetch = _free.pop_back()
 		_active[best] = w
+		_active_gen[best] = _generation
 		_ran = true
 		_run(best, w)
 
@@ -152,11 +158,16 @@ func _run(id: String, w: CdnFetch) -> void:
 	var problem: String = await _download(id, w)
 	_inflight.erase(w)
 	_active.erase(id)
+	_active_gen.erase(id)
 	_free.append(w)
 	if problem.is_empty():
 		tile_ready.emit(id)
 	else:
 		tile_failed.emit(id, problem)
+	if _requeue.has(id):  # wanted again after cancel_all() while this run wound down
+		var prio: int = _requeue[id]
+		_requeue.erase(id)
+		want([id], prio)
 	_pump()
 	if _ran and _active.is_empty() and _queue.is_empty():
 		_ran = false
