@@ -54,6 +54,8 @@ var _overview_fetch: CdnFetch
 var _overview := {}
 var _overview_sha := ""
 var _overview_running := false
+var _local_ready := false  # the local head and index are read (on a worker thread)
+var _config_gen := 0  # bumped by configure(): a local load of an older configuration is dropped
 
 
 func _ready() -> void:
@@ -103,6 +105,7 @@ func configure(src: Dictionary) -> void:
 	_etag = str(cfg.get_value("sync", "etag", ""))
 	_last_sync = int(cfg.get_value("sync", "last_sync", 0))
 	_last_check = 0
+	_local_ready = false
 	_load_local()
 
 
@@ -263,9 +266,16 @@ func maybe_resync() -> void:
 		sync()
 
 
+## Waits until the local head and index (decoded on a worker thread at configure()) are read.
+func wait_local() -> void:
+	while not _local_ready:
+		await get_tree().process_frame
+
+
 ## Runs a sync (see the class comment) and returns state(). A second call while one runs waits for
 ## the running one.
 func sync() -> Dictionary:
+	await wait_local()
 	if _syncing:
 		while _syncing:
 			await get_tree().process_frame
@@ -275,7 +285,8 @@ func sync() -> Dictionary:
 	sync_started.emit()
 	var problem: String = await _sync()
 	_syncing = false
-	_offline = not problem.is_empty() and problem != UPDATE and not _online
+	# Any failure but "update the game" counts as offline (a hash mismatch too, ADR 0019 §4.2).
+	_offline = not problem.is_empty() and problem != UPDATE
 	if problem.is_empty():
 		_error = ""
 		_online = true
@@ -313,7 +324,7 @@ func _sync() -> String:
 		_online = not r.get("transport", false)
 		return "Keine Verbindung zu den Kartendaten (%s)" % r.error
 	if r.code == 304:
-		return await _complete(_head)  # unchanged head: only fill gaps (countries chosen since)
+		return await _complete(_head, true)  # unchanged head: only fill gaps (countries chosen since)
 	if r.code != 200:
 		return "Kartendaten nicht verfügbar: %s%s (HTTP %d)" % [source.url, HEAD_PATH, r.code]
 	var head := parse_head(r.body)
@@ -335,7 +346,9 @@ func _sync() -> String:
 		return "Kann %s nicht schreiben" % _path("head.json")
 	f.store_buffer(r.body)
 	f.close()
-	DirAccess.rename_absolute(_abs("head.json.tmp"), _abs("head.json"))
+	var err := DirAccess.rename_absolute(_abs("head.json.tmp"), _abs("head.json"))
+	if err != OK:
+		return "Kann %s nicht schreiben (%s)" % [_path("head.json"), error_string(err)]
 	_head = head
 	_generation = maxi(_generation, int(head.generation))
 	_prune()
@@ -343,11 +356,14 @@ func _sync() -> String:
 
 
 ## Fetches what `head` names and the local copy lacks, then makes it current. "" or the problem.
-func _complete(head: Dictionary) -> String:
+## `same_head`: the head is the one already in use (304), so its loaded index is kept as is.
+func _complete(head: Dictionary, same_head := false) -> String:
 	if head.is_empty():
 		return "keine Kartendaten-Kennung"
 	var idx: TileIndex
-	if head.has("shards"):
+	if same_head and _index != null:
+		idx = _index
+	elif head.has("shards"):
 		var shards: Array = []
 		for key: String in head.shards:
 			var ref: Dictionary = head.shards[key]
@@ -427,7 +443,9 @@ func _ensure_with(fetcher: CdnFetch, remote: String, rel: String, ref: Dictionar
 		return "Kann %s nicht schreiben" % path
 	f.store_buffer(r.body)
 	f.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+	var err := DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+	if err != OK:
+		return "Kann %s nicht schreiben (%s)" % [path, error_string(err)]
 	return ""
 
 
@@ -507,34 +525,44 @@ static func parse_head(bytes: PackedByteArray) -> Dictionary:
 
 # --- Local state ------------------------------------------------------------------------------
 
+## Reads the local head and index on a worker thread (an Austria-scale index takes ~1 s); sets
+## _local_ready when done (also when there is nothing or it is unreadable).
 func _load_local() -> void:
+	_config_gen += 1
+	var gen := _config_gen
 	if not FileAccess.file_exists(_path("head.json")):
+		_local_ready = true
 		return
 	var head := parse_head(FileAccess.get_file_as_bytes(_path("head.json")))
 	if head.has("error"):
 		push_warning("WorldSync: local head unreadable: " + str(head.error))
+		_local_ready = true
 		return
-	var idx: TileIndex
+	var idx: TileIndex = null
 	if head.has("shards"):
 		var shards: Array = []
 		for key: String in head.shards:
 			var ref: Dictionary = head.shards[key]
-			var d := TileIndex.decode(FileAccess.get_file_as_bytes(_path("index/shards/%s/%s.json.zst" % [key, ref.sha256])),
-				ref, TileIndex.shard_cell(key))
+			var d := await _decode_index(_path("index/shards/%s/%s.json.zst" % [key, ref.sha256]), ref, TileIndex.shard_cell(key))
 			if d.index == null:
 				push_warning("WorldSync: local index shard %s unreadable: %s" % [key, d.error])
-				return
+				shards = []
+				break
 			shards.append(d.index)
-		idx = TileIndex.from_shards(shards, int(head.generation))
+		if not shards.is_empty():
+			idx = TileIndex.from_shards(shards, int(head.generation))
 	else:
-		var d := TileIndex.decode(FileAccess.get_file_as_bytes(_path("index/%s.tiles.json.zst" % head.tiles.sha256)), head.tiles)
+		var d := await _decode_index(_path("index/%s.tiles.json.zst" % head.tiles.sha256), head.tiles)
 		if d.index == null:
 			push_warning("WorldSync: local index unreadable: " + d.error)
-			return
 		idx = d.index
-	_head = head
-	_index = idx
-	_store.index = idx
+	if gen != _config_gen:
+		return  # configured again meanwhile
+	if idx != null:
+		_head = head
+		_index = idx
+		_store.index = idx
+	_local_ready = true
 
 
 func _save_state() -> void:

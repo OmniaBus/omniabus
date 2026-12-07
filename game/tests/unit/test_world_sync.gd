@@ -105,6 +105,8 @@ func test_first_sync_and_download_through_the_developer_source() -> void:
 	assert_true(s.disk_usage().catalogue > 0)
 	# The local state survives a restart without network.
 	var again := _sync_node("file:///nonexistent/")
+	assert_eq(again.index(), null, "the local index is decoded on a worker thread")
+	await again.wait_local()
 	assert_eq(again.index().generation, 1)
 	assert_true(again.has_data())
 
@@ -231,6 +233,7 @@ func test_damaged_index_keeps_the_old_data() -> void:
 		file.store_8(0x55)
 	var r := await _sync(s)
 	assert_eq(r.offline, 1, "treated like offline")
+	assert_true(s.is_offline(), "is_offline() too (LineAvailability shows 'needs download — offline')")
 	assert_eq(s.index().generation, 1, "old index stays")
 	assert_eq(s.state().generation, 1)
 
@@ -244,7 +247,9 @@ func test_sharded_index() -> void:
 	assert_eq(s.index().ids().size(), 2)
 	var d := await _download(s, [T0, T1])
 	assert_eq(d.ready.size(), 2)
-	assert_true(_sync_node("file:///nonexistent/").index().is_sharded, "reloads from disk")
+	var again := _sync_node("file:///nonexistent/")
+	await again.wait_local()
+	assert_true(again.index().is_sharded, "reloads from disk")
 
 
 func test_downloader_refuses_too_new_and_unbuilt_tiles() -> void:
@@ -325,3 +330,57 @@ func test_line_availability() -> void:
 	cdn.publish()
 	await _sync(s)
 	assert_eq(LineAvailability.variant_status(variant, s.store()).state, LineAvailability.State.UNAVAILABLE)
+
+
+func test_downloader_priorities_and_cancel() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes = cdn.routes()
+	var s := _sync_node(base)
+	await _sync(s)
+	var d: TileDownloader = s.downloader()
+	d.parallel = 1
+	server.requests.clear()
+	d.want([T1], TileDownloader.PRIO_CORRIDOR)
+	d.want([T0], TileDownloader.PRIO_LOAD)
+	var order: Array = []
+	d.tile_ready.connect(func(id: String): order.append(id))
+	await tree.process_frame
+	while d.busy():
+		await tree.process_frame
+	assert_eq(order, [T0, T1], "lower priority number first")
+	# cancel_all() stops a running download; nothing half is installed.
+	s.store().clear(false)
+	var hang_part: Dictionary = cdn.tiles[T0].parts["meshes.glb"]
+	server.routes["/tiles/1/%s/%s.meshes.glb.zst" % [T0, hang_part.sha256]] = {"hang": true}
+	var failed := {}
+	d.tile_failed.connect(func(id: String, reason: String): failed[id] = reason)
+	d.want([T0, T1], TileDownloader.PRIO_LOAD)
+	for i in 30:
+		await tree.process_frame
+	assert_true(d.busy())
+	d.cancel_all()
+	for i in 10:
+		await tree.process_frame
+	assert_false(d.busy(), "idle after cancel_all")
+	assert_true(failed.has(T0), "the running tile ends with tile_failed")
+	assert_eq(s.store().status(T0), TileStore.Status.MISSING, "nothing half installed")
+	assert_eq(d.progress().tiles, 0)
+
+
+func test_maybe_resync_checks_again_after_15_minutes() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes = cdn.routes("\"g1\"")
+	var s := _sync_node(base)
+	await _sync(s)
+	server.requests.clear()
+	s.maybe_resync()
+	await tree.process_frame
+	assert_eq(server.requests.size(), 0, "checked a moment ago")
+	s._last_check -= WorldSyncScript.RESYNC_AFTER + 1
+	s.maybe_resync()
+	while s.state().syncing or server.requests.is_empty():
+		await tree.process_frame
+	assert_eq(server.requests[0].path, "/latest/index-1.json")
+	assert_eq(server.requests[0].headers.get("if-none-match", ""), "\"g1\"")

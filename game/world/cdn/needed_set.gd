@@ -12,6 +12,7 @@ const Z := 14
 const CONE_SECONDS := 300.0
 const CORRIDOR_AHEAD_M := 5000.0
 const EARTH_CIRCUMFERENCE := 40075016.686
+const MAX_CONE := 16  # tiles: bounds the cone at fly-mode speeds
 
 
 static func compute(bus_tile: Vector2i, focus_tile: Vector2i, heading_rad: float, speed_mps: float,
@@ -22,7 +23,8 @@ static func compute(bus_tile: Vector2i, focus_tile: Vector2i, heading_rad: float
 		_add(load, taken, t)
 	var size := tile_size_m(focus_tile.y)
 	var candidates: Array[Vector2i] = _ring(focus_tile, 2)
-	var reach := maxi(2, ceili(maxf(speed_mps, 0.0) * CONE_SECONDS / size))
+	var speed := clampf(speed_mps, 0.0, MAX_CONE * size / CONE_SECONDS) if is_finite(speed_mps) else 0.0
+	var reach := clampi(ceili(speed * CONE_SECONDS / size), 2, MAX_CONE)
 	var dir := Vector2(sin(heading_rad), -cos(heading_rad))  # tile y grows southwards
 	var side := Vector2(-dir.y, dir.x)
 	for k in range(1, reach + 1):

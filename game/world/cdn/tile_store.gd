@@ -28,6 +28,9 @@ var cache_cap_bytes := 5 * GB
 var _installed := {}  # id -> {v, bytes, entry}
 var _pending := {}  # id -> {v, bytes, entry}
 var _scene_set := {}  # ids of the loaded scene set (TileWorld)
+var _session := {}  # load + prefetch + corridor of a running session (TileWorld): never evicted
+var _lru_dirty := false
+const _PART_RE := "^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*$"
 var _pins := {}
 var _pinned_tiles := {}  # id -> true (union of all pins)
 var _lru := ConfigFile.new()
@@ -213,6 +216,13 @@ func install(id: String, entry: Dictionary, files: Dictionary) -> Error:
 	return OK
 
 
+## The load, prefetch and corridor tiles of the running session (ADR 0019 §4.7): never evicted.
+func set_session_tiles(ids: Array) -> void:
+	_session = {}
+	for id: String in ids:
+		_session[id] = true
+
+
 ## The loaded scene set (TileWorld): these tiles are never replaced or deleted.
 func set_scene_set(loaded: Array) -> void:
 	_scene_set = {}
@@ -259,6 +269,7 @@ func remove(ids: Array) -> int:
 	for id: String in ids:
 		if not _pinned_tiles.has(id):
 			freed += _remove(id)
+	flush()
 	return freed
 
 
@@ -272,7 +283,7 @@ func _remove(id: String) -> int:
 	_pending.erase(id)
 	if _lru.has_section_key("used", id):
 		_lru.erase_section_key("used", id)
-		_save_lru()
+		_lru_dirty = true
 	return freed
 
 
@@ -281,7 +292,15 @@ func _remove(id: String) -> int:
 ## Marks `id` as used now (loaded or downloaded).
 func used(id: String) -> void:
 	_lru.set_value("used", id, int(Time.get_unix_time_from_system()))
-	_save_lru()
+	_lru_dirty = true
+	flush()
+
+
+## Writes lru.cfg if anything changed since the last write.
+func flush() -> void:
+	if _lru_dirty:
+		_lru_dirty = false
+		_save_lru()
 
 
 func last_used(id: String) -> int:
@@ -307,7 +326,7 @@ func evict(protect: Array, need_bytes := 0) -> int:
 		keep[id] = true
 	var candidates: Array = []
 	for id: String in _installed:
-		if keep.has(id) or _scene_set.has(id) or _pending.has(id) or _pinned_tiles.has(id):
+		if keep.has(id) or _session.has(id) or _scene_set.has(id) or _pending.has(id) or _pinned_tiles.has(id):
 			continue
 		candidates.append([0 if status(id) == Status.RETIRED else 1, last_used(id), id])
 	candidates.sort()
@@ -316,6 +335,7 @@ func evict(protect: Array, need_bytes := 0) -> int:
 		if freed >= over:
 			break
 		freed += _remove(c[2])
+	flush()
 	return freed
 
 
@@ -365,6 +385,7 @@ func clear(keep_pins: bool) -> void:
 		if keep_pins and _pinned_tiles.has(id):
 			continue
 		_remove(id)
+	flush()
 	PackageArchive.remove_tree(_abs("tmp"))
 	DirAccess.make_dir_recursive_absolute(_abs("tmp"))
 
@@ -390,15 +411,19 @@ func adopt_regions(regions_root := "user://tiles") -> Array[String]:
 		var m: Variant = _read_json(dir.path_join("manifest.json"))
 		if not m is Dictionary or not m.get("tiles") is Dictionary:
 			continue
+		var complete := true  # every listed tile adopted, already installed or not in the index
 		for key: Variant in m.tiles:
 			var id := str(key)
 			var t: Variant = m.tiles[key]
-			if WorldRegion.parse_tile_id(id).is_empty() or not t is Dictionary or not t.get("parts") is Dictionary \
-					or not index.has(id) or _installed.has(id):
+			if WorldRegion.parse_tile_id(id).is_empty() or not index.has(id) or _installed.has(id):
 				continue
-			if _adopt(id, t, dir.path_join(id)) == OK:
-				out.append(id)
-		PackageArchive.remove_tree(dir)
+			if not t is Dictionary or not t.get("parts") is Dictionary or _adopt(id, t, dir.path_join(id)) != OK:
+				complete = false
+				push_warning("TileStore: could not adopt tile %s from %s" % [id, dir])
+				continue
+			out.append(id)
+		if complete:
+			PackageArchive.remove_tree(dir)
 	return out
 
 
@@ -408,7 +433,8 @@ func _adopt(id: String, region_tile: Dictionary, src: String) -> Error:
 	var same: bool = region_tile.parts.size() == e.parts.size()
 	for name: Variant in region_tile.parts:
 		var p: Variant = region_tile.parts[name]
-		if not p is Dictionary or not p.get("sha256") is String:
+		if not p is Dictionary or not p.get("sha256") is String \
+				or not RegEx.create_from_string(_PART_RE).search(str(name)):
 			return ERR_INVALID_DATA
 		parts[str(name)] = {"sha256": str(p.sha256).to_lower(), "size": int(p.get("size", 0)),
 			"raw_size": int(p.get("raw_size", 0))}

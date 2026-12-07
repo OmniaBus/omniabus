@@ -44,6 +44,7 @@ var _seq := 0
 var _batch_total := 0
 var _batch_done := 0
 var _ran := false
+var _generation := 0  # bumped by cancel_all(): running downloads of an older one give up
 
 
 func _init() -> void:
@@ -78,6 +79,7 @@ func want(ids: Array, priority: int) -> void:
 func set_wanted(groups: Array) -> void:
 	for id: String in _queue:
 		_batch_total -= _missing_bytes(id)
+	_batch_total = maxi(_batch_total, _batch_done)
 	_queue.clear()
 	for g: Array in groups:
 		want(g[0], g[1])
@@ -98,7 +100,9 @@ func busy() -> bool:
 
 ## Drops the queue and cancels running downloads (they end with tile_failed "abgebrochen").
 func cancel_all() -> void:
+	_generation += 1
 	_queue.clear()
+	_batch_total = _batch_done
 	for w: CdnFetch in _active.values():
 		w.cancel()
 
@@ -170,6 +174,7 @@ func _download(id: String, w: CdnFetch) -> String:
 		return "nicht gebaut"
 	if not st in [TileStore.Status.MISSING, TileStore.Status.OUTDATED]:
 		return ""  # meanwhile current (another download, a promote)
+	var gen := _generation
 	var e := store.index.entry(id)
 	var need := _missing_bytes(id)
 	store.evict(wanted_ids(), need)
@@ -181,6 +186,9 @@ func _download(id: String, w: CdnFetch) -> String:
 		var local := store.local_part(id, name, p.sha256)
 		if not local.is_empty() and DirAccess.copy_absolute(local, tmp) == OK and (await w.check_file(tmp, p)).is_empty():
 			files[name] = tmp
+			if gen != _generation:
+				problem = "abgebrochen"
+				break
 			continue
 		_inflight[w] = 0
 		var r: Dictionary = await w.fetch_verified_file("tiles/1/%s/%s.%s.zst" % [id, p.sha256, name], p, tmp)
@@ -190,8 +198,11 @@ func _download(id: String, w: CdnFetch) -> String:
 			if r.get("transport", false):
 				offline = true
 			break
-		_batch_done += int(p.size)
 		files[name] = tmp
+		if gen != _generation:
+			problem = "abgebrochen"
+			break
+		_batch_done += int(p.size)
 	if problem.is_empty():
 		var err := store.install(id, e, files)
 		if err != OK:

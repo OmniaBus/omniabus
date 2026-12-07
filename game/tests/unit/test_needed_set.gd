@@ -87,3 +87,9 @@ func test_ids() -> void:
 	assert_eq(NeededSet.id(C), "14/8842/5674")
 	assert_eq(NeededSet.tile("14/8842/5674"), C)
 	assert_eq(NeededSet.tile("18/1/1"), Vector2i(-1, -1))
+
+
+func test_cone_is_bounded() -> void:
+	for speed in [500.0, INF, NAN, -3.0]:
+		var r := NeededSet.compute(C, C, 0.3, speed, [] as Array[Vector2i], 0)
+		assert_true(r.prefetch.size() <= 16 + 3 * NeededSet.MAX_CONE, "speed %s: %d tiles" % [speed, r.prefetch.size()])

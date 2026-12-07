@@ -17,6 +17,10 @@ const _PART_RE := "^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*$"
 const _CC_RE := "^[A-Z]{2}$"
 const _BUILD_RE := "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 
+## Compiled once at class load (on the main thread); search() is read-only, safe on worker threads.
+static var _res := {_SHA_RE: RegEx.create_from_string(_SHA_RE), _PART_RE: RegEx.create_from_string(_PART_RE),
+	_CC_RE: RegEx.create_from_string(_CC_RE), _BUILD_RE: RegEx.create_from_string(_BUILD_RE)}
+
 var generation := 0
 var is_sharded := false
 var builds := {}  # build id -> {importer, sources, inputs}
@@ -221,4 +225,8 @@ static func _is_int(v: Variant) -> bool:
 
 
 static func _match(pattern: String, text: String) -> bool:
-	return RegEx.create_from_string(pattern).search(text) != null
+	return _regex(pattern).search(text) != null
+
+
+static func _regex(pattern: String) -> RegEx:
+	return _res[pattern]

@@ -140,6 +140,12 @@ func test_eviction_order_and_protection() -> void:
 	assert_false(store.is_local("14/1/4"), "then the least recently used unprotected one")
 	for kept in ["14/1/1", "14/1/2", "14/1/3", "14/1/5"]:
 		assert_true(store.is_local(kept), "%s kept (pinned / loaded / protected / newer)" % kept)
+	# The session's load/prefetch/corridor tiles are never evicted either.
+	store.set_session_tiles(["14/1/5"])
+	store.set_scene_set([])
+	store.cache_cap_bytes = 1
+	store.evict([])
+	assert_true(store.is_local("14/1/5"), "session tile kept")
 	store.cache_cap_bytes = 0
 	assert_eq(store.evict([]), 0, "unlimited")
 
@@ -194,6 +200,17 @@ func test_adopt_regions() -> void:
 	assert_eq(store.installed_version(ids[1]), 0, "changed: v 0")
 	assert_eq(store.status(ids[1]), TileStore.Status.OUTDATED)
 	assert_false(DirAccess.dir_exists_absolute(dst), "region dir removed")
+	# A region whose tile cannot be adopted (unsafe part name) stays.
+	_copy_tree(src, dst)
+	var mm: Dictionary = m.duplicate(true)
+	var bad: Dictionary = mm.tiles[ids[0]]
+	bad.parts["../evil"] = bad.parts["tile.json"]
+	var f := FileAccess.open(dst.path_join("manifest.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(mm))
+	f.close()
+	store.remove([ids[0], ids[1]])
+	assert_eq(store.adopt_regions(), [ids[1]] as Array[String], "the good tile is adopted")
+	assert_true(DirAccess.dir_exists_absolute(dst), "the region with the refused tile is kept")
 	# The adopted parts are the region's files, readable through paths().
 	var p: String = store.paths(ids[1]).parts["tile.json"]
 	assert_eq(FileAccess.get_sha256(p), str(m.tiles[ids[1]].parts["tile.json"].sha256))
