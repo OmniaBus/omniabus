@@ -162,6 +162,13 @@ func catalogue_source() -> CatalogueSource:
 	return null
 
 
+## Hands the map data settings to the data layer: world_cache_gb (cache limit, 0 = unlimited)
+## and world_countries (catalogue countries, [] = all). Called at the menu start and on every
+## settings change.
+func apply_settings(_settings: Dictionary) -> void:
+	pass
+
+
 ## Bytes the tile cache may use (setting world_cache_gb; 0 = unlimited).
 static func cache_limit_bytes(gb: float) -> int:
 	return int(gb * 1024.0 * 1024.0 * 1024.0)
@@ -272,6 +279,15 @@ class Live extends WorldData:
 
 	func check_reachable() -> Dictionary:
 		return await ws.call("check_reachable")
+
+	func apply_settings(settings: Dictionary) -> void:
+		if ws.has_method("apply_settings"):  # the data layer takes the settings itself
+			ws.call("apply_settings", settings)
+			return
+		var gb := float(settings.get("world_cache_gb", 5.0))
+		var store := _store()
+		if store != null and "cache_cap_bytes" in store:
+			store.set("cache_cap_bytes", WorldData.cache_limit_bytes(gb) if gb > 0.0 else 1 << 62)  # unlimited
 
 	func disk_usage() -> Dictionary:
 		return ws.call("disk_usage")

@@ -29,6 +29,7 @@ var downloads: Array = []
 var removed: Array = []
 var cleared: Array = []  # keep_pins of each clear_cache call
 var syncs := 0
+var applied: Array = []  # settings handed over by apply_settings
 
 const DEFAULT_SIZE := 3 * 1024 * 1024
 const INSTALLED := ["current", "outdated", "pending", "retired"]
@@ -39,6 +40,10 @@ func add_tiles(tiles: Array, status := "missing", force := false) -> void:
 	for t: Vector2i in tiles:
 		if force or not statuses.has(t):
 			statuses[t] = status
+
+
+func apply_settings(settings: Dictionary) -> void:
+	applied.append({"world_cache_gb": settings.world_cache_gb, "world_countries": settings.world_countries.duplicate()})
 
 
 func state() -> Dictionary:

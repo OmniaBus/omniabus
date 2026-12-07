@@ -44,7 +44,13 @@ func _ready() -> void:
 	home.add_entry("Beenden", func(): get_tree().quit())
 	stack.push(home)
 	data.failed.connect(_on_data_failed)
+	data.apply_settings(Game.settings)
+	Game.settings_changed.connect(_on_settings_changed)
 	check_data()
+
+
+func _on_settings_changed() -> void:
+	data.apply_settings(Game.settings)
 
 
 ## Syncs the map data in the background unless a sync runs or the last one is recent.

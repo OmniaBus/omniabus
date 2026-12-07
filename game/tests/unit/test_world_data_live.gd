@@ -7,6 +7,7 @@ extends "res://tests/framework/test_case.gd"
 class MockStore extends RefCounted:
 	var status_of := {"14/1/2": 1, "14/2/2": 5}  # OUTDATED, RETIRED
 	var pin_map := {}
+	var cache_cap_bytes := 0
 	func status(id: String) -> int: return status_of.get(id, 3)  # MISSING
 	func installed_version(id: String) -> int: return 2 if status_of.has(id) else -1
 	func is_pinned(id: String) -> bool: return pin_map.values().any(func(p): return p.has(id))
@@ -92,3 +93,7 @@ func test_live_maps_the_wp2_api() -> void:
 	ws.d.tile_ready.emit("14/1/3")
 	ws.offline_warning.emit(0)
 	assert_eq(got, [Vector2i(1, 3), "offline"], "signals forwarded with Vector2i ids")
+	w.apply_settings({"world_cache_gb": 2.0, "world_countries": []})
+	assert_eq(ws.s.cache_cap_bytes, 2 * 1024 * 1024 * 1024, "the cache limit reaches the store")
+	w.apply_settings({"world_cache_gb": 0.0, "world_countries": []})
+	assert_true(ws.s.cache_cap_bytes > 1 << 60, "unlimited")

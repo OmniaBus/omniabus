@@ -282,6 +282,61 @@ func test_settings_world_category() -> void:
 	assert_true(s._rows.world_usage.text.contains("mehr als das Limit"), s._rows.world_usage.text)
 
 
+func test_settings_reach_the_data_layer_and_one_country_stays() -> void:
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	assert_eq(_world.applied.size(), 1, "settings handed over at the menu start")
+	game().set_setting("world_cache_gb", 10.0)
+	assert_eq(_world.applied.back().world_cache_gb, 10.0, "and on every change")
+	var s: MenuScreen = menu.open_settings()
+	await tree.process_frame
+	s.show_category("world")
+	var at: CheckButton = s._rows.world_country_boxes.AT
+	at.button_pressed = false  # the only country
+	assert_true(at.button_pressed, "the last country can't be switched off")
+	assert_eq(game().settings.world_countries, [])
+	assert_true(s.status_label.text.contains("Mindestens ein Land"), s.status_label.text)
+
+
+func test_map_snapshot_follows_downloads_and_removals() -> void:
+	var s: MenuScreen = await _push(MapScreen)
+	var map: TileMapView = s.map
+	var cell := Vector2i(8840 / TileMapView.CELL, 5674 / TileMapView.CELL)
+	var entry := func(t: Vector2i) -> Dictionary:
+		return map._cells[Vector2i(t.x / TileMapView.CELL, t.y / TileMapView.CELL)].filter(func(e): return e.id == t)[0]
+	assert_eq(entry.call(Vector2i(8840, 5674)).status, "missing")
+	s.show_tile(Vector2i(8841, 5675))
+	s.download_selected()
+	assert_eq(entry.call(Vector2i(8840, 5674)).status, "current", "snapshot updated after the download")
+	assert_eq(map._cell_status[cell], "outdated", "the cell shows its most urgent status")
+	_world.pins["r1"] = [Vector2i(8840, 5674)]
+	s.remove_selected()
+	assert_eq(_world.removed.back().has(Vector2i(8840, 5674)), false, "pinned tiles are not passed on")
+	assert_eq(entry.call(Vector2i(8841, 5675)).status, "missing", "snapshot updated after the removal")
+	assert_true(s.status_label.text.begins_with("Entfernt: "), s.status_label.text)
+
+
+func test_overview_textures_are_bounded_and_loaded_a_few_per_frame() -> void:
+	_world.overview_present = true
+	var img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	for x in 40:
+		for y in 40:
+			_world.overview["10/%d/%d" % [500 + x, 300 + y]] = img
+	var s: MenuScreen = await _push(MapScreen)
+	var map: TileMapView = s.map
+	map.center = Vector2(8480, 5120)
+	map.zoom = 3.0
+	map._loads_left = 1000
+	for x in 40:
+		for y in 40:
+			map._overview_texture(10, 500 + x, 300 + y)
+	assert_eq(map._textures.size(), TileMapView.TEXTURE_CACHE, "least recently used rasters dropped")
+	assert_true(map._overview_texture(10, -1, 3) == null and map._overview_texture(6, 64, 0) == null, "outside the grid")
+	map._loads_left = 0
+	assert_true(map._overview_texture(10, 501, 301) == null, "no loads left this frame: later")
+
+
 func test_settings_from_the_pause_menu_have_no_diagnostics() -> void:
 	var stack := _stack()
 	var s: MenuScreen = preload("res://menu/settings_screen.gd").new()

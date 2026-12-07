@@ -25,6 +25,12 @@ const ZOOM_STEP := 1.25
 const DRAG_THRESHOLD := 6.0  # px: more is a pan, less a click
 const OVERVIEW_LEVELS := [6, 10]
 const ZOOM_TILE := 14
+const CELL := 16  # tiles per snapshot bucket side (one z10 cell)
+const AGGREGATE_BELOW := 2.0  # px per tile: below, one rectangle per cell instead of per tile
+const TEXTURE_CACHE := 128  # overview textures kept
+const LOADS_PER_FRAME := 6  # overview rasters decoded per frame
+## Status order for a cell drawn as one rectangle (first wins).
+const CELL_PRIORITY := ["outdated", "current", "pending", "retired", "missing", "too_new"]
 
 ## The data the map shows (WorldData.current() if unset when the map enters the tree).
 var data: WorldData
@@ -47,6 +53,8 @@ var highlight: Array[Vector2i] = []:
 		_highlight_set.clear()
 		for t in value:
 			_highlight_set[t] = true
+		if is_inside_tree():
+			_snapshot()
 		queue_redraw()
 ## Line page: stops as dots in route order (z14 tile units), joined by a thin line.
 var stops := PackedVector2Array():
@@ -60,11 +68,15 @@ var countries := {}
 var catalogue_extents := {}
 
 var _highlight_set := {}
-var _textures := {}  # "z/x/y" -> ImageTexture or null (missing)
+var _textures := {}  # "z/x/y" -> ImageTexture or null (missing); at most TEXTURE_CACHE entries
+var _texture_order: Array[String] = []  # least recently used first
+var _cells := {}  # Vector2i (CELL × CELL tiles) -> Array of {id, status, pinned}: snapshot of the data
+var _cell_status := {}  # Vector2i -> the most important status in the cell (low zoom)
 var _press_pos := Vector2.ZERO
 var _pressing := false
 var _dragged := false
 var _font: Font
+var _loads_left := 0
 
 
 func _init() -> void:
@@ -82,8 +94,10 @@ func _ready() -> void:
 	focus_exited.connect(queue_redraw)
 
 
-## Re-reads the country rectangles and the overview after new data (sync) and redraws.
+## Re-reads the tiles, the country rectangles and the overview after new data (sync, download,
+## removal) and redraws. Drawing uses this snapshot only: the data layer is not asked per frame.
 func refresh() -> void:
+	_snapshot()
 	countries.clear()
 	if data != null:
 		for c in data.countries():
@@ -93,7 +107,54 @@ func refresh() -> void:
 	for c: String in catalogue_extents:
 		countries[c] = countries[c].merge(catalogue_extents[c]) if countries.has(c) else catalogue_extents[c]
 	_textures.clear()
+	_texture_order.clear()
 	queue_redraw()
+
+
+## Re-reads one tile (a download finished, a tile was removed) without a full snapshot.
+func update_tiles(ids: Array) -> void:
+	if data == null:
+		return
+	for t: Vector2i in ids:
+		var cell := Vector2i(floori(t.x / float(CELL)), floori(t.y / float(CELL)))
+		var info := data.tile_info(t)
+		var list: Array = _cells.get(cell, [])
+		var i := list.find_custom(func(e: Dictionary) -> bool: return e.id == t)
+		var e := {"id": t, "status": info.status, "pinned": info.get("pinned", false)}
+		if i >= 0:
+			list[i] = e
+		elif info.status != "unavailable":
+			list.append(e)
+		_cells[cell] = list
+		_cell_status.erase(cell)
+		for other: Dictionary in list:
+			var rank := CELL_PRIORITY.find(other.status)
+			var best: String = _cell_status.get(cell, "")
+			if rank >= 0 and (best.is_empty() or rank < CELL_PRIORITY.find(best)):
+				_cell_status[cell] = other.status
+	queue_redraw()
+
+
+## Buckets every tile of the data (index + installed) with its status per CELL × CELL cell.
+func _snapshot() -> void:
+	_cells.clear()
+	_cell_status.clear()
+	if data == null:
+		return
+	var ids := data.tiles_in(Rect2i(0, 0, 1 << ZOOM_TILE, 1 << ZOOM_TILE))
+	for t in highlight:
+		if not ids.has(t):
+			ids.append(t)
+	for t: Vector2i in ids:
+		var info := data.tile_info(t)
+		var cell := Vector2i(floori(t.x / float(CELL)), floori(t.y / float(CELL)))
+		if not _cells.has(cell):
+			_cells[cell] = []
+		_cells[cell].append({"id": t, "status": info.status, "pinned": info.get("pinned", false)})
+		var best: String = _cell_status.get(cell, "")
+		var rank := CELL_PRIORITY.find(info.status)
+		if rank >= 0 and (best.is_empty() or rank < CELL_PRIORITY.find(best)):
+			_cell_status[cell] = info.status
 
 
 ## Centres and zooms the map so that every tile of `tiles` is visible (with a margin).
@@ -242,6 +303,7 @@ func _draw_overview(view: Rect2) -> bool:
 	# A z10 raster covers 16 z14 tiles in 256 px: native at 16 px per tile. Below ~3 px per tile
 	# the z6 level (256 z14 tiles per raster) is sharper and far fewer rasters.
 	var level: int = OVERVIEW_LEVELS[1] if zoom >= 3.0 else OVERVIEW_LEVELS[0]
+	_loads_left = LOADS_PER_FRAME
 	var span := float(1 << (ZOOM_TILE - level))  # z14 tiles per raster
 	var x0 := floori(view.position.x / span)
 	var y0 := floori(view.position.y / span)
@@ -258,10 +320,23 @@ func _draw_overview(view: Rect2) -> bool:
 
 
 func _overview_texture(z: int, x: int, y: int) -> Texture2D:
+	var n := 1 << z
+	if x < 0 or y < 0 or x >= n or y >= n:
+		return null
 	var k := "%d/%d/%d" % [z, x, y]
-	if not _textures.has(k):
-		var img := data.overview_image(z, x, y)
-		_textures[k] = ImageTexture.create_from_image(img) if img != null else null
+	if _textures.has(k):
+		_texture_order.erase(k)
+		_texture_order.append(k)
+		return _textures[k]
+	if _loads_left <= 0:
+		queue_redraw.call_deferred()  # the rest next frame: no long stall when the view jumps
+		return null
+	_loads_left -= 1
+	var img := data.overview_image(z, x, y)
+	_textures[k] = ImageTexture.create_from_image(img) if img != null else null
+	_texture_order.append(k)
+	while _texture_order.size() > TEXTURE_CACHE:
+		_textures.erase(_texture_order.pop_front())
 	return _textures[k]
 
 
@@ -277,39 +352,45 @@ func _draw_country_fallback() -> void:
 
 
 func _draw_tiles(view: Rect2) -> void:
-	if data == null:
+	var c0 := Vector2i(floori(view.position.x / CELL), floori(view.position.y / CELL))
+	var c1 := Vector2i(floori(view.end.x / CELL), floori(view.end.y / CELL))
+	if zoom < AGGREGATE_BELOW and highlight.is_empty():
+		for cell: Vector2i in _cell_status:
+			if cell.x >= c0.x and cell.x <= c1.x and cell.y >= c0.y and cell.y <= c1.y:
+				var fill: Color = STATUS_FILL[_cell_status[cell]]
+				draw_rect(Rect2(to_screen(Vector2(cell * CELL)), Vector2.ONE * CELL * zoom), fill)
 		return
-	var rect := Rect2i(Vector2i(floori(view.position.x), floori(view.position.y)),
-			Vector2i(ceili(view.size.x) + 2, ceili(view.size.y) + 2))
-	var ids := data.tiles_in(rect)
-	for t in highlight:  # retired or unbuilt tiles of a line are drawn too
-		if rect.has_point(t) and not ids.has(t):
-			ids.append(t)
 	var gap := 1.0 if zoom >= 6.0 else 0.0
-	for t: Vector2i in ids:
-		var info := data.tile_info(t)
-		var s: String = info.status
-		var r := Rect2(to_screen(Vector2(t)) + Vector2.ONE * gap * 0.5, Vector2.ONE * (zoom - gap))
-		var faint := not highlight.is_empty() and not _highlight_set.has(t)
-		if not STATUS_FILL.has(s):
-			if not faint and not highlight.is_empty():  # a line tile that was never built
-				draw_rect(r, UiStyle.WARN, false, 1.5)
-			continue
-		var fill: Color = STATUS_FILL[s]
-		if faint:
-			fill.a *= 0.35
-		draw_rect(r, fill)
-		if zoom < 4.0:
-			continue
-		match s:
-			"retired":
-				_dashed_rect(r, UiStyle.STOP_GREEN)
-			"too_new":
-				_hatch(r, Color(UiStyle.MUTED, 0.7))
-			"outdated":
-				draw_rect(r, Color(UiStyle.WARN, 0.9), false, 1.0)
-		if info.get("pinned", false) and zoom >= 10.0:
-			draw_circle(r.position + Vector2(r.size.x - 5, 5), 3.0, UiStyle.AMBER)
+	for cy in range(c0.y, c1.y + 1):
+		for cx in range(c0.x, c1.x + 1):
+			for e: Dictionary in _cells.get(Vector2i(cx, cy), []):
+				_draw_tile(e, gap)
+
+
+func _draw_tile(e: Dictionary, gap: float) -> void:
+	var t: Vector2i = e.id
+	var s: String = e.status
+	var r := Rect2(to_screen(Vector2(t)) + Vector2.ONE * gap * 0.5, Vector2.ONE * (zoom - gap))
+	var faint := not highlight.is_empty() and not _highlight_set.has(t)
+	if not STATUS_FILL.has(s):
+		if not faint and not highlight.is_empty():  # a line tile that was never built
+			draw_rect(r, UiStyle.WARN, false, 1.5)
+		return
+	var fill: Color = STATUS_FILL[s]
+	if faint:
+		fill.a *= 0.35
+	draw_rect(r, fill)
+	if zoom < 4.0:
+		return
+	match s:
+		"retired":
+			_dashed_rect(r, UiStyle.STOP_GREEN)
+		"too_new":
+			_hatch(r, Color(UiStyle.MUTED, 0.7))
+		"outdated":
+			draw_rect(r, Color(UiStyle.WARN, 0.9), false, 1.0)
+	if e.pinned and zoom >= 10.0:
+		draw_circle(r.position + Vector2(r.size.x - 5, 5), 3.0, UiStyle.AMBER)
 
 
 func _draw_stops() -> void:

@@ -24,6 +24,7 @@ var look_button: Button  # = primary_button
 var catalogue: LineCatalogue
 var _hits: Array = []  # search results: {text, at: Vector2 (z14), tiles?: Array}
 var _lines_by_tile := {}  # Vector2i -> Array of line labels (built once the catalogue is loaded)
+var _stops: Array = []  # [folded name, name, z14 position] per distinct stop name (built once)
 
 
 func _build() -> void:
@@ -92,8 +93,8 @@ func _on_failed(_reason: String) -> void:
 	_update_status()
 
 
-func _on_tile_ready(_id: Vector2i) -> void:
-	map.queue_redraw()
+func _on_tile_ready(id: Vector2i) -> void:
+	map.update_tiles([id])
 
 
 func _on_data_changed() -> void:
@@ -196,18 +197,24 @@ func download_selected() -> void:
 	if ids.is_empty():
 		return
 	data.download(ids, WorldData.PRIORITY_NOW)
+	map.update_tiles(ids)
 	set_status("Herunterladen: %d Kacheln …" % ids.size())
 	_update_actions()
 
 
 func remove_selected() -> void:
-	var ids := _around().filter(func(t: Vector2i) -> bool: return data.tile_status(t) in ["current", "outdated", "pending", "retired"])
+	var ids := _around().filter(func(t: Vector2i) -> bool:
+		return data.tile_status(t) in ["current", "outdated", "pending", "retired"] and not data.tile_info(t).get("pinned", false))
 	if ids.is_empty():
 		return
 	data.remove(ids)
-	map.queue_redraw()
+	map.update_tiles(ids)
+	var gone := ids.filter(func(t: Vector2i) -> bool: return data.tile_status(t) in ["missing", "too_new", "unavailable"]).size()
 	show_tile(map.selected)
-	set_status("Entfernt: %d Kacheln (außer Offline-Linien und geladenen Kacheln)." % ids.size(), "ok")
+	if gone == ids.size():
+		set_status("Entfernt: %d Kacheln." % gone, "ok")
+	else:
+		set_status("Entfernt: %d von %d Kacheln (geladene Kacheln bleiben bis zum Neuladen)." % [gone, ids.size()], "ok")
 
 
 ## Fly mode at the selected tile's centre (the loading screen downloads its 3×3 first).
@@ -245,12 +252,20 @@ func _load_catalogue() -> void:
 		if source == null:
 			return
 		catalogue = LineCatalogue.new(source)
-	if catalogue.index.is_empty() and not (await catalogue.load_index()).is_empty():
-		return
+	if catalogue.index.is_empty():
+		var err: String = await catalogue.load_index()
+		if not is_instance_valid(self) or not err.is_empty():
+			return
 	for c: Dictionary in catalogue.countries():
 		var country: Dictionary = await catalogue.country(c.cc)
 		if not is_instance_valid(self):
 			return
+		var folded := {}
+		for st: Dictionary in country.get("stops", []):
+			var key := LineQuery.fold(st.name)
+			if not key.is_empty() and not folded.has(key):
+				folded[key] = true
+				_stops.append([key, st.name, WorldData.lonlat_to_tile(st.lon, st.lat)])
 		for line: Dictionary in country.get("lines", []):
 			var label: String = line.ref if not line.ref.is_empty() else line.name
 			var seen := {}
@@ -297,14 +312,11 @@ func _search() -> void:
 			if tiles.is_empty():
 				continue
 			_hits.append({"text": "Linie %s  %s" % [line.ref, line.name], "tiles": tiles})
-		var seen := {}
-		for s: Dictionary in country.stops:
-			if _hits.size() >= 20:
-				break
-			var name := LineQuery.fold(s.name)
-			if name.contains(q) and not seen.has(name):
-				seen[name] = true
-				_hits.append({"text": "Haltestelle %s" % s.name, "at": WorldData.lonlat_to_tile(s.lon, s.lat)})
+	for st: Array in _stops:  # names folded once when the catalogue loaded
+		if _hits.size() >= 20:
+			break
+		if st[0].contains(q):
+			_hits.append({"text": "Haltestelle %s" % st[1], "at": st[2]})
 	for h: Dictionary in _hits:
 		results.add_item(h.text)
 	results.visible = not _hits.is_empty()

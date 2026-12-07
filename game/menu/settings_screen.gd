@@ -93,7 +93,10 @@ func default_focus() -> Control:
 func show_category(key: String) -> void:
 	if not _pages.has(key):
 		return
+	var changed := _category != key
 	_category = key
+	if changed and key == "world" and _rows.has("world_usage"):
+		(_rows["world_usage"] as Label).text = MapScreen.cache_text(data, Game.settings.world_cache_gb)
 	for k in _pages:
 		_pages[k].visible = k == key
 	for k in _tabs:
@@ -168,7 +171,7 @@ func _build_world(box: VBoxContainer) -> void:
 	var boxes := {}
 	for cc in ccs:
 		var cb := CheckButton.new()
-		cb.toggled.connect(func(_on): _set_countries(boxes))
+		cb.toggled.connect(func(_on): _set_countries(boxes, cb))
 		_row(box, cc).add_child(cb)
 		boxes[cc] = cb
 	_rows["world_country_boxes"] = boxes
@@ -181,12 +184,17 @@ func _build_world(box: VBoxContainer) -> void:
 		_row(box, "Datenquelle, Erreichbarkeit, Speicher").add_child(diag)
 
 
-## The countries chosen in the "Karte" category; all of them = [] (follow the index).
-func _set_countries(boxes: Dictionary) -> void:
+## The countries chosen in the "Karte" category; all of them = [] (follow the index). The last
+## one can't be switched off (no country would mean every country again).
+func _set_countries(boxes: Dictionary, toggled: CheckButton) -> void:
 	var chosen := []
 	for cc in boxes:
 		if boxes[cc].button_pressed:
 			chosen.append(cc)
+	if chosen.is_empty():
+		toggled.set_pressed_no_signal(true)
+		set_status("Mindestens ein Land bleibt gewählt.", "warn")
+		return
 	Game.set_setting("world_countries", [] if chosen.size() == boxes.size() else chosen)
 
 
@@ -241,7 +249,8 @@ func _refresh() -> void:
 			ctl.set_value_no_signal(value)
 		elif ctl is LineEdit and not ctl.has_focus():
 			ctl.text = value
-	(_rows["world_usage"] as Label).text = MapScreen.cache_text(data, Game.settings.world_cache_gb)
+	if _category == "world":  # disk use is not cheap: only while the page shows
+		(_rows["world_usage"] as Label).text = MapScreen.cache_text(data, Game.settings.world_cache_gb)
 	var chosen: Array = Game.settings.world_countries
 	for cc in _rows["world_country_boxes"]:
 		_rows["world_country_boxes"][cc].set_pressed_no_signal(chosen.is_empty() or chosen.has(cc))
