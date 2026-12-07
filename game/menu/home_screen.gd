@@ -1,6 +1,9 @@
 extends MenuScreen
 ## Root screen of the main menu: the destination-display sign and the menu entries. Other
 ## features add their entry with add_entry() before the screen is pushed (main_menu.gd).
+## Below the entries a banner tells the state of the map data (ADR 0019 §4.2): updating,
+## offline with old data, no data at all, or "update the game". Entries marked with
+## require_data() (Fahren, Karte) are disabled while there is no map data.
 
 ## LED matrix look over the sign: dark gaps between the "dots".
 const SIGN_SHADER := """
@@ -14,6 +17,11 @@ void fragment() {
 """
 
 var entries: VBoxContainer
+## Map data state line under the entries ("" = hidden).
+var banner: Label
+## The map data the banner reports (WorldData.current() if unset).
+var data: WorldData
+var _needs_data: Array[Button] = []
 var _pending: Array = []  # [text, action, hint] added before _build()
 var _hint := ""
 var _notice := {}  # a message from the game (failed start) that the entry hints must not hide
@@ -39,6 +47,11 @@ func add_entry(text: String, action: Callable, hint := "") -> Button:
 	else:
 		entries.add_child(b)
 	return b
+
+
+## Marks an entry as useless without map data: disabled until the first sync succeeded.
+func require_data(b: Button) -> void:
+	_needs_data.append(b)
 
 
 func entry(text: String) -> Button:
@@ -75,6 +88,16 @@ func _build() -> void:
 	for b in _pending:
 		entries.add_child(b)
 	_pending.clear()
+	banner = Label.new()
+	banner.name = "DataBanner"
+	banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner.custom_minimum_size = Vector2(420, 0)
+	banner.visible = false
+	column.add_child(banner)
+	if data == null:
+		data = WorldData.current()
+	data.synced.connect(update_data_state)
+	data.failed.connect(_on_data_failed)
 
 	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")
 	set_status(_hint)
@@ -84,6 +107,7 @@ func _build() -> void:
 ## in the status line until the player leaves the home screen. take_menu_notice() comes with the
 ## loading screen's menu-theme change (#42); until that is merged the game has none.
 func on_shown() -> void:
+	update_data_state()
 	_notice = Game.take_menu_notice() if Game.has_method("take_menu_notice") else {}
 	if not _notice.is_empty():
 		set_status(String(_notice.text), String(_notice.get("tone", "error")))
@@ -91,6 +115,42 @@ func on_shown() -> void:
 
 func on_hidden() -> void:
 	_notice = {}
+
+
+func _on_data_failed(_reason: String) -> void:
+	update_data_state()
+
+
+## Banner text and tone for a WorldData state ({text, tone}; text "" = no banner).
+static func data_banner(st: Dictionary) -> Dictionary:
+	if st.get("update_game", false):
+		return {"text": "Für neue Kartendaten bitte das Spiel aktualisieren. Alles Heruntergeladene lässt sich weiter fahren.", "tone": "warn"}
+	if not st.has_data:
+		if st.syncing:
+			return {"text": "Kartendaten werden heruntergeladen …", "tone": "normal"}
+		return {"text": "Kartendaten fehlen: Einmal ist eine Internetverbindung nötig.", "tone": "error"}
+	if not st.online and not str(st.error).is_empty():
+		var when := "unbekannt"
+		if int(st.last_sync) > 0:
+			var local := int(st.last_sync) + int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+			when = Time.get_date_string_from_unix_time(local)
+		return {"text": "Offline — Kartendaten können veraltet sein (letzte Aktualisierung %s)." % when, "tone": "warn"}
+	if st.syncing:
+		return {"text": "Kartendaten werden aktualisiert …", "tone": "normal"}
+	return {"text": "", "tone": "normal"}
+
+
+## Shows the map data state and enables the entries that need data.
+func update_data_state() -> void:
+	if banner == null:
+		return
+	var st := data.state()
+	var b := data_banner(st)
+	banner.text = b.text
+	banner.visible = not b.text.is_empty()
+	banner.theme_type_variation = "WarnLabel" if b.tone in ["warn", "error"] else "MutedLabel"
+	for e in _needs_data:
+		e.disabled = not st.has_data
 
 
 func _show_hint(hint: String) -> void:

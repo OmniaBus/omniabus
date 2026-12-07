@@ -432,17 +432,11 @@ func _settled(screen: MenuScreen) -> void:
 	fail("the download never ended")
 
 
-func test_main_menu_offers_the_missing_region() -> void:
+func test_start_places_offer_the_missing_region() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)
 	await tree.process_frame
-	var entry: Button = menu.home.entry("Linz herunterladen")
-	assert_true(entry != null, "home entry for the missing curated region")
-	entry.pressed.emit()
-	await tree.process_frame
-	assert_eq(menu.stack.top_screen().get_script(), preload("res://menu/region_download_screen.gd"))
-	menu.stack.pop()
-	await tree.process_frame
+	assert_true(menu.home.entry("Linz herunterladen") == null, "no home entry per region (ADR 0019 §5)")
 	menu.home.entry("Fahren").pressed.emit()
 	await tree.process_frame
 	var places: Array = menu.stack.top_screen().places

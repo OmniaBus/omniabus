@@ -1,0 +1,342 @@
+class_name TileMapView
+extends Control
+## A 2D top-down Web-Mercator map of the z14 world tiles (ADR 0019 §5.1): the overview layer
+## (§5.5) as the background, or one plain rectangle per country while there is none, and the
+## tiles of the index in their status colours on top. Pan by dragging (or arrows / left stick),
+## zoom with the wheel (or +/- / triggers); a click or gamepad A on a tile emits tile_pressed.
+## Used by the map menu (whole world) and the line page (one line: `highlight` + `stops`).
+##
+## Coordinates: fractional z14 tile units (x east, y south), see WorldData.lonlat_to_tile.
+
+signal tile_pressed(id: Vector2i)
+
+## Fill and outline colour per tile status (no entry = no overlay: not built).
+const STATUS_FILL := {
+	"current": Color(0.247, 0.682, 0.416, 0.55), "pending": Color(0.247, 0.682, 0.416, 0.55),
+	"retired": Color(0.247, 0.682, 0.416, 0.30), "outdated": Color(1.0, 0.62, 0.15, 0.6),
+	"missing": Color(0.55, 0.58, 0.62, 0.38), "too_new": Color(0.55, 0.58, 0.62, 0.18),
+}
+const LAND := Color("26302a")
+const SEA := Color("101820")
+const MIN_ZOOM := 0.25  # pixels per z14 tile
+const MAX_ZOOM := 96.0
+const PAN_SPEED := 900.0  # px/s with a stick or the arrow keys
+const ZOOM_STEP := 1.25
+const DRAG_THRESHOLD := 6.0  # px: more is a pan, less a click
+const OVERVIEW_LEVELS := [6, 10]
+const ZOOM_TILE := 14
+
+## The data the map shows (WorldData.current() if unset when the map enters the tree).
+var data: WorldData
+## Map centre in z14 tile units.
+var center := Vector2(8842.5, 5674.5)
+## Pixels per z14 tile.
+var zoom := 6.0:
+	set(value):
+		zoom = clampf(value, MIN_ZOOM, MAX_ZOOM)
+		queue_redraw()
+## Tile drawn with the amber selection outline (Vector2i(-1, -1) = none).
+var selected := Vector2i(-1, -1):
+	set(value):
+		selected = value
+		queue_redraw()
+## Line page: only these tiles get status colours; the others of the index are drawn faintly.
+var highlight: Array[Vector2i] = []:
+	set(value):
+		highlight = value
+		_highlight_set.clear()
+		for t in value:
+			_highlight_set[t] = true
+		queue_redraw()
+## Line page: stops as dots in route order (z14 tile units), joined by a thin line.
+var stops := PackedVector2Array():
+	set(value):
+		stops = value
+		queue_redraw()
+## Country labels / rectangles of the fallback background: {cc: Rect2i}. Filled from `data`
+## (index extent per country) merged with `catalogue_extents`.
+var countries := {}
+## Extent of the catalogue's lines per country {cc: Rect2i} (set by the map screen).
+var catalogue_extents := {}
+
+var _highlight_set := {}
+var _textures := {}  # "z/x/y" -> ImageTexture or null (missing)
+var _press_pos := Vector2.ZERO
+var _pressing := false
+var _dragged := false
+var _font: Font
+
+
+func _init() -> void:
+	focus_mode = Control.FOCUS_ALL
+	clip_contents = true
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	custom_minimum_size = Vector2(240, 180)
+
+
+func _ready() -> void:
+	if data == null:
+		data = WorldData.current()
+	refresh()
+	focus_entered.connect(queue_redraw)
+	focus_exited.connect(queue_redraw)
+
+
+## Re-reads the country rectangles and the overview after new data (sync) and redraws.
+func refresh() -> void:
+	countries.clear()
+	if data != null:
+		for c in data.countries():
+			var r := data.country_extent(c)
+			if r.size != Vector2i.ZERO:
+				countries[c] = r
+	for c: String in catalogue_extents:
+		countries[c] = countries[c].merge(catalogue_extents[c]) if countries.has(c) else catalogue_extents[c]
+	_textures.clear()
+	queue_redraw()
+
+
+## Centres and zooms the map so that every tile of `tiles` is visible (with a margin).
+func fit(tiles: Array) -> void:
+	if tiles.is_empty():
+		return
+	var r := Rect2(Vector2(tiles[0]), Vector2.ONE)
+	for t: Vector2i in tiles:
+		r = r.expand(Vector2(t)).expand(Vector2(t) + Vector2.ONE)
+	center = r.get_center()
+	var avail := size if size.x > 0 and size.y > 0 else custom_minimum_size
+	zoom = minf(avail.x / (r.size.x + 1.0), avail.y / (r.size.y + 1.0)) * 0.9
+	queue_redraw()
+
+
+## Screen position (local px) of a point in z14 tile units, and back.
+func to_screen(p: Vector2) -> Vector2:
+	return (p - center) * zoom + size * 0.5
+
+
+func to_map(screen: Vector2) -> Vector2:
+	return (screen - size * 0.5) / zoom + center
+
+
+## z14 tile under a local screen position.
+func tile_at(screen: Vector2) -> Vector2i:
+	var p := to_map(screen)
+	return Vector2i(floori(p.x), floori(p.y))
+
+
+## Zooms by `factor` keeping the map point under `pivot` (local px) in place.
+func zoom_at(factor: float, pivot: Vector2) -> void:
+	var before := to_map(pivot)
+	zoom *= factor
+	center += before - to_map(pivot)
+	queue_redraw()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					zoom_at(ZOOM_STEP, mb.position)
+				accept_event()
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					zoom_at(1.0 / ZOOM_STEP, mb.position)
+				accept_event()
+			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT:
+				if mb.pressed:
+					grab_focus()
+					_pressing = true
+					_dragged = false
+					_press_pos = mb.position
+				elif _pressing:
+					_pressing = false
+					if not _dragged and mb.button_index == MOUSE_BUTTON_LEFT:
+						_press(tile_at(mb.position))
+				accept_event()
+	elif event is InputEventMouseMotion and _pressing:
+		var mm := event as InputEventMouseMotion
+		if _dragged or mm.position.distance_to(_press_pos) > DRAG_THRESHOLD:
+			_dragged = true
+			center -= mm.relative / zoom
+			queue_redraw()
+		accept_event()
+	elif event is InputEventPanGesture:
+		center += (event as InputEventPanGesture).delta * 8.0 / zoom
+		queue_redraw()
+		accept_event()
+	elif event is InputEventMagnifyGesture:
+		zoom_at((event as InputEventMagnifyGesture).factor, (event as InputEventMagnifyGesture).position)
+		accept_event()
+	elif event is InputEventJoypadMotion and (event as InputEventJoypadMotion).axis in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y]:
+		accept_event()  # the stick pans (in _process); the d-pad still moves the focus
+	elif event.is_action_pressed("ui_accept"):
+		_press(tile_at(size * 0.5))
+		accept_event()
+	elif event is InputEventKey and event.pressed:
+		var k := (event as InputEventKey).keycode
+		if k in [KEY_PLUS, KEY_KP_ADD, KEY_EQUAL]:
+			zoom_at(ZOOM_STEP, size * 0.5)
+			accept_event()
+		elif k in [KEY_MINUS, KEY_KP_SUBTRACT]:
+			zoom_at(1.0 / ZOOM_STEP, size * 0.5)
+			accept_event()
+		elif _held_direction() != Vector2.ZERO:
+			accept_event()  # the arrows pan the map (in _process) instead of moving the focus
+
+
+## Keyboard arrows and the left stick pan while the map has the focus; the triggers zoom.
+## Tab (and the d-pad via ui_focus_next / prev) still leaves the map.
+func _process(delta: float) -> void:
+	if not has_focus():
+		return
+	var dir := _held_direction()
+	var stick := Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
+	if stick.length() > 0.2:
+		dir += stick
+	if dir != Vector2.ZERO:
+		center += dir * PAN_SPEED * delta / zoom
+		queue_redraw()
+	var trig := Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)
+	if absf(trig) > 0.2:
+		zoom_at(pow(2.0, trig * delta * 2.0), size * 0.5)
+
+
+func _held_direction() -> Vector2:
+	var d := Vector2.ZERO
+	if Input.is_key_pressed(KEY_LEFT): d.x -= 1
+	if Input.is_key_pressed(KEY_RIGHT): d.x += 1
+	if Input.is_key_pressed(KEY_UP): d.y -= 1
+	if Input.is_key_pressed(KEY_DOWN): d.y += 1
+	return d
+
+
+func _press(id: Vector2i) -> void:
+	selected = id
+	tile_pressed.emit(id)
+
+
+func _draw() -> void:
+	if _font == null:
+		_font = get_theme_default_font()
+	var view := Rect2(to_map(Vector2.ZERO), size / zoom)
+	draw_rect(Rect2(Vector2.ZERO, size), SEA if data != null and data.has_overview() else UiStyle.ASPHALT)
+	if not _draw_overview(view):
+		_draw_country_fallback()
+	_draw_tiles(view)
+	_draw_stops()
+	if selected.x >= 0:
+		draw_rect(Rect2(to_screen(Vector2(selected)), Vector2.ONE * zoom), UiStyle.AMBER, false, 2.0)
+	if has_focus():
+		var c := size * 0.5
+		draw_line(c - Vector2(8, 0), c + Vector2(8, 0), UiStyle.AMBER, 1.5)
+		draw_line(c - Vector2(0, 8), c + Vector2(0, 8), UiStyle.AMBER, 1.5)
+		draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), UiStyle.AMBER, false, 2.0)
+
+
+## Overview rasters of the level that fits the zoom. False if the head names no overview.
+func _draw_overview(view: Rect2) -> bool:
+	if data == null or not data.has_overview():
+		return false
+	# A z10 raster covers 16 z14 tiles in 256 px: native at 16 px per tile. Below ~3 px per tile
+	# the z6 level (256 z14 tiles per raster) is sharper and far fewer rasters.
+	var level: int = OVERVIEW_LEVELS[1] if zoom >= 3.0 else OVERVIEW_LEVELS[0]
+	var span := float(1 << (ZOOM_TILE - level))  # z14 tiles per raster
+	var x0 := floori(view.position.x / span)
+	var y0 := floori(view.position.y / span)
+	var x1 := floori(view.end.x / span)
+	var y1 := floori(view.end.y / span)
+	if (x1 - x0 + 1) * (y1 - y0 + 1) > 400:
+		return true  # zoomed far out beyond the layer: plain sea background
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var tex := _overview_texture(level, x, y)
+			if tex != null:
+				draw_texture_rect(tex, Rect2(to_screen(Vector2(x, y) * span), Vector2.ONE * span * zoom), false)
+	return true
+
+
+func _overview_texture(z: int, x: int, y: int) -> Texture2D:
+	var k := "%d/%d/%d" % [z, x, y]
+	if not _textures.has(k):
+		var img := data.overview_image(z, x, y)
+		_textures[k] = ImageTexture.create_from_image(img) if img != null else null
+	return _textures[k]
+
+
+## No overview layer yet: one plain land rectangle per country (index tile extent; ADR 0019 §5.5).
+func _draw_country_fallback() -> void:
+	for c: String in countries:
+		var r: Rect2i = countries[c]
+		var rect := Rect2(to_screen(Vector2(r.position) - Vector2.ONE * 2.0), Vector2(r.size + Vector2i.ONE * 4) * zoom)
+		draw_rect(rect, LAND)
+		draw_rect(rect, UiStyle.RULE, false, 1.0)
+		if rect.size.x > 40:
+			draw_string(_font, rect.position + Vector2(8, 20), c, HORIZONTAL_ALIGNMENT_LEFT, -1, UiStyle.FONT_SMALL, UiStyle.MUTED)
+
+
+func _draw_tiles(view: Rect2) -> void:
+	if data == null:
+		return
+	var rect := Rect2i(Vector2i(floori(view.position.x), floori(view.position.y)),
+			Vector2i(ceili(view.size.x) + 2, ceili(view.size.y) + 2))
+	var ids := data.tiles_in(rect)
+	for t in highlight:  # retired or unbuilt tiles of a line are drawn too
+		if rect.has_point(t) and not ids.has(t):
+			ids.append(t)
+	var gap := 1.0 if zoom >= 6.0 else 0.0
+	for t: Vector2i in ids:
+		var info := data.tile_info(t)
+		var s: String = info.status
+		var r := Rect2(to_screen(Vector2(t)) + Vector2.ONE * gap * 0.5, Vector2.ONE * (zoom - gap))
+		var faint := not highlight.is_empty() and not _highlight_set.has(t)
+		if not STATUS_FILL.has(s):
+			if not faint and not highlight.is_empty():  # a line tile that was never built
+				draw_rect(r, UiStyle.WARN, false, 1.5)
+			continue
+		var fill: Color = STATUS_FILL[s]
+		if faint:
+			fill.a *= 0.35
+		draw_rect(r, fill)
+		if zoom < 4.0:
+			continue
+		match s:
+			"retired":
+				_dashed_rect(r, UiStyle.STOP_GREEN)
+			"too_new":
+				_hatch(r, Color(UiStyle.MUTED, 0.7))
+			"outdated":
+				draw_rect(r, Color(UiStyle.WARN, 0.9), false, 1.0)
+		if info.get("pinned", false) and zoom >= 10.0:
+			draw_circle(r.position + Vector2(r.size.x - 5, 5), 3.0, UiStyle.AMBER)
+
+
+func _draw_stops() -> void:
+	if stops.is_empty():
+		return
+	var pts := PackedVector2Array()
+	for p in stops:
+		pts.append(to_screen(p))
+	if pts.size() >= 2:
+		draw_polyline(pts, Color(UiStyle.AMBER, 0.8), 2.0, true)
+	for i in pts.size():
+		var r := 4.0 if i == 0 or i == pts.size() - 1 else 2.5
+		draw_circle(pts[i], r + 1.0, UiStyle.ASPHALT)
+		draw_circle(pts[i], r, UiStyle.TEXT if i > 0 else UiStyle.AMBER)
+
+
+func _dashed_rect(r: Rect2, color: Color) -> void:
+	var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for i in 4:
+		draw_dashed_line(corners[i], corners[(i + 1) % 4], color, 1.5, 4.0)
+
+
+func _hatch(r: Rect2, color: Color) -> void:
+	var step := 6.0
+	var d := 0.0
+	while d < r.size.x + r.size.y:
+		var a := r.position + Vector2(minf(d, r.size.x), maxf(0.0, d - r.size.x))
+		var b := r.position + Vector2(maxf(0.0, d - r.size.y), minf(d, r.size.y))
+		draw_line(a, b, color, 1.0)
+		d += step

@@ -164,6 +164,13 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `download_region`): `Game.start_at` downloads them behind the loading screen, then starts at `start_place_in()`
   (first stop of the line). `menu/region_download_screen.gd` = MenuScreen for an explicit download entry. `OMNIABUS_CDN_URL` overrides the base URL (http://localhost only in
   debug builds). Test `tests/unit/test_region_download.gd` (fixture CDN from `mini-region`).
+- Map data menus (ADR 0019 §5): screens reach the data layer only through `menu/world_data.gd` (`WorldData`;
+  `Live` adapts the WP2 autoload `WorldSync`, the base class = no data layer; tests and `tests/menu_shots.gd` set
+  `WorldData.override` to `tests/framework/fake_world_data.gd`). "Karte" = `menu/map_screen.gd` on `menu/ui/tile_map_view.gd`
+  (`TileMapView`: overview rasters or country rectangles, z14 tiles in status colours, pan/zoom, `tile_pressed`; "Hier umsehen"
+  starts `{kind:"tile", tile:"14/x/y", fly:true}`), Einstellungen → "Karte" (`world_cache_gb`, `world_countries`) →
+  "Diagnose" (`menu/diagnostics_screen.gd`, main menu only), confirmations `menu/confirm_screen.gd`, home banner + disabled
+  Karte without data, `menu/world_error_screen.gd` when the first sync fails. Test `tests/unit/test_world_menus.gd`.
 - Line browser (menu "Linien", `menu/line_browser.gd`, ADR 0017 §1): country → state → municipality
   → line, search, directions/stops, OSM "route incomplete" warning. Catalogue format
   `docs/formats/line-catalogue-v0.md`, parser `catalogue/line_catalogue.gd` (strict; sources in

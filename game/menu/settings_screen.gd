@@ -1,18 +1,25 @@
 extends MenuScreen
-## Settings: display, graphics quality and details, time of day and weather, audio, mods. Changes
+## Settings: display, graphics quality and details, time of day and weather, map data, audio, mods. Changes
 ## apply immediately and are saved by the Game service (no "save" button). Categories are toggle
 ## buttons in a left column; the rows of the chosen one scroll on the right. A needed restart
 ## (renderer) shows in the footer with "Jetzt neu starten" as the primary action.
 
 const DateTimeScreen := preload("res://menu/date_time_screen.gd")
 const DateTimePicker := preload("res://menu/date_time_picker.gd")
+const DiagnosticsScreen := preload("res://menu/diagnostics_screen.gd")
+const MapScreen := preload("res://menu/map_screen.gd")
 
 ## Categories: [key, caption]. "mods" only in the main menu (the mod browser lives there).
 const CATEGORIES := [["display", "Anzeige"], ["graphics", "Grafik"], ["time", "Zeit und Wetter"],
-	["audio", "Audio"], ["mods", "Mods"]]
+	["world", "Karte"], ["audio", "Audio"], ["mods", "Mods"]]
+## Cache limits offered (GB, 0 = unlimited; Game.CHOICES.world_cache_gb).
+const CACHE_CHOICES := [[0.5, "0,5 GB"], [1.0, "1 GB"], [2.0, "2 GB"], [5.0, "5 GB (Standard)"], [10.0, "10 GB"],
+	[20.0, "20 GB"], [50.0, "50 GB"], [0.0, "Unbegrenzt"]]
 
-## False hides the "Mods" category (pause menu).
+## False hides the "Mods" category and the diagnostics page (pause menu: main menu only).
 var show_mods := true
+## The map data the "Karte" category reports on (WorldData.current() if unset).
+var data: WorldData
 
 var _rows := {}
 var _pages := {}  # category key -> VBoxContainer
@@ -65,6 +72,7 @@ func _build() -> void:
 	_build_display(_pages.display)
 	_build_graphics(_pages.graphics)
 	_build_time(_pages.time)
+	_build_world(_pages.world)
 	_slider(_pages.audio, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
 	if _pages.has("mods"):
 		_build_mods(_pages.mods)
@@ -138,6 +146,56 @@ func _build_time(box: VBoxContainer) -> void:
 	_check(box, "lightning", "Blitze bei Gewitter")
 
 
+## Map data: the tile cache limit (with the offline-pins warning), the catalogue countries and,
+## in the main menu, the diagnostics page.
+func _build_world(box: VBoxContainer) -> void:
+	if data == null:
+		data = WorldData.current()
+	_option(box, "world_cache_gb", "Speicher für Kartenkacheln", CACHE_CHOICES)
+	var usage := Label.new()
+	usage.theme_type_variation = "MutedLabel"
+	usage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(usage)
+	_rows["world_usage"] = usage
+	box.add_child(_section("Länder im Linienkatalog"))
+	var ccs := data.countries()
+	if ccs.is_empty():
+		var none := Label.new()
+		none.text = "Die Länder erscheinen nach der ersten Aktualisierung der Kartendaten."
+		none.theme_type_variation = "MutedLabel"
+		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(none)
+	var boxes := {}
+	for cc in ccs:
+		var cb := CheckButton.new()
+		cb.toggled.connect(func(_on): _set_countries(boxes))
+		_row(box, cc).add_child(cb)
+		boxes[cc] = cb
+	_rows["world_country_boxes"] = boxes
+	if show_mods:
+		box.add_child(_section("Fehlersuche"))
+		var diag := Button.new()
+		diag.text = "Diagnose öffnen"
+		diag.custom_minimum_size = Vector2(260, 0)
+		diag.pressed.connect(open_diagnostics)
+		_row(box, "Datenquelle, Erreichbarkeit, Speicher").add_child(diag)
+
+
+## The countries chosen in the "Karte" category; all of them = [] (follow the index).
+func _set_countries(boxes: Dictionary) -> void:
+	var chosen := []
+	for cc in boxes:
+		if boxes[cc].button_pressed:
+			chosen.append(cc)
+	Game.set_setting("world_countries", [] if chosen.size() == boxes.size() else chosen)
+
+
+func open_diagnostics() -> MenuScreen:
+	var s: MenuScreen = DiagnosticsScreen.new()
+	s.data = data
+	return stack.push(s)
+
+
 func _build_mods(box: VBoxContainer) -> void:
 	_check(box, "mods_allow_network", "Netzwerkzugriff für Mods erlauben")
 	_check(box, "mods_prerelease", "Vorabversionen anbieten")
@@ -183,6 +241,10 @@ func _refresh() -> void:
 			ctl.set_value_no_signal(value)
 		elif ctl is LineEdit and not ctl.has_focus():
 			ctl.text = value
+	(_rows["world_usage"] as Label).text = MapScreen.cache_text(data, Game.settings.world_cache_gb)
+	var chosen: Array = Game.settings.world_countries
+	for cc in _rows["world_country_boxes"]:
+		_rows["world_country_boxes"][cc].set_pressed_no_signal(chosen.is_empty() or chosen.has(cc))
 	(_rows["fixed_time_button"] as Button).text = DateTimePicker.format_when(Game.settings.fixed_time)
 	# Options the running renderer lacks are greyed out; a changed renderer needs a restart.
 	var advanced := Game.supports_advanced_effects()

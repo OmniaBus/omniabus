@@ -61,6 +61,7 @@ const CHOICES := {
 	"msaa": [0, 2, 4], "aa_post": ["off", "fxaa", "taa"], "upscaler": ["bilinear", "fsr1", "fsr2"],
 	"renderer": ["forward_plus", "mobile"], "window_mode": ["windowed", "fullscreen", "borderless"],
 	"time_mode": ["real", "fixed"],
+	"world_cache_gb": [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 0.0],
 }
 
 const SHADOW_ATLAS_SIZE := [0, 2048, 4096]  # by shadows level
@@ -91,6 +92,8 @@ var settings := {
 	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages
 	"mods_prerelease": false,  # offer pre-release versions of mods (ADR 0015 decision 11)
 	"mods_index_url": "",  # development: another mod index URL ("" = the official one)
+	"world_cache_gb": 5.0,  # disk cap of the world tiles (ADR 0019 §4.7), 0 = unlimited
+	"world_countries": [],  # catalogue countries to fetch (cc), [] = every country of the index
 }
 
 ## Tests: pretend this renderer is running.
