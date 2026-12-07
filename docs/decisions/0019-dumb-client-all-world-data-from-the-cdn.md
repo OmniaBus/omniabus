@@ -363,12 +363,21 @@ user://profile/driven.cfg   line id → {count, last}  ("driven before"), last-s
   own cache root `user://world-dev/<first 12 hex of sha256(source URL)>/1/`, so its data and
   its generation mark never mix with the CDN cache. The importer writes such a directory
   with the same publish code (`omniabus-import publish-local <dir>`; the `simulate` job's
-  local remote, §3.2), and work package 1's mini-CDN fixture is one. It **replaces**
-  `OMNIABUS_TILE` and the start-place scan of `~/OmniaBus/data/tiles/*` and `user://tiles/*`
-  region dirs (`PlaceCatalog`): all are removed in work package 2 (`adopt_regions` still
-  reads `user://tiles/*` once to migrate it, §8). Test and perf tools pass
-  `OMNIABUS_WORLD_SOURCE` plus `OMNIABUS_START=line:<line id>/<variant relation>` or
-  `OMNIABUS_START=tile:14/<x>/<y>` (fly mode) instead of a region dir.
+  local remote, §3.2), and work package 1's mini-CDN fixture is one. It **replaces** the
+  start-place scan of `~/OmniaBus/data/tiles/*` and `user://tiles/*` region dirs
+  (`PlaceCatalog`, removed in work package 2; `adopt_regions` still reads `user://tiles/*`
+  once to migrate it, §8) and `OMNIABUS_TILE` for real data. Tools that drive real data
+  (route drive, perf probes, views) pass `OMNIABUS_WORLD_SOURCE` plus
+  `OMNIABUS_START=line:<line id>/<variant relation>` or `OMNIABUS_START=tile:14/<x>/<y>`
+  (fly mode) instead of a region dir.
+- **Synthetic test fixtures stay region dirs.** The existing generators
+  (`tests/fixtures/make_*_region.py`: mini, mini-region, mini-water, structures-region,
+  rail-region, ground-region; mostly z18 tiles with manifest `lines`) and the unit tests and
+  CI jobs that load them keep working through `WorldRegion.open(dir)`. `OMNIABUS_TILE=<dir>`
+  stays for exactly this, as a **test/debug-only** loader: honoured in debug builds only,
+  never listed in a menu, no data layer behind it. New tests of the data layer (sync, store,
+  needed set, stitching) use the mini-CDN fixture through the developer source. Moving the
+  synthetic fixtures to CDN-shaped trees is not part of this ADR.
 
 #### 4.2 Start sync and offline rules
 
@@ -518,7 +527,7 @@ chunks, so the contract changes with the next tile format minor (`docs/formats/t
 
 | Module | API (signals in *italics*) |
 |---|---|
-| `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {source, generation, generated, last_sync, online: bool, error}`, `check_reachable() -> {ok, ms, error}` (one head request), `disk_usage() -> {tiles, pending, index, catalogue, overview}` bytes, `clear_cache(keep_pins: bool)`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
+| `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {source, generation, generated, last_sync, online: bool, error}`, `check_reachable() -> {ok, ms, error}` (one head request), `disk_usage() -> {tiles, pending, index, catalogue, overview}` bytes, `clear_cache(keep_pins: bool)` (false also empties `pins.json`, §5.6), `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
 | `world/cdn/tile_index.gd` (`TileIndex`) | `has(id)`, `entry(id) -> Dictionary`, `ids_in(rect, cc := [])`, `generation`; parses single-file and shard forms |
 | `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/RETIRED/UNAVAILABLE` (RETIRED = installed and listed in `retired` (§1.3); MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
 | `world/cdn/tile_downloader.gd` (`TileDownloader`) | `want(ids: Array, priority: int)`, `cancel_all()`, `progress() -> {tiles, bytes, total_bytes}`; *`tile_ready(id)`, `tile_failed(id, reason)`, `idle`* |
@@ -616,8 +625,9 @@ A page under Einstellungen → "Diagnose" (`WorldSync` APIs, §4.9):
 - head **generation** and its `generated` time, **last successful sync**, last error;
 - **disk use** split into tiles, pending, index, catalogue, overview, against the cap;
 - **"Cache leeren"**: deletes all tiles, pending versions and partial downloads except those
-  of offline lines (a second confirmation offers "inklusive Offline-Linien"); the head,
-  index and catalogue stay. Only available in the menu, never while a world scene runs.
+  of offline lines; pins and their tiles stay. A second confirmation offers "inklusive
+  Offline-Linien", which also empties `pins.json` (every line is unpinned), so the background
+  update (§4.3) does not fetch them again. The head, index and catalogue stay in both cases. Only available in the menu, never while a world scene runs.
 
 ### 6. Line, bus → session
 
@@ -651,7 +661,7 @@ A page under Einstellungen → "Diagnose" (`WorldSync` APIs, §4.9):
 | CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). It is **frozen** when work package 2 is merged. No game build that reads it has been released (0.1.x exists only as developer builds from `main`), so nothing outside development depends on it after the freeze; until then GC keeps the newest `world-1` release regardless of age. The 90-day retention clock starts at the freeze, not at the first `index-1` head. |
 | `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). **Rollout order:** the first dispatch builds only line 38 (`line: "linz:r1148642"`, the route + 1 ring tiles of both variants) and publishes `latest/index-1.json` generation 1; then `publish-catalogue.yml` once (§1.1); then the rest of the area (`areas: "linz"`, 90 tiles; line 38's tiles are skipped as unchanged). Parts that are byte-identical with release 2 are not uploaded again (same keys). |
 | `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. After the first **successful** sync, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` that is in the index into `user://world/1/tiles/…`: with `v` of the index entry if all part hashes match (current), else with `v: 0` (outdated but playable, updated by the normal rules). Only tiles the index does not list are deleted, and the region dir after it is emptied. Offline (no index yet) nothing is adopted or deleted: the old region dirs stay untouched until a sync succeeds, and since no index exists the start falls under the "no local head" error of §4.2. |
-| `PlaceCatalog` (start places from local tiles, every stop per direction) | Removed. Start = first stop of the chosen line direction (§5.2); free start via Karte + fly mode. `OMNIABUS_TILE` and the `~/OmniaBus/data/tiles` scan are replaced by the developer source (§4.1). |
+| `PlaceCatalog` (start places from local tiles, every stop per direction) | Removed. Start = first stop of the chosen line direction (§5.2); free start via Karte + fly mode. The `~/OmniaBus/data/tiles` scan is replaced by the developer source (§4.1); `OMNIABUS_TILE` remains only as the debug-only loader of the synthetic region-dir fixtures (§4.1). |
 | Bundled Linz catalogue | Catalogue from the CDN (weekly), or from the developer source (§4.1), which replaces `OMNIABUS_CATALOGUE`. |
 | `official.toml` (Linz AG bus bundled) | Default bus only, Linz AG bus in the mod index (§7). |
 | Line browser "start only on a local place" (`line_start.gd`) | `LineAvailability` (§2) plus the needed set. |
@@ -676,8 +686,9 @@ packages 2 and 3 independent of a live CDN.
      LRU, pins, `adopt_regions`), `TileDownloader`, `NeededSet`, `LineAvailability`.
    - `WorldRegion.from_store`, and `TileWorld` streaming via the needed set, the corner
      indicator and early warning.
-   - Developer source (§4.1) replacing `OMNIABUS_TILE`, `OMNIABUS_CDN_URL`,
-     `OMNIABUS_CATALOGUE` and `PlaceCatalog`; tools switch to `OMNIABUS_START`.
+   - Developer source (§4.1) replacing `OMNIABUS_CDN_URL`, `OMNIABUS_CATALOGUE`,
+     `PlaceCatalog` and `OMNIABUS_TILE` for real data; real-data tools switch to
+     `OMNIABUS_START`; `OMNIABUS_TILE` stays debug-only for the synthetic fixtures (§4.1).
    - Tests against the fixture CDN through the developer source.
    - Contract: §4.9 APIs, the §1 formats, §4.8 stitching.
 3. **Game menus**
