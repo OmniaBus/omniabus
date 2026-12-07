@@ -3,7 +3,7 @@ class_name LineHistory
 ## driven ("schon gefahren (3×, zuletzt 2026-12-04)"), and which lines were drivable when the
 ## line picker was last opened, so lines that became drivable since then show as "neu".
 ## Stored in user://profile/driven.cfg: [driven] <line id> = {count, last (unix s)},
-## [seen] drivable = PackedStringArray (absent until the picker was opened once).
+## [seen] <cc> = PackedStringArray of the drivable line ids (absent until the picker showed <cc>).
 
 const PATH := "user://profile/driven.cfg"
 
@@ -37,28 +37,22 @@ static func record_drive(line_id: String, when := -1) -> void:
 	_save(cfg)
 
 
-## The lines of `drivable` that were not drivable when the picker was opened the last time
-## ({line id: true}), and remembers `drivable` for the next time. `scope` = every line id the
-## caller judged (one country): remembered ids outside it stay. The very first call marks
-## nothing as new: every line would be.
-static func take_new(drivable: Array, scope: Array) -> Dictionary:
+## The lines of country `cc` in `drivable` that were not drivable when the picker showed that
+## country the last time ({line id: true}), and remembers `drivable` for the next time. The first
+## visit of a country marks nothing as new: every line would be.
+static func take_new(cc: String, drivable: Array) -> Dictionary:
 	var cfg := _load()
 	var fresh := {}
-	var first := not cfg.has_section_key("seen", "drivable")
-	var seen := {}
-	for id in cfg.get_value("seen", "drivable", PackedStringArray()):
-		seen[str(id)] = true
-	if not first:
+	if cfg.has_section_key("seen", cc):
+		var seen := {}
+		for id in cfg.get_value("seen", cc, PackedStringArray()):
+			seen[str(id)] = true
 		for id in drivable:
 			if not seen.has(str(id)):
 				fresh[str(id)] = true
-	for id in scope:
-		seen.erase(str(id))
-	for id in drivable:
-		seen[str(id)] = true
-	var ids := PackedStringArray(seen.keys())
+	var ids := PackedStringArray(drivable.map(func(id) -> String: return str(id)))
 	ids.sort()
-	cfg.set_value("seen", "drivable", ids)
+	cfg.set_value("seen", cc, ids)
 	_save(cfg)
 	return fresh
 

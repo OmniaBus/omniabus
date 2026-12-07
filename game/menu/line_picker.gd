@@ -267,12 +267,10 @@ func _judge_new(country: Dictionary) -> void:
 		return
 	_judged[country.cc] = true
 	var drivable := []
-	var scope := []
 	for line: Dictionary in country.lines:
-		scope.append(line.id)
 		if line_status(line).state != WorldData.UNAVAILABLE:
 			drivable.append(line.id)
-	_new.merge(LineHistory.take_new(drivable, scope))
+	_new.merge(LineHistory.take_new(country.cc, drivable))
 
 
 ## Availability of a line = its best variant: {state, variant (index of the best), status}.

@@ -87,7 +87,8 @@ func _exit_tree() -> void:
 ## made after a sync brought another catalogue.
 func open_lines() -> MenuScreen:
 	var source := data.catalogue_source()
-	if _lines != null and _lines.catalogue != null and source != null and _lines.catalogue.source.describe() != source.describe():
+	# A kept picker without a catalogue (none yet) or with an older one is made again.
+	if _lines != null and source != null and (_lines.catalogue == null or _lines.catalogue.source.describe() != source.describe()):
 		_lines.free()
 		_lines = null
 	if _lines == null:

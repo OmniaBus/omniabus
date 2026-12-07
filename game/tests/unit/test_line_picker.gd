@@ -158,6 +158,32 @@ func test_without_a_catalogue_lines_are_not_available_yet() -> void:
 	assert_true(p.next_button.disabled)
 
 
+func test_kept_picker_without_catalogue_is_rebuilt_once_one_exists() -> void:
+	_world.catalogue_path = ""
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	await tree.process_frame
+	var first: MenuScreen = menu.open_lines()
+	await tree.process_frame
+	assert_true(first.status_label.text.begins_with("Linien noch nicht verfügbar"))
+	menu.stack.pop()
+	_world.catalogue_path = ProjectSettings.globalize_path(DIR)  # a sync brought the catalogue
+	var second: MenuScreen = menu.open_lines()
+	assert_true(second != first and second.catalogue != null, "a new picker with the catalogue")
+	await _settle(second)
+	assert_eq(_refs(second), ["T1"])
+
+
+func test_bus_page_keeps_the_model_when_nothing_changed() -> void:
+	set_env("OMNIABUS_BUS", "")
+	var page: MenuScreen = BusPage.new()
+	_stack().push(page)
+	await tree.process_frame
+	var model: Node = page._model
+	page.on_shown()  # back from the mod browser
+	assert_true(page._model == model, "same bus and version: no reload")
+
+
 func test_world_countries_narrow_the_catalogue() -> void:
 	var yy := Fixture.testland()
 	yy.cc = "YY"
@@ -297,7 +323,8 @@ func test_line_history() -> void:
 	LineHistory.record_drive("r1", 1796700000)
 	assert_eq(LineHistory.driven("r1"), {"count": 1, "last": 1796700000})
 	assert_true(LineHistory.driven_text("r1").begins_with("schon gefahren (1×, zuletzt 2026-"))
-	assert_eq(LineHistory.take_new(["a", "b"], ["a", "b", "c"]), {}, "first visit: nothing new")
-	assert_eq(LineHistory.take_new(["a", "c"], ["a", "b", "c"]), {"c": true})
-	assert_eq(LineHistory.take_new(["x"], ["x", "y"]), {"x": true}, "other country")
-	assert_eq(LineHistory.take_new(["a", "c"], ["a", "b", "c"]), {}, "the other country's call kept a and c")
+	assert_eq(LineHistory.take_new("AT", ["a", "b"]), {}, "first visit: nothing new")
+	assert_eq(LineHistory.take_new("AT", ["a", "c"]), {"c": true})
+	assert_eq(LineHistory.take_new("DE", ["x"]), {}, "first visit of another country: nothing new either")
+	assert_eq(LineHistory.take_new("DE", ["x", "y"]), {"y": true})
+	assert_eq(LineHistory.take_new("AT", ["a", "c"]), {}, "the other country's calls kept AT's lines")

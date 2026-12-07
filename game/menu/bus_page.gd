@@ -28,6 +28,7 @@ var go_button: Button  # = primary_button
 
 var vehicles: Array[Dictionary] = []
 var _model: Node3D
+var _model_key := ""  # dir@version of the model on the turntable
 var _dragging := false
 var _idle := 0.0  # s since the last manual turn
 
@@ -174,7 +175,7 @@ func show_vehicle(i: int) -> void:
 	go_button.disabled = false
 	if not OS.has_environment("OMNIABUS_BUS"):
 		set_status("Start: %s" % _place_text())
-	_show_model(v.dir)
+	_show_model(v.dir, "%s@%s" % [v.dir, v.version])
 
 
 func _place_text() -> String:
@@ -189,7 +190,10 @@ func _place_text() -> String:
 
 
 ## Puts the package's model on the turntable (the built-in model for packages without one).
-func _show_model(dir: String) -> void:
+func _show_model(dir: String, key: String) -> void:
+	if key == _model_key and _model != null:
+		return  # already on the turntable (back from the mod browser, same bus and version)
+	_model_key = key
 	if _model != null:
 		_model.queue_free()
 		_model = null
