@@ -1,3 +1,6 @@
+# SUPERSEDED by ADR 0019 §7 (accepted 2026-12-07): only the default bus is bundled; the Linz AG bus moves to
+# the mod index and this file goes away with work package 3.
+#
 # Official vehicle packages bundled with the game (maintainer decision 2026-12-03). Each one
 # lives in its own repository and is pinned here to one release; tools/fetch_official_packages.py
 # downloads the release archive, checks its sha256 and unpacks it to game/vehicles/<id>/
