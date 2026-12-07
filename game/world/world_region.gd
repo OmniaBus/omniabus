@@ -7,8 +7,10 @@ extends RefCounted
 ## A format 0.4 tile directory (`tile.json` + plain part files) opens as a one-tile region; that
 ## fallback stays for one release.
 
-const FORMAT := "0.8"  # newest region format
-const FORMATS := ["0.7", "0.8"]  # 0.8 = 0.7 + optional part water.bin
+const FORMAT := "0.9"  # newest tile format
+## 0.8 = 0.7 + optional part water.bin; 0.9 = per-tile route pieces (routes[].seq, stops[].role,
+## ADR 0019 §4.8) for tiles delivered by the tile index (from_store)
+const FORMATS := ["0.7", "0.8", "0.9"]
 const LEGACY_FORMAT := "0.4"
 const MESHER_VERSION := 1  # manifest `min_mesher` above this: the tile needs a newer game
 ## Largest decompressed size per part (bytes), checked before anything is allocated: generous
@@ -41,6 +43,11 @@ var id := ""
 var name := ""
 var format_version := ""
 var legacy := false  # format 0.4 single tile
+## Tiles installed in a TileStore (from_store, ADR 0019 §4.1): each tile keeps its own format;
+## routes come from the per-tile pieces of the chosen catalogue variant, not from manifest lines.
+var from_store_ := false
+var variant := {}  # catalogue variant (LineCatalogue._parse_variant) or {}
+var catalogue_stops: Array = []  # the variant's country stop table ({name, lat, lon, osm_id})
 var manifest: Dictionary  # 0.4: the tile.json
 var _metas := {}  # tile id -> tile.json (parsed, checked)
 var _verify_legacy := true
@@ -124,8 +131,9 @@ func _check_tile_entry(key: String, entry: Variant) -> Error:
 	if not entry is Dictionary or not entry.get("parts") is Dictionary:
 		push_error("region %s: tile %s has no parts" % [id, key])
 		return ERR_FILE_CORRUPT
-	if str(entry.get("format_version", "")) != format_version:
-		push_error("region %s: tile %s has format %s, expected %s" % [id, key, entry.get("format_version"), format_version])
+	var fmt := str(entry.get("format_version", ""))
+	if (fmt != format_version and not from_store_) or not fmt in FORMATS:
+		push_error("region %s: tile %s has format %s, expected %s" % [id, key, fmt, format_version if not from_store_ else FORMATS])
 		return ERR_FILE_UNRECOGNIZED
 	var mesher: Variant = entry.get("min_mesher", 1)
 	if not (mesher is float or mesher is int) or int(mesher) > MESHER_VERSION:
@@ -210,6 +218,64 @@ func _open_legacy(path: String) -> Error:
 	return OK
 
 
+## The format version of tile `tile_id` (a store region mixes formats; else the region's).
+func tile_format(tile_id: String) -> String:
+	if legacy or not from_store_:
+		return format_version
+	return str(manifest.tiles.get(tile_id, {}).get("format_version", ""))
+
+
+## A region of the tiles `tile_ids` installed in `store` (ADR 0019 §4.1), optionally with the
+## catalogue `variant` whose route view() stitches from the tiles' route pieces (§4.8) and the
+## country's stop table `stops`. Tiles that are not installed or whose entry this game cannot read
+## are left out (with an error); null if none is left.
+static func from_store(store: TileStore, tile_ids: Array, v := {}, stops: Array = []) -> WorldRegion:
+	var r := WorldRegion.new()
+	r.from_store_ = true
+	r.dir = ProjectSettings.globalize_path(store.root.path_join("tiles"))
+	r.id = "world"
+	r.name = "Welt"
+	r.format_version = FORMAT
+	r.variant = v
+	r.catalogue_stops = stops
+	r.manifest = {"format": "omniabus-tile-manifest", "format_version": FORMAT, "frame": "enu-v1", "tiles": {},
+		"attribution": []}
+	r.add_tiles(store, tile_ids)
+	last_error = OK if not r.manifest.tiles.is_empty() else ERR_FILE_NOT_FOUND
+	return r if last_error == OK else null
+
+
+## Adds installed tiles of `store` to a store region (streaming); returns the ids added.
+func add_tiles(store: TileStore, tile_ids: Array) -> Array[String]:
+	var added: Array[String] = []
+	for tid: String in tile_ids:
+		if manifest.tiles.has(tid) or not store.is_local(tid):
+			continue
+		var e := store.installed_entry(tid)
+		var parts := {}
+		for part_name: String in e.get("parts", {}):
+			var p: Dictionary = e.parts[part_name].duplicate()
+			p.file = part_name + ".zst"
+			parts[part_name] = p
+		var entry := {"format_version": str(e.get("fmt", "")), "min_mesher": 1, "parts": parts}
+		if _check_tile_entry(tid, entry) != OK:
+			continue
+		_lock.lock()
+		manifest.tiles[tid] = entry
+		_lock.unlock()
+		added.append(tid)
+	return added
+
+
+## Drops tiles from a store region (streaming, after their nodes are freed).
+func remove_tiles(tile_ids: Array) -> void:
+	_lock.lock()
+	for tid: String in tile_ids:
+		manifest.tiles.erase(tid)
+		_metas.erase(tid)
+	_lock.unlock()
+
+
 ## Tile ids in a stable order ("z/x/y" sorted by x, then y; 0.4: the single tile id).
 func tile_ids() -> Array[String]:
 	var ids: Array[String] = []
@@ -289,8 +355,8 @@ func meta(tile_id: String) -> Dictionary:
 	if bytes.is_empty():
 		return {}
 	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
-	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile" or parsed.get("format_version") != format_version:
-		push_error("region %s: tile %s: tile.json is not an OmniaBus tile %s" % [id, tile_id, format_version])
+	if not parsed is Dictionary or parsed.get("format") != "omniabus-tile" or parsed.get("format_version") != tile_format(tile_id):
+		push_error("region %s: tile %s: tile.json is not an OmniaBus tile %s" % [id, tile_id, tile_format(tile_id)])
 		return {}
 	var t: Dictionary = parsed
 	var origin: Variant = t.get("origin")
@@ -389,11 +455,22 @@ func view(anchor: String) -> Dictionary:
 				return {}
 			var key := int(s.osm_id)
 			if stop_index.has(key):
+				if from_store_:
+					continue  # neighbours built from different snapshots may both list it
 				push_error("region %s: stop %d is listed twice (tile %s)" % [id, key, tile_id])
 				return {}
 			stop_index[key] = out.stops.size()
-			out.stops.append({"osm_id": key, "name": str(s.get("name", "")), "tile": tile_id,
-				"position": _arr(xf * _vec(s.position))})
+			var stop := {"osm_id": key, "name": str(s.get("name", "")), "tile": tile_id,
+				"position": _arr(xf * _vec(s.position))}
+			if s.get("role") is String:
+				stop.role = s.role
+			out.stops.append(stop)
+	if from_store_:
+		if not variant.is_empty():
+			var route := stitch_variant(anchor, out.stops)
+			if not route.is_empty():
+				out.routes.append(route)
+		return out
 	for line: Variant in manifest.get("lines", []):
 		var route := _stitch(line, xforms, stop_index)
 		if route.is_empty():
@@ -533,3 +610,164 @@ static func _gltf_json(bytes: PackedByteArray) -> Dictionary:
 		json_text = bytes.get_string_from_utf8()
 	var doc: Variant = JSON.parse_string(json_text)
 	return doc if doc is Dictionary else {}
+
+
+# --- Per-tile route pieces (ADR 0019 §4.8) -------------------------------------------------------
+
+const MATCH_TOLERANCE := 0.05  # m between the end of a piece and the start of the next
+const NAME_MATCH_RADIUS := 50.0  # m: a stop without a known OSM id matches by name this close
+var _route_end_neighbour := ""  # set by _route_end
+const EDGE_TOLERANCE := 0.5  # m: a route end this close to the tile outline leaves the tile
+const EDGE_STEP: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]  # N, E, S, W
+
+
+## The catalogue variant as one route in the frame of `anchor`, stitched from the tiles' pieces of
+## its relation: it starts at the piece nearest the variant's first stop and follows piece ends to
+## piece starts within MATCH_TOLERANCE across neighbouring tiles. `stops` = view()'s stop list.
+## {osm_relation, ref, name, points, lane_offsets, stops (indices into `stops`, variant order),
+## tiles (tile of each piece), end: "open" (the next tile is not loaded yet), "inconsistent" (it
+## is loaded and has no matching piece) or "end", end_tile, next_tile (the neighbour beyond an
+## open or inconsistent end, else "")}; {} if the start cannot be found.
+func stitch_variant(anchor: String, stops: Array) -> Dictionary:
+	var rel := int(variant.get("relation", 0))
+	var matched := _match_variant_stops(anchor, stops)
+	if matched.is_empty():
+		push_warning("region: no stop of variant %d found in the loaded tiles" % rel)
+		return {}
+	var first: Dictionary = stops[matched[0]]
+	var start_tile: String = first.tile
+	var at := transform(start_tile, anchor) * _vec(first.position)
+	var best := {}
+	var best_d := INF
+	for r: Variant in meta(start_tile).get("routes", []):
+		if r is Dictionary and _finite(r.get("osm_relation")) and int(r.osm_relation) == rel and r.get("points") is Array:
+			for p: Variant in r.points:
+				if _point_ok(p) and _vec(p).distance_to(at) < best_d:
+					best_d = _vec(p).distance_to(at)
+					best = r
+	if best.is_empty():
+		push_warning("region: tile %s has no piece of relation %d" % [start_tile, rel])
+		return {}
+	var route := {"osm_relation": rel, "ref": str(best.get("ref", "")), "name": str(best.get("name", "")),
+		"points": [], "lane_offsets": [], "stops": matched, "tiles": [], "end": "end"}
+	var cur_tile := start_tile
+	var cur := best
+	var used := {}
+	while true:
+		used[_piece_key(cur_tile, cur)] = true
+		if not _append_piece(route, cur, transform(anchor, cur_tile)):
+			break
+		route.tiles.append(cur_tile)
+		var end := _vec(cur.points[cur.points.size() - 1])
+		var next := _next_piece(cur_tile, end, rel, used)
+		if next.is_empty():
+			# A piece that matches but was already used: the relation is a closed loop.
+			route.end = "end" if not _next_piece(cur_tile, end, rel, {}).is_empty() else _route_end(cur_tile, end)
+			route.end_tile = cur_tile
+			route.next_tile = _route_end_neighbour if route.end != "end" else ""
+			break
+		cur_tile = next.tile
+		cur = next.piece
+	return route
+
+
+func _piece_key(tile_id: String, piece: Dictionary) -> String:
+	return "%s#%s" % [tile_id, str(piece.get("seq", piece.get("piece", -1)))]
+
+
+## Appends a piece's points (its first point repeats the previous piece's last one).
+func _append_piece(route: Dictionary, piece: Dictionary, xf: Transform3D) -> bool:
+	var pts: Variant = piece.get("points")
+	var offs: Variant = piece.get("lane_offsets", [])
+	if not pts is Array or pts.is_empty() or not offs is Array or (not offs.is_empty() and offs.size() != pts.size()):
+		push_warning("region: malformed route piece %s" % str(piece).left(120))
+		return false
+	var from := 1 if not route.points.is_empty() else 0
+	for k in range(from, pts.size()):
+		if not _point_ok(pts[k]):
+			return false
+		route.points.append(_arr(xf * _vec(pts[k])))
+		route.lane_offsets.append(float(offs[k]) if not offs.is_empty() else 0.0)
+	return true
+
+
+## {tile, piece}: the unused piece of `rel` in `tile_id` or a neighbour whose first point lies
+## within MATCH_TOLERANCE of `end` (in `tile_id`'s frame); {} if none.
+func _next_piece(tile_id: String, end: Vector3, rel: int, used: Dictionary) -> Dictionary:
+	var t := parse_tile_id(tile_id)
+	var best := {}
+	var best_d := MATCH_TOLERANCE
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			var nid := "%d/%d/%d" % [t[0], t[1] + dx, t[2] + dy]
+			if not manifest.tiles.has(nid):
+				continue
+			var e := transform(nid, tile_id) * end
+			for r: Variant in meta(nid).get("routes", []):
+				if not r is Dictionary or not _finite(r.get("osm_relation")) or int(r.osm_relation) != rel \
+						or not r.get("points") is Array or r.points.is_empty() or not _point_ok(r.points[0]) \
+						or used.has(_piece_key(nid, r)):
+					continue
+				var d := _vec(r.points[0]).distance_to(e)
+				if d <= best_d:
+					best_d = d
+					best = {"tile": nid, "piece": r}
+	return best
+
+
+## Why a route stops at `end` (tile `tile_id`'s frame): "open" if it lies on the tile outline
+## next to a tile that is not loaded, "inconsistent" if that neighbour is loaded, else "end".
+func _route_end(tile_id: String, end: Vector3) -> String:
+	var corners: Variant = meta(tile_id).get("corners")
+	if not _corners_ok(corners):
+		return "end"
+	var p := Vector2(end.x, end.z)
+	# corners = NW, NE, SE, SW: edge k leads to the neighbour in direction EDGE_STEP[k].
+	var step := Vector2i.ZERO
+	for k in 4:
+		var a := Vector2(corners[k][0], corners[k][1])
+		var b := Vector2(corners[(k + 1) % 4][0], corners[(k + 1) % 4][1])
+		if Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) <= EDGE_TOLERANCE:
+			step += EDGE_STEP[k]  # near a corner: the diagonal neighbour
+	if step == Vector2i.ZERO:
+		return "end"
+	var t := parse_tile_id(tile_id)
+	var nid := "%d/%d/%d" % [t[0], t[1] + step.x, t[2] + step.y]
+	_route_end_neighbour = nid
+	return "inconsistent" if manifest.tiles.has(nid) else "open"
+
+
+## Indices into `stops` of the variant's stops in variant order: by OSM id (exact, then ignoring
+## the sign: ways are negative in the catalogue), else by folded name within NAME_MATCH_RADIUS of
+## the catalogue position. Stops not found (tile not loaded yet) are skipped.
+func _match_variant_stops(anchor: String, stops: Array) -> Array:
+	var out := []
+	var anchor_origin: Dictionary = meta(anchor).get("origin", {})
+	for k: int in variant.get("stops", []):
+		if k < 0 or k >= catalogue_stops.size():
+			continue
+		var c: Dictionary = catalogue_stops[k]
+		var found := -1
+		var cid := int(c.get("osm_id", 0))
+		if cid != 0:
+			for i in stops.size():
+				if int(stops[i].osm_id) == cid:
+					found = i
+			if found < 0:
+				for i in stops.size():
+					if absi(int(stops[i].osm_id)) == absi(cid):
+						found = i
+		if found < 0 and not anchor_origin.is_empty():
+			var at := Geo.frame_transform({"lon": c.lon, "lat": c.lat}, anchor_origin) * Vector3.ZERO
+			var name_folded := LineQuery.fold(str(c.get("name", "")))
+			var best_d := NAME_MATCH_RADIUS
+			for i in stops.size():
+				var sp := _vec(stops[i].position)
+				var d := Vector2(sp.x - at.x, sp.z - at.z).length()
+				if d <= best_d and not name_folded.is_empty() and LineQuery.fold(str(stops[i].name)) == name_folded:
+					best_d = d
+					found = i
+		if found < 0:
+			continue  # its tile is not loaded yet (or it is not in the tiles: guidance skips it)
+		out.append(found)
+	return out

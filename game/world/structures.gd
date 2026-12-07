@@ -23,6 +23,8 @@ var _materials: Array[ShaderMaterial] = []
 var _cover := PackedFloat32Array()  # cover quads of all tiles, COVER_FLOATS each, scene frame
 var _lamps := PackedFloat32Array()  # tunnel lamps of all tiles, x, y, z, scene frame
 var _lamp_cells := {}  # Vector2i cell (LIGHT_REACH wide) -> PackedInt32Array of offsets into _lamps
+var _tile_cover := {}  # tile node instance id -> its cover quads (scene frame), for unregister_tile
+var _tile_lamps := {}  # tile node instance id -> its tunnel lamps (x, y, z, scene frame)
 var _cover_centre := Vector2(INF, INF)
 ## The cover_rect last published to the shaders (reading globals back is editor-only).
 static var published_rect := Vector4(0.0, 0.0, 1.0, 0.0)
@@ -124,16 +126,44 @@ func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D
 	stats.triangles += int(st.triangles)
 	stats.mesh_ms += float(st.mesh_ms)
 	stats.upload_ms += float(st.upload_ms)
-	_cover.append_array(transform_cover(builder.get_cover(), xf))
+	var cover := transform_cover(builder.get_cover(), xf)
+	_cover.append_array(cover)
 	var lamps := builder.get_lamps()
+	var own := PackedFloat32Array()
 	for i in range(0, lamps.size() - 4, 5):
 		var p := xf * Vector3(lamps[i], lamps[i + 1], lamps[i + 2])
-		var cell := Vector2i(floori(p.x / LIGHT_REACH), floori(p.z / LIGHT_REACH))
-		if not _lamp_cells.has(cell):
-			_lamp_cells[cell] = PackedInt32Array()
-		_lamp_cells[cell].append(_lamps.size())
-		_lamps.append_array(PackedFloat32Array([p.x, p.y, p.z]))
+		_add_lamp(p)
+		own.append_array(PackedFloat32Array([p.x, p.y, p.z]))
+	_tile_cover[tile_node.get_instance_id()] = cover
+	_tile_lamps[tile_node.get_instance_id()] = own
 	_cover_centre = Vector2(INF, INF)  # redraw with the new tile
+
+
+## Forgets the cover quads and tunnel lamps of `tile_node` (unloaded while streaming, ADR 0019
+## §4.5); its meshes and collision go with the node.
+func unregister_tile(tile_node: Node3D) -> void:
+	var key := tile_node.get_instance_id()
+	if not _tile_cover.has(key):
+		return
+	_tile_cover.erase(key)
+	_tile_lamps.erase(key)
+	_cover = PackedFloat32Array()
+	for c: PackedFloat32Array in _tile_cover.values():
+		_cover.append_array(c)
+	_lamps = PackedFloat32Array()
+	_lamp_cells = {}
+	for l: PackedFloat32Array in _tile_lamps.values():
+		for i in range(0, l.size() - 2, 3):
+			_add_lamp(Vector3(l[i], l[i + 1], l[i + 2]))
+	_cover_centre = Vector2(INF, INF)
+
+
+func _add_lamp(p: Vector3) -> void:
+	var cell := Vector2i(floori(p.x / LIGHT_REACH), floori(p.z / LIGHT_REACH))
+	if not _lamp_cells.has(cell):
+		_lamp_cells[cell] = PackedInt32Array()
+	_lamp_cells[cell].append(_lamps.size())
+	_lamps.append_array(PackedFloat32Array([p.x, p.y, p.z]))
 
 
 ## Cover quads of all tiles in the scene frame (COVER_FLOATS each, see transform_cover()).

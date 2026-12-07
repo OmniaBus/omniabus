@@ -1,0 +1,112 @@
+extends "res://tests/framework/test_case.gd"
+## WorldRegion.from_store (ADR 0019 §4.8): a region of installed store tiles, the variant's route
+## stitched from the per-tile pieces by end-point matching, open while the next tile is not loaded.
+## Uses the importer's mini-CDN fixture (OMNIABUS_CDN_FIXTURE, see test_cdn_fixture_sync.gd).
+
+const WorldSyncScript := preload("res://world/cdn/world_sync.gd")
+const ROOT := "user://region-store-test/1"
+
+var dir := ""
+var info := {}
+var sync: Node
+var country := {}
+var line := {}
+
+
+func before_each() -> void:
+	dir = OS.get_environment("OMNIABUS_CDN_FIXTURE")
+	if not dir.is_empty() and FileAccess.file_exists(dir.path_join("fixture.json")):
+		info = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("fixture.json")))
+	PackageArchive.remove_tree(ProjectSettings.globalize_path("user://region-store-test"))
+	if info.is_empty():
+		return
+	sync = add_to_tree(WorldSyncScript.new())
+	sync.configure({"url": "file://%s/" % dir.path_join("g2"), "dev": true, "root": ROOT, "note": ""})
+	await sync.sync()
+	var d: TileDownloader = sync.downloader()
+	d.want(info.tiles.ring, TileDownloader.PRIO_LOAD)
+	await tree.process_frame
+	while d.busy():
+		await tree.process_frame
+	var cat := LineCatalogue.new(sync.catalogue())
+	await cat.load_index()
+	country = await cat.country("AT")
+	for l: Dictionary in country.lines:
+		if l.id == info.line.id:
+			line = l
+
+
+func after_each() -> void:
+	PackageArchive.remove_tree(ProjectSettings.globalize_path("user://region-store-test"))
+
+
+func _variant(relation: int) -> Dictionary:
+	for v: Dictionary in line.variants:
+		if v.relation == relation:
+			return v
+	return {}
+
+
+func _first_stop_tile(v: Dictionary) -> String:
+	var s: Dictionary = country.stops[v.stops[0]]
+	var n := 1 << 14
+	var x := int(floor((s.lon + 180.0) / 360.0 * n))
+	var lat := deg_to_rad(s.lat)
+	var y := int(floor((1.0 - log(tan(lat) + 1.0 / cos(lat)) / PI) / 2.0 * n))
+	return "14/%d/%d" % [x, y]
+
+
+func test_variants_stitch_across_tiles() -> void:
+	if info.is_empty():
+		print("  (OMNIABUS_CDN_FIXTURE not set: skipped)")
+		return
+	for relation: int in info.line.variants:
+		var v := _variant(relation)
+		assert_false(v.is_empty(), "variant %d" % relation)
+		var r := WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops)
+		assert_true(r != null)
+		var anchor := _first_stop_tile(v)
+		var view := r.view(anchor)
+		assert_eq(view.routes.size(), 1, "variant %d stitched" % relation)
+		var route: Dictionary = view.routes[0]
+		assert_eq(route.osm_relation, relation)
+		assert_eq(route.end, "end", "the whole line is loaded (variant 501 is a closed loop)")
+		assert_eq(route.stops.size(), v.stops.size(), "every stop matched")
+		assert_true(route.tiles.size() >= 2, "crosses tiles")
+		assert_eq(route.points.size(), route.lane_offsets.size())
+		# Every piece of the relation is used once (the 0.05 m end-point match keeps it continuous).
+		var pieces := 0
+		for t: String in info.tiles.ring:
+			for rp: Dictionary in r.meta(t).get("routes", []):
+				pieces += 1 if int(rp.osm_relation) == relation else 0
+		assert_eq(route.tiles.size(), pieces, "all pieces of %d chained" % relation)
+		var p: Array = route.points
+		# The first stop is near the route start.
+		var s0: Array = view.stops[route.stops[0]].position
+		var d0 := INF
+		for q: Array in p:
+			d0 = minf(d0, Vector2(q[0] - s0[0], q[2] - s0[2]).length())
+		# The fixture's manifest-era pieces start ~50 m after the first stop.
+		assert_true(d0 < 80.0, "first stop near the route (%.1f m)" % d0)
+
+
+func test_route_stays_open_at_an_unloaded_tile() -> void:
+	if info.is_empty():
+		return
+	var v := _variant(info.line.variants[0])
+	var anchor := _first_stop_tile(v)
+	var r := WorldRegion.from_store(sync.store(), [anchor], v, country.stops)
+	var view := r.view(anchor)
+	assert_eq(view.routes.size(), 1)
+	var route: Dictionary = view.routes[0]
+	assert_eq(route.end, "open", "next tile not loaded")
+	var full: Dictionary = WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops).view(anchor).routes[0]
+	assert_true(route.points.size() < full.points.size())
+	# Adding the tiles extends it to the full route with the same beginning.
+	r.add_tiles(sync.store(), info.tiles.ring)
+	var again: Dictionary = r.view(anchor).routes[0]
+	assert_eq(again.points.size(), full.points.size())
+	assert_eq(again.points[0], route.points[0])
+	assert_eq(again.end, "end")
+	r.remove_tiles([anchor])
+	assert_false(anchor in r.tile_ids())

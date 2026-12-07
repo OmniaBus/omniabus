@@ -25,6 +25,9 @@ var _throttle_bar: ProgressBar
 var _brake_bar: ProgressBar
 var _notice: Label  # transient message, e.g. a refused gear selection
 var _notice_left := 0.0
+var _map_status: Label  # corner indicator: tiles downloading (ADR 0019 §4.5)
+var _map_warning: Label  # early warning: map data ahead missing
+var _map_t := 0.0
 
 
 func _ready() -> void:
@@ -87,6 +90,28 @@ func _ready() -> void:
 	if _fly:
 		_fly.toggled.connect(_on_fly_toggled)
 
+	_map_status = Label.new()
+	_map_status.add_theme_font_size_override("font_size", 16)
+	_map_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_map_status.add_theme_constant_override("outline_size", 6)
+	_map_status.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_map_status.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_map_status.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_map_status.offset_right = -16
+	_map_status.offset_bottom = -40
+	_map_status.visible = false
+	add_child(_map_status)
+	_map_warning = Label.new()
+	_map_warning.add_theme_font_size_override("font_size", 22)
+	_map_warning.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	_map_warning.add_theme_color_override("font_outline_color", Color.BLACK)
+	_map_warning.add_theme_constant_override("outline_size", 8)
+	_map_warning.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_map_warning.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_map_warning.offset_top = 130
+	_map_warning.visible = false
+	add_child(_map_warning)
+
 	_debug = Label.new()
 	_debug.position = Vector2(16, 260)
 	_debug.add_theme_font_size_override("font_size", 14)
@@ -143,6 +168,31 @@ func _process(delta: float) -> void:
 	_brake_bar.value = _bus.brake
 	if _debug.visible:
 		_debug.text = _debug_text()
+	_map_t -= delta
+	if _map_t <= 0.0:
+		_map_t = 0.5
+		var world := get_tree().get_first_node_in_group("tile_world")
+		var texts := map_texts(world.stream_status() if world and world.get("streaming") else {})
+		_map_status.text = texts[0]
+		_map_status.visible = not texts[0].is_empty()
+		_map_warning.text = texts[1]
+		_map_warning.visible = not texts[1].is_empty()
+
+
+## [corner indicator, early warning] for TileWorld.stream_status() ("" = hidden).
+static func map_texts(st: Dictionary) -> Array[String]:
+	var corner := ""
+	var warning := ""
+	if st.get("downloading", false):
+		corner = "Karte ↓ %d %s · %.0f MB" % [st.tiles, "Kachel" if st.tiles == 1 else "Kacheln",
+			maxf(0.0, st.total_bytes - st.bytes) / 1e6]
+	if st.get("inconsistent", false):
+		warning = "Routendaten voraus inkonsistent"
+	elif int(st.get("missing", 0)) > 0:
+		var m: float = st.get("missing_m", INF)
+		warning = "Kartendaten voraus fehlen" + ("" if not is_finite(m) else " (~%s)" % (
+			"%.0f m" % (roundf(m / 100.0) * 100.0) if m < 1000.0 else "%.0f km" % (m / 1000.0)))
+	return [corner, warning]
 
 
 func _fly_text() -> String:

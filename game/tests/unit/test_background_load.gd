@@ -134,23 +134,30 @@ func test_a_tile_whose_worker_died_fails_the_load() -> void:
 
 
 func test_leaving_midway_is_safe() -> void:
-	await tree.process_frame
-	var orphans_before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
 	var world := _world(fixture_tile_dir("structures-region"), true)
 	assert_true(world.loading)
 	# Leave while a tile is being prepared: its nodes exist outside the tree (on the real renderer
-	# also prepared tiles waiting for their turn, _pending_nodes).
+	# also prepared tiles waiting for their turn, _pending_nodes). The prepared nodes are tracked
+	# directly: the global orphan count also moves with other tests' deferred frees (that made
+	# this test flaky in full runs).
+	var outside: Array[WeakRef] = []
 	for i in 500:
-		if (world._task >= 0 and not world._tree_models.is_empty()) or not world.loading:
+		if not world.loading:
+			break
+		for node: Node in world._pending_nodes + ([world._prepared.node] if world._prepared.get("node") else []):
+			if is_instance_valid(node) and not node.is_inside_tree():
+				outside.append(weakref(node))
+		if world._task >= 0 and not world._tree_models.is_empty():
 			break
 		await tree.process_frame  # leaving happens between frames (change_scene, queue_free)
-	assert_true(world._task >= 0, "a tile is being prepared")
+	assert_true(world.loading, "left during the load")
 	world.get_parent().free()  # the scene is left (e.g. back to the menu)
 	assert_false(tree.paused, "the pause of the load is undone")
 	for i in 5:
 		await tree.process_frame
-	assert_eq(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), orphans_before,
-		"prepared tiles that never entered the tree are freed")
+	for ref in outside:
+		var node: Node = ref.get_ref()
+		assert_true(node == null or node.is_inside_tree(), "a prepared tile that never entered the tree is freed")
 
 
 func test_leaving_while_textures_load_collects_them() -> void:

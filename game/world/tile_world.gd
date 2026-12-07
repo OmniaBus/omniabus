@@ -6,7 +6,8 @@ extends Node3D
 ## Region directory: environment variable OMNIABUS_TILE, else the start place's, else
 ## ~/OmniaBus/data/tiles/linz38 (or the 0.4 tile linz38-dev while that is all there is).
 
-const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred2d", "0.8": "int16-le-pred2d"}
+const TERRAIN_ENCODINGS := {"0.4": "int16-le-pred2d-zstd", "0.7": "int16-le-pred2d", "0.8": "int16-le-pred2d",
+	"0.9": "int16-le-pred2d"}
 const GROUNDCOVER_ENCODING := "uint8"
 const LAMP_RECORD := 13  # floats per lamp in lamps.bin
 const GroundCover := preload("res://world/ground_cover.gd")
@@ -56,6 +57,7 @@ var signals: TrafficSignals
 var _object_stops := {}  # OSM ids of stops whose pole comes from the tiles' placed objects
 var _lamps := PackedFloat32Array()  # lamp records of all tiles in the scene frame
 var _lamp_tiles := 0  # tiles with lamps
+var _tile_lamps := {}  # tile id -> its lamp records in the scene frame
 var _tree_models: Array = []  # [broadleaf, conifer] x TREE_LODS ArrayMesh, shared by all tiles
 var _water_quality := 1
 var _t0 := 0  # usec, start of the region load
@@ -67,6 +69,11 @@ var loading := false  # the background load is running
 var load_fraction := 0.0  # 0..1, never decreasing
 var load_text := ""  # what is being loaded (German UI text)
 var load_error := OK
+var load_error_text := ""  # why the load failed, for the player (German); "" = only load_error
+## A start from the tile store (ADR 0019 §6, StoreStart): the place, and once resolved
+## {kind, start_tile, load, prefetch, corridor_rest, corridor, route_index, variant, stops, ref, towards}.
+var store_place := {}
+var store_start := {}
 ## Progress of the background load (fraction 0..1 never decreases, text for the loading screen).
 signal load_progress(fraction: float, text: String)
 ## The background load ended: OK, or why the region could not be loaded.
@@ -90,7 +97,16 @@ var _step_text := ""
 
 
 func _ready() -> void:
+	add_to_group("tile_world")
 	var dir := OS.get_environment("OMNIABUS_TILE")
+	# The tile store (ADR 0019): a line or tile start from the menu, or OMNIABUS_START for tools.
+	# OMNIABUS_TILE (debug-only region dirs for the synthetic fixtures) wins.
+	var place: Dictionary = Game.start_place if StoreStart.is_store_place(Game.start_place) else StoreStart.from_env()
+	if dir.is_empty() and StoreStart.is_store_place(place):
+		store_place = place
+		async_load = true
+		_load_in_background("", "")
+		return
 	if dir.is_empty() and Game.start_place.has("tile_dir"):
 		dir = Game.start_place.tile_dir
 	if dir.is_empty():
@@ -178,6 +194,15 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 	# Only the ticker runs while paused: this node and its layers (structures, signals) stay paused.
 	_ticker = _Ticker.new()
 	add_child(_ticker)
+	if not store_place.is_empty():
+		var problem: String = await _prepare_store()
+		if _left:
+			return
+		if not problem.is_empty():
+			load_error_text = problem
+			_report(0.0, problem)
+			_fail_later(ERR_CANT_ACQUIRE_RESOURCE, "tile store")
+			return
 	var err := _open_region(dir, anchor_tile)
 	if err != OK:
 		_report(0.0, "Lade Region …")
@@ -278,6 +303,8 @@ func _load_in_background(dir: String, anchor_tile: String) -> void:
 		if await _next_frame(): return
 	print("road/building collision near the start: %d meshes while loading, %d after in %d ms (%d tiles later)"
 		% [near_jobs, left, (Time.get_ticks_usec() - t) / 1000, _collision_tiles.size()])
+	if not store_start.is_empty():  # the rest of the needed set follows in the background (§6 step 4)
+		_start_streaming()
 	_end_background(OK)
 
 
@@ -374,15 +401,42 @@ func _begin_region(dir: String, anchor_tile: String) -> Error:
 	return err
 
 
+## Resolves the store start and downloads its load set (ADR 0019 §6 step 3), reporting progress
+## below TILES_FROM. "" or the problem (German, for the loading screen).
+func _prepare_store() -> String:
+	var sync := get_node("/root/WorldSync")
+	_report(0.0, "Kartendaten werden geprüft …")
+	store_start = await StoreStart.resolve(store_place, sync)
+	if _left or not store_start.error.is_empty():
+		return store_start.error
+	var problem: String = await StoreStart.install(sync, store_start.load, store_start.start_tile,
+		func(done: int, total: int, bytes: int, total_bytes: int) -> void:
+			if total > 0:
+				_report(TILES_FROM * float(done) / total, "Karte wird heruntergeladen … %d/%d Kacheln · %.1f / %.1f MB"
+					% [done, total, bytes / 1e6, total_bytes / 1e6]))
+	return problem
+
+
 ## Opens the region and its view from the anchor tile (the sky clock and the attribution read it
 ## in their _ready).
 func _open_region(dir: String, anchor_tile: String) -> Error:
 	_t0 = Time.get_ticks_usec()
-	region = WorldRegion.open(dir)
+	if not store_start.is_empty():
+		region = WorldRegion.from_store(get_node("/root/WorldSync").store(), store_start.load, store_start.variant,
+			store_start.stops)
+		anchor_tile = store_start.start_tile
+	else:
+		region = WorldRegion.open(dir)
 	if region == null:
 		return WorldRegion.last_error
 	var ids := region.tile_ids()
 	anchor = anchor_tile if anchor_tile in ids else region.spawn_tile()
+	if not store_start.is_empty():
+		var store: TileStore = get_node("/root/WorldSync").store()
+		store.set_scene_set(ids)  # never replaced while loaded (ADR 0019 §4.6)
+		store.set_session_tiles(store_start.load + store_start.prefetch + store_start.corridor_rest)
+		for id in ids:
+			store.used(id)
 	tile = region.view(anchor)
 	if tile.is_empty():
 		return ERR_FILE_CORRUPT
@@ -394,13 +448,21 @@ func _open_region(dir: String, anchor_tile: String) -> Error:
 func _read_lamps() -> void:
 	# Lamps of all tiles in the scene frame: one set of street lights, and the glow on a tile's
 	# ground also comes from its neighbours' lamps near the edge.
-	_lamps = PackedFloat32Array()
-	_lamp_tiles = 0
+	_tile_lamps = {}
 	for id in region.tile_ids():
 		var records := _lamp_records(id)
 		if records.size() > 0:
-			_lamp_tiles += 1
-			_lamps.append_array(transform_lamps(records, region.transform(anchor, id)))
+			_tile_lamps[id] = transform_lamps(records, region.transform(anchor, id))
+	_rebuild_lamps()
+
+
+## _lamps, _lamp_cells and _lamp_tiles from the per-tile lamps (main thread, or before any worker
+## reads them).
+func _rebuild_lamps() -> void:
+	_lamps = PackedFloat32Array()
+	for id: String in _tile_lamps:
+		_lamps.append_array(_tile_lamps[id])
+	_lamp_tiles = _tile_lamps.size()
 	_lamp_cells = lamp_cells(_lamps)
 
 
@@ -436,7 +498,13 @@ func _setup_steps() -> Array[Callable]:
 
 ## After the last tile: street lights, stops, the route line; ground masks start next frame.
 func _end_region() -> void:
-	if _lamp_tiles > 0:
+	if not store_start.is_empty():  # per tile: streamed tiles add and drop theirs
+		_street_lights = preload("res://world/street_lights.gd").new()
+		_street_lights.name = "StreetLights"
+		add_child(_street_lights)
+		for id: String in _tile_lamps:
+			_street_lights.add_tile(id, _tile_lamps[id])
+	elif _lamp_tiles > 0:
 		var lights := preload("res://world/street_lights.gd").new()
 		lights.name = "StreetLights"
 		add_child(lights)
@@ -579,6 +647,7 @@ func _finish_jobs(p: Dictionary) -> Array:
 		var t := Time.get_ticks_usec()
 		_pending_nodes.erase(node)
 		add_child(node)
+		_scene_tiles[id] = node
 		_apply_surface_map(node, p.surface)
 		var body := StaticBody3D.new()
 		body.name = "TerrainCollision"
@@ -641,6 +710,7 @@ func _load_objects(id: String, meta: Dictionary, node: Node3D) -> void:
 	var layer := ObjectLayer.create(objects, keys if keys is Array else [], id, signals)
 	node.add_child(layer)
 	_object_stops.merge(layer.linked_stops)
+	_tile_object_stops[id] = layer.linked_stops.keys()
 
 
 ## Axis-aligned x/z rectangle of the tile's bounds moved by `xf` (the ground mask needs world x/z).
@@ -822,7 +892,7 @@ static func _arr3(v: Vector3) -> PackedFloat32Array:
 ## Decodes `terrain.bin` into `heights` (resized in place). Worker-thread safe.
 func _decode_terrain(meta: Dictionary, stored: PackedByteArray, heights: PackedFloat32Array) -> Error:
 	var t: Dictionary = meta.get("terrain", {})
-	var encoding: String = TERRAIN_ENCODINGS.get(region.format_version, "")
+	var encoding: String = TERRAIN_ENCODINGS.get(region.tile_format(str(meta.get("id", ""))), "")
 	if t.get("encoding") != encoding:
 		push_error("terrain encoding %s, expected %s" % [t.get("encoding"), encoding])
 		return ERR_FILE_UNRECOGNIZED
@@ -1871,6 +1941,15 @@ func _stop_pole_positions() -> Dictionary:
 
 
 func _build_stops() -> void:
+	var holder: Node3D = self
+	if not store_start.is_empty():  # a store start re-stitches: its stops are rebuilt as a group
+		var old := get_node_or_null("Stops")
+		if old:
+			old.name = "StopsOld"
+			old.queue_free()
+		holder = Node3D.new()
+		holder.name = "Stops"
+		add_child(holder)
 	var pole_mat := StandardMaterial3D.new()
 	pole_mat.albedo_color = Color(0.55, 0.55, 0.55)
 	var poles := _stop_pole_positions()
@@ -1887,7 +1966,7 @@ func _build_stops() -> void:
 		pole.mesh = mesh
 		pole.material_override = pole_mat
 		pole.position = p + Vector3(0, 1.3, 0)
-		add_child(pole)
+		holder.add_child(pole)
 		var sign_label := Label3D.new()
 		sign_label.text = "H"
 		sign_label.font_size = 140
@@ -1897,7 +1976,7 @@ func _build_stops() -> void:
 		sign_label.outline_size = 36
 		sign_label.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 		sign_label.position = p + Vector3(0, 2.75, 0)
-		add_child(sign_label)
+		holder.add_child(sign_label)
 		var name_label := Label3D.new()
 		name_label.text = stop.name
 		name_label.font_size = 48
@@ -1905,11 +1984,13 @@ func _build_stops() -> void:
 		name_label.outline_size = 10
 		name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		name_label.position = p + Vector3(0, 3.4, 0)
-		add_child(name_label)
+		holder.add_child(name_label)
 
 
 func _build_route_line() -> void:
 	# Debug aid: the bus route as a yellow line slightly above the road.
+	if is_instance_valid(_route_line):
+		_route_line.queue_free()
 	var im := ImmediateMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1929,6 +2010,9 @@ func _place_bus() -> void:
 	if bus_path.is_empty():
 		return
 	var bus := get_node(bus_path) as Node3D
+	if not store_start.is_empty():
+		_place_bus_from_store(bus)
+		return
 	# A start place is given in the frame of its tile, which is the anchor (scene) frame.
 	if Game.start_place.has("position") and Game.start_place.get("tile_dir", "") != "" \
 			and str(Game.start_place.get("tile", anchor)) == anchor:
@@ -1947,6 +2031,29 @@ func _place_bus() -> void:
 	bus.global_transform = xf
 
 
+## Store start: the first stop of the chosen direction; a free (tile) start waits at the stop
+## nearest the tile centre. Without any stop the bus is frozen where it is (fly mode looks around).
+func _place_bus_from_store(bus: Node3D) -> void:
+	if store_start.kind == "line" and not tile.get("routes", []).is_empty() and not tile.routes[0].stops.is_empty():
+		var route: Dictionary = tile.routes[0]
+		var s: Array = tile.stops[route.stops[0]].position
+		var pose := StoreStart.pose_at_stop(route, Vector3(s[0], s[1], s[2]))
+		bus.global_transform = Transform3D(Basis(Vector3.UP, pose.heading), pose.position)
+		_set_destination(bus, store_start.ref, store_start.towards)
+		return
+	var best: Variant = null
+	for stop: Dictionary in tile.get("stops", []):
+		if str(stop.get("role", "stop")) != "stop":
+			continue
+		var p := Vector3(stop.position[0], stop.position[1], stop.position[2])
+		if best == null or Vector2(p.x, p.z).length() < Vector2(best.x, best.z).length():
+			best = p
+	if best != null:
+		bus.global_transform = Transform3D(Basis.IDENTITY, best + Vector3(0.0, 0.4, 0.0))
+	elif bus is RigidBody3D:
+		(bus as RigidBody3D).freeze = true
+
+
 static func _set_destination(bus: Node, line: String, towards: String) -> void:
 	if bus.has_method("set_destination"):
 		bus.set_destination(line, towards)
@@ -1954,3 +2061,301 @@ static func _set_destination(bus: Node, line: String, towards: String) -> void:
 
 func attribution_text() -> String:
 	return "\n".join(tile.get("attribution", []))
+
+
+# --- Streaming (ADR 0019 §4.5, §4.6) ----------------------------------------------------------
+## A store start keeps loading: when the bus or the fly-mode ghost enters another z14 tile, the
+## needed set is recomputed, the download queue re-prioritised, installed tiles of the load set
+## are built in the background (worker thread + small main-thread jobs, no pause) and tiles outside
+## both 5×5 rings are freed. The route is re-stitched whenever a tile joins or leaves (it stays
+## open at a tile that is not loaded yet).
+
+signal route_changed  ## tile.routes / tile.stops were re-stitched (a tile joined or left)
+signal stream_changed  ## the corner indicator or the early warning has something new
+
+const STREAM_INTERVAL := 0.5  # s between checks of the bus/ghost tile
+const STREAM_BUDGET_USEC := 4000  # main-thread work per frame for joining tiles
+const KEEP_RING := 2  # tiles stay loaded within the 5×5 around the bus and the ghost
+
+var streaming := false
+var _street_lights: Node3D
+var _scene_tiles := {}  # tile id -> Tile node: the loaded scene set (§4.6)
+var _tile_object_stops := {}  # tile id -> OSM ids of its stop poles from objects.bin
+var _stream_t := 0.0
+var _bus_tile := Vector2i(-1, -1)
+var _focus_tile := Vector2i(-1, -1)
+var _route_index := 0
+var _last_focus_pos := Vector3.INF
+var _needed := {"load": [], "prefetch": [], "corridor_rest": []}  # ids
+var _build_queue: Array[String] = []
+var _building := ""  # tile on the worker or running its jobs
+var _build_jobs: Array = []
+var _failed := {}  # tile id -> reason (downloader)
+var missing := []  # ids of the load set or corridor that cannot be had (early warning)
+
+
+## The loaded scene set (ADR 0019 §4.6): ids of the tiles whose nodes exist.
+func scene_set() -> Array:
+	return _scene_tiles.keys()
+
+
+func _start_streaming() -> void:
+	streaming = true
+	var d: TileDownloader = get_node("/root/WorldSync").downloader()
+	d.tile_ready.connect(_on_tile_ready)
+	d.tile_failed.connect(_on_tile_failed)
+	_route_index = store_start.route_index
+	if store_start.kind == "line":  # kept current from the menu afterwards (§4.3)
+		get_node("/root/WorldSync").remember_line_tiles(NeededSet.ids(store_start.corridor))
+	_bus_tile = NeededSet.tile(store_start.start_tile)
+	_focus_tile = _bus_tile
+	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}
+	d.set_wanted([[store_start.load, TileDownloader.PRIO_LOAD], [store_start.prefetch, TileDownloader.PRIO_PREFETCH],
+		[store_start.corridor_rest, TileDownloader.PRIO_CORRIDOR]])
+	_update_missing()
+
+
+func _process(delta: float) -> void:
+	if not streaming:
+		return
+	_stream_build_step()
+	_stream_t += delta
+	if _stream_t >= STREAM_INTERVAL:
+		_stream_check(_stream_t)
+		_stream_t = 0.0
+
+
+## The z14 tile under a scene position (the anchor tile's ENU frame on a sphere: metres of error
+## a few km out, enough to tell tiles apart).
+func scene_tile(pos: Vector3) -> Vector2i:
+	var o: Dictionary = tile.get("origin", {})
+	if o.is_empty():
+		return Vector2i(-1, -1)
+	var lat := float(o.lat) + rad_to_deg(-pos.z / Geo.A)
+	var lon := float(o.lon) + rad_to_deg(pos.x / (Geo.A * cos(deg_to_rad(float(o.lat)))))
+	return StoreStart.lonlat_tile(lon, lat)
+
+
+func _stream_check(dt: float) -> void:
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	var f := focus_node()
+	if bus == null or f == null:
+		return
+	var bus_tile := scene_tile(to_local(bus.global_position))
+	var fp := to_local(f.global_position)
+	var focus_tile := scene_tile(fp)
+	var speed := 0.0 if _last_focus_pos == Vector3.INF else Vector2(fp.x - _last_focus_pos.x, fp.z - _last_focus_pos.z).length() / dt
+	var heading := 0.0
+	if _last_focus_pos != Vector3.INF and speed > 0.5:
+		heading = atan2(fp.x - _last_focus_pos.x, -(fp.z - _last_focus_pos.z))
+	else:
+		var fwd := -f.global_transform.basis.z
+		heading = atan2(fwd.x, -fwd.z)
+	_last_focus_pos = fp
+	if bus_tile == _bus_tile and focus_tile == _focus_tile:
+		return
+	if bus_tile != _bus_tile:
+		_route_index = NeededSet.advance_route_index(store_start.corridor, _route_index, bus_tile)
+	_bus_tile = bus_tile
+	_focus_tile = focus_tile
+	var sets := NeededSet.compute(bus_tile, focus_tile, heading, speed, store_start.corridor, _route_index)
+	_needed = {"load": NeededSet.ids(sets.load), "prefetch": NeededSet.ids(sets.prefetch),
+		"corridor_rest": NeededSet.ids(sets.corridor_rest)}
+	var sync := get_node("/root/WorldSync")
+	sync.downloader().set_wanted([[_needed.load, TileDownloader.PRIO_LOAD], [_needed.prefetch, TileDownloader.PRIO_PREFETCH],
+		[_needed.corridor_rest, TileDownloader.PRIO_CORRIDOR]])
+	sync.store().set_session_tiles(_needed.load + _needed.prefetch + _needed.corridor_rest)
+	for id: String in _needed.load:
+		_queue_build(id)
+	_unload_far()
+	_update_missing()
+
+
+func _queue_build(id: String) -> void:
+	var store: TileStore = get_node("/root/WorldSync").store()
+	if _scene_tiles.has(id) or id == _building or id in _build_queue or not store.is_local(id):
+		return
+	_build_queue.append(id)
+
+
+func _on_tile_ready(id: String) -> void:
+	_failed.erase(id)
+	if id in _needed.load:
+		_queue_build(id)
+	_update_missing()
+	stream_changed.emit()
+
+
+func _on_tile_failed(id: String, reason: String) -> void:
+	_failed[id] = reason
+	_update_missing()
+
+
+## One frame of joining tiles: start the next prepare, collect a finished one, run its jobs within
+## STREAM_BUDGET_USEC. Unloading waits until no tile is being built.
+func _stream_build_step() -> void:
+	var t0 := Time.get_ticks_usec()
+	if not _building.is_empty() and _build_jobs.is_empty():
+		if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_build_jobs = _finish_jobs(_prepared)
+		_prepared = {}
+	while not _build_jobs.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_USEC:
+		var job: Array = _build_jobs.pop_front()
+		var err: Error = (job[0] as Callable).call()
+		if err != OK:
+			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
+			_build_jobs.clear()
+			_scene_tiles.erase(_building)
+	if not _building.is_empty() and _build_jobs.is_empty():
+		var joined := _building
+		_building = ""
+		_tile_joined(joined)
+		return
+	if _building.is_empty() and not _build_queue.is_empty() and _task < 0:
+		var id: String = _build_queue.pop_front()
+		if not id in _needed.load:
+			return
+		var sync := get_node("/root/WorldSync")
+		var store: TileStore = sync.store()
+		if region.add_tiles(store, [id]).is_empty():
+			return
+		store.set_scene_set(_scene_tiles.keys() + [id])
+		store.used(id)
+		var records := _lamp_records(id)
+		if records.size() > 0:
+			_tile_lamps[id] = transform_lamps(records, region.transform(anchor, id))
+			_rebuild_lamps()
+			if _street_lights:
+				_street_lights.add_tile(id, _tile_lamps[id])
+		_building = id
+		_ground_focus = _ground_points()
+		_start_prepare(id)
+
+
+func _tile_joined(id: String) -> void:
+	if not _scene_tiles.has(id):  # its jobs failed: give the slot back
+		region.remove_tiles([id])
+		_drop_tile_lamps(id)
+		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
+		return
+	_refresh_view()
+	_update_missing()
+
+
+## Frees the tiles outside both 5×5 rings (bus and ghost), then promotes their waiting versions.
+func _unload_far() -> void:
+	if not _building.is_empty() or _ground_task >= 0:
+		return  # next check
+	var gone: Array[String] = []
+	for id: String in _scene_tiles.keys():
+		var t := NeededSet.tile(id)
+		var near_bus := absi(t.x - _bus_tile.x) <= KEEP_RING and absi(t.y - _bus_tile.y) <= KEEP_RING
+		var near_focus := absi(t.x - _focus_tile.x) <= KEEP_RING and absi(t.y - _focus_tile.y) <= KEEP_RING
+		if not near_bus and not near_focus:
+			_unload_tile(id)
+			gone.append(id)
+	if gone.is_empty():
+		return
+	var store: TileStore = get_node("/root/WorldSync").store()
+	store.promote_pending(_scene_tiles.keys())
+	_refresh_view()
+
+
+func _unload_tile(id: String) -> void:
+	var node: Node3D = _scene_tiles[id]
+	_scene_tiles.erase(id)
+	if _ground.has(id):
+		var g: Dictionary = _ground[id]
+		if g.get("builder") != null:
+			(g.builder as GroundBuilder).release()
+		_ground.erase(id)
+		_ground_col_jobs = _ground_col_jobs.filter(func(j: Array) -> bool: return j[0] != g)
+	_collision_tiles = _collision_tiles.filter(func(j: Array) -> bool: return j[2] != node)
+	_collision_jobs = _collision_jobs.filter(func(j: Array) -> bool: return j[2] != node)
+	_mask_tiles = _mask_tiles.filter(func(j: Array) -> bool: return j[0] != node)
+	if structures:
+		structures.unregister_tile(node)
+	if signals:
+		signals.remove_tile(id)
+	for osm: Variant in _tile_object_stops.get(id, []):
+		_object_stops.erase(osm)
+	_tile_object_stops.erase(id)
+	_drop_tile_lamps(id)
+	node.queue_free()
+	region.remove_tiles([id])
+
+
+func _drop_tile_lamps(id: String) -> void:
+	if _tile_lamps.erase(id):
+		_rebuild_lamps()
+	if _street_lights:
+		_street_lights.remove_tile(id)
+
+
+## Re-stitches the view after the scene set changed: the route grows into joined tiles (same
+## start, so the distance already driven stays valid), stops and the route line follow.
+func _refresh_view() -> void:
+	var view := region.view(anchor)
+	if view.is_empty():
+		return
+	tile = view
+	_build_stops()
+	_build_route_line()
+	if route_inconsistent():  # neighbours from different snapshots: their updates first (§4.8)
+		var r: Dictionary = tile.routes[0]
+		var store: TileStore = get_node("/root/WorldSync").store()
+		var ids := [r.end_tile, r.next_tile].filter(func(id: String) -> bool:
+			return store.status(id) == TileStore.Status.OUTDATED)
+		get_node("/root/WorldSync").downloader().want(ids, TileDownloader.PRIO_LOAD)
+	route_changed.emit()
+	stream_changed.emit()
+
+
+## Whether the route ends at a loaded tile without a matching piece ("Route data inconsistent").
+func route_inconsistent() -> bool:
+	return not tile.get("routes", []).is_empty() and tile.routes[0].get("end", "") == "inconsistent"
+
+
+## Tiles of the load set (and of the corridor) that cannot be had right now: not built, too new,
+## or missing while offline / after a failed download (ADR 0019 §4.5 early warning). Free driving
+## and fly mode warn only for the load set.
+func _update_missing() -> void:
+	var sync := get_node("/root/WorldSync")
+	var store: TileStore = sync.store()
+	var check: Array = _needed.load.duplicate()
+	if store_start.kind == "line":
+		for t: Vector2i in store_start.corridor:
+			check.append(NeededSet.id(t))
+	var out := []
+	for id: String in check:
+		if id in out or store.is_local(id):
+			continue
+		var st := store.status(id)
+		if st in [TileStore.Status.UNAVAILABLE, TileStore.Status.TOO_NEW] \
+				or (st == TileStore.Status.MISSING and (_failed.has(id) or sync.is_offline() or sync.downloader().offline)):
+			out.append(id)
+	if out != missing:
+		missing = out
+		stream_changed.emit()
+
+
+## For the HUD (ADR 0019 §4.5): {downloading: bool, tiles, bytes, total_bytes, missing: int,
+## missing_m: distance from the bus to the nearest missing tile (m, INF if none), inconsistent}.
+func stream_status() -> Dictionary:
+	var out := {"downloading": false, "tiles": 0, "bytes": 0, "total_bytes": 0, "missing": missing.size(), "missing_m": INF,
+		"inconsistent": route_inconsistent()}
+	if not streaming:
+		return out
+	var p: Dictionary = get_node("/root/WorldSync").downloader().progress()
+	out.downloading = p.tiles > 0
+	out.tiles = p.tiles
+	out.bytes = p.bytes
+	out.total_bytes = p.total_bytes
+	var size := NeededSet.tile_size_m(_bus_tile.y)
+	for id: String in missing:
+		var t := NeededSet.tile(id)
+		out.missing_m = minf(out.missing_m, maxf(0.0, (Vector2(t - _bus_tile).length() - 0.5) * size))
+	return out
