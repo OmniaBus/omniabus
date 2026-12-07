@@ -24,6 +24,7 @@ var look_button: Button  # = primary_button
 var catalogue: LineCatalogue
 var _hits: Array = []  # search results: {text, at: Vector2 (z14), tiles?: Array}
 var _lines_by_tile := {}  # Vector2i -> Array of line labels (built once the catalogue is loaded)
+var _shown_before := false
 var _stops: Array = []  # [folded name, name, z14 position] per distinct stop name (built once)
 
 
@@ -72,10 +73,10 @@ func _build() -> void:
 	download_button = add_action("Herunterladen", download_selected)
 	remove_button = add_action("Entfernen", remove_selected)
 	look_button = set_primary("Hier umsehen", look_here)
-	data.synced.connect(_on_data_changed)
+	data.synced.connect(_on_synced)
 	data.failed.connect(_on_failed)
-	data.tile_ready.connect(_on_tile_ready)
-	data.downloads_idle.connect(_on_data_changed)
+	data.tile_ready.connect(_on_tile_ready)  # single tiles: no full snapshot
+	data.downloads_idle.connect(_on_downloads_idle)
 	_center_on_data()
 	show_tile(Vector2i(-1, -1))
 	_load_catalogue()
@@ -85,8 +86,22 @@ func default_focus() -> Control:
 	return map
 
 
+## Back on the map (e.g. after "Cache leeren" in the settings): re-read the data. The first show
+## follows _build, which read it already.
 func on_shown() -> void:
+	if _shown_before:
+		_on_data_changed()
+	_shown_before = true
+
+
+func _on_synced() -> void:
+	if map != null:
+		map.reload_overview()
 	_on_data_changed()
+
+
+func _on_downloads_idle() -> void:
+	show_tile(map.selected)
 
 
 func _on_failed(_reason: String) -> void:

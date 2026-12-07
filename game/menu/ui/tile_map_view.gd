@@ -27,7 +27,9 @@ const OVERVIEW_LEVELS := [6, 10]
 const ZOOM_TILE := 14
 const CELL := 16  # tiles per snapshot bucket side (one z10 cell)
 const AGGREGATE_BELOW := 2.0  # px per tile: below, one rectangle per cell instead of per tile
-const TEXTURE_CACHE := 128  # overview textures kept
+const TEXTURE_CACHE := 192  # overview textures kept (more than MAX_RASTERS: no eviction within one view)
+const MAX_RASTERS := 160  # rasters drawn at most; more = zoomed out beyond the layer (plain background)
+const Z10_FROM := 6.0  # px per tile from which the z10 level is drawn (96 px per raster) if it fits
 const LOADS_PER_FRAME := 6  # overview rasters decoded per frame
 ## Status order for a cell drawn as one rectangle (first wins).
 const CELL_PRIORITY := ["outdated", "current", "pending", "retired", "missing", "too_new"]
@@ -94,8 +96,10 @@ func _ready() -> void:
 	focus_exited.connect(queue_redraw)
 
 
-## Re-reads the tiles, the country rectangles and the overview after new data (sync, download,
-## removal) and redraws. Drawing uses this snapshot only: the data layer is not asked per frame.
+## Re-reads the tiles and the country rectangles after new data (sync, cache cleared) and redraws.
+## Drawing uses this snapshot only: the data layer is not asked per frame. Single tiles that
+## change (downloads, removals) go through update_tiles(); a new overview layer through
+## reload_overview().
 func refresh() -> void:
 	_snapshot()
 	countries.clear()
@@ -106,6 +110,11 @@ func refresh() -> void:
 				countries[c] = r
 	for c: String in catalogue_extents:
 		countries[c] = countries[c].merge(catalogue_extents[c]) if countries.has(c) else catalogue_extents[c]
+	queue_redraw()
+
+
+## Drops the cached overview rasters (a sync may have brought a new overview layer).
+func reload_overview() -> void:
 	_textures.clear()
 	_texture_order.clear()
 	queue_redraw()
@@ -300,23 +309,31 @@ func _draw() -> void:
 func _draw_overview(view: Rect2) -> bool:
 	if data == null or not data.has_overview():
 		return false
-	# A z10 raster covers 16 z14 tiles in 256 px: native at 16 px per tile. Below ~3 px per tile
-	# the z6 level (256 z14 tiles per raster) is sharper and far fewer rasters.
-	var level: int = OVERVIEW_LEVELS[1] if zoom >= 3.0 else OVERVIEW_LEVELS[0]
 	_loads_left = LOADS_PER_FRAME
-	var span := float(1 << (ZOOM_TILE - level))  # z14 tiles per raster
-	var x0 := floori(view.position.x / span)
-	var y0 := floori(view.position.y / span)
-	var x1 := floori(view.end.x / span)
-	var y1 := floori(view.end.y / span)
-	if (x1 - x0 + 1) * (y1 - y0 + 1) > 400:
+	var r := overview_rasters(view, zoom)
+	if r.is_empty():
 		return true  # zoomed far out beyond the layer: plain sea background
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			var tex := _overview_texture(level, x, y)
+	var span := float(1 << (ZOOM_TILE - int(r.level)))
+	for y in range(r.from.y, r.to.y + 1):
+		for x in range(r.from.x, r.to.x + 1):
+			var tex := _overview_texture(r.level, x, y)
 			if tex != null:
 				draw_texture_rect(tex, Rect2(to_screen(Vector2(x, y) * span), Vector2.ONE * span * zoom), false)
 	return true
+
+
+## Which overview rasters cover `view`: {level, from, to (inclusive)}; {} if even the coarse level
+## needs more than MAX_RASTERS. A z10 raster covers 16 z14 tiles in 256 px (native at 16 px per
+## tile) and is used from Z10_FROM px per tile if its rasters fit; else the z6 level (256 tiles
+## per raster). At most MAX_RASTERS < TEXTURE_CACHE: one view never evicts its own rasters.
+static func overview_rasters(view: Rect2, px_per_tile: float) -> Dictionary:
+	for level: int in ([OVERVIEW_LEVELS[1], OVERVIEW_LEVELS[0]] if px_per_tile >= Z10_FROM else [OVERVIEW_LEVELS[0]]):
+		var span := float(1 << (ZOOM_TILE - level))
+		var from := Vector2i(floori(view.position.x / span), floori(view.position.y / span))
+		var to := Vector2i(floori(view.end.x / span), floori(view.end.y / span))
+		if (to.x - from.x + 1) * (to.y - from.y + 1) <= MAX_RASTERS:
+			return {"level": level, "from": from, "to": to}
+	return {}
 
 
 func _overview_texture(z: int, x: int, y: int) -> Texture2D:

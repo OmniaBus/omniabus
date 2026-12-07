@@ -335,6 +335,17 @@ func test_overview_textures_are_bounded_and_loaded_a_few_per_frame() -> void:
 	assert_true(map._overview_texture(10, -1, 3) == null and map._overview_texture(6, 64, 0) == null, "outside the grid")
 	map._loads_left = 0
 	assert_true(map._overview_texture(10, 501, 301) == null, "no loads left this frame: later")
+	# Whatever the window and zoom: the rasters of one view fit the cache (no evict/reload loop).
+	assert_true(TileMapView.MAX_RASTERS < TileMapView.TEXTURE_CACHE)
+	for px in [Vector2(1920, 1080), Vector2(2560, 1440), Vector2(800, 500)]:
+		for z in [0.25, 0.6, 2.0, 5.9, 6.0, 9.0, 16.0, 96.0]:
+			var r := TileMapView.overview_rasters(Rect2(Vector2(8000, 5000), px / z), z)
+			if not r.is_empty():
+				var n: int = (r.to.x - r.from.x + 1) * (r.to.y - r.from.y + 1)
+				assert_true(n <= TileMapView.MAX_RASTERS, "%s at %s px/tile: %d rasters" % [px, z, n])
+	var hd := TileMapView.overview_rasters(Rect2(Vector2(8000, 5000), Vector2(2560, 1440) / 6.0), 6.0)
+	assert_eq(hd.level, 6, "too many z10 rasters for 1440p at 6 px/tile: the z6 level instead")
+	assert_eq(TileMapView.overview_rasters(Rect2(Vector2(8000, 5000), Vector2(1920, 1080) / 16.0), 16.0).level, 10)
 
 
 func test_settings_from_the_pause_menu_have_no_diagnostics() -> void:
