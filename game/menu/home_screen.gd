@@ -3,7 +3,7 @@ extends MenuScreen
 ## features add their entry with add_entry() before the screen is pushed (main_menu.gd).
 ## Below the entries a banner tells the state of the map data (ADR 0019 §4.2): updating,
 ## offline with old data, no data at all, or "update the game". Entries marked with
-## require_data() (Karte) are disabled while there is no map data.
+## require_data() (Fahren, Karte) are disabled while there is no map data.
 
 ## LED matrix look over the sign: dark gaps between the "dots".
 const SIGN_SHADER := """
