@@ -4,7 +4,7 @@
   "Decisions" at the end). Open action for the maintainer: read GitHub's current Actions
   terms (§4, "GitHub terms").
 - **Partly superseded by [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)**
-  (proposed 2026-12-05): §2 (recipes, entries, folds, warming), §4 (build service,
+  (accepted 2026-12-07): §2 (recipes, entries, folds, warming), §4 (build service,
   client-triggered builds) and §5 (lazy shards) are replaced for now by one global tile index
   and build areas; §1 is kept with a weekly cadence, published through ADR 0019's head
   (`latest/index-1.json`); §3 is kept as amended by ADR 0019 §4.4 (prefetch instead of

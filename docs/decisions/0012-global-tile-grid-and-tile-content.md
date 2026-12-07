@@ -5,7 +5,7 @@
   tiles; see "Amendment by ADR 0017" at the end) and **by
   [ADR 0018](0018-unified-ground-surface.md)** (the "roads" migration step becomes a constrained
   ground part); region manifests and offline region packs as the delivery unit are
-  **superseded by [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)** (proposed:
+  **superseded by [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)** (accepted 2026-12-07:
   one global tile index with per-tile versions, offline pins per line)
 - **Date:** 2026-12-03 (extended the same day after maintainer feedback)
 - **Answers the open points of:** ADR 0006 (tile format details), ADR 0007 (global tile grid

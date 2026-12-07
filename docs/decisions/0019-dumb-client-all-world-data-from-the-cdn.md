@@ -1,9 +1,11 @@
 # ADR 0019: Dumb client — all world data from the CDN
 
-- **Status:** Proposed
-- **Date:** 2026-12-05
-- **Maintainer decisions:** 2026-12-05 (project memory `feature/cdn-client-adr/decisions`);
-  this ADR writes them out. Where it says [OPEN], the maintainer still decides.
+- **Status:** Accepted (2026-12-07, by the maintainer, with the additions of 2026-12-07:
+  overview render, developer source, start places, download size, diagnostics page,
+  rollout order, the catalogue/route split)
+- **Date:** 2026-12-05 (accepted 2026-12-07)
+- **Maintainer decisions:** 2026-12-05 and 2026-12-07 (project memory
+  `feature/cdn-client-adr/decisions`); this ADR writes them out.
 - **Builds on:** ADR 0006/0012 (z14 tiles, content-addressed parts, the importer decides and
   the game meshes), ADR 0013/0015 (packages, mod index), ADR 0016 (R2, `cdn.omniabus.org`,
   phase-1 trust model, immutable objects, GC), ADR 0017 §1 (line catalogue), §3 (rings),
@@ -208,6 +210,16 @@ weekly rebuild of Linz re-downloads one ~2 MB shard instead of 15 MB.
 
 ### 2. Line catalogue on the CDN
 
+**Catalogue vs per-tile routes.** There are two different things, built for different jobs.
+The **catalogue** is a separate file per country, extracted weekly from OSM route relations.
+It feeds the menus, the map and the availability check: which lines exist, their stops with
+names and positions, their variants, length, and which tiles they cross. It holds no road
+geometry. The **route pieces** that the bus actually drives (the lane-accurate polyline with
+lane offsets, and the stop positions on the kerb) live **in the tiles** (§4.8). They must
+match the built road geometry exactly (carriageway, junctions, bridges, the ground mesh), so
+they are produced by the same `build-tile` run and are rebuilt whenever the tile is. The
+game links the two by OSM relation and stop ids.
+
 - **Format:** `contract/line-catalogue` v0.1 unchanged (`omniabus-line-catalogue-index` +
   per-country `omniabus-line-catalogue`, `catalogue/0/…` keys, deterministic bytes). One
   **additive** field joins it while `format_version` stays `"0.1"`: an optional `climb_m`
@@ -220,7 +232,8 @@ weekly rebuild of Linz re-downloads one ~2 MB shard instead of 15 MB.
 - **Cadence:** weekly. `publish-catalogue.yml` in the importer runs on `schedule` (Mondays
   03:00 UTC) and on dispatch. It reads the extracts listed in `ci/catalogue.toml` (first:
   Austria, from openstreetmap.fr like `curated.toml` today; cross-border union as in the
-  contract). It uploads the files and publishes a new head (§1.3) with the new `catalogue`
+  contract). The same run renders the overview rasters from the same extracts (§5.5). It
+  uploads the files and publishes a new head (§1.3) with the new `catalogue` and `overview`
   and the unchanged `tiles`. If the snapshot equals the one in the live head's catalogue, it
   publishes nothing. Without a live head it stops before uploading (§1.1).
 - The catalogue and the tiles may come from **different OSM snapshots**. That is accepted:
@@ -229,9 +242,13 @@ weekly rebuild of Linz re-downloads one ~2 MB shard instead of 15 MB.
   - **local**: every tile in its `tiles` list (route + 1 ring) is installed in a version
     this game can load;
   - **downloadable**: every tile is local *or* in the index with `min_game` ≤ the game
-    version; the UI shows the download size (sum of the missing or outdated parts);
+    version;
   - **unavailable**: anything else (the UI says "not built yet").
 
+  **Download size** (shown as "34 MB, davon 12 MB lokal"): `bytes_total` = the sum of the
+  index part sizes of the current versions of all variant tiles; `bytes_local` = the part of
+  it already installed in that version (CURRENT or PENDING tiles). A download fetches
+  `bytes_total − bytes_local` at most (unchanged parts are copied locally, §4.1).
   Outdated local tiles count as available ("old tiles are OK"). Offline, "downloadable"
   turns into "needs download — offline". A line is as good as its best variant. Variants
   with the `gap` issue keep the "route incomplete in OSM" warning (ADR 0017 §1).
@@ -266,10 +283,13 @@ can be drawn with enough margin.
 
 ```
 on: workflow_dispatch  { areas: "linz" | "all" | "",  range: "14/8838-8847/5670-5678" | "",
+                         line: "linz:r1148642" | "" (area id : route_master or route relation),
                          publish: bool (default true), force: bool (rebuild unchanged sources) }
     schedule (weekly, Sunday 01:00 UTC) → areas with weekly = true, low priority
 
-plan      (no secrets)  tiles = ∪ areas ∪ range (range ≤ 5 000 tiles); drop tiles whose
+plan      (no secrets)  tiles = ∪ areas ∪ range ∪ line (range ≤ 5 000 tiles; line = the
+                        route + 1 ring tiles of all its variants, computed with the catalogue
+                        code from that area's extract); drop tiles whose
                         sources are unchanged unless force; chunk; output the matrix
 sources   (no secrets)  download every distinct extract once, verify .md5, cut per chunk
                         (chunk bbox + 2 km buffer) from each extract the chunk needs, merge, upload as artifacts
@@ -332,8 +352,23 @@ user://profile/driven.cfg   line id → {count, last}  ("driven before"), last-s
   version (same sha256), so only changed parts are downloaded.
 - `WorldRegion` gets a second source: `WorldRegion.from_store(store, tile_ids, variant)`
   builds the same `view(anchor)` from installed tiles plus the catalogue variant, using the
-  per-tile route contract of §4.8 instead of manifest `lines`. Region dirs (`OMNIABUS_TILE`,
-  `~/OmniaBus/data/tiles/*`) stay as a **developer override** and bypass the data layer.
+  per-tile route contract of §4.8 instead of manifest `lines`.
+- **Developer source.** `OMNIABUS_WORLD_SOURCE=file:///abs/dir` (or the command-line flag
+  `--world-source=<url>`) replaces `https://cdn.omniabus.org/` as the base of every world
+  request. The directory is laid out exactly like the CDN (`latest/index-1.json`, `index/1/…`,
+  `tiles/1/…`, `catalogue/0/…`, `overview/1/…`), with the same hashing and verification. It
+  is honoured only in debug builds, or in release builds together with the explicit flag
+  `--dev-world-source`; otherwise it is ignored with a log line. `http://localhost` URLs
+  follow the same rule (they replace today's `OMNIABUS_CDN_URL`). A developer source uses its
+  own cache root `user://world-dev/<first 12 hex of sha256(source URL)>/1/`, so its data and
+  its generation mark never mix with the CDN cache. The importer writes such a directory
+  with the same publish code (`omniabus-import publish-local <dir>`; the `simulate` job's
+  local remote, §3.2), and work package 1's mini-CDN fixture is one. It **replaces**
+  `OMNIABUS_TILE` and the start-place scan of `~/OmniaBus/data/tiles/*` and `user://tiles/*`
+  region dirs (`PlaceCatalog`): all are removed in work package 2 (`adopt_regions` still
+  reads `user://tiles/*` once to migrate it, §8). Test and perf tools pass
+  `OMNIABUS_WORLD_SOURCE` plus `OMNIABUS_START=line:<line id>/<variant relation>` or
+  `OMNIABUS_START=tile:14/<x>/<y>` (fly mode) instead of a region dir.
 
 #### 4.2 Start sync and offline rules
 
@@ -483,12 +518,12 @@ chunks, so the contract changes with the next tile format minor (`docs/formats/t
 
 | Module | API (signals in *italics*) |
 |---|---|
-| `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {generation, last_sync, online: bool, error}`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
+| `world/cdn/world_sync.gd` (`WorldSync`, autoload) | `sync()`, `state() -> {source, generation, generated, last_sync, online: bool, error}`, `check_reachable() -> {ok, ms, error}` (one head request), `disk_usage() -> {tiles, pending, index, catalogue, overview}` bytes, `clear_cache(keep_pins: bool)`, `index() -> TileIndex`, `catalogue() -> CatalogueSource`; *`synced`, `failed(reason)`, `offline_warning(last_sync)`* |
 | `world/cdn/tile_index.gd` (`TileIndex`) | `has(id)`, `entry(id) -> Dictionary`, `ids_in(rect, cc := [])`, `generation`; parses single-file and shard forms |
 | `world/cdn/tile_store.gd` (`TileStore`) | `status(id) -> CURRENT/OUTDATED/PENDING/MISSING/TOO_NEW/RETIRED/UNAVAILABLE` (RETIRED = installed and listed in `retired` (§1.3); MISSING = in the index, not installed; TOO_NEW = in the index but its `min_game` is above the game version, not installed; UNAVAILABLE = not in the index, not installed; PENDING = installed and a newer verified version waits in `pending/`), `installed_version(id)`, `paths(id)`, `promote_pending(loaded: Array)`, `evict(protect: Array)`, `pin(line_id, tiles)`, `unpin(line_id)`, `used(id)` |
 | `world/cdn/tile_downloader.gd` (`TileDownloader`) | `want(ids: Array, priority: int)`, `cancel_all()`, `progress() -> {tiles, bytes, total_bytes}`; *`tile_ready(id)`, `tile_failed(id, reason)`, `idle`* |
 | `world/cdn/needed_set.gd` (`NeededSet`) | §4.4 |
-| `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes: int}` |
+| `catalogue/line_availability.gd` (`LineAvailability`) | `variant_status(variant) -> {state: LOCAL/DOWNLOADABLE/UNAVAILABLE, missing: Array, bytes_total: int, bytes_local: int}` (§2) |
 
 `TileWorld` takes its tiles from `TileStore`, asks `TileDownloader` through `NeededSet` and exposes `scene_set()` (§4.6).
 The menus use only `WorldSync`, `TileStore`, `LineAvailability` and the existing `VehicleCatalog`
@@ -525,18 +560,21 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
   search (ADR 0017 fields), toggles "nur fahrbare" (default on), "offline verfügbar", "neu".
   Sort by ref (natural), name, length.
 - A row shows the ref badge in the line colour, the name, from – to, and a status chip:
-  "offline ✓" / "↓ 34 MB" / "nicht verfügbar" / "OSM-Route unvollständig ⚠".
+  "offline ✓" / "↓ 34 MB, davon 12 MB lokal" (§2) / "nicht verfügbar" / "OSM-Route
+  unvollständig ⚠".
 - The **line page** shows:
   - a line map: the overview background, the variant's tiles in status colours, stops as
     dots in route order;
-  - a direction selector;
+  - a direction selector (one entry per variant: "→ Jäger im Tal"); the drive starts at the
+    **first stop of the chosen direction**;
   - **line info**: length (`length_m`), stops (`stop_count`), est. time (`length_m / 5.5
     m/s` ≈ 20 km/h scheduled speed, rounded to 5 min), climb (`climb_m` or "—"), "schon
     gefahren (3×, zuletzt 2026-12-04)" or "**neu**". "New" means the line became drivable
     since the player last opened the picker.
 
-  Actions: "Offline verfügbar machen" / "Offline entfernen", and primary **"Weiter"** → start
-  stop → bus page.
+  Actions: "Offline verfügbar machen" / "Offline entfernen", and primary **"Weiter"** → bus
+  page. There is no stop picker and no list of all stops any more; a free start anywhere is
+  Karte → tile → "Hier umsehen" (fly mode, §5.1). Depots are not start places for now.
 
 #### 5.3 Bus page
 
@@ -558,18 +596,33 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 
 - Rasters `overview/1/<z>/<x>/<y>/<sha256>.webp` at z6 and z10, 256 px, named by an overview
   index `{format: "omniabus-overview-index", levels: {"6": {"6/x/y": {sha256, size}}, …}}`
-  that the head names. The importer renders them from OSM land use, water and a DEM
-  hillshade. No orthophotos (decided). A later far-horizon LOD in the game may reuse the
-  z10 level.
-- Style and extent are **[OPEN]** (proposal: Austria + neighbours at z10, the world at z6). It
-  is the lowest priority of work package 1. Until the overview index exists, the client
+  that the head names. **Decided style:** an own simple OSM render with four layers only —
+  water, forest, settlement (residential/commercial/industrial land use and building
+  density) and main roads (motorway to secondary) — on a neutral land colour. No hillshade,
+  no orthophotos (decided). A later far-horizon LOD in the game may reuse the z10 level.
+- **Extent and cadence:** z6 and z10 for the countries in `ci/catalogue.toml` (first:
+  Austria), rendered weekly by `publish-catalogue.yml` from the same extracts as the
+  catalogue (§2). It is the lowest priority of work package 1. Until the overview index exists, the client
   draws a plain background with one rectangle per country: the extent of the index tiles
   with that `cc`, merged with the `bbox` of that country's catalogue lines. The catalogue
   `regions` have no geometry.
 
+#### 5.6 Diagnose (settings)
+
+A page under Einstellungen → "Diagnose" (`WorldSync` APIs, §4.9):
+
+- data source (CDN or developer source, §4.1) and **CDN reachable** (result and latency of
+  one head request, "Jetzt prüfen");
+- head **generation** and its `generated` time, **last successful sync**, last error;
+- **disk use** split into tiles, pending, index, catalogue, overview, against the cap;
+- **"Cache leeren"**: deletes all tiles, pending versions and partial downloads except those
+  of offline lines (a second confirmation offers "inklusive Offline-Linien"); the head,
+  index and catalogue stay. Only available in the menu, never while a world scene runs.
+
 ### 6. Line, bus → session
 
-1. The player picks a line variant, a start stop and a bus.
+1. The player picks a line variant (direction) and a bus; the start stop is the variant's
+   first stop.
 2. `NeededSet.compute(start tile, start tile, heading of the first route segment, 0, corridor, route_index
    of the start stop's tile (§4.4))` runs.
 3. The loading screen waits until **load** is installed: promote pending, download missing.
@@ -596,10 +649,10 @@ merges into Fahren, and "Welt ansehen" becomes Karte → tap → fly.
 | Today | After |
 |---|---|
 | CDN release 2: `latest/world-1.json` → release index → manifest `8/138/88` → 24 tiles | Left in place, unchanged, until the new client is merged; then frozen (no new releases). It is **frozen** when work package 2 is merged. No game build that reads it has been released (0.1.x exists only as developer builds from `main`), so nothing outside development depends on it after the freeze; until then GC keeps the newest `world-1` release regardless of age. The 90-day retention clock starts at the freeze, not at the first `index-1` head. |
-| `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). The first dispatch builds 90 tiles and publishes `latest/index-1.json` generation 1. Parts that are byte-identical with release 2 are not uploaded again (same keys). |
+| `publish-world.yml` + `ci/curated.toml` | `build-tiles.yml` + `ci/build-areas.toml` (area `linz`). **Rollout order:** the first dispatch builds only line 38 (`line: "linz:r1148642"`, the route + 1 ring tiles of both variants) and publishes `latest/index-1.json` generation 1; then `publish-catalogue.yml` once (§1.1); then the rest of the area (`areas: "linz"`, 90 tiles; line 38's tiles are skipped as unchanged). Parts that are byte-identical with release 2 are not uploaded again (same keys). |
 | `RegionDownload`, `user://tiles/<id>/` | Removed from the start flow. After the first **successful** sync, `TileStore.adopt_regions()` moves every tile of `user://tiles/*/manifest.json` that is in the index into `user://world/1/tiles/…`: with `v` of the index entry if all part hashes match (current), else with `v: 0` (outdated but playable, updated by the normal rules). Only tiles the index does not list are deleted, and the region dir after it is emptied. Offline (no index yet) nothing is adopted or deleted: the old region dirs stay untouched until a sync succeeds, and since no index exists the start falls under the "no local head" error of §4.2. |
-| `PlaceCatalog` (start places from local tiles) | Start = line + stop from the catalogue. Developer region dirs (`OMNIABUS_TILE`, `~/OmniaBus/data/tiles`) keep a "Dev: Startorte" entry in debug builds only. |
-| Bundled Linz catalogue | Catalogue from the CDN (weekly). `OMNIABUS_CATALOGUE=<dir>` stays as an override. |
+| `PlaceCatalog` (start places from local tiles, every stop per direction) | Removed. Start = first stop of the chosen line direction (§5.2); free start via Karte + fly mode. `OMNIABUS_TILE` and the `~/OmniaBus/data/tiles` scan are replaced by the developer source (§4.1). |
+| Bundled Linz catalogue | Catalogue from the CDN (weekly), or from the developer source (§4.1), which replaces `OMNIABUS_CATALOGUE`. |
 | `official.toml` (Linz AG bus bundled) | Default bus only, Linz AG bus in the mod index (§7). |
 | Line browser "start only on a local place" (`line_start.gd`) | `LineAvailability` (§2) plus the needed set. |
 
@@ -612,22 +665,26 @@ packages 2 and 3 independent of a live CDN.
    - `ci/build-areas.toml`, `build-tiles.yml` (plan / sources / build / publish /
      simulate), the index merge and `v` rule, `ci/compat.toml`.
    - `publish-catalogue.yml` (weekly), the additive catalogue field `climb_m`.
-   - `retire-tiles`, GC update (heads as roots), overview rasters (last).
-   - Deliverables: the live `latest/index-1.json` with Linz, and a fixture generator that
-     writes a mini CDN tree (head + index + parts + catalogue) for the game tests.
+   - `retire-tiles`, GC update (heads as roots), overview rasters in `publish-catalogue.yml`
+     (last), `omniabus-import publish-local <dir>` (developer source, §4.1).
+   - Deliverables: the live `latest/index-1.json` (line 38 first, then Linz, §8), and a
+     fixture generator that writes a mini CDN tree (head + index + parts + catalogue) for
+     the game tests.
    - Contract: §1, §2, §3, and the per-tile route pieces of §4.8 (next tile format minor).
 2. **Game data layer**
    - `WorldSync`, `TileIndex` (single + shard form), `TileStore` (layout §4.1, swap rule,
      LRU, pins, `adopt_regions`), `TileDownloader`, `NeededSet`, `LineAvailability`.
    - `WorldRegion.from_store`, and `TileWorld` streaming via the needed set, the corner
      indicator and early warning.
-   - Tests against the fixture CDN (`OMNIABUS_CDN_URL`, http://localhost in debug builds).
+   - Developer source (§4.1) replacing `OMNIABUS_TILE`, `OMNIABUS_CDN_URL`,
+     `OMNIABUS_CATALOGUE` and `PlaceCatalog`; tools switch to `OMNIABUS_START`.
+   - Tests against the fixture CDN through the developer source.
    - Contract: §4.9 APIs, the §1 formats, §4.8 stitching.
 3. **Game menus**
    - Home entries, Karte (§5.1, with the overview fallback), the line picker and line page
      (§5.2), the bus page with turntable (§5.3), and mod actions plus updates (§5.4).
-   - Settings for cache size and countries, the offline warning/error screens (§4.2), and
-     bundling cleanup (§7).
+   - Settings for cache size and countries, the diagnostics page (§5.6), the offline
+     warning/error screens (§4.2), and bundling cleanup (§7).
    - Builds against stubs of the §4.9 APIs, then the real ones.
 
 Order of merging: (1) can go live first. Release 2 stays until (2) is merged, and (3) merges

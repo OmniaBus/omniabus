@@ -5,7 +5,7 @@
   **amended by [ADR 0017](0017-on-demand-tiles-and-line-catalogue.md)** (on-demand tiles;
   see "Amendment by ADR 0017" at the end); the world chain of §2 (`latest/world-1.json` →
   release index → region manifests) is **superseded by
-  [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)** (proposed: head
+  [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)** (accepted 2026-12-07: head
   `latest/index-1.json` → one global tile index)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN, attribution),
