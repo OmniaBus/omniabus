@@ -68,8 +68,8 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# Official vehicle packages fetched by tools/fetch_official_packages.py (pinned in
-# game/vehicles/official.toml), never committed.
+# Only the default bus is bundled (ADR 0019 §7); other vehicle packages are mods in
+# user://vehicles and never committed.
 /game/vehicles/*/
 !/game/vehicles/default/
 

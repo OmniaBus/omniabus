@@ -7,14 +7,13 @@ extends RefCounted
 ## country file is rejected as a whole. Country files are fetched on first use (decoded on a
 ## worker thread) and kept.
 ##
-##   var cat := LineCatalogue.new(LineCatalogue.default_source())
+##   var cat := LineCatalogue.new(WorldData.current().catalogue_source())  # the menus (ADR 0019)
 ##   var err := await cat.load_index()
 ##   var at := await cat.country("AT")   # {} with cat.last_error on failure
 
 const INDEX_FORMAT := "omniabus-line-catalogue-index"
 const FORMAT := "omniabus-line-catalogue"
 const FORMAT_VERSION := "0.1"
-const BUNDLED_DIR := "res://catalogue/bundled"
 const INDEX_FILE := "index.json"
 const MAX_RAW_SIZE := 256 * 1024 * 1024  # bytes of one decompressed country file
 const MAX_E6 := {"lat": 90000000, "lon": 180000000}
@@ -44,13 +43,6 @@ func _notification(what: int) -> void:
 
 func _init(from: CatalogueSource) -> void:
 	source = from
-
-
-## The catalogue to browse: the directory in OMNIABUS_CATALOGUE (development), else the small
-## catalogue bundled with the game. The CDN source plugs in here once the build service exists.
-static func default_source() -> CatalogueSource:
-	var dir := OS.get_environment("OMNIABUS_CATALOGUE")
-	return CatalogueSource.Local.new(dir if not dir.is_empty() else BUNDLED_DIR)
 
 
 ## Loads and checks the index. Returns "" or the error (also in last_error).

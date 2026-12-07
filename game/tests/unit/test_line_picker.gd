@@ -292,6 +292,16 @@ func test_bus_page_lists_buses_turns_and_starts() -> void:
 	assert_eq(game().settings.vehicle, page.vehicles[page.list.get_selected_items()[0]].id, "the bus is remembered")
 
 
+func test_bus_page_falls_back_when_the_saved_bus_is_gone() -> void:
+	set_env("OMNIABUS_BUS", "")
+	game().set_setting("vehicle", "omniabus.bus-linz-ag")  # a mod that is not installed
+	var page: MenuScreen = BusPage.new()
+	_stack().push(page)
+	await tree.process_frame
+	assert_true(page.status_label.text.begins_with("Bus nicht installiert — unter Mods herunterladen"), page.status_label.text)
+	assert_eq(page.vehicles[page.list.get_selected_items()[0]].id, VehicleCatalog.DEFAULT_ID, "the default bus is selected")
+
+
 func test_main_menu_fahren_opens_the_kept_picker_that_fits() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)

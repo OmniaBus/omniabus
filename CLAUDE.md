@@ -37,9 +37,9 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `tests/sim/test_lua_sandbox.cpp`. `tools/validate_bus_package.py` = JSON Schema check for tools/CI.
   Game version (SemVer, ADR 0015) = `application/config/version` in `project.godot` (0.1.0);
   manifests' `game_version` is checked against it (`src/package/semver.*`). Packages are found in
-  `res://vehicles/<dir>/` and `user://vehicles/<id>/` (`vehicles/vehicle_catalog.gd`, menu "Fahren" → Bus,
-  setting `vehicle`); official ones are pinned in `game/vehicles/official.toml` and fetched by
-  `tools/fetch_official_packages.py` (git-ignored). A package's `model` loads at runtime
+  `res://vehicles/default/` (the only bundled package, ADR 0019 §7) and `user://vehicles/<id>/` (`vehicles/vehicle_catalog.gd`,
+  menu "Fahren" → bus page, setting `vehicle`; a saved bus that is not installed falls back to the default with a notice).
+  The Linz AG bus is a normal mod from the mod index. A package's `model` loads at runtime
   (`bus/package_model.gd`). Headless load test: `godot --headless --path game -- --check-package
   <dir>` (`core/package_check.gd`); package repos use `.github/workflows/check-package.yml`.
   Reverse: D/N/R selector rules in `bus/gear_selector.gd` (R and R→D only at standstill with brake or parking
@@ -50,7 +50,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   validation, cache `user://mods/index.json` + ETag, offline = cache, no rollback to a lower `release`),
   `mods/mod_http.gd` (HTTPS only, no redirects, size cap, only header "User-Agent: OmniaBus/<version>";
   file:// and http://localhost only via the dev setting `mods_index_url`), `mods/package_archive.gd`
-  (zip safety rules shared with `fetch_official_packages.py` through the test vectors
+  (zip safety rules shared with `tools/package_archive.py` (CI unpack) through the test vectors
   `tests/fixtures/archives/vectors.json` — every new rule gets a vector; the index CI mirrors them), `mods/mod_resolver.gd` (one version per id, backtracking, cycles refused),
   `mods/mod_installer.gd` (sha256 before opening → unpack to `user://mods/staging` → manifest hash +
   `PackageCheck` → atomic rename into `user://vehicles/<id>/`, rollback; stamp `.omniabus-index.cfg`;

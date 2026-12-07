@@ -3,8 +3,8 @@
 #
 # Default (also what CI runs, no GPU and no local map data needed):
 #   0. Python unit tests of the mod-index tools (tools/mod-index-template, ADR 0015)
-#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn), official package
-#      fetch tool tests
+#   1. C++ driving-simulation tests (scons tests), CDN tool tests (tools/cdn), package archive
+#      tool tests
 #   2. bus package schema check (tools/validate_bus_package.py --self-test, needs jsonschema)
 #   3. Godot import (retried once: upstream crash #111645 on a cold import)
 #   4. headless: smoke test, GDScript unit tests (game/tests/unit), sun/season tests,
@@ -42,7 +42,7 @@ trap 'rm -rf "$XDG_DATA_HOME"' EXIT
 trap 'exit 130' INT  # dash skips the EXIT trap on untrapped signals
 trap 'exit 143' TERM HUP
 OMNIABUS_TEST_SCRATCH=1
-# The tests expect the built-in default bus, also where official packages were fetched.
+# The tests expect the built-in default bus.
 OMNIABUS_BUS="${OMNIABUS_BUS:-res://vehicles/default}"
 export XDG_DATA_HOME OMNIABUS_TEST_SCRATCH OMNIABUS_BUS
 ulimit -c 0
@@ -88,7 +88,7 @@ cdn_tests() {
 	return "$status"
 }
 run cdn-tools cdn_tests
-run fetch-official-packages python3 -B -m unittest discover -s tools -p 'test_fetch_official_packages.py'
+run package-archive python3 -B -m unittest discover -s tools -p 'test_package_archive.py'
 
 if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	echo "GDExtension not built (game/bin/linux): run scons first" >&2
@@ -121,7 +121,7 @@ run season godot_headless --script res://tests/season_test.gd
 run datetime-live godot_headless --script res://tests/datetime_live_test.gd
 run drive godot_headless --fixed-fps 120 --script res://tests/drive_test.gd
 run reverse godot_headless --fixed-fps 120 --script res://tests/reverse_test.gd
-# Headless package check (--check-package) of the built-in and every fetched official package.
+# Headless package check (--check-package) of the bundled package(s).
 check_packages() {
 	status=0
 	for pkg in game/vehicles/*/package.toml; do

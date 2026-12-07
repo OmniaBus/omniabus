@@ -1,11 +1,14 @@
 extends MenuScreen
-## Mod browser (ADR 0015, section 8): lists the packages of the mod index and the installed ones,
-## installs, updates and removes them (ModInstaller). Only in the main menu — never during a
+## Mod browser (ADR 0015, section 8; ADR 0019 §5.4): lists the packages of the mod index and the
+## installed ones; Herunterladen / Aktualisieren (a newer non-withdrawn release) / Löschen (after a
+## confirmation; deleting the chosen bus selects the default bus) through ModInstaller. Only in the main menu — never during a
 ## drive. Texts from the index are plain text (Labels, no BBCode). The index is fetched only
 ## when the browser opens or on "Index aktualisieren", and only if the player allows network
 ## access (Settings → Mods, with the pre-release and index URL options).
-## Layout: search + filter on top, package list | details; footer: index state, "Entfernen",
-## "Index aktualisieren", primary "Installieren" / "Aktualisieren auf …".
+## Layout: search + filter ("Updates (n)") on top, package list | details; footer: index state,
+## "Löschen …", "Index aktualisieren", primary "Herunterladen" / "Aktualisieren auf …".
+
+const ConfirmScreen := preload("res://menu/confirm_screen.gd")
 
 var installer: ModInstaller
 var _index = null  # ModIndex index or null
@@ -87,9 +90,9 @@ func _build() -> void:
 	_message.custom_minimum_size = Vector2(200, 0)
 	_details.add_child(_message)
 
-	_remove = add_action("Entfernen", _on_remove)
+	_remove = add_action("Löschen …", ask_remove)
 	_refresh = add_action("Index aktualisieren", refresh)
-	_install = set_primary("Installieren", _on_install)
+	_install = set_primary("Herunterladen", _on_install)
 	refresh.call_deferred()
 
 
@@ -169,6 +172,7 @@ func _fill_list() -> void:
 	for id in _installed:
 		ids[id] = true
 	var query := _search.text.strip_edges().to_lower()
+	var updates := 0
 	for id in ids:
 		var best := ModInstaller.best_version(_index, id, pre) if _index != null else ""
 		var entry: Dictionary = _index.packages[id].versions.get(best, {}) if not best.is_empty() else {}
@@ -179,12 +183,15 @@ func _fill_list() -> void:
 		var update: bool = not have.is_empty() and not have.bundled and not best.is_empty() \
 				and BusPackage.compare_versions(best, have.version) > 0
 		row.update = update
+		if update:
+			updates += 1
 		if _filter.selected == 1 and have.is_empty() or _filter.selected == 2 and not update:
 			continue
 		var text := _row_text(row)
 		if not query.is_empty() and query not in (text + " " + id + " " + " ".join(_authors(row)) + " " + _license(row)).to_lower():
 			continue
 		_rows.append(row)
+	_filter.set_item_text(2, "Updates (%d)" % updates)
 	_rows.sort_custom(func(a, b): return _name(a).naturalnocasecmp_to(_name(b)) < 0)
 	for row in _rows:
 		_list.add_item(_row_text(row))
@@ -245,7 +252,7 @@ func _show_details() -> void:
 	_detail_labels.license.text = "Lizenz: " + ModText.plain(_license(row), 200)
 	if not row.best.is_empty():
 		_detail_labels.version.text = "Version im Index: %s%s" % [row.best, "  (Vorabversion)" if "-" in row.best else ""]
-		_detail_labels.size.text = "Größe: %s" % String.humanize_size(e.size)
+		_detail_labels.size.text = "Größe: %s" % WorldData.size_text(int(e.size))
 		var gv: String = e.get("game_version", "")
 		_detail_labels.compat.text = "Passt zu dieser Spielversion (%s)%s" % [BusPackage.get_game_version(),
 				", verlangt " + ModText.plain(gv, 64) if not gv.is_empty() else ""]
@@ -262,7 +269,7 @@ func _show_details() -> void:
 	var bundled: bool = have.get("bundled", false)
 	_install.visible = not bundled and not row.best.is_empty() and (have.is_empty() or row.update
 			or not have.disabled.is_empty() or have.get("broken", false))
-	_install.text = "Aktualisieren auf %s" % row.best if not have.is_empty() else "Installieren"
+	_install.text = "Aktualisieren auf %s" % row.best if not have.is_empty() else "Herunterladen"
 	_install.disabled = installer.busy or _loading
 	_remove.visible = not have.is_empty() and not bundled
 	_remove.disabled = installer.busy or _loading
@@ -279,22 +286,49 @@ func _on_install() -> void:
 	var r: Dictionary = await installer.install(_index, _index_url, row.id, row.best, Game.settings.mods_prerelease)
 	_set_busy(false)
 	if r.ok:
-		_say("Installiert: %s %s" % [ModText.plain(_name(row), 80), row.best])
+		_say("Heruntergeladen: %s %s" % [ModText.plain(_name(row), 80), row.best])
 	else:
 		_say("Fehler: " + r.error, true)
 	_reload_installed()
 	_keep_focus()
 
 
-func _on_remove() -> void:
+## "Löschen …": asks first (a pushed confirmation, docs/ui/menu-guidelines.md).
+func ask_remove() -> MenuScreen:
 	var row := _selected_row()
+	if row.is_empty() or stack == null:
+		return null
+	var c: MenuScreen = ConfirmScreen.new()
+	c.question = "Mod löschen?"
+	c.text = "%s wird von diesem Computer gelöscht. Unter Mods lässt es sich wieder herunterladen." % ModText.plain(_name(row), 80)
+	if _is_chosen_bus(row.id):
+		c.text += " Es ist der gewählte Bus: danach fährst du mit dem Standardbus."
+	c.action_text = "Löschen"
+	c.confirmed.connect(_on_remove.bind(row.id))
+	return stack.push(c)
+
+
+## True if `id` is the bus a drive would use now (the setting, or the automatic choice).
+func _is_chosen_bus(id: String) -> bool:
+	var have: Dictionary = _installed.get(id, {})
+	return Game.settings.vehicle == id or (not have.is_empty()
+			and VehicleCatalog.resolve(Game.settings.vehicle) == VehicleCatalog.USER_ROOT.path_join(id))
+
+
+## Deletes package `id` (default: the selected one). Deleting the chosen bus selects the default bus.
+func _on_remove(id := "") -> void:
+	var row := _selected_row()
+	if not id.is_empty():
+		var found := _rows.filter(func(r: Dictionary) -> bool: return r.id == id)
+		row = found[0] if not found.is_empty() else {"id": id, "entry": {}, "installed": _installed.get(id, {})}
 	if row.is_empty():
 		return
+	var chosen := _is_chosen_bus(row.id)
 	var problem := ModInstaller.uninstall(row.id)
 	if problem.is_empty():
-		if Game.settings.vehicle == row.id:
-			Game.set_setting("vehicle", "")
-		_say("Entfernt: " + ModText.plain(_name(row), 80))
+		if chosen:
+			Game.set_setting("vehicle", VehicleCatalog.DEFAULT_ID)
+		_say("Gelöscht: " + ModText.plain(_name(row), 80) + (" — der Standardbus ist jetzt gewählt." if chosen else ""))
 	else:
 		_say("Fehler: " + problem, true)
 	_reload_installed()

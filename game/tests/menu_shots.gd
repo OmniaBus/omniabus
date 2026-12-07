@@ -86,6 +86,19 @@ func _run() -> void:
 	await _shot("12-bus")
 	menu.stack.pop_to_root()
 
+	var mods: MenuScreen = menu.open_mods()  # the real mod index if the network is allowed
+	for i in 600:
+		if not mods._loading and mods._list.item_count > 0:
+			break
+		await process_frame
+	for i in mods._list.item_count:
+		if not mods._list.get_item_text(i).contains("[im Spiel]"):
+			mods._list.select(i)
+			mods._show_details()
+			break
+	await _shot("13-mods")
+	menu.stack.pop_to_root()
+
 	# Offline with data: warning banner. No data: error screen.
 	w.st.online = false
 	w.st.error = "Zeitüberschreitung"

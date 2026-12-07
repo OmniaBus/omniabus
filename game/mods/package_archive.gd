@@ -1,6 +1,6 @@
 class_name PackageArchive
 ## Safety checks and unpacking of package archives (ADR 0015, section 1). The game repeats the
-## checks of tools/fetch_official_packages.py and of the mod index (tools/mod-index-template/
+## checks of tools/package_archive.py and of the mod index (tools/mod-index-template/
 ## tools/omnia_index.py, policy/limits.toml): it does not trust that CI ran. Keep them in step.
 ##
 ## Godot's ZIPReader exposes neither flags, compression methods, file attributes nor compressed
@@ -10,14 +10,14 @@ class_name PackageArchive
 const MAX_ARCHIVE := 256 * 1024 * 1024
 const MAX_UNPACKED := 512 * 1024 * 1024
 const MAX_FILE := 256 * 1024 * 1024
-const MAX_FILES := 2000  # = fetch_official_packages.py and the index policy (contract/mod-index v1.2)
+const MAX_FILES := 2000  # = tools/package_archive.py and the index policy (contract/mod-index v1.2)
 const MAX_RATIO := 200  # uncompressed / compressed per file above 1 MiB (zip bombs)
 const MAX_MANIFEST := 64 * 1024
 const MAX_NAME_BYTES := 256
-## File types the game loads (tools/fetch_official_packages.py; the index policy follows it).
+## File types the game loads (tools/package_archive.py; the index policy follows it).
 const ALLOWED_SUFFIXES: Array[String] = [".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp",
 		".md", ".txt"]
-## Text files without extension (licence, readme, …), as tools/fetch_official_packages.py.
+## Text files without extension (licence, readme, …), as tools/package_archive.py.
 const TEXT_NAME := "^(?i)(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$"
 ## Licence texts in a top-level LICENSES/ directory (ADR 0015: LICENSES/CC0-1.0, LICENSES/MIT.txt).
 const LICENSES_DIR_NAME := "^LICENSES/[A-Za-z0-9+-]+(\\.[A-Za-z0-9+-]+)*$"
@@ -49,7 +49,7 @@ const _S_IFMT := 0xf000
 const _S_IFREG := 0x8000
 const _S_IFDIR := 0x4000
 const _WINDOWS_RESERVED := "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CONIN\\$|CONOUT\\$)$"
-## Allowed characters of one path segment (fetch_official_packages.py PORTABLE_SEGMENT).
+## Allowed characters of one path segment (tools/package_archive.py PORTABLE_SEGMENT).
 const PORTABLE_SEGMENT := "^[A-Za-z0-9._+-][A-Za-z0-9._+ -]*$"
 
 static var _text_re: RegEx

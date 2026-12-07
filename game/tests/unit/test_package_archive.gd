@@ -238,7 +238,7 @@ func test_local_header_must_match_the_directory() -> void:
 	assert_true(PackageArchive.unpack(path, DIR.path_join("lh")).contains("local header"))
 
 
-## The shared vectors (tests/fixtures/archives/vectors.json): tools/fetch_official_packages.py
+## The shared vectors (tests/fixtures/archives/vectors.json): tools/package_archive.py
 ## runs the same cases, so the two implementations cannot drift apart.
 func test_shared_vectors() -> void:
 	var path := ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/archives/vectors.json").simplify_path()

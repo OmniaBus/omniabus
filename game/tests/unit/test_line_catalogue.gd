@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## LineCatalogue: index and country file parsing, strict validation, zstd, sha256, sources and
-## the bundled Linz catalogue.
+## the Linz catalogue fixture (tests/fixtures/catalogue).
 
 const Fixture := preload("res://tests/unit/fixtures/catalogue_fixture.gd")
 const DIR := "user://catalogue_test"
@@ -32,8 +32,9 @@ func _country_error(change: Callable) -> String:
 	return LineCatalogue.parse_country(Fixture.json_bytes(data), "XT", Fixture.SNAPSHOT).error
 
 
-func test_bundled_linz_catalogue() -> void:
-	var cat := LineCatalogue.new(CatalogueSource.Local.new(LineCatalogue.BUNDLED_DIR))
+func test_linz_catalogue_fixture() -> void:
+	var dir := ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/catalogue").simplify_path()
+	var cat := LineCatalogue.new(CatalogueSource.Local.new(dir))
 	assert_eq(await cat.load_index(), "")
 	assert_eq(cat.countries().map(func(c): return c.cc), ["AT"])
 	var at: Dictionary = await cat.country("AT")
@@ -205,13 +206,6 @@ func test_optional_climb() -> void:
 	assert_eq(t1.variants[0].climb_m, 42, "ADR 0019 §2 climb_m")
 	assert_eq(t1.variants[1].climb_m, -1, "a malformed climb only loses the climb")
 	assert_eq(parsed.lines[1].variants[0].climb_m, -1, "absent = unknown")
-
-
-func test_default_source_honours_env() -> void:
-	set_env("OMNIABUS_CATALOGUE", "")
-	assert_eq(LineCatalogue.default_source().describe(), LineCatalogue.BUNDLED_DIR)
-	set_env("OMNIABUS_CATALOGUE", "/tmp/somewhere")
-	assert_eq(LineCatalogue.default_source().describe(), "/tmp/somewhere")
 
 
 func test_relation_url() -> void:

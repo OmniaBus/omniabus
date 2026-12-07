@@ -1,10 +1,8 @@
-"""Tests for tools/fetch_official_packages.py (run by tools/run_tests.sh, no network)."""
+"""Tests for tools/package_archive.py (run by tools/run_tests.sh, no network)."""
 
-import hashlib
 import json
 import re
 import struct
-import tomllib
 import zlib
 import io
 import stat
@@ -15,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fetch_official_packages as fop  # noqa: E402
+import package_archive as pa  # noqa: E402
 
 MANIFEST = 'id = "omniabus.bus-linz-ag"\nversion = "0.1.0"\n'
 
@@ -32,16 +30,11 @@ def make_zip(files: dict, symlink: str | None = None) -> bytes:
 	return buf.getvalue()
 
 
-def pin_for(data: bytes) -> dict:
-	return {"id": "omniabus.bus-linz-ag", "repository": "https://github.com/OmniaBus/bus-linz-ag",
-			"tag": "v0.1.0", "archive": "omniabus.bus-linz-ag-0.1.0.zip", "sha256": hashlib.sha256(data).hexdigest()}
-
-
 GOOD = {"package.toml": MANIFEST, "vehicle.toml": "", "model.glb": b"glTF", "scripts/doors.lua": "",
 		"LICENSE": "", "LICENSES/MIT.txt": "", "CREDITS.md": "", "README.md": "", "textures/a.png": b"png"}
 
 
-class FetchTests(unittest.TestCase):
+class UnpackTests(unittest.TestCase):
 	def setUp(self):
 		self.tmp = tempfile.TemporaryDirectory()
 		self.dest = Path(self.tmp.name)
@@ -49,40 +42,33 @@ class FetchTests(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
-	def test_installs_a_valid_archive(self):
-		data = make_zip(GOOD)
-		target = fop.install(data, pin_for(data), self.dest)
-		self.assertEqual(target, self.dest / "omniabus.bus-linz-ag")
+	def unpack(self, files, symlink=None) -> int:
+		zip_path = self.dest / "pkg.zip"
+		zip_path.write_bytes(make_zip(files, symlink))
+		return pa.main(["--unpack", str(zip_path), str(self.dest / "out")])
+
+	def test_unpacks_a_valid_archive(self):
+		self.assertEqual(self.unpack(GOOD), 0)
+		target = self.dest / "out"
 		self.assertEqual((target / "package.toml").read_text(), MANIFEST)
 		self.assertTrue((target / "LICENSES/MIT.txt").is_file())
-		self.assertEqual((target / "model.glb.import").read_text(), fop.KEEP_IMPORT, "Godot keeps the model as is")
+		self.assertEqual((target / "model.glb.import").read_text(), pa.KEEP_IMPORT, "Godot keeps the model as is")
 		self.assertTrue((target / "textures/a.png.import").is_file())
 		self.assertFalse((target / "package.toml.import").exists())
-		self.assertEqual(fop.installed_hash(target), pin_for(data)["sha256"])
-		# Reinstall replaces the old copy, leaves no temp directory.
+		# Unpacking again replaces the old copy and leaves no temp directory.
 		(target / "stale.lua").write_text("")
-		fop.install(data, pin_for(data), self.dest)
+		self.assertEqual(self.unpack(GOOD), 0)
 		self.assertFalse((target / "stale.lua").exists())
-		self.assertEqual(sorted(p.name for p in self.dest.iterdir()), ["omniabus.bus-linz-ag"])
+		self.assertEqual(sorted(p.name for p in self.dest.iterdir()), ["out", "pkg.zip"])
 
-	def test_hash_is_checked_before_opening(self):
-		data = make_zip(GOOD)
-		pin = pin_for(data)
-		pin["sha256"] = "0" * 64
-		with self.assertRaisesRegex(fop.FetchError, "does not match the pin"):
-			fop.install(data, pin, self.dest)
-		self.assertEqual(list(self.dest.iterdir()), [])
-
-	def refused(self, files, pattern, symlink=None, pin_edit=None):
+	def refused(self, files, pattern, symlink=None):
 		data = make_zip(files, symlink)
-		pin = pin_for(data)
-		if pin_edit:
-			pin_edit(pin)
-		with self.assertRaisesRegex(fop.FetchError, pattern):
-			fop.install(data, pin, self.dest)
-		self.assertFalse((self.dest / "omniabus.bus-linz-ag").exists())
+		with self.assertRaisesRegex(pa.ArchiveError, pattern):
+			pa.check_entries(data, "pkg.zip")
+		self.assertEqual(self.unpack(files, symlink), 1)
+		self.assertFalse((self.dest / "out").exists())
 
-	def test_refuses_unsafe_or_wrong_archives(self):
+	def test_refuses_unsafe_archives(self):
 		self.refused({**GOOD, "../evil.lua": ""}, r"'\.\.' parts")
 		self.refused({**GOOD, "/abs.lua": ""}, "relative path")
 		self.refused({**GOOD, "a\\b.lua": ""}, "relative path")
@@ -92,42 +78,7 @@ class FetchTests(unittest.TestCase):
 		self.refused(GOOD, "not a regular file", symlink="link.lua")
 		self.refused({k: v for k, v in GOOD.items() if k != "package.toml"} | {"pkg/package.toml": MANIFEST},
 				"no package.toml at the archive root")
-		self.refused({**GOOD, "package.toml": 'id = "someone.else"\nversion = "0.1.0"\n'}, "not the pinned")
-		self.refused({**GOOD, "package.toml": 'id = "omniabus.bus-linz-ag"\nversion = "0.2.0"\n'}, "does not match tag")
 		self.refused({**GOOD, "big.txt": "0" * (8 * 1024 * 1024)}, "compression ratio")
-
-	def test_pins_file_is_strict(self):
-		pins = self.dest / "official.toml"
-		good = ('format = 1\n[[package]]\nid = "omniabus.bus-linz-ag"\nrepository = "https://github.com/OmniaBus/bus-linz-ag"\n'
-				'tag = "v0.1.0"\narchive = "omniabus.bus-linz-ag-0.1.0.zip"\nsha256 = "' + "a" * 64 + '"\n')
-		pins.write_text(good)
-		[pin] = fop.load_pins(pins)
-		self.assertEqual(fop.archive_url(pin),
-				"https://github.com/OmniaBus/bus-linz-ag/releases/download/v0.1.0/omniabus.bus-linz-ag-0.1.0.zip")
-		for bad, pattern in [
-			(good.replace('tag = "v0.1.0"', 'tag = "0.1.0"'), "tag"),
-			(good.replace("-0.1.0.zip", "-0.2.0.zip"), "archive"),
-			(good.replace("a" * 64, "A" * 64), "sha256"),
-			(good.replace("https://github.com/", "http://github.com/"), "repository"),
-			(good + 'extra = 1\n', "exactly the keys"),
-			(good.replace("format = 1", "format = 2"), "format"),
-		]:
-			pins.write_text(bad)
-			with self.assertRaisesRegex(fop.FetchError, pattern):
-				fop.load_pins(pins)
-
-	def test_unpack_command_checks_without_a_pin(self):
-		zip_path = self.dest / "pkg.zip"
-		zip_path.write_bytes(make_zip(GOOD))
-		self.assertEqual(fop.main(["--unpack", str(zip_path), str(self.dest / "out")]), 0)
-		self.assertTrue((self.dest / "out/package.toml").is_file())
-		self.assertFalse((self.dest / "out" / fop.STAMP).exists(), "no pin, no stamp")
-		zip_path.write_bytes(make_zip(GOOD, symlink="link.lua"))
-		self.assertEqual(fop.main(["--unpack", str(zip_path), str(self.dest / "bad")]), 1)
-		self.assertFalse((self.dest / "bad").exists())
-
-	def test_repository_pins_parse(self):
-		self.assertIsInstance(fop.load_pins(fop.PINS), list)
 
 
 VECTORS = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "archives" / "vectors.json"
@@ -183,9 +134,9 @@ class SharedVectorTests(unittest.TestCase):
 			with self.subTest(case=case["case"]), tempfile.TemporaryDirectory() as tmp:
 				problem = ""
 				try:
-					files, _ = fop.check_entries(data, "v.zip")
-					fop.unpack(data, files, "v.zip", Path(tmp) / "out", None)
-				except fop.FetchError as e:
+					files, _ = pa.check_entries(data, "v.zip")
+					pa.unpack(data, files, "v.zip", Path(tmp) / "out")
+				except pa.ArchiveError as e:
 					problem = str(e)
 				if case["expect"] == "ok":
 					self.assertEqual(problem, "", case["case"])

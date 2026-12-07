@@ -1,9 +1,8 @@
 class_name VehicleCatalog
 ## Vehicle packages available to the game (docs/formats/bus-package-v0.md, "Packages outside
-## the game"): built-in and bundled official packages under res://vehicles/<dir>/ (official ones
-## are fetched by tools/fetch_official_packages.py) and installed packages under
-## user://vehicles/<id>/ (the directory name must be the package id). OMNIABUS_BUS=<dir> overrides
-## the choice for development.
+## the game"): the bundled default bus under res://vehicles/default/ (ADR 0019 §7: the only
+## bundled package) and installed packages (mods) under user://vehicles/<id>/ (the directory name
+## must be the package id). OMNIABUS_BUS=<dir> overrides the choice for development.
 
 const BUILTIN_ROOT := "res://vehicles"
 const USER_ROOT := "user://vehicles"
