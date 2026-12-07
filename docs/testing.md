@@ -69,6 +69,15 @@ default `~/.local/share`). `run_tests.sh` always creates a fresh scratch dir.
   `game()` (the `Game` autoload), `fixture_tile_dir()`.
 - Exit code 1 on any failure.
 
+## World CDN fixtures (ADR 0019)
+
+`game/tests/framework/cdn_fixture.gd` writes a mini world CDN (head, tile index or shards, parts,
+catalogue from `tests/fixtures/catalogue/linz/`) from a fixture region; tests read it as a developer
+source (`file://`) or through `http_fixture.gd` (ETag/304, request counting). The importer's
+`omniabus-import cdn-fixture <dir>` writes three published generations (g1–g3, `fixture.json`);
+`tools/run_tests.sh` generates it when `OMNIABUS_IMPORT` (default: the workspace importer venv) knows
+the command and exports `OMNIABUS_CDN_FIXTURE`, else `test_cdn_fixture_sync.gd` skips.
+
 ## Mod browser fixtures
 
 `game/tests/framework/http_fixture.gd` is a tiny HTTP server on 127.0.0.1 (main loop, non-blocking,

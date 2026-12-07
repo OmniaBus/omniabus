@@ -36,10 +36,14 @@ static func url_problem(url: String) -> String:
 	return "nur https://-Adressen sind erlaubt (%s)" % ModText.plain(url, 120)
 
 
-## Local index URLs (file://, http://localhost) are for development: debug builds (the editor)
-## or OMNIABUS_DEV_MODS=1.
+## Set by WorldSync when a developer world source was explicitly enabled (--dev-world-source).
+static var allow_dev_urls := false
+
+
+## Local index URLs (file://, http://localhost) are for development: debug builds (the editor),
+## OMNIABUS_DEV_MODS=1 or an enabled developer world source (WorldSource).
 static func dev_urls_allowed() -> bool:
-	return OS.is_debug_build() or OS.get_environment("OMNIABUS_DEV_MODS") == "1"
+	return OS.is_debug_build() or OS.get_environment("OMNIABUS_DEV_MODS") == "1" or allow_dev_urls
 
 
 ## Fetches `url`. With `to_file` the body goes to that file, else into "body". Returns
