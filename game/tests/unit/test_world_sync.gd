@@ -149,6 +149,25 @@ func test_new_generation_updates_only_changed_parts() -> void:
 	assert_eq(server.requests.size(), 1, "one conditional request")
 
 
+func test_bare_304_is_unchanged_and_online() -> void:
+	# The real CDN (Cloudflare) answers the conditional head request with a 304 without
+	# Content-Length and closes the connection; that is "no change", not "offline".
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes = cdn.routes("\"g1\"")
+	server.bare_304 = true
+	var s := _sync_node(base)
+	await _sync(s)
+	await _download(s, [T0])
+	server.requests.clear()
+	var r := await _sync(s)
+	assert_eq(server.requests[0].headers.get("if-none-match", ""), "\"g1\"", "conditional head request")
+	assert_eq(r.synced, 1)
+	assert_eq(r.offline, 0, "no offline warning")
+	assert_true(r.state.online, "online after a 304")
+	assert_eq(r.state.error, "")
+
+
 func test_swap_rule_parks_a_loaded_tile_in_pending() -> void:
 	var s := _sync_node(cdn.publish())
 	await _sync(s)

@@ -11,6 +11,7 @@ var _fail := 0
 var _target := {}
 var _loaded_at := 0
 var _go_msec := 0
+var _wait_since := 0
 
 
 func _initialize() -> void:
@@ -21,14 +22,23 @@ func _process(_d: float) -> bool:
 	_t += 1
 	match _step:
 		0:
-			if _t == 30:
-				var menu := current_scene
-				menu.open_lines()
-				_step = 10
-				_t = 0
+			# The menu syncs in the background: open the picker once that sync is over (online, or
+			# failed with an error), so a slow or real source is no different from a local one.
+			if _t == 1:
+				_wait_since = Time.get_ticks_msec()
+			var st: Dictionary = WorldData.current().state()
+			var settled: bool = not st.syncing and (st.online or not str(st.error).is_empty()) \
+					and WorldData.current().catalogue_source() != null
+			if _t < 30 or (not settled and not _waited_too_long(120000)):
+				return false
+			_ok(settled, "map data synced (%s)" % ("online" if st.online else str(st.error)))
+			current_scene.open_lines()
+			_step = 10
+			_t = 0
+			_wait_since = Time.get_ticks_msec()
 		10:
 			# The catalogue loads in the background.
-			if menu_picker().shown.is_empty() and _t < 600:
+			if menu_picker().shown.is_empty() and not _waited_too_long(60000):
 				return false
 			var picker: Control = menu_picker()
 			picker.search.text = _env("MENU_FLOW_SEARCH", "Jäger im Tal")
@@ -83,6 +93,10 @@ func _process(_d: float) -> bool:
 				print("MENU FLOW TEST ", "PASSED" if _fail == 0 else "FAILED")
 				quit(_fail)
 	return false
+
+
+func _waited_too_long(msec: int) -> bool:
+	return Time.get_ticks_msec() - _wait_since > msec
 
 
 func _next() -> void:

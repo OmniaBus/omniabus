@@ -2,12 +2,14 @@ extends Node
 ## A tiny HTTP/1.1 server on 127.0.0.1 for the mod browser tests (runs in the main loop; add it
 ## to the tree). Routes: path -> {"code", "body" (PackedByteArray or String), "etag"}; requests
 ## with a matching If-None-Match get 304; {"hang": true} accepts the connection and never answers; {"raw": bytes} sends a complete
-## hand-made response (broken bodies). Every request is recorded in `requests`
+## hand-made response (broken bodies). `bare_304` answers 304 like Cloudflare does: no
+## Content-Length, "Connection: close", then the connection drops. Every request is recorded in `requests`
 ## ({"path", "headers": {lowercase name: value}}).
 
 var routes := {}
 var requests: Array[Dictionary] = []
 var port := 0
+var bare_304 := false
 var _server := TCPServer.new()
 var _conns: Array = []  # [StreamPeerTCP, received, unsent answer or null]
 
@@ -83,5 +85,7 @@ func _answer(text: String) -> Variant:
 		if headers.get("if-none-match", "") == route.etag:
 			code = 304
 			body = PackedByteArray()
+	if code == 304 and bare_304:
+		return ("HTTP/1.1 304 Not Modified\r\nConnection: close\r\n%s\r\n" % extra).to_ascii_buffer()
 	var head := "HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n%s\r\n" % [code, body.size(), extra]
 	return head.to_ascii_buffer() + body
