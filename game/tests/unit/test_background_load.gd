@@ -9,9 +9,15 @@ const FIXTURES := ["mini-region", "mini-water", "structures-region", "rail-regio
 
 func before_each() -> void:
 	game().start_place = {}
+	# The main menu syncs the map data at start: an in-memory data layer keeps the real WorldSync
+	# (network) out of these tests — a quick "no data" failure would push "Kartendaten fehlen".
+	var world: WorldData = preload("res://tests/framework/fake_world_data.gd").new()
+	world.add_tiles([Vector2i(8842, 5674)], "current")
+	WorldData.override = world
 
 
 func after_each() -> void:
+	WorldData.override = null
 	game().start_place = {}
 	tree.paused = false
 
