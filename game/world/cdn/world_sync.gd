@@ -561,6 +561,12 @@ func _load_local() -> void:
 		if d.index == null:
 			push_warning("WorldSync: local index unreadable: " + d.error)
 		idx = d.index
+	# Always on a later frame, even when the decode finished at once: listeners connected right
+	# after configure() still see local_loaded, and index() stays null until then.
+	_adopt_local.call_deferred(gen, head, idx)
+
+
+func _adopt_local(gen: int, head: Dictionary, idx: TileIndex) -> void:
 	if gen != _config_gen:
 		return  # configured again meanwhile
 	if idx != null:
