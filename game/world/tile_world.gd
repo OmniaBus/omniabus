@@ -2144,10 +2144,7 @@ func _start_streaming() -> void:
 	_route_index = store_start.route_index
 	if store_start.kind == "line":  # kept current from the menu afterwards (§4.3)
 		get_node("/root/WorldSync").remember_line_tiles(NeededSet.ids(store_start.corridor))
-		var ids := []
-		for i in store_start.variant.get("stops", []):
-			ids.append(int(store_start.stops[i].get("osm_id", 0)))
-		_progress = DriveProgress.new(ids)
+		_progress = DriveProgress.new(drive_stop_ids(store_start))
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
 	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}
@@ -2175,13 +2172,27 @@ func scene_tile(pos: Vector3) -> Vector2i:
 	return StoreStart.lonlat_tile(ll.x, ll.y)
 
 
+## OSM ids of the chosen direction's stops in route order (store start of a line).
+static func drive_stop_ids(start: Dictionary) -> Array:
+	var ids := []
+	for i in start.get("variant", {}).get("stops", []):
+		ids.append(int(start.stops[i].get("osm_id", 0)))
+	return ids
+
+
+## Counts the session as driven for the line page ("schon gefahren", ADR 0019 §6) once
+## DriveProgress says so; `bus` in the scene frame.
+func check_drive(bus: Vector3) -> void:
+	if _progress != null and _progress.update(bus, _route_stops):
+		LineHistory.record_drive(store_start.line)
+
+
 func _stream_check(dt: float) -> void:
 	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 	var f := focus_node()
 	if bus == null or f == null:
 		return
-	if _progress != null and _progress.update(to_local(bus.global_position), _route_stops):
-		LineHistory.record_drive(store_start.line)  # "schon gefahren" on the line page
+	check_drive(to_local(bus.global_position))
 	var bus_tile := scene_tile(to_local(bus.global_position))
 	var fp := to_local(f.global_position)
 	var focus_tile := scene_tile(fp)
