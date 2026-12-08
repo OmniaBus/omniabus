@@ -4,7 +4,9 @@ extends "res://tests/framework/test_case.gd"
 ## screen that opened it with the focus on the opener.
 
 const PAUSE := preload("res://menu/pause_menu.gd")
+const FakeWorld := preload("res://tests/framework/fake_world_data.gd")
 var _saved := {}
+var _world: WorldData
 
 
 func before_each() -> void:
@@ -12,12 +14,16 @@ func before_each() -> void:
 	game().set_setting("mods_allow_network", false)  # no network in tests
 	set_env("HOME", ProjectSettings.globalize_path("user://no_home"))
 	set_env("OMNIABUS_TILE", fixture_tile_dir())
+	_world = FakeWorld.new()
+	_world.add_tiles([Vector2i(8842, 5674)], "current")
+	WorldData.override = _world
 
 
 func after_each() -> void:
 	for key in ["mods_allow_network", "time_mode", "fixed_time"]:
 		game().set_setting(key, _saved[key])
 	tree.paused = false
+	WorldData.override = null
 
 
 func _esc() -> void:
@@ -52,11 +58,7 @@ func _focus() -> Control:
 func test_home_lists_the_entries_and_has_no_back() -> void:
 	var menu := await _menu()
 	var texts: Array = menu.home.entries.get_children().map(func(b): return b.text)
-	var expected := ["Fahren", "Linien", "Welt ansehen", "Mods"]
-	for offer: Dictionary in RegionDownload.offers():  # curated regions not on this computer
-		expected.append("%s herunterladen" % offer.name)
-	expected.append_array(["Einstellungen", "Beenden"])
-	assert_eq(texts, expected)
+	assert_eq(texts, ["Fahren", "Linien", "Karte", "Mods", "Einstellungen", "Beenden"])
 	assert_false(menu.home.back_button.visible, "no back on the home screen")
 	assert_true(_focus() == menu.home.entry("Fahren"), "first entry focused")
 	await _esc()
@@ -65,7 +67,7 @@ func test_home_lists_the_entries_and_has_no_back() -> void:
 
 func test_every_entry_opens_a_screen_and_back_returns() -> void:
 	var menu := await _menu()
-	for name in ["Fahren", "Linien", "Welt ansehen", "Mods", "Einstellungen"]:
+	for name in ["Fahren", "Linien", "Karte", "Mods", "Einstellungen"]:
 		var entry: Button = menu.home.entry(name)
 		entry.grab_focus()
 		entry.pressed.emit()
@@ -115,28 +117,11 @@ func test_start_place_search_and_primary() -> void:
 	assert_true(s.bus.item_count >= 1, "bus choice")
 
 
-func test_welt_ansehen_starts_a_place_in_fly_mode() -> void:
-	var menu := await _menu()
-	var s: MenuScreen = menu.open_fly()
-	await tree.process_frame
-	assert_eq(s.title, "Welt ansehen")
-	assert_eq(s.primary_button.text, "Losfliegen")
-	assert_true(s.chosen_place().is_empty(), "nothing selected: nothing to start")
-	s.list.select(0)
-	var place: Dictionary = s.chosen_place()
-	assert_true(place.get("fly", false), "the place starts in fly mode")
-	assert_false(s.shown[0].has("fly"), "the catalogue's place stays unmarked")
-	var drive: MenuScreen = menu.open_start_place()
-	await tree.process_frame
-	drive.list.select(0)
-	assert_false(drive.chosen_place().has("fly"), "Fahren starts in the bus")
-
-
 func test_settings_categories_and_date_time_screen() -> void:
 	var menu := await _menu()
 	var s: MenuScreen = menu.open_settings()
 	await tree.process_frame
-	assert_eq(s._tabs.keys(), ["display", "graphics", "time", "audio", "mods"])
+	assert_eq(s._tabs.keys(), ["display", "graphics", "time", "world", "audio", "mods"])
 	assert_true(_focus() == s._tabs.display, "first category focused")
 	s._tabs.graphics.grab_focus()  # moving onto a category shows it
 	assert_true(s._pages.graphics.visible and not s._pages.display.visible)

@@ -20,7 +20,7 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 - Focus: a pushed screen focuses `default_focus()` (first focusable control of the content).
   After a pop the control that opened the screen gets the focus back.
 - No popups or modal dialogs of our own: a sub-dialog (date and time, confirmation) is a pushed
-  screen with its own primary action; back cancels it. Dropdowns (`OptionButton`) are fine.
+  screen with its own primary action; back cancels it. Confirmations use `confirm_screen.gd`. Dropdowns (`OptionButton`) are fine.
 - Screens that are slow to build (line browser: catalogue loading) set `free_on_pop = false` and
   are kept by their owner.
 
@@ -29,15 +29,24 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 ```
 Main menu (menu/main_menu.gd)               Pause menu (menu/pause_menu.gd, Esc / Start)
 Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
-├─ Fahren (start_place_screen.gd)           ├─ Einstellungen (settings_screen.gd, no "Mods")
-├─ Linien (line_browser.gd, kept)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
-├─ Welt ansehen (start_place_screen.gd,     ├─ Hauptmenü
-│  fly = true: starts in fly mode)          └─ Beenden
-├─ Mods (mod_browser.gd)
+├─ Fahren (start_place_screen.gd)           ├─ Einstellungen (settings_screen.gd, no "Mods",
+├─ Linien (line_browser.gd, kept)           │  no "Diagnose")
+├─ Karte (map_screen.gd: tiles, "Hier       │  └─ Datum und Uhrzeit (date_time_screen.gd)
+│  umsehen" = fly mode)                     ├─ Hauptmenü
+├─ Mods (mod_browser.gd)                    └─ Beenden
 ├─ Einstellungen (settings_screen.gd)
-│  └─ Datum und Uhrzeit (date_time_screen.gd)
+│  ├─ Datum und Uhrzeit (date_time_screen.gd)
+│  └─ Diagnose (diagnostics_screen.gd, category "Karte")
+│     └─ Cache leeren? (confirm_screen.gd) → Auch Offline-Linien löschen? (confirm_screen.gd)
+├─ Kartendaten fehlen (world_error_screen.gd, pushed when the first sync fails)
 └─ Beenden
 ```
+
+Map data (ADR 0019): screens get it only through `WorldData` (`menu/world_data.gd`), never from
+the data layer's modules; tests hand them `tests/framework/fake_world_data.gd`. The home screen
+shows the data state as a banner under the entries; entries marked `require_data()` are disabled
+while there is no map data. Map views use `TileMapView` (`menu/ui/tile_map_view.gd`).
+Screenshots of these screens: `godot --path game --script res://tests/menu_shots.gd -- <dir>` on `:0`.
 
 New features add a home entry in `main_menu.gd` (`home.add_entry(text, action, hint)`), not a
 second button row somewhere else.
