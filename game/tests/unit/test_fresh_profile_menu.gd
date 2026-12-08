@@ -55,11 +55,15 @@ func test_first_sync_enables_fahren_and_reaches_the_line_picker() -> void:
 	ws.synced.connect(func(): synced[0] = true)
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)  # its _ready starts the background sync (main_menu.check_data)
+	var banners := {}  # banner texts seen while the sync runs
 	var until := Time.get_ticks_msec() + 20000
 	while not synced[0] and Time.get_ticks_msec() < until:
+		if ws.state().syncing:
+			banners[menu.home.banner.text] = true
 		await tree.process_frame
 	await tree.process_frame
 	assert_true(synced[0], "the menu's own sync succeeded: %s" % [ws.state()])
+	assert_eq(banners.keys(), ["Kartendaten werden heruntergeladen …"], "banner during the first sync")
 	assert_true(ws.store().installed_ids().is_empty(), "no tile installed")
 	assert_true(ws.has_data(), "head + index are the data")
 	var fahren: Button = menu.home.entry("Fahren")

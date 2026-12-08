@@ -228,6 +228,8 @@ class Live extends WorldData:
 			ws.connect("offline_warning", _on_offline)
 		if ws.has_signal("local_loaded"):  # the local head and index are read (no sync happened)
 			ws.connect("local_loaded", _on_local_loaded)
+		if ws.has_signal("sync_started"):  # the banner shows "werden heruntergeladen", not "fehlen"
+			ws.connect("sync_started", changed.emit)
 		if ws.has_signal("overview_updated"):
 			ws.connect("overview_updated", _on_overview)
 		var dl := _downloader()
