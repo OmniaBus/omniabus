@@ -630,10 +630,10 @@ const MATCH_TOLERANCE := 0.05  # m, horizontal, between the end of a piece and t
 ## by centimetres where neighbours do not share their ground edge (z11 cell borders: skirts).
 const MATCH_HEIGHT_TOLERANCE := 0.25
 const NAME_MATCH_RADIUS := 50.0  # m: a stop without a known OSM id matches by name this close
-var _route_end_neighbour := ""
+var _route_end_neighbour := ""  # set by _route_end
 ## Tile id -> origin of every tile ever read: kept after remove_tiles(), so a streamed region keeps
 ## its anchor frame (the anchor tile may be unloaded long before the session ends).
-var _origins := {}  # set by _route_end
+var _origins := {}
 const EDGE_TOLERANCE := 0.5  # m: a route end this close to the tile outline leaves the tile
 const EDGE_STEP: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]  # N, E, S, W
 
