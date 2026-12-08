@@ -101,7 +101,7 @@ static func resolve(place: Dictionary, sync: Node) -> Dictionary:
 ## `ids` is missing or outdated, reporting progress(done_tiles, total_tiles, bytes, total_bytes).
 ## Returns "" or the problem. Tiles not in the index (not built) are skipped: the start works
 ## without them (soft edge, ADR 0019 §4.5) unless it is the start tile.
-static func install(sync: Node, ids: Array, start_tile: String, progress := Callable()) -> String:
+static func install(sync: Node, ids: Array, start_tile: String, progress := Callable(), cancelled := Callable()) -> String:
 	var store: TileStore = sync.store()
 	var d: TileDownloader = sync.downloader()
 	store.promote_pending([])
@@ -117,12 +117,15 @@ static func install(sync: Node, ids: Array, start_tile: String, progress := Call
 		var pending := need.filter(func(id: String) -> bool:
 			return not failed.has(id) and store.status(id) in [TileStore.Status.MISSING, TileStore.Status.OUTDATED] \
 				and d.is_wanted(id))
-		if progress.is_valid():
+		if progress.is_valid() and not (cancelled.is_valid() and cancelled.call()):
 			var p := d.progress()
 			progress.call(need.size() - pending.size(), need.size(), p.bytes, p.total_bytes)
 		if pending.is_empty():
 			break
 		await tree.process_frame
+		if cancelled.is_valid() and cancelled.call():  # the scene was left: stop waiting
+			d.tile_failed.disconnect(on_failed)
+			return "abgebrochen"
 	d.tile_failed.disconnect(on_failed)
 	if not store.is_local(start_tile):
 		var why: String = failed.get(start_tile, "nicht gebaut" if store.status(start_tile) == TileStore.Status.UNAVAILABLE \

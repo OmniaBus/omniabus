@@ -74,6 +74,7 @@ var load_error_text := ""  # why the load failed, for the player (German); "" = 
 ## {kind, start_tile, load, prefetch, corridor_rest, corridor, route_index, variant, stops, ref, towards}.
 var store_place := {}
 var store_start := {}
+var _left_box := {"left": false}  # set when the scene is left (read by the static start download)
 ## Progress of the background load (fraction 0..1 never decreases, text for the loading screen).
 signal load_progress(fraction: float, text: String)
 ## The background load ended: OK, or why the region could not be loaded.
@@ -132,6 +133,16 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_left_box.left = true
+	if not store_start.is_empty() and has_node("/root/WorldSync"):  # nothing of this scene stays loaded
+		var sync := get_node("/root/WorldSync")
+		streaming = false
+		sync.store().set_scene_set([])
+		sync.store().set_session_tiles([])
+		var d: TileDownloader = sync.downloader()
+		if d.tile_ready.is_connected(_on_tile_ready):
+			d.tile_ready.disconnect(_on_tile_ready)
+			d.tile_failed.disconnect(_on_tile_failed)
 	if loading:  # a background load stops here (the scene was left)
 		loading = false
 		get_tree().paused = _was_paused
@@ -409,11 +420,13 @@ func _prepare_store() -> String:
 	store_start = await StoreStart.resolve(store_place, sync)
 	if _left or not store_start.error.is_empty():
 		return store_start.error
+	var left := _left_box  # outlives this node: the static download loop checks it after every frame
 	var problem: String = await StoreStart.install(sync, store_start.load, store_start.start_tile,
 		func(done: int, total: int, bytes: int, total_bytes: int) -> void:
 			if total > 0:
 				_report(TILES_FROM * float(done) / total, "Karte wird heruntergeladen … %d/%d Kacheln · %.1f / %.1f MB"
-					% [done, total, bytes / 1e6, total_bytes / 1e6]))
+					% [done, total, bytes / 1e6, total_bytes / 1e6]),
+		func() -> bool: return left.left)
 	return problem
 
 
@@ -424,6 +437,8 @@ func _open_region(dir: String, anchor_tile: String) -> Error:
 	if not store_start.is_empty():
 		region = WorldRegion.from_store(get_node("/root/WorldSync").store(), store_start.load, store_start.variant,
 			store_start.stops)
+		if region != null:  # shown in the world (ODbL / CC BY), from the head's attribution
+			region.manifest.attribution = Array(get_node("/root/WorldSync").attribution_texts())
 		anchor_tile = store_start.start_tile
 	else:
 		region = WorldRegion.open(dir)
@@ -1963,6 +1978,8 @@ func _build_stops() -> void:
 		var stop: Dictionary = tile.stops[i]
 		if _object_stops.has(int(stop.get("osm_id", -1))):
 			continue  # the tile places a real stop pole
+		if str(stop.get("role", "stop")) == "platform":
+			continue  # a platform (way or area) is no pole position
 		var p: Vector3 = poles.get(i, Vector3(stop.position[0], stop.position[1], stop.position[2]))
 		var pole := MeshInstance3D.new()
 		var mesh := CylinderMesh.new()
@@ -2101,6 +2118,8 @@ var missing := []  # ids of the load set or corridor that cannot be had (early w
 var _route := {}  # the session's route (line start): extended as tiles join, never re-based
 var _route_stops := {}  # OSM id -> stop dict (scene frame) of every variant stop matched so far
 var _unload_pending := false
+var _join_failed := false  # the tile being built had a failing job
+var _cleanup: Array[String] = []  # failed joins to take out again once no worker runs
 
 
 ## The loaded scene set (ADR 0019 §4.6): ids of the tiles whose nodes exist.
@@ -2217,12 +2236,26 @@ func _stream_build_step() -> void:
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
 			_build_jobs.clear()
-			if _scene_tiles.has(_building):  # its node is in the tree already: take it out again
-				_unload_tile(_building)
+			_join_failed = true
 	if not _building.is_empty() and _build_jobs.is_empty():
 		var joined := _building
 		_building = ""
-		_tile_joined(joined)
+		if _join_failed or not _scene_tiles.has(joined):
+			_join_failed = false
+			_cleanup.append(joined)  # taken out once no worker reads the region
+		else:
+			_tile_joined(joined)
+		return
+	# Failed joins are taken out again only while no worker reads the region (tile list, lamps).
+	if not _cleanup.is_empty() and _task < 0 and _ground_task < 0:
+		for id: String in _cleanup:
+			if _scene_tiles.has(id):
+				_unload_tile(id)
+			else:
+				region.remove_tiles([id])
+				_drop_tile_lamps(id)
+		_cleanup.clear()
+		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
 		return
 	# A ground job on the worker reads _lamps/_lamp_cells, which a joining tile rebuilds: wait.
 	if _building.is_empty() and not _build_queue.is_empty() and _task < 0 and _ground_task < 0:
@@ -2247,11 +2280,6 @@ func _stream_build_step() -> void:
 
 
 func _tile_joined(id: String) -> void:
-	if not _scene_tiles.has(id):  # its jobs failed: give the slot back
-		region.remove_tiles([id])
-		_drop_tile_lamps(id)
-		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
-		return
 	_refresh_view(true)
 	_update_missing()
 

@@ -177,6 +177,20 @@ func catalogue_countries() -> PackedStringArray:
 	return out
 
 
+## The data attribution texts the head names (ODbL / CC BY; shown in the world), [] without one.
+func attribution_texts() -> PackedStringArray:
+	var ref: Variant = _head.get("attribution")
+	if not ref is Dictionary:
+		return PackedStringArray()
+	var parsed: Variant = TileStore._read_json(_path("attribution/%s.json" % ref.sha256))
+	var out := PackedStringArray()
+	if parsed is Dictionary and parsed.get("texts") is Array:
+		for t: Variant in parsed.texts:
+			if t is String:
+				out.append(t)
+	return out
+
+
 ## The overview raster z/x/y (ADR 0019 §5.5) from the local cache, null if the head names none or
 ## it is not downloaded yet (the sync fetches them in the background; overview_updated fires).
 func overview_image(z: int, x: int, y: int) -> Image:

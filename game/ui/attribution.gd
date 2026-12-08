@@ -22,3 +22,6 @@ func _ready() -> void:
 	label.offset_top = -40
 	label.offset_bottom = -8
 	add_child(label)
+	# A background load (store start) has no tiles yet at _ready: show the texts once it is done.
+	if world.has_signal("load_finished") and world.get("loading"):
+		world.load_finished.connect(func(_err: Error) -> void: label.text = world.attribution_text(), CONNECT_ONE_SHOT)

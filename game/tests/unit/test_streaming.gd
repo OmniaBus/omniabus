@@ -88,6 +88,18 @@ func test_moving_the_bus_streams_tiles_and_extends_the_route() -> void:
 	assert_true(route.stops.size() >= stop_count, "stops of tiles that left stay on the route")
 	assert_eq(world.tile.stops[route.stops[0]].name, start_stop)
 	assert_true(world.get_node_or_null("Tile_" + far_west.replace("/", "_")) == null, "its nodes are freed")
+	# Nothing of the unloaded tiles stays registered.
+	for gone: String in [far_west, world.anchor]:
+		assert_false(world._tile_lamps.has(gone), "lamps of %s dropped" % gone)
+		assert_true(world._street_lights.get_node_or_null("Lamps_" + gone.replace("/", "_")) == null,
+			"street lights of %s freed" % gone)
+		for key: String in world.signals.controllers:
+			assert_false(key.begins_with(gone + ":"), "signal controllers of %s dropped" % gone)
+		assert_false(world._tile_object_stops.has(gone))
+	for job: Array in world._collision_tiles + world._collision_jobs:
+		assert_true(is_instance_valid(job[2]), "no collision job of a freed tile")
+	for job: Array in world._mask_tiles:
+		assert_true(is_instance_valid(job[0]), "no ground mask of a freed tile")
 	# g2 has no tiles at start + 4: they are in the load set now and warned about, nothing else.
 	for id: String in world.missing:
 		assert_eq(NeededSet.tile(id).x, start.x + 4, "only the unbuilt column is missing: %s" % id)
