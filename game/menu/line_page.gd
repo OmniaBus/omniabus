@@ -79,6 +79,7 @@ func _build() -> void:
 	pin_button = add_action("Offline verfügbar machen", toggle_pin)
 	next_button = set_primary("Weiter", go_on)
 	data.synced.connect(_refresh)
+	data.changed.connect(_refresh)
 	data.downloads_idle.connect(_refresh)
 	direction.select(clampi(variant_index, 0, line.variants.size() - 1))
 	show_variant(direction.selected)

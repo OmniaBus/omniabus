@@ -87,6 +87,7 @@ func _build() -> void:
 
 	next_button = set_primary("Weiter", open_selected)
 	data.synced.connect(_on_data_changed)
+	data.changed.connect(_on_data_changed)
 	data.downloads_idle.connect(_on_data_changed)
 	_update_primary()
 	load_catalogue()

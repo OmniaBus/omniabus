@@ -74,6 +74,7 @@ func _build() -> void:
 	remove_button = add_action("Entfernen", remove_selected)
 	look_button = set_primary("Hier umsehen", look_here)
 	data.synced.connect(_on_synced)
+	data.changed.connect(_on_synced)  # local data read: same refresh, no sync claimed
 	data.failed.connect(_on_failed)
 	data.tile_ready.connect(_on_tile_ready)  # single tiles: no full snapshot
 	data.downloads_idle.connect(_on_downloads_idle)

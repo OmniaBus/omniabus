@@ -97,6 +97,7 @@ func _build() -> void:
 	if data == null:
 		data = WorldData.current()
 	data.synced.connect(update_data_state)
+	data.changed.connect(update_data_state)
 	data.failed.connect(_on_data_failed)
 
 	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")

@@ -39,6 +39,7 @@ class MockSync extends Node:
 	signal synced
 	signal failed(reason: String)
 	signal offline_warning(last_sync: int)
+	signal local_loaded
 	var s := MockStore.new()
 	var i := MockIndex.new()
 	var d := MockDownloader.new()
@@ -93,10 +94,20 @@ func test_live_maps_the_wp2_api() -> void:
 	ws.d.tile_ready.emit("14/1/3")
 	ws.offline_warning.emit(0)
 	assert_eq(got, [Vector2i(1, 3), "offline"], "signals forwarded with Vector2i ids")
+	var seen := []
+	w.synced.connect(func(): seen.append("synced"))
+	w.changed.connect(func(): seen.append("changed"))
+	ws.local_loaded.emit()
+	assert_eq(seen, ["changed"], "a local load is no sync (the error screen must not close on it)")
 	w.apply_settings({"world_cache_gb": 2.0, "world_countries": []})
 	assert_eq(ws.s.cache_cap_bytes, 2 * 1024 * 1024 * 1024, "the cache limit reaches the store")
 	w.apply_settings({"world_cache_gb": 0.0, "world_countries": []})
 	assert_true(ws.s.cache_cap_bytes > 1 << 60, "unlimited")
+
+
+func after_each() -> void:
+	WorldData.override = null
+	WorldData._live = null  # the next test binds afresh
 
 
 func test_current_adapts_the_real_world_sync() -> void:

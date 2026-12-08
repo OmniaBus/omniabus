@@ -41,6 +41,7 @@ func _build() -> void:
 	clear_button = add_action("Cache leeren …", ask_clear)
 	check_button = set_primary("Jetzt prüfen", check_now)
 	data.synced.connect(refresh)
+	data.changed.connect(refresh)
 	data.failed.connect(_on_failed)
 	refresh()
 
