@@ -78,7 +78,7 @@ jobs:
               echo "::error::artifact $ARTIFACT must hold exactly one .zip"; exit 1
             fi
             # The same archive rules as the game's installer (no symlinks, allowed file types, …).
-            python3 omniabus/tools/fetch_official_packages.py --unpack "$1" unpacked
+            python3 omniabus/tools/package_archive.py --unpack "$1" unpacked
             dir="$PWD/unpacked"
           else
             dir="$(realpath -m "package-repo/$PACKAGE_PATH")"

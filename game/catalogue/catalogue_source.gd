@@ -23,8 +23,7 @@ func describe() -> String:
 	return "?"
 
 
-## A catalogue in a local directory (the bundled one, a dev copy via OMNIABUS_CATALOGUE, or a
-## cached download).
+## A catalogue in a local directory (a test fixture or the data layer's cache of the CDN files).
 class Local extends CatalogueSource:
 	var dir := ""
 

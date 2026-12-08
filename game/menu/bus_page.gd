@@ -9,6 +9,8 @@ extends MenuScreen
 const ModBrowser := preload("res://menu/mod_browser.gd")
 const BUILTIN_MODEL := "res://assets/vehicles/bus-linz-ag/model.glb"  # bus.gd's default model_scene
 const SPIN := 0.35  # rad/s while nobody turns it
+const MISSING_BUS := "Bus nicht installiert — unter Mods herunterladen. Bis dahin fährt der Standardbus."
+const WITHDRAWN_BUS := "Der gewählte Bus wurde aus dem Mod-Index zurückgezogen und ist deaktiviert (Details unter Mods). Bis dahin fährt der Standardbus."
 const DRAG_TURN := 0.01  # rad per px
 const STICK_TURN := 2.5  # rad/s at full deflection
 
@@ -155,6 +157,12 @@ func _fill() -> void:
 		return
 	list.select(pick)
 	show_vehicle(pick)
+	var saved := str(Game.settings.vehicle)
+	if not saved.is_empty() and not vehicles.any(func(v: Dictionary) -> bool: return v.id == saved):
+		# ADR 0019 §7: resolve() falls back to the default bus. A withdrawn version is installed but
+		# disabled (ModInstaller.apply_withdrawals): say so instead of "not installed".
+		var withdrawn := VehicleCatalog.packages(true).any(func(v: Dictionary) -> bool: return v.id == saved)
+		set_status(WITHDRAWN_BUS if withdrawn else MISSING_BUS, "warn")
 	var forced := OS.has_environment("OMNIABUS_BUS")
 	list.mouse_filter = Control.MOUSE_FILTER_IGNORE if forced else Control.MOUSE_FILTER_STOP
 	if forced:

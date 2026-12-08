@@ -71,13 +71,12 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
 
 ## In the game
 
-- Source: `OMNIABUS_CATALOGUE=<dir>` (development), else the small catalogue bundled in
-  `game/catalogue/bundled/`: the Linz lines cut from a real importer catalogue by
-  `tools/catalogue/make_bundled_catalogue.py <catalogue dir>`. A CDN source implements `CatalogueSource`
-  (`fetch(name)` may be a coroutine) once the build service exists.
+- Source: the CDN (`catalogue/0/…`, ADR 0019 §2) through the data layer (`WorldSync.catalogue()`,
+  menus: `WorldData.catalogue_source()`), or a developer source (ADR 0019 §4.1). Nothing is
+  bundled; tests use `tests/fixtures/catalogue/` (Linz lines cut from a real importer catalogue)
+  and `game/tests/unit/fixtures/catalogue_fixture.gd`.
 - Austria (~2500 lines, 10 MB JSON) takes ~1.5–3 s to check and index, including the search
   fields, ref order and region tree; it runs on a worker thread. A search over it takes 3–25 ms.
 - Starting from a line (ADR 0019 §5.2): the drive starts at the first stop of the chosen direction;
   whether a direction can be driven comes from the data layer (`WorldData.variant_status`: its
   tiles installed, or in the tile index). There is no stop picker.
-- Exported builds must include `catalogue/bundled/*` (non-resource files) in the export filter.

@@ -78,7 +78,7 @@ func test_browse_install_and_remove() -> void:
 	b._show_details()
 	assert_eq(b._detail_labels.license.text, "Lizenz: CC0-1.0")
 	assert_true(b._detail_labels.description.text.contains("[b]plain[/b]"), "plain text, no BBCode")
-	assert_true(b._install.visible and b._install.text == "Installieren")
+	assert_true(b._install.visible and b._install.text == "Herunterladen")
 	assert_false(b._remove.visible)
 	b._install.grab_focus()
 	var backs := [0]
@@ -94,7 +94,7 @@ func test_browse_install_and_remove() -> void:
 		await tree.process_frame
 	await tree.process_frame
 	assert_true(b.can_go_back() and not b.back_button.disabled, "back allowed again")
-	assert_true(b._message.text.begins_with("Installiert"), b._message.text)
+	assert_true(b._message.text.begins_with("Heruntergeladen"), b._message.text)
 	var f: Control = tree.root.gui_get_focus_owner()
 	assert_true(f != null and f.is_visible_in_tree(), "focus kept after the install hid its button")
 	assert_eq(ModInstaller.installed_packages().get("test.app", {}).get("version"), "1.0.0")
@@ -111,10 +111,87 @@ func test_browse_install_and_remove() -> void:
 	game().set_setting("vehicle", "test.app")
 	b._remove.grab_focus()
 	b._on_remove()
-	assert_true(b._message.text.begins_with("Entfernt"), b._message.text)
+	assert_true(b._message.text.begins_with("Gelöscht"), b._message.text)
 	assert_true(tree.root.gui_get_focus_owner() == b._list, "focus on the list after removing")
-	assert_eq(game().settings.vehicle, "", "the removed bus is no longer the chosen one")
+	assert_eq(game().settings.vehicle, VehicleCatalog.DEFAULT_ID, "deleting the chosen bus selects the default bus")
 	assert_false(ModInstaller.installed_packages().has("test.app"))
+
+
+## Serves an index with test.app in `versions` (each a real archive).
+func _serve_versions(server: Node, versions: Array) -> void:
+	var entries := {}
+	for v: String in versions:
+		var path := WORK.path_join("app-%s.zip" % v)
+		var d := Zip.pack(path, Zip.package_files("test.app", v))
+		entries[v] = { "sha256": d.sha256, "size": d.size, "manifest_sha256": d.manifest_sha256, "format_version": "0.1",
+				"name": "Fixture Bus", "type": "vehicle", "kind": "bus", "license": "CC0-1.0",
+				"authors": ["Ann Author"], "dependencies": {}, "description": "Fixture." }
+		server.routes["/v0/packages/%s.zip" % d.sha256] = { "code": 200, "body": FileAccess.get_file_as_bytes(path) }
+	var index := { "index_version": "0.1", "release": 10 + versions.size(), "generated": "2026-12-04T05:00:00Z",
+			"packages": { "test.app": { "versions": entries } } }
+	server.routes["/v0/index.json"] = { "code": 200, "body": JSON.stringify(index) }
+
+
+func _wait_idle(b: Node) -> void:
+	for i in 600:
+		if not b.installer.busy:
+			return
+		await tree.process_frame
+	fail("the install never ended")
+
+
+func test_update_and_delete_with_confirmation() -> void:
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start()
+	_serve_versions(server, ["1.0.0"])
+	game().set_setting("mods_index_url", base + "/v0/index.json")
+	game().set_setting("mods_allow_network", true)
+	var stack := MenuStack.new()
+	add_to_tree(stack)
+	var b: MenuScreen = BROWSER.new()
+	stack.push(b)
+	await _wait_loaded(b)
+	b._list.select(_row_names(b).find("Fixture Bus"))
+	b._show_details()
+	b._install.pressed.emit()
+	await _wait_idle(b)
+	assert_eq(b._filter.get_item_text(2), "Updates (0)")
+	# A newer release appears in the index: "Aktualisieren".
+	_serve_versions(server, ["1.0.0", "1.1.0"])
+	b.refresh()
+	await _wait_loaded(b)
+	assert_eq(b._filter.get_item_text(2), "Updates (1)", "update count in the filter")
+	b._filter.select(2)
+	b._fill_list()
+	assert_eq(_row_names(b), ["Fixture Bus  [Update]"])
+	b._list.select(0)
+	b._show_details()
+	assert_eq(b._install.text, "Aktualisieren auf 1.1.0")
+	b._install.pressed.emit()
+	await _wait_idle(b)
+	assert_eq(ModInstaller.installed_packages()["test.app"].version, "1.1.0")
+	# "Löschen …" asks first; back cancels, "Löschen" deletes.
+	b._filter.select(1)
+	b._fill_list()
+	b._list.select(0)
+	b._show_details()
+	assert_eq(b._remove.text, "Löschen …")
+	var c: MenuScreen = b.ask_remove()
+	await tree.process_frame
+	assert_true(stack.top_screen() == c, "confirmation pushed")
+	stack.pop()
+	await tree.process_frame
+	assert_true(ModInstaller.installed_packages().has("test.app"), "back cancels")
+	game().set_setting("vehicle", "")  # automatic: test.app is not preferred, the default stays chosen
+	c = b.ask_remove()
+	await tree.process_frame
+	assert_eq(c.primary_button.text, "Löschen")
+	c.primary_button.pressed.emit()
+	await tree.process_frame
+	assert_true(stack.top_screen() == b, "back on the browser")
+	assert_false(ModInstaller.installed_packages().has("test.app"), "deleted")
+	assert_eq(game().settings.vehicle, "", "not the chosen bus: the choice stays")
+	assert_true(b._message.text.begins_with("Gelöscht"), b._message.text)
 
 
 func test_offline_without_cache() -> void:

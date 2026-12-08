@@ -304,10 +304,9 @@ Package files must not reference anything outside the package (also not the glTF
 **Where the game finds packages** (`game/vehicles/vehicle_catalog.gd`; the main menu lists them
 under "Bus", the choice is the setting `vehicle` = package id):
 
-- `res://vehicles/<dir>/` — built-in (`default`) and the **official packages bundled with the
-  game**, fetched by `tools/fetch_official_packages.py` (below);
+- `res://vehicles/default/` — the one bundled package (the default bus, below);
 - `user://vehicles/<id>/` — installed packages; the directory name must be the package id
-  (Linux: `~/.local/share/godot/app_userdata/OmniaBus/vehicles/<id>/`). Later the mod browser
+  (Linux: `~/.local/share/godot/app_userdata/OmniaBus/vehicles/<id>/`); the mod browser
   installs here.
 - `OMNIABUS_BUS=<package dir>` overrides the choice (development).
 
@@ -340,18 +339,15 @@ jobs:
     # with: { package-path: ".", game-ref: main, package-artifact: "<artifact with one .zip>" }
 ```
 
-**Official packages bundled with the game** (maintainer, 2026-12-03): `game/vehicles/official.toml`
-pins each one to a release — `id`, `repository`, `tag` (`v` + package version), `archive`
-(release asset `<id>-<version>.zip`, `package.toml` at the zip root, real model bytes, no LFS
-pointers) and the archive's `sha256`. `tools/fetch_official_packages.py` downloads the archive,
-checks the hash before opening it, checks every entry (safe relative paths, regular files, file
-types `.toml .lua .glb .png .jpg .jpeg .webp .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/
-`COPYING*`, size and compression limits) and unpacks it to the git-ignored
-`game/vehicles/<id>/`, with "keep" `.import` files so Godot neither imports nor converts the
-model (exports ship it as is). CI fetches them and runs `--check-package` on each
-(`tools/run_tests.sh`). **Updating a pin:** the package repository tags `vX.Y.Z` and its
-release CI attaches the archive → a pull request here changes `tag`, `archive`, `sha256` → CI
-fetches and checks it → merge.
+**Only the default bus is bundled** (ADR 0019 §7, superseding the official packages bundled
+since 2026-12-03): every other package, also the Linz AG bus (`omniabus.bus-linz-ag`), comes
+from the mod index like any mod (mod browser: Herunterladen / Aktualisieren / Löschen). A saved
+`vehicle` that is not installed falls back to the default bus with the notice "Bus nicht
+installiert — unter Mods herunterladen". `tools/package_archive.py --unpack ZIP DIR` checks an
+archive with the installer's rules (safe relative paths, regular files, file types `.toml .lua
+.glb .png .jpg .jpeg .webp .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/`COPYING*`, size and
+compression limits, shared vectors `tests/fixtures/archives/vectors.json`) and unpacks it with
+"keep" `.import` files; `check-package.yml` uses it for archive artifacts.
 
 ## Scripts (API 0)
 
@@ -486,5 +482,4 @@ Package files are read only if they are regular files whose real path stays insi
 
 **Exporting the game:** `*.toml`, `*.lua` and the licence/readme files are not Godot resources; an
 export preset must include them (*Resources → Filters to export non-resource files*: `*.toml,
-*.lua, *.md, *.txt, LICENSE*, CREDITS*`). Run `tools/fetch_official_packages.py` before
-exporting.
+*.lua, *.md, *.txt, LICENSE*, CREDITS*`).
