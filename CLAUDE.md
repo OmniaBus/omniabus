@@ -155,6 +155,19 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   options live in its "Mods" category, main menu only). Navigation test `tests/unit/test_menu_navigation.gd`.
   Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
   Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+- World data layer (ADR 0019 §4, contract cdn-client): `world/cdn/` — `WorldSource` (CDN, or the developer
+  source `OMNIABUS_WORLD_SOURCE=file:///dir` / `--world-source=<url>`: a CDN-shaped dir, debug builds or
+  `--dev-world-source` only, own cache `user://world-dev/<12 hex>/1`), autoload `WorldSync` (head → index
+  (single or shards) → catalogue/overview/attribution, each by size + sha256; no rollback; `min_game`;
+  `failed` = no local data vs `offline_warning`; the menu calls `sync()`), `TileIndex`, `TileStore`
+  (`user://world/1/tiles|pending|tmp`, statuses, SWAP RULE: tiles in `set_scene_set()` are never replaced,
+  newer versions wait in `pending/`; `recover()`, LRU cap `world_cache_gb`, pins, `adopt_regions()` migrates
+  `user://tiles/*` after the first good sync), `TileDownloader` (priorities, unchanged parts copied locally),
+  `NeededSet` (load 3×3 ∪ focus 3×3, prefetch 5×5 + cone + 5 km of corridor), `CdnFetch`;
+  `catalogue/line_availability.gd`. Tests: `test_world_sync.gd` (fixture CDN from
+  `tests/framework/cdn_fixture.gd`), `test_cdn_fixture_sync.gd` (the importer's `cdn-fixture`, via
+  `OMNIABUS_CDN_FIXTURE`). Migration: `OMNIABUS_WORLD_SOURCE` replaces `OMNIABUS_CDN_URL`/`OMNIABUS_CATALOGUE`
+  and, for real data, `OMNIABUS_TILE` (which stays a debug-only loader for the synthetic region fixtures).
 - World CDN download (contract cdn-world, ADR 0016 §2 / 0017): `world/region_download.gd` (`RegionDownload`)
   fetches a curated region when no local copy exists: `latest/world-1.json` (head, unhashed) → release index →
   region manifest → every part, each checked by size + sha256 before use, via `ModHttp` (HTTPS only, UA only);

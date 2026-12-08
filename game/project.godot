@@ -15,6 +15,7 @@ config/project_settings_override="user://override.cfg"
 [autoload]
 
 Game="*res://core/game.gd"
+WorldSync="*res://world/cdn/world_sync.gd"
 
 [physics]
 

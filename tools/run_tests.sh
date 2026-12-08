@@ -106,6 +106,15 @@ if ! godot_headless --import >"$IMPORT_LOG" 2>&1; then
 fi
 
 run smoke godot_headless --script res://tests/smoke_test.gd
+# The importer's mini-CDN fixture (ADR 0019 work package 1) for test_cdn_fixture_sync.gd: generated
+# when OMNIABUS_IMPORT (default: the workspace importer venv) knows `cdn-fixture`, else that test
+# skips. OMNIABUS_CDN_FIXTURE=<dir> uses an existing one.
+OMNIABUS_IMPORT="${OMNIABUS_IMPORT:-$HOME/OmniaBus/.tools/venv-importer/bin/omniabus-import}"
+if [ -z "${OMNIABUS_CDN_FIXTURE:-}" ] && [ -x "$OMNIABUS_IMPORT" ] \
+		&& "$OMNIABUS_IMPORT" cdn-fixture "$XDG_DATA_HOME/cdn-fixture" >/dev/null 2>&1; then
+	OMNIABUS_CDN_FIXTURE="$XDG_DATA_HOME/cdn-fixture"
+fi
+[ -n "${OMNIABUS_CDN_FIXTURE:-}" ] && export OMNIABUS_CDN_FIXTURE
 run unit godot_headless --script res://tests/run_unit_tests.gd
 run sun godot_headless --script res://tests/sun_test.gd
 run season godot_headless --script res://tests/season_test.gd
