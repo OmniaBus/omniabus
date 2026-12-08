@@ -202,7 +202,7 @@ func test_offline_rules() -> void:
 	var s := _sync_node(url)
 	await _sync(s)
 	var r := await _sync(_sync_node("file:///nonexistent/"))
-	assert_eq(r.failed.size(), 1, "head but no installed tile: error (%s)" % [r])
+	assert_eq(r.failed.size(), 1, "offline, head + index but no installed tile: error (%s)" % [r])
 	await _download(s, [T0])
 	PackageArchive.remove_tree(src_dir)
 	r = await _sync(s)
@@ -220,6 +220,53 @@ func test_offline_rules() -> void:
 	r = await _sync(lone)
 	assert_eq(r.failed.size(), 1)
 	assert_true(lone.is_offline())
+
+
+## has_data() (ADR 0019 §4.2): after a good sync in this run the head + index are the data (tiles
+## come on demand); else (not synced yet, offline, game too old) it needs an installed tile as
+## well; never without a local index.
+func test_has_data_in_the_three_states() -> void:
+	# Fresh profile, offline: nothing.
+	var none := _sync_node("file:///nonexistent/")
+	var r := await _sync(none)
+	assert_false(none.has_data(), "offline + no index")
+	assert_eq(r.failed.size(), 1)
+	none.queue_free()
+	# Fresh profile, first sync OK, no tile installed: data.
+	var s := _sync_node(cdn.publish())
+	r = await _sync(s)
+	assert_eq(r.synced, 1)
+	assert_true(s.store().installed_ids().is_empty())
+	assert_true(s.has_data(), "fresh + synced")
+	assert_true(r.state.has_data)
+	# A restart reads the local head + index; without a tile that is no data until a sync succeeds
+	# (main_menu.check_data() then syncs even within RECHECK_S).
+	var restart := _sync_node("file:///nonexistent/")
+	await restart.wait_local()
+	assert_false(restart.has_data(), "local index, no tile, not synced in this run")
+	# Offline with the local index but no tile: nothing playable → error.
+	r = await _sync(restart)
+	assert_false(restart.has_data(), "offline + index, no tile")
+	assert_eq(r.failed.size(), 1)
+	assert_eq(r.offline, 0)
+	restart.queue_free()
+	# The head needs a newer game, no tile installed: nothing playable → error.
+	cdn.generation = 2
+	cdn.min_game = "99.0.0"
+	var too_old := _sync_node(cdn.publish())
+	await too_old.wait_local()
+	r = await _sync(too_old)
+	assert_eq(r.update, 1)
+	assert_eq(r.failed.size(), 1, "min_game blocked, no tile: error (%s)" % [r])
+	assert_false(too_old.has_data(), "min_game blocked + index, no tile")
+	too_old.queue_free()
+	# Offline with the local index and an installed tile: warning, data.
+	await _download(s, [T0])
+	PackageArchive.remove_tree(src_dir)
+	r = await _sync(s)
+	assert_true(s.has_data(), "offline + index + tile")
+	assert_eq(r.offline, 1)
+	assert_eq(r.failed.size(), 0)
 
 
 func test_damaged_index_keeps_the_old_data() -> void:

@@ -20,6 +20,8 @@ signal overview_updated
 ## The local data was (re)read without a sync (data layer start, source change): screens refresh
 ## what they show. Unlike `synced` it says nothing about reaching the CDN.
 signal changed
+## A sync started (the home banner switches to "werden heruntergeladen"); nothing changed yet.
+signal sync_started
 
 const ZOOM := 14
 const STATUSES := ["current", "outdated", "pending", "missing", "too_new", "retired", "unavailable"]
@@ -58,8 +60,8 @@ func valid() -> bool:
 
 
 ## {source (base URL), dev (a developer source, ADR 0019 §4.1), generation, generated, last_sync
-## (unix s, 0 = never), online, error, has_data, syncing, update_game}. has_data = a head and at least one installed tile are on this computer
-## (ADR 0019 §4.2); update_game = the head needs a newer game (min_game).
+## (unix s, 0 = never), online, error, has_data, syncing, update_game}. has_data = a head + index are on this computer
+## and a sync succeeded in this run or a tile is installed (ADR 0019 §4.2, WorldSync.has_data); update_game = the head needs a newer game (min_game).
 func state() -> Dictionary:
 	return {"source": "", "dev": false, "generation": 0, "generated": "", "last_sync": 0, "online": false,
 		"error": "Die Kartendaten-Verwaltung fehlt in diesem Build.", "has_data": false, "syncing": false,
@@ -228,6 +230,8 @@ class Live extends WorldData:
 			ws.connect("offline_warning", _on_offline)
 		if ws.has_signal("local_loaded"):  # the local head and index are read (no sync happened)
 			ws.connect("local_loaded", _on_local_loaded)
+		if ws.has_signal("sync_started"):
+			ws.connect("sync_started", sync_started.emit)
 		if ws.has_signal("overview_updated"):
 			ws.connect("overview_updated", _on_overview)
 		var dl := _downloader()
