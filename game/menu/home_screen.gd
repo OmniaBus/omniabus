@@ -98,6 +98,7 @@ func _build() -> void:
 		data = WorldData.current()
 	data.synced.connect(update_data_state)
 	data.changed.connect(update_data_state)
+	data.sync_started.connect(update_data_state)  # "werden heruntergeladen", not "fehlen"
 	data.failed.connect(_on_data_failed)
 
 	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")

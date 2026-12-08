@@ -20,6 +20,8 @@ signal overview_updated
 ## The local data was (re)read without a sync (data layer start, source change): screens refresh
 ## what they show. Unlike `synced` it says nothing about reaching the CDN.
 signal changed
+## A sync started (the home banner switches to "werden heruntergeladen"); nothing changed yet.
+signal sync_started
 
 const ZOOM := 14
 const STATUSES := ["current", "outdated", "pending", "missing", "too_new", "retired", "unavailable"]
@@ -228,8 +230,8 @@ class Live extends WorldData:
 			ws.connect("offline_warning", _on_offline)
 		if ws.has_signal("local_loaded"):  # the local head and index are read (no sync happened)
 			ws.connect("local_loaded", _on_local_loaded)
-		if ws.has_signal("sync_started"):  # the banner shows "werden heruntergeladen", not "fehlen"
-			ws.connect("sync_started", changed.emit)
+		if ws.has_signal("sync_started"):
+			ws.connect("sync_started", sync_started.emit)
 		if ws.has_signal("overview_updated"):
 			ws.connect("overview_updated", _on_overview)
 		var dl := _downloader()
