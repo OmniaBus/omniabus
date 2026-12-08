@@ -136,7 +136,17 @@ func test_bus_at_the_region_spawn() -> void:
 
 
 func test_start_place_tile_becomes_the_anchor() -> void:
-	var places := PlaceCatalog.places().filter(func(p): return p.get("tile", "") == EAST)
+	# A debug start place (OMNIABUS_TILE fixtures): the east stop, posed on its route in the east frame.
+	var region := WorldRegion.open(fixture_tile_dir("mini-region"))
+	var view := region.view(EAST)
+	var places := []
+	for route: Dictionary in view.routes:
+		for s: Variant in route.stops:
+			var stop: Dictionary = view.stops[int(s)]
+			if stop.get("tile", EAST) == EAST:
+				var pose := StoreStart.pose_at_stop(route, Vector3(stop.position[0], stop.position[1], stop.position[2]))
+				places.append({"tile_dir": region.dir, "tile": EAST, "position": pose.position, "heading": pose.heading,
+					"name": stop.name, "line": "", "towards": ""})
 	assert_eq(places.size(), 2, "the east stop in both directions")
 	game().start_place = places[0]
 	var world := _world()

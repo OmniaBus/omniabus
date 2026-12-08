@@ -25,7 +25,6 @@ func _ready() -> void:
 	if Game.check_mode:
 		return  # headless --check-package run: no menu
 	ModInstaller.recover()  # an install interrupted by a crash
-	RegionDownload.recover()  # a region swap interrupted by a crash
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack = MenuStack.new()
 	add_child(stack)

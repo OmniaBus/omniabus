@@ -147,12 +147,22 @@ if [ "$LOCAL_GPU" = 1 ]; then
 	if [ -d "$LINZ_TILE" ]; then
 		run tree-multimesh-linz env GODOT="$GODOT" OMNIABUS_TILE="$LINZ_TILE" \
 			timeout 600 tools/tree_multimesh_test.sh
-		run menu-flow env OMNIABUS_TILE="$LINZ_TILE" DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock \
-			timeout 600 "$GODOT" --path game --script res://tests/menu_flow_test.gd
 		run route-drive env OMNIABUS_TILE="$LINZ_TILE" timeout 600 "$GODOT" --headless --path game \
 			--fixed-fps 120 --script res://tests/route_drive_test.gd
 	else
-		echo "no local Linz tile: skipping the Linz tree MultiMesh test, menu flow and route drive"
+		echo "no local Linz tile: skipping the Linz tree MultiMesh test and route drive"
+	fi
+	# Menu flow through the data layer (ADR 0019 §4.1): a world source with line 38, else the
+	# importer's mini-CDN fixture (its line 99), else skipped.
+	if [ -n "${OMNIABUS_WORLD_SOURCE:-}" ]; then
+		run menu-flow env DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock \
+			timeout 600 "$GODOT" --path game --script res://tests/menu_flow_test.gd
+	elif [ -n "${OMNIABUS_CDN_FIXTURE:-}" ]; then
+		run menu-flow env OMNIABUS_WORLD_SOURCE="file://$OMNIABUS_CDN_FIXTURE/g2" MENU_FLOW_SEARCH=Westend \
+			MENU_FLOW_REF=99 DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock \
+			timeout 600 "$GODOT" --path game --script res://tests/menu_flow_test.gd
+	else
+		echo "no OMNIABUS_WORLD_SOURCE or mini-CDN fixture: skipping the menu flow"
 	fi
 fi
 

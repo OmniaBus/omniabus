@@ -52,9 +52,10 @@ func _process(_delta: float) -> bool:
 		if current_scene == null:
 			return false
 		_started = true
-		var places := PlaceCatalog.search(PlaceCatalog.places(), "Rudolfstraße")
-		var place: Dictionary = places[0] if not places.is_empty() else {}
-		print("start place: %s (%s)" % [place.get("name", "?"), place.get("tile_dir", "?")])
+		# OMNIABUS_WORLD_SOURCE + OMNIABUS_START=line:<id>/<relation> (ADR 0019 §4.1); without a start
+		# place the region spawn of OMNIABUS_TILE (synthetic fixtures).
+		var place := StoreStart.from_env()
+		print("start place: %s" % [place if not place.is_empty() else "region spawn"])
 		_t0 = Time.get_ticks_usec()
 		game.start_at(place)
 		return false

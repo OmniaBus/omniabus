@@ -204,6 +204,12 @@ func overview_image(z: int, x: int, y: int) -> Image:
 	return img if img.load_webp_from_buffer(FileAccess.get_file_as_bytes(path)) == OK else null
 
 
+## Whether the head names an overview layer whose index is cached (ADR 0019 §5.5; without one the
+## map draws the country fallback). Rasters may still be downloading (overview_updated).
+func has_overview() -> bool:
+	return not _overview_levels().is_empty()
+
+
 ## {level: {"z/x/y": {sha256, size}}} of the cached overview index ({} without one).
 func _overview_levels() -> Dictionary:
 	var ref: Variant = _head.get("overview")

@@ -153,7 +153,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   the date/time picker is a pushed screen `menu/date_time_screen.gd`; mod network/pre-release/index URL
   options live in its "Mods" category, main menu only). Navigation test `tests/unit/test_menu_navigation.gd`.
   Autoload names are not known when SceneTree test scripts compile: use `root.get_node("Game")`.
-  Test: `godot --path game --script res://tests/menu_flow_test.gd` (headless or on `:0`).
+  Test: `godot --path game --script res://tests/menu_flow_test.gd` (on `:0`; needs `OMNIABUS_WORLD_SOURCE`, line via
+  `MENU_FLOW_SEARCH`/`MENU_FLOW_REF`; run_tests uses the mini-CDN fixture's line 99 without one). A line session counts as
+  "schon gefahren" (`LineHistory.record_drive`) at half of its direction's stops or the last one (`catalogue/drive_progress.gd`,
+  hooked in `tile_world._stream_check`).
 - World data layer (ADR 0019 §4, contract cdn-client): `world/cdn/` — `WorldSource` (CDN, or the developer
   source `OMNIABUS_WORLD_SOURCE=file:///dir` / `--world-source=<url>`: a CDN-shaped dir, debug builds or
   `--dev-world-source` only, own cache `user://world-dev/<12 hex>/1`), autoload `WorldSync` (head → index
@@ -176,16 +179,6 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (per-tile cleanup in structures, signals, street lights, collision, masks), re-stitches (`route_changed`),
   `scene_set()`, `stream_status()` → HUD corner indicator + early warning. Game version 0.2.0 = first that reads
   tile format 0.9. E2E: `OMNIABUS_WORLD_SOURCE=file:///<cdn-fixture>/g2 OMNIABUS_START=line:r600/500 tools/route_drive_test.sh`.
-- World CDN download (contract cdn-world, ADR 0016 §2 / 0017): `world/region_download.gd` (`RegionDownload`)
-  fetches a curated region when no local copy exists: `latest/world-1.json` (head, unhashed) → release index →
-  region manifest → every part, each checked by size + sha256 before use, via `ModHttp` (HTTPS only, UA only);
-  4 parallel requests, retries with backoff (not on 404), into `user://tiles/<id>.new`, swapped in atomically
-  (`.prev` restored by `recover()`); highest seen release in `user://world_cdn.cfg` (refuses lower or > +100).
-  Missing curated regions (`RegionDownload.CURATED`, linz38) appear as start places (`offers()`, key
-  `download_region`): `Game.start_at` downloads them behind the loading screen, then starts at `start_place_in()`
-  (first stop of the line). `menu/region_download_screen.gd` = MenuScreen for an explicit download (no menu entry
-  any more since ADR 0019; removed with `RegionDownload` in its work package 2). `OMNIABUS_CDN_URL` overrides the base URL (http://localhost only in
-  debug builds). Test `tests/unit/test_region_download.gd` (fixture CDN from `mini-region`).
 - Map data menus (ADR 0019 §5): screens reach the data layer only through `menu/world_data.gd` (`WorldData`;
   `Live` adapts the WP2 autoload `WorldSync`, the base class = no data layer; tests and `tests/menu_shots.gd` set
   `WorldData.override` to `tests/framework/fake_world_data.gd`). "Karte" = `menu/map_screen.gd` on `menu/ui/tile_map_view.gd`

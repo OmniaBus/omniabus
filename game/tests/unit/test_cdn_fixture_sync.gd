@@ -58,6 +58,7 @@ func test_g1_g2_g3() -> void:
 	var st: Dictionary = await s.sync()
 	assert_eq(st.generation, 1, "g1: %s" % st.error)
 	assert_eq(s.catalogue(), null, "g1 has no catalogue")
+	assert_false(s.has_overview(), "g1 has no overview: the map draws the country fallback")
 	assert_eq(s.index().ids().size(), int(info.trees.g1.tiles))
 	assert_eq((await _download_all(s, ring)).size(), ring.size())
 	for id: String in ring:
@@ -78,6 +79,7 @@ func test_g1_g2_g3() -> void:
 		assert_eq(a.state, LineAvailability.State.LOCAL, "variant %d local" % v.relation)
 		assert_eq(a.bytes_local, a.bytes_total)
 	await s._fetch_overview()
+	assert_true(s.has_overview(), "g2 names an overview")
 	assert_true(s.overview_image(6, 34, 22) != null, "overview raster cached")
 	# g3: changed / too new / retired / new.
 	_point(s, "g3")

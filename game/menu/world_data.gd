@@ -392,14 +392,12 @@ class Live extends WorldData:
 	func overview_image(z: int, x: int, y: int) -> Image:
 		return ws.call("overview_image", z, x, y) if ws.has_method("overview_image") else null
 
-	## Cached until the next sync / local load / overview update (the map asks every frame).
+	## WorldSync.has_overview, cached until the next sync / local load / overview update (the map asks
+	## every frame).
 	func has_overview() -> bool:
 		if not _overview_known:
 			_overview_known = true
-			if ws.has_method("has_overview"):
-				_has_overview = ws.call("has_overview")
-			else:  # WP2 (world_sync.gd) has no public check yet: the head names an overview index
-				_has_overview = ws.has_method("_overview_levels") and not (ws.call("_overview_levels") as Dictionary).is_empty()
+			_has_overview = ws.has_method("has_overview") and ws.call("has_overview")
 		return _has_overview
 
 	func download(ids: Array, priority := PRIORITY_NOW) -> void:
