@@ -20,6 +20,7 @@ func before_each() -> void:
 func after_each() -> void:
 	game().settings = _saved_settings
 	game()._env_original = {}
+	game().renderer_override = ""
 	game().apply_display()
 	if _had_file:  # F4 saved the settings: put the file back as it was (test_game_settings does the same)
 		var f := FileAccess.open(PATH, FileAccess.WRITE)
@@ -40,6 +41,8 @@ func test_label_names_every_combination() -> void:
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = true
 	assert_eq(OVERLAY.aa_label(vp), "TAA")
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	assert_eq(OVERLAY.aa_label(vp), "FSR 2", "FSR 2 is temporal AA itself, not 'aus'")
 
 
 func test_next_aa_cycles_the_settings_choices() -> void:
@@ -72,3 +75,8 @@ func test_the_settings_reach_the_viewport_and_f4_saves() -> void:
 	assert_eq([cfg.get_value("settings", "msaa"), cfg.get_value("settings", "aa_post")], [0, "off"], "saved")
 	overlay._unhandled_input(f4)
 	assert_eq(OVERLAY.aa_label(vp), "FXAA")
+	game().renderer_override = "forward_plus"
+	game().set_setting("upscaler", "fsr2")
+	overlay._unhandled_input(f4)
+	assert_eq([game().settings.msaa, game().settings.aa_post], [2, "off"], "with FSR 2 the TAA step is skipped")
+	game().renderer_override = ""

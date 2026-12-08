@@ -39,7 +39,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			visible = not visible
 		KEY_F4:
 			var game := get_node("/root/Game")
-			var next := next_aa(int(game.settings.msaa), String(game.settings.aa_post), game.supports_advanced_effects())
+			# FSR 2 brings its own temporal AA: a TAA step would change nothing on screen.
+			var taa_ok: bool = game.supports_advanced_effects() and game.effective_graphics().upscaler != "fsr2"
+			var next := next_aa(int(game.settings.msaa), String(game.settings.aa_post), taa_ok)
 			game.set_settings({"msaa": next[0], "aa_post": next[1]})
 
 
@@ -56,7 +58,7 @@ static func next_aa(msaa: int, aa_post: String, taa_supported: bool) -> Array:
 	return cycle[0]
 
 
-## What the viewport really does, e.g. "MSAA 4× + FXAA", "TAA", "aus".
+## What the viewport really does, e.g. "MSAA 4× + FXAA", "TAA", "FSR 2", "aus".
 static func aa_label(vp: Viewport) -> String:
 	var parts: PackedStringArray = []
 	match vp.msaa_3d:
@@ -66,7 +68,9 @@ static func aa_label(vp: Viewport) -> String:
 	match vp.screen_space_aa:
 		Viewport.SCREEN_SPACE_AA_FXAA: parts.append("FXAA")
 		Viewport.SCREEN_SPACE_AA_SMAA: parts.append("SMAA")
-	if vp.use_taa:
+	if vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+		parts.append("FSR 2")  # temporal AA of its own (Godot ignores use_taa then)
+	elif vp.use_taa:
 		parts.append("TAA")
 	return " + ".join(parts) if not parts.is_empty() else "aus"
 
