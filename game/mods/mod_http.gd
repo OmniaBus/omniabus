@@ -118,6 +118,11 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 	var response_headers := client.get_response_headers_as_dictionary()
 	for name in response_headers:
 		out.headers[str(name).to_lower()] = str(response_headers[name])
+	# 1xx, 204 and 304 never have a body (RFC 9112 §6.3), whatever the headers say. Cloudflare
+	# answers If-None-Match with a 304 without Content-Length and closes: HTTPClient then waits
+	# for a body until the close and ends in CONNECTION_ERROR. (Requests here are always GET.)
+	if out.code < 200 or out.code in [204, 304]:
+		return ""
 	var total := client.get_response_body_length()  # -1 = unknown (chunked)
 	if total > max_bytes:
 		return "die Antwort ist größer als %d Bytes" % max_bytes
@@ -155,11 +160,14 @@ func _transfer(client: HTTPClient, t: Dictionary, max_bytes: int, headers: Packe
 		file.close()
 	# Chunked bodies are complete only when the terminating 0-chunk arrived (HTTPClient is then
 	# CONNECTED; a cut anywhere, even a clean close or TLS close_notify, leaves DISCONNECTED or an
-	# error). Bodies without length or chunking end with the connection. With a known length the
-	# byte count below decides (a server closing after "Content-Length: 0" is fine).
+	# error). Bodies without length or chunking end with the connection (RFC 9112 §6.3): a close
+	# seen by read_response_body_chunk() leaves DISCONNECTED, one seen by poll() first (e.g. an
+	# empty body) CONNECTION_ERROR — both are the normal end. A cut connection looks the same
+	# there, so truncation is undetectable: callers check size/sha256 (CdnFetch counts a short
+	# body as a transport error). With a known length the byte count below decides (a server
+	# closing after "Content-Length: 0" is fine).
 	var chunked: bool = out.headers.get("transfer-encoding", "").to_lower().contains("chunked")
-	var complete := [HTTPClient.STATUS_CONNECTED] if chunked else [HTTPClient.STATUS_CONNECTED, HTTPClient.STATUS_DISCONNECTED]
-	if had_body and total < 0 and not client.get_status() in complete:
+	if had_body and total < 0 and chunked and client.get_status() != HTTPClient.STATUS_CONNECTED:
 		return "Übertragung abgebrochen (%d Bytes erhalten)" % got
 	if total >= 0 and got != total:
 		return "Übertragung abgebrochen (%d von %d Bytes)" % [got, total]

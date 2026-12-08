@@ -149,6 +149,45 @@ func test_new_generation_updates_only_changed_parts() -> void:
 	assert_eq(server.requests.size(), 1, "one conditional request")
 
 
+func test_bare_304_is_unchanged_and_online() -> void:
+	# The real CDN (Cloudflare) answers the conditional head request with a 304 without
+	# Content-Length and closes the connection; that is "no change", not "offline".
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes = cdn.routes("\"g1\"")
+	server.bare_304 = true
+	var s := _sync_node(base)
+	await _sync(s)
+	await _download(s, [T0])
+	server.requests.clear()
+	var r := await _sync(s)
+	assert_eq(server.requests[0].headers.get("if-none-match", ""), "\"g1\"", "conditional head request")
+	assert_eq(r.synced, 1)
+	assert_eq(r.offline, 0, "no offline warning")
+	assert_true(r.state.online, "online after a 304")
+	assert_eq(r.state.error, "")
+
+
+func test_short_body_without_length_is_a_transport_error() -> void:
+	# Without Content-Length any close ends the body (ModHttp), so a cut shows only in the size.
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes["/obj"] = {"raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhel"}
+	var f: CdnFetch = add_to_tree(CdnFetch.new())
+	f.base_url = base
+	f.backoff = 0.01
+	var ref := {"size": 5, "sha256": CdnFixture.sha256("hello".to_utf8_buffer())}
+	var r: Dictionary = await f.fetch_verified("obj", ref, 100)
+	assert_true(r.get("transport", false), "short body: transport error (%s)" % r.get("error", ""))
+	var to_file := ProjectSettings.globalize_path("user://sync-test-obj.tmp")
+	r = await f.fetch_verified_file("obj", ref, to_file)
+	assert_true(r.get("transport", false), "short file: transport error (%s)" % r.get("error", ""))
+	assert_false(FileAccess.file_exists(to_file), "the cut file is removed")
+	server.routes["/obj"] = {"raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhellx"}
+	r = await f.fetch_verified("obj", ref, 100)
+	assert_false(r.get("transport", true), "full size, wrong hash: not a transport error")
+
+
 func test_swap_rule_parks_a_loaded_tile_in_pending() -> void:
 	var s := _sync_node(cdn.publish())
 	await _sync(s)

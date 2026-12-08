@@ -331,3 +331,35 @@ func test_broken_bodies_are_transport_errors() -> void:
 	var ok: Dictionary = await installer.http.fetch(base + "/ok-chunked", 1000)
 	assert_eq(ok.error, "")
 	assert_eq(ok.body.get_string_from_utf8(), "hello")
+
+
+func test_body_less_answers_end_with_the_headers() -> void:
+	# Cloudflare answers If-None-Match with a bare 304 (no Content-Length, not chunked) and closes.
+	server.routes["/304"] = { "raw": "HTTP/1.1 304 Not Modified\r\nETag: \"g1\"\r\nConnection: close\r\n\r\n" }
+	server.routes["/204"] = { "raw": "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n" }
+	for path in ["/304", "/204"]:
+		var r: Dictionary = await installer.http.fetch(base + path, 1000)
+		assert_eq(r.error, "", path)
+		assert_eq(r.code, int(path.substr(1)), path)
+		assert_eq(r.body.size(), 0, path)
+	var r304: Dictionary = await installer.http.fetch(base + "/304", 1000)
+	assert_eq(r304.headers.get("etag"), "\"g1\"", "headers of a 304 are kept")
+
+
+func test_body_until_close_without_length() -> void:
+	server.routes["/eof"] = { "raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello, world" }
+	var r: Dictionary = await installer.http.fetch(base + "/eof", 1000)
+	assert_eq(r.error, "")
+	assert_eq(r.body.get_string_from_utf8(), "hello, world", "a close ends a body without length")
+	server.routes["/eof-empty"] = { "raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" }
+	r = await installer.http.fetch(base + "/eof-empty", 1000)
+	assert_eq(r.error, "")
+	assert_eq(r.body.size(), 0)
+	server.routes["/eof-big"] = { "raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + "x".repeat(2000) }
+	r = await installer.http.fetch(base + "/eof-big", 1000)
+	assert_true(r.error.begins_with("die Antwort ist größer"), "the size cap holds without a length: %s" % r.error)
+	# With a length, a close before it is still truncation.
+	server.routes["/cut"] = { "raw": "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nhello" }
+	r = await installer.http.fetch(base + "/cut", 1000)
+	assert_eq(r.error, "Übertragung abgebrochen (5 von 20 Bytes)")
+	assert_eq(r.body.size(), 0)

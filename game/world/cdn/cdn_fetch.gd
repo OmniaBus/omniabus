@@ -68,6 +68,8 @@ func fetch_verified(path: String, ref: Dictionary, cap: int) -> Dictionary:
 	if r.code != 200:
 		return {"error": "%s: HTTP %d" % [base_url + path, r.code], "transport": false, "code": r.code}
 	var body: PackedByteArray = r.body
+	if body.size() < size:  # cut: a body without length ends at any close (ModHttp)
+		return {"error": "%s: Übertragung abgebrochen (%d von %d Bytes)" % [base_url + path, body.size(), size], "transport": true}
 	if body.size() != size or sha256(body) != str(ref.get("sha256", "")):
 		return {"error": "%s: Größe oder Prüfsumme stimmt nicht" % (base_url + path), "transport": false}
 	return {"body": body}
@@ -85,8 +87,9 @@ func fetch_verified_file(path: String, ref: Dictionary, to_file: String) -> Dict
 		return {"error": "%s: HTTP %d" % [base_url + path, r.code], "transport": false, "code": r.code}
 	var problem := await check_file(to_file, ref)
 	if not problem.is_empty():
+		var got := FileAccess.get_size(to_file) if FileAccess.file_exists(to_file) else 0
 		DirAccess.remove_absolute(to_file)
-		return {"error": "%s: %s" % [base_url + path, problem], "transport": false}
+		return {"error": "%s: %s" % [base_url + path, problem], "transport": got < size}
 	return {"file": to_file}
 
 
