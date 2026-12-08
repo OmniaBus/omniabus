@@ -3,7 +3,10 @@
 - **Status:** Accepted (2026-12-03, by the maintainer: provider — domain `omniabus.org` at
   Cloudflare, CDN = Cloudflare R2 —, phasing (§0) and the decisions listed at the end),
   **amended by [ADR 0017](0017-on-demand-tiles-and-line-catalogue.md)** (on-demand tiles;
-  see "Amendment by ADR 0017" at the end)
+  see "Amendment by ADR 0017" at the end); the world chain of §2 (`latest/world-1.json` →
+  release index → region manifests) is **superseded by
+  [ADR 0019](0019-dumb-client-all-world-data-from-the-cdn.md)** (accepted 2026-12-07: head
+  `latest/index-1.json` → one global tile index)
 - **Date:** 2026-12-03
 - **Builds on:** ADR 0006 (tiles via CDN), ADR 0011 (imagery via CDN, attribution),
   ADR 0012 (grid, manifests, phased signing — accepted), ADR 0014 (asset packs, tile parts —
