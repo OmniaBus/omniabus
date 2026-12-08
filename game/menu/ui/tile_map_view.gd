@@ -20,7 +20,8 @@ const LAND := Color("26302a")
 const SEA := Color("101820")
 const MIN_ZOOM := 0.25  # pixels per z14 tile
 ## Fully zoomed out the countries fill the view (min_zoom()), but the view still shows at least
-## this zoomed out (~500 km across in a 1600 px panel), also when only a city has data.
+## this zoomed out (~530 z14 tiles ≈ 870 km across in a 1600 px panel at Austria's latitude), also
+## when only a city has data.
 const FIT_ZOOM_MAX := 3.0
 const MAX_ZOOM := 96.0
 const PAN_SPEED := 900.0  # px/s with a stick or the arrow keys
