@@ -302,6 +302,31 @@ func test_bus_page_falls_back_when_the_saved_bus_is_gone() -> void:
 	assert_eq(page.vehicles[page.list.get_selected_items()[0]].id, VehicleCatalog.DEFAULT_ID, "the default bus is selected")
 
 
+func test_bus_page_names_a_withdrawn_bus() -> void:
+	set_env("OMNIABUS_BUS", "")
+	var id := "test.withdrawn-bus"
+	var dir := VehicleCatalog.USER_ROOT.path_join(id)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("scripts"))
+	for f in ["vehicle.toml", "LICENSE", "scripts/doors.lua"]:
+		var src := FileAccess.get_file_as_bytes("res://vehicles/default".path_join(f))
+		FileAccess.open(dir.path_join(f), FileAccess.WRITE).store_buffer(src)
+	var manifest := FileAccess.get_file_as_string("res://vehicles/default/package.toml")
+	FileAccess.open(dir.path_join("package.toml"), FileAccess.WRITE).store_string(
+			manifest.replace('id = "omniabus.default-bus"', 'id = "%s"' % id))
+	var cfg := ConfigFile.new()
+	cfg.set_value("%s@0.1.0" % id, "reason", "broken")
+	DirAccess.make_dir_recursive_absolute(ModInstaller.WITHDRAWN.get_base_dir())
+	cfg.save(ModInstaller.WITHDRAWN)
+	game().set_setting("vehicle", id)
+	var page: MenuScreen = BusPage.new()
+	_stack().push(page)
+	await tree.process_frame
+	assert_eq(page.status_label.text, BusPage.WITHDRAWN_BUS, "withdrawn, not \"nicht installiert\"")
+	assert_eq(page.vehicles[page.list.get_selected_items()[0]].id, VehicleCatalog.DEFAULT_ID, "the default bus is selected")
+	PackageArchive.remove_tree(ProjectSettings.globalize_path(dir))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ModInstaller.WITHDRAWN))
+
+
 func test_main_menu_fahren_opens_the_kept_picker_that_fits() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)
