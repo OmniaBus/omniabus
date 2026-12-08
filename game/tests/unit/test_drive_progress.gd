@@ -56,7 +56,7 @@ func test_tile_world_records_the_drive_once() -> void:
 	var start := {"kind": "line", "line": "r900", "variant": {"stops": PackedInt32Array([0, 1, 2])},
 		"stops": [{"osm_id": 21}, {"osm_id": 22}, {"osm_id": 23}]}
 	assert_eq(preload("res://world/tile_world.gd").drive_stop_ids(start), [21, 22, 23])
-	var world: Node3D = add_to_tree(preload("res://world/tile_world.gd").new())
+	var world: Node3D = preload("res://world/tile_world.gd").new()  # off the tree: no map load
 	world.store_start = start
 	world._progress = DriveProgress.new([21, 22, 23])
 	world._route_stops = {21: {"position": [0, 0, 0]}, 22: {"position": [400, 0, 0]}, 23: {"position": [800, 0, 0]}}
@@ -66,4 +66,5 @@ func test_tile_world_records_the_drive_once() -> void:
 	assert_eq(LineHistory.driven("r900").count, 1, "half of the stops after the start: driven")
 	world.check_drive(Vector3(800, 0, 0))
 	assert_eq(LineHistory.driven("r900").count, 1, "once per session")
+	world.free()
 	DirAccess.remove_absolute(path)
