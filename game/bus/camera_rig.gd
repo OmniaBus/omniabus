@@ -9,7 +9,9 @@ enum Mode { CHASE, DRIVER }
 ## Driver's eye (vehicle frame) for targets without a `driver_eye` property.
 const DEFAULT_EYE := Vector3(-0.75, 1.95, -4.65)
 ## Chase orbit: elevation above the bus (rad) and distance factor (mouse wheel) limits.
-const CHASE_MIN_ELEVATION := deg_to_rad(2.0)
+const CHASE_MIN_ELEVATION := deg_to_rad(8.0)
+## The chase camera stays this far in front of terrain, roads and walls between it and the bus (m).
+const CHASE_CLEARANCE := 0.3
 const CHASE_MAX_ELEVATION := deg_to_rad(80.0)
 const ZOOM_STEP := 1.15
 const MIN_ZOOM := 0.4
@@ -103,8 +105,9 @@ func _process(delta: float) -> void:
 		Mode.CHASE:
 			fov = 70.0
 			_chase_pos = _chase_pos.lerp(_desired_chase_position(), 1.0 - exp(-4.0 * delta))
-			global_position = xf.origin + _orbit(_chase_pos - xf.origin)
-			look_at(xf.origin + Vector3.UP * 2.0, Vector3.UP)
+			var focus := xf.origin + Vector3.UP * 2.0
+			global_position = _unblocked(focus, xf.origin + _orbit(_chase_pos - xf.origin))
+			look_at(focus, Vector3.UP)
 		Mode.DRIVER:
 			fov = 75.0
 			# Driver sits front left (right-hand traffic); the bus knows its eye point (model
@@ -132,11 +135,28 @@ func _orbit(rest: Vector3) -> Vector3:
 	var horizontal := flat.length()
 	var dir := flat / horizontal if horizontal > 1e-4 else Vector3.BACK
 	var rest_elevation := atan2(rest.y, horizontal)
-	var elevation := clampf(rest_elevation - look_pitch, CHASE_MIN_ELEVATION, CHASE_MAX_ELEVATION)
-	if rest_elevation >= CHASE_MIN_ELEVATION and rest_elevation <= CHASE_MAX_ELEVATION:
-		look_pitch = rest_elevation - elevation
+	# The limits bound the mouse offset only: the resting place itself (also while it catches up
+	# with a turning bus) is always reachable.
+	var elevation := clampf(rest_elevation - look_pitch, minf(CHASE_MIN_ELEVATION, rest_elevation),
+		maxf(CHASE_MAX_ELEVATION, rest_elevation))
+	look_pitch = rest_elevation - elevation
 	dir = dir.rotated(Vector3.UP, look_yaw)
 	return (dir * cos(elevation) + Vector3.UP * sin(elevation)) * rest.length() * zoom
+
+
+## `to`, or pulled in toward `from` in front of the first thing in between (terrain on a slope,
+## a wall while orbiting): the camera never ends up inside the ground or behind a building.
+func _unblocked(from: Vector3, to: Vector3) -> Vector3:
+	if not is_inside_tree() or get_world_3d() == null:
+		return to
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	if _target is CollisionObject3D:
+		query.exclude = [(_target as CollisionObject3D).get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return to
+	var back := from - to
+	return hit.position + back.normalized() * minf(CHASE_CLEARANCE, back.length())
 
 
 func _desired_chase_position() -> Vector3:

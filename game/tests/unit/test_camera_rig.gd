@@ -205,3 +205,27 @@ func test_pause_and_release_end_the_look() -> void:
 	_rmb(cam, true)
 	cam.release_look()
 	assert_false(cam.looking(), "fly mode takes the mouse")
+
+
+func test_chase_camera_stays_in_front_of_ground_and_walls() -> void:
+	var cam := _rig()
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(40, 40, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = Vector3(0, 0, 10)  # between the bus and its chase camera (z = 20)
+	cam.get_parent().add_child(wall)
+	await tree.physics_frame
+	await tree.physics_frame
+	cam._process(0.0)
+	assert_between(cam.global_position.z, 9.0, 9.5, "pulled in front of the wall")
+	var view := -cam.global_transform.basis.z
+	assert_vec_near(view, (Vector3(0, 2, 0) - cam.global_position).normalized(), 1e-4, "still looks at the bus")
+	wall.queue_free()
+	await tree.physics_frame
+	await tree.physics_frame
+	cam.look(0.0, 10.0)  # look up as far as it goes: the camera stays above the bus's level
+	cam._process(0.0)
+	assert_true(cam.global_position.y > Vector3(0, 6, 20).length() * sin(cam.CHASE_MIN_ELEVATION) - 1e-3, "min elevation")

@@ -6,17 +6,27 @@ const OVERLAY := preload("res://ui/perf_overlay.gd")
 const PATH := "user://settings.cfg"
 
 var _saved_settings := {}
+var _saved_file: PackedByteArray
+var _had_file := false
 
 
 func before_each() -> void:
 	_saved_settings = game().settings.duplicate()
+	_had_file = FileAccess.file_exists(PATH)
+	if _had_file:
+		_saved_file = FileAccess.get_file_as_bytes(PATH)
 
 
 func after_each() -> void:
 	game().settings = _saved_settings
 	game()._env_original = {}
 	game().apply_display()
-	game().save_settings()
+	if _had_file:  # F4 saved the settings: put the file back as it was (test_game_settings does the same)
+		var f := FileAccess.open(PATH, FileAccess.WRITE)
+		f.store_buffer(_saved_file)
+		f.close()
+	elif FileAccess.file_exists(PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(PATH))
 
 
 func test_label_names_every_combination() -> void:
