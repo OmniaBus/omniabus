@@ -196,6 +196,17 @@ func test_tolerated_extensions_and_defaults() -> void:
 	assert_eq(seven.regions.keys().size(), 4, "Ärmelstadt + Südgau + also_in Überdorf + Nordmark")
 
 
+func test_optional_climb() -> void:
+	var data := Fixture.testland()
+	data.lines[0].variants[0]["climb_m"] = 42
+	data.lines[0].variants[1]["climb_m"] = "steep"
+	var parsed := Fixture.parsed_testland(data)
+	var t1: Dictionary = parsed.lines.filter(func(l): return l.ref == "T1")[0]
+	assert_eq(t1.variants[0].climb_m, 42, "ADR 0019 §2 climb_m")
+	assert_eq(t1.variants[1].climb_m, -1, "a malformed climb only loses the climb")
+	assert_eq(parsed.lines[1].variants[0].climb_m, -1, "absent = unknown")
+
+
 func test_default_source_honours_env() -> void:
 	set_env("OMNIABUS_CATALOGUE", "")
 	assert_eq(LineCatalogue.default_source().describe(), LineCatalogue.BUNDLED_DIR)

@@ -58,7 +58,7 @@ func _focus() -> Control:
 func test_home_lists_the_entries_and_has_no_back() -> void:
 	var menu := await _menu()
 	var texts: Array = menu.home.entries.get_children().map(func(b): return b.text)
-	assert_eq(texts, ["Fahren", "Linien", "Karte", "Mods", "Einstellungen", "Beenden"])
+	assert_eq(texts, ["Fahren", "Karte", "Mods", "Einstellungen", "Beenden"])
 	assert_false(menu.home.back_button.visible, "no back on the home screen")
 	assert_true(_focus() == menu.home.entry("Fahren"), "first entry focused")
 	await _esc()
@@ -67,7 +67,7 @@ func test_home_lists_the_entries_and_has_no_back() -> void:
 
 func test_every_entry_opens_a_screen_and_back_returns() -> void:
 	var menu := await _menu()
-	for name in ["Fahren", "Linien", "Karte", "Mods", "Einstellungen"]:
+	for name in ["Fahren", "Karte", "Mods", "Einstellungen"]:
 		var entry: Button = menu.home.entry(name)
 		entry.grab_focus()
 		entry.pressed.emit()
@@ -99,22 +99,6 @@ func test_back_button_and_gamepad_b_return_too() -> void:
 	await tree.process_frame
 	await _gamepad(JOY_BUTTON_B)
 	assert_eq(menu.stack.depth(), 1, "gamepad B")
-
-
-func test_start_place_search_and_primary() -> void:
-	var menu := await _menu()
-	var s: MenuScreen = menu.open_start_place()
-	await tree.process_frame
-	assert_true(_focus() == s.search, "search focused")
-	assert_true(s.primary_button.visible and s.primary_button.text == "Losfahren")
-	s.search.text = "zzzz-nothing"
-	s.search.text_changed.emit(s.search.text)
-	assert_true(s.primary_button.disabled, "nothing to start")
-	assert_true(s.status_label.text.contains("Kein Startort"), s.status_label.text)
-	s.search.text = ""
-	s.search.text_changed.emit("")
-	assert_true(s.shown.size() > 0, "fixture tile places listed")
-	assert_true(s.bus.item_count >= 1, "bus choice")
 
 
 func test_settings_categories_and_date_time_screen() -> void:
@@ -204,7 +188,7 @@ func test_home_shows_a_game_notice_over_the_hints() -> void:
 	var home: MenuScreen = menu.home
 	home._notice = {"text": "Die Karte konnte nicht geladen werden.", "tone": "error"}
 	home.set_status(home._notice.text, "error")
-	home.entry("Linien").grab_focus()
+	home.entry("Karte").grab_focus()
 	assert_eq(home.status_label.text, "Die Karte konnte nicht geladen werden.", "focus hint does not hide the notice")
 	menu.open_settings()
 	await tree.process_frame

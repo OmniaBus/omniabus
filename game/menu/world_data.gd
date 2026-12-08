@@ -15,6 +15,11 @@ signal failed(reason: String)
 signal tile_ready(id: Vector2i)
 ## The downloader has nothing left to do.
 signal downloads_idle
+## New overview rasters arrived (a map redraws its background).
+signal overview_updated
+## The local data was (re)read without a sync (data layer start, source change): screens refresh
+## what they show. Unlike `synced` it says nothing about reaching the CDN.
+signal changed
 
 const ZOOM := 14
 const STATUSES := ["current", "outdated", "pending", "missing", "too_new", "retired", "unavailable"]
@@ -212,6 +217,8 @@ static func lonlat_to_tile(lon: float, lat: float) -> Vector2:
 ## Looked up dynamically: the menus must load (and say "no data") in builds without it.
 class Live extends WorldData:
 	var ws: Object
+	var _overview_known := false
+	var _has_overview := false
 
 	func _init(world_sync: Object) -> void:
 		ws = world_sync
@@ -219,6 +226,10 @@ class Live extends WorldData:
 		ws.connect("failed", _on_failed)
 		if ws.has_signal("offline_warning"):  # local data, but the sync failed
 			ws.connect("offline_warning", _on_offline)
+		if ws.has_signal("local_loaded"):  # the local head and index are read (no sync happened)
+			ws.connect("local_loaded", _on_local_loaded)
+		if ws.has_signal("overview_updated"):
+			ws.connect("overview_updated", _on_overview)
 		var dl := _downloader()
 		if dl != null:
 			dl.connect("tile_ready", _on_tile_ready)
@@ -228,7 +239,16 @@ class Live extends WorldData:
 		return is_instance_valid(ws)
 
 	func _on_synced() -> void:
+		_overview_known = false
 		synced.emit()
+
+	func _on_overview() -> void:
+		_overview_known = false
+		overview_updated.emit()
+
+	func _on_local_loaded() -> void:
+		_overview_known = false
+		changed.emit()
 
 	func _on_failed(reason: String) -> void:
 		failed.emit(reason)
@@ -286,7 +306,9 @@ class Live extends WorldData:
 			return
 		var gb := float(settings.get("world_cache_gb", 5.0))
 		var store := _store()
-		if store != null and "cache_cap_bytes" in store:
+		if store != null and store.has_method("set_cap_gb"):  # WP2: <= 0 = unlimited
+			store.call("set_cap_gb", gb)
+		elif store != null and "cache_cap_bytes" in store:
 			store.set("cache_cap_bytes", WorldData.cache_limit_bytes(gb) if gb > 0.0 else 1 << 62)  # unlimited
 
 	func disk_usage() -> Dictionary:
@@ -294,6 +316,8 @@ class Live extends WorldData:
 
 	func pinned_bytes() -> int:
 		var store := _store()
+		if store != null and store.has_method("pinned_bytes"):
+			return int(store.call("pinned_bytes"))
 		var seen := {}
 		var total := 0
 		for line in store.call("pins"):
@@ -368,8 +392,15 @@ class Live extends WorldData:
 	func overview_image(z: int, x: int, y: int) -> Image:
 		return ws.call("overview_image", z, x, y) if ws.has_method("overview_image") else null
 
+	## Cached until the next sync / local load / overview update (the map asks every frame).
 	func has_overview() -> bool:
-		return ws.has_method("has_overview") and ws.call("has_overview")
+		if not _overview_known:
+			_overview_known = true
+			if ws.has_method("has_overview"):
+				_has_overview = ws.call("has_overview")
+			else:  # WP2 (world_sync.gd) has no public check yet: the head names an overview index
+				_has_overview = ws.has_method("_overview_levels") and not (ws.call("_overview_levels") as Dictionary).is_empty()
+		return _has_overview
 
 	func download(ids: Array, priority := PRIORITY_NOW) -> void:
 		# Menu priorities map onto the downloader's: now = PRIO_LOAD (0), background = PRIO_BACKGROUND (3).

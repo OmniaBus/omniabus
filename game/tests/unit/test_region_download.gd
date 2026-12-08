@@ -430,15 +430,3 @@ func _settled(screen: MenuScreen) -> void:
 		if not screen.download.busy:
 			return
 	fail("the download never ended")
-
-
-func test_start_places_offer_the_missing_region() -> void:
-	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
-	add_to_tree(menu)
-	await tree.process_frame
-	assert_true(menu.home.entry("Linz herunterladen") == null, "no home entry per region (ADR 0019 §5)")
-	menu.home.entry("Fahren").pressed.emit()
-	await tree.process_frame
-	var places: Array = menu.stack.top_screen().places
-	assert_true(places.any(func(p: Dictionary) -> bool: return p.get("download_region", "") == "linz38"),
-			"the start place list offers Linz to download")

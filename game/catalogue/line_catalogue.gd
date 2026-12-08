@@ -340,6 +340,11 @@ static func _parse_variant(v: Variant, stops: Array) -> Dictionary:
 	for k in tiles.size():
 		if tiles[k] < 0 or tiles[k] >= GRID:
 			return _err("tile %d is outside the z14 grid" % (k / 2))
+	# Optional, additive in 0.1 (ADR 0019 §2): metres climbed along the route; -1 = unknown. A
+	# malformed value only loses the climb, not the country (older games ignore the field too).
+	var climb: Variant = v.get("climb_m", -1)
+	if not _is_int(climb) or climb < 0:
+		climb = -1
 	var issues: Variant = v.get("issues", [])
 	if not issues is Array:
 		return _err("issues must be strings")
@@ -348,7 +353,7 @@ static func _parse_variant(v: Variant, stops: Array) -> Dictionary:
 			return _err("issues must be strings")
 	return {"variant": {
 		"relation": int(v.relation), "name": v.get("name", ""), "from": v.get("from", ""), "to": v.get("to", ""),
-		"length_m": int(length), "stops": PackedInt32Array(stop_list), "tiles": tiles,
+		"length_m": int(length), "climb_m": int(climb), "stops": PackedInt32Array(stop_list), "tiles": tiles,
 		"issues": PackedStringArray(issues), "incomplete": INCOMPLETE_ISSUE in issues,
 	}, "error": ""}
 

@@ -74,9 +74,11 @@ func _build() -> void:
 	remove_button = add_action("Entfernen", remove_selected)
 	look_button = set_primary("Hier umsehen", look_here)
 	data.synced.connect(_on_synced)
+	data.changed.connect(_on_synced)  # local data read: same refresh, no sync claimed
 	data.failed.connect(_on_failed)
 	data.tile_ready.connect(_on_tile_ready)  # single tiles: no full snapshot
 	data.downloads_idle.connect(_on_downloads_idle)
+	data.overview_updated.connect(_on_overview_updated)
 	_center_on_data()
 	show_tile(Vector2i(-1, -1))
 	_load_catalogue()
@@ -98,6 +100,10 @@ func _on_synced() -> void:
 	if map != null:
 		map.reload_overview()
 	_on_data_changed()
+
+
+func _on_overview_updated() -> void:
+	map.reload_overview()
 
 
 func _on_downloads_idle() -> void:

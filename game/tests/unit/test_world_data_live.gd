@@ -39,6 +39,7 @@ class MockSync extends Node:
 	signal synced
 	signal failed(reason: String)
 	signal offline_warning(last_sync: int)
+	signal local_loaded
 	var s := MockStore.new()
 	var i := MockIndex.new()
 	var d := MockDownloader.new()
@@ -93,7 +94,35 @@ func test_live_maps_the_wp2_api() -> void:
 	ws.d.tile_ready.emit("14/1/3")
 	ws.offline_warning.emit(0)
 	assert_eq(got, [Vector2i(1, 3), "offline"], "signals forwarded with Vector2i ids")
+	var seen := []
+	w.synced.connect(func(): seen.append("synced"))
+	w.changed.connect(func(): seen.append("changed"))
+	ws.local_loaded.emit()
+	assert_eq(seen, ["changed"], "a local load is no sync (the error screen must not close on it)")
 	w.apply_settings({"world_cache_gb": 2.0, "world_countries": []})
 	assert_eq(ws.s.cache_cap_bytes, 2 * 1024 * 1024 * 1024, "the cache limit reaches the store")
 	w.apply_settings({"world_cache_gb": 0.0, "world_countries": []})
 	assert_true(ws.s.cache_cap_bytes > 1 << 60, "unlimited")
+
+
+func after_each() -> void:
+	WorldData.override = null
+	WorldData._live = null  # the next test binds afresh
+
+
+func test_current_adapts_the_real_world_sync() -> void:
+	WorldData.override = null
+	var ws: Node = tree.root.get_node_or_null("WorldSync")
+	assert_true(ws != null, "WP2's WorldSync autoload runs")
+	var w := WorldData.current()
+	assert_true(w is WorldData.Live, "the menus use the data layer")
+	var st := w.state()
+	for k in ["source", "dev", "generation", "last_sync", "online", "error", "has_data", "syncing", "update_game"]:
+		assert_true(st.has(k), "state has %s" % k)
+	assert_true(w.tile_status(Vector2i(8842, 5674)) in WorldData.STATUSES)
+	assert_true(w.disk_usage().has("tiles"))
+	assert_true(w.has_overview() is bool)
+	w.apply_settings({"world_cache_gb": 0.0, "world_countries": []})
+	assert_eq(ws.store().cache_cap_bytes, 0, "unlimited through TileStore.set_cap_gb")
+	w.apply_settings({"world_cache_gb": 5.0, "world_countries": []})
+	assert_eq(ws.store().cache_cap_bytes, 5 * 1024 * 1024 * 1024)

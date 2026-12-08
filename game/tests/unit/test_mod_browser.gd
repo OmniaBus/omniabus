@@ -12,12 +12,18 @@ var _saved := {}
 
 func before_each() -> void:
 	_saved = game().settings.duplicate()
+	# The main menu syncs the map data at start: an in-memory data layer keeps the real WorldSync
+	# (network) out of these tests — a quick "no data" failure would push "Kartendaten fehlen".
+	var world: WorldData = preload("res://tests/framework/fake_world_data.gd").new()
+	world.add_tiles([Vector2i(8842, 5674)], "current")
+	WorldData.override = world
 	for dir in [VehicleCatalog.USER_ROOT, "user://mods", WORK]:
 		PackageArchive.remove_tree(ProjectSettings.globalize_path(dir))
 	DirAccess.make_dir_recursive_absolute(WORK)
 
 
 func after_each() -> void:
+	WorldData.override = null
 	for key in ["mods_index_url", "mods_allow_network", "mods_prerelease", "vehicle"]:
 		game().set_setting(key, _saved[key])
 	for dir in [VehicleCatalog.USER_ROOT, "user://mods", WORK]:

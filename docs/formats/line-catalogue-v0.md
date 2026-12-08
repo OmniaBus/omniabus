@@ -63,6 +63,9 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   (`x0, y0, dx1, dy1, …`); `issues`: `gap` (route incomplete — the browser warns and links
   `https://www.openstreetmap.org/relation/<relation>`), `missing_members`, `unordered`, `ptv1`,
   `stop_without_platform`, `unnamed_stop`, `no_stops`, `no_ways`; unknown issues are kept.
+  Optional `climb_m` (ADR 0019 §2, additive in 0.1): metres climbed along the route (sum of the
+  positive height differences, sampled every 100 m); a missing or malformed value means unknown
+  (the line page shows "—").
 - Unknown keys are ignored (additions within 0.x need no version bump if old games may ignore
   them); a changed meaning bumps `format_version`.
 
@@ -74,7 +77,7 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   (`fetch(name)` may be a coroutine) once the build service exists.
 - Austria (~2500 lines, 10 MB JSON) takes ~1.5–3 s to check and index, including the search
   fields, ref order and region tree; it runs on a worker thread. A search over it takes 3–25 ms.
-- Starting from a line: the picked stop must be a local start place with the same route relation
-  and stop OSM id (else same name on that relation) — `LineStart`. Otherwise the browser says the
-  area is not available yet; on-demand building (ADR 0017 §3) comes later.
+- Starting from a line (ADR 0019 §5.2): the drive starts at the first stop of the chosen direction;
+  whether a direction can be driven comes from the data layer (`WorldData.variant_status`: its
+  tiles installed, or in the tile index). There is no stop picker.
 - Exported builds must include `catalogue/bundled/*` (non-resource files) in the export filter.
