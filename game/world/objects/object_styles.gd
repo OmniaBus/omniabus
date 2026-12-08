@@ -54,6 +54,7 @@ const SIGN_CELLS := {
 	"keep_left": "keep_left", "roundabout": "roundabout", "bus_lane": "bus_lane",
 	"pedestrian_crossing": "pedestrian_crossing", "one_way": "one_way", "dead_end": "dead_end",
 	"residential": "residential", "bus_stop": "bus_stop", "city_limit": "city_limit",
+	"city_limit_end": "city_limit_end",
 	"street_name": "street_name",
 	"generic": "warning", "pedestrians": "pedestrians", "children": "children",
 	"traffic_signals": "traffic_signals", "crossing": "crossing", "roadworks": "roadworks",
@@ -73,7 +74,8 @@ const PLATE := {
 	"warning": [0.95, 0.85], "pedestrians": [0.95, 0.85], "children": [0.95, 0.85],
 	"traffic_signals": [0.95, 0.85], "crossing": [0.95, 0.85], "roadworks": [0.95, 0.85],
 	"give_way": [0.95, 0.85], "priority_road": [0.75, 1.0], "priority_road_end": [0.75, 1.0],
-	"panel": [0.67, 0.42], "city_limit": [1.4, 0.58], "street_name": [1.0, 0.34], "bus_stop": [0.45, 1.0],
+	"panel": [0.67, 0.42], "city_limit": [1.4, 0.58], "city_limit_end": [1.4, 0.58],
+	"street_name": [1.0, 0.34], "bus_stop": [0.45, 1.0],
 	"zone_20": [0.9, 1.0], "zone_30": [0.9, 1.0], "zone_40": [0.9, 1.0],
 }
 

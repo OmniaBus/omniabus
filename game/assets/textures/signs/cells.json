@@ -61,6 +61,7 @@
   "speed_end_60": 57,
   "speed_end_70": 58,
   "speed_end_80": 59,
-  "speed_end_100": 60
+  "speed_end_100": 60,
+  "city_limit_end": 61
  }
 }

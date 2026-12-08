@@ -126,6 +126,10 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String, signals: Traf
 						_label(lines, foot + Vector3(0.0, 2.05, 0.0) + basis * Vector3(0, 0, -0.09), basis, 40, Color(0.0, 0.25, 0.55))
 				if p.has("stop"):
 					linked_stops[int(p.stop)] = true
+				# A pole several lines' stops share lists them all (no fallback pole for any).
+				for id in str(p.get("stops", "")).split(";", false):
+					if id.is_valid_int():
+						linked_stops[id.to_int()] = true
 			"shelter":
 				var length := snappedf(clampf(_num(p, "length", 3.0), 1.5, 12.0), 0.5)
 				var depth := snappedf(clampf(_num(p, "depth", 1.4), 1.0, 4.0), 0.5)
@@ -179,11 +183,11 @@ func _layout_signs(stacks: Dictionary, poles: Dictionary) -> void:
 				_add("sign_plate", Transform3D(b.scaled_local(Vector3(size[0], size[0], 1.0)), centre),
 					Color(ObjectStyles.cell_index(pl[0]), 0, 0, 0))
 				var text: String = pl[1]
-				if pl[0] in ["city_limit", "street_name"]:
+				if pl[0] in ["city_limit", "city_limit_end", "street_name"]:
 					text = str(params.get("name", ""))
 				if not text.is_empty():
 					var white: bool = pl[0] == "street_name"
-					_label(text, centre + b * Vector3(0, 0, -0.01), b, 36 if pl[0] != "city_limit" else 64,
+					_label(text, centre + b * Vector3(0, 0, -0.01), b, 64 if pl[0].begins_with("city_limit") else 36,
 						Color.WHITE if white else Color.BLACK)
 				y += visible + 0.05
 		_pole(poles, "sign", foot, y)

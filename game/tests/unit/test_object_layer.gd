@@ -58,6 +58,18 @@ func test_objects_resolve_to_models() -> void:
 	assert_eq(east.find_children("*", "Label3D", false, false).size(), 2, "name labels on both plates")
 
 
+func test_a_shared_pole_links_every_stop_it_lists() -> void:
+	var o := PlacedObjects.decode(PlacedObjects.encode([
+		{"class": "bus_stop.pole", "pos": Vector3(0.0, 300.0, 0.0),
+			"params": {"name": "Gründberg", "stop": 101, "stops": "101;102;x;103"}},
+		{"class": "sign.info.city_limit_end", "pos": Vector3(5.0, 300.0, 0.0), "params": {"name": "Linz"}},
+	]))
+	var layer := ObjectLayer.create(o, [], "t", null)
+	add_to_tree(layer)
+	assert_eq(layer.linked_stops.keys(), [101, 102, 103], "no fallback pole for any of its stops; junk skipped")
+	assert_eq(layer.find_children("*", "Label3D", false, false).size(), 1, "the end sign shows the name")
+
+
 func test_instanced_per_mesh_and_chunk() -> void:
 	var world := _world()
 	var west := _layer(world, WEST)
