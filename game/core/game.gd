@@ -228,8 +228,14 @@ func save_settings() -> void:
 ## Applies a change at once. `persist` = false (sliders) defers the disk write by a moment, so a
 ## drag does not write the file on every tick.
 func set_setting(key: String, value, persist := true) -> void:
-	settings[key] = value
-	_env_original.erase(key)
+	set_settings({key: value}, persist)
+
+
+## set_setting for several keys at once (applied once).
+func set_settings(values: Dictionary, persist := true) -> void:
+	for key in values:
+		settings[key] = values[key]
+		_env_original.erase(key)
 	_apply_all(persist)
 
 

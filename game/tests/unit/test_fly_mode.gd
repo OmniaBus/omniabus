@@ -345,3 +345,28 @@ func test_hud_shows_the_fly_status_and_keys() -> void:
 	assert_true(hud._panel.visible, "back: the bus panel")
 	assert_false(hud._fly_status.visible, "back: no fly status")
 	assert_true(hud._help.text.contains("W/S Gas/Bremse"), "back: the drive help")
+
+
+func test_mouse_look_survives_keys_and_ends_with_the_flight() -> void:
+	var fly := _scene()
+	var rig := fly.get_node("../Camera") as Camera3D
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	rmb.pressed = true
+	rig._unhandled_input(rmb)
+	assert_true(rig.looking(), "looking around from the bus")
+	_press(fly, KEY_G)
+	assert_false(rig.looking(), "the bus camera lets go of the mouse when the ghost takes over")
+	fly._unhandled_input(rmb)
+	rmb.pressed = false
+	fly._unhandled_input(rmb)  # a click: the look stays on
+	for key in [KEY_W, KEY_E, KEY_SHIFT, KEY_H]:
+		_press(fly, key)
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(100, 0)
+	var yaw: float = fly._yaw
+	fly._unhandled_input(motion)
+	assert_near(fly._yaw, wrapf(yaw - 100 * MouseLook.SENSITIVITY, -PI, PI), 1e-6, "keys did not end the look")
+	fly._notification(Node.NOTIFICATION_PAUSED)
+	fly._unhandled_input(motion)
+	assert_near(fly._yaw, wrapf(yaw - 100 * MouseLook.SENSITIVITY, -PI, PI), 1e-6, "the pause menu ended it")

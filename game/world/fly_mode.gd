@@ -6,7 +6,8 @@ extends Node
 ## the ghost (`TileWorld.focus`) with the same reach and
 ## budgets as for the bus — nothing else loads.
 ##
-## Keys: WASD fly along the view, E/Space up, Q/Ctrl down, right mouse button held = look around,
+## Keys: WASD fly along the view, E/Space up, Q/Ctrl down, right mouse button = look around (held,
+## or a click latches it on: core/mouse_look.gd),
 ## mouse wheel = speed, Shift fast, Alt slow, H to the bus, T next stop.
 ## Pad: left stick fly, right stick look, RT/LT up/down, LB slow, RB fast, Y bus, X next stop.
 ## The ghost passes through buildings but stays CLEARANCE above terrain, roads and bridges.
@@ -27,7 +28,6 @@ const MAX_SPEED := 400.0
 const WHEEL_STEP := 1.25  # speed factor per wheel notch
 const FAST := 5.0  # Shift / RB
 const SLOW := 0.2  # Alt / LB
-const MOUSE_LOOK := 0.0025  # rad per pixel
 const PAD_LOOK := 2.2  # rad/s at full stick
 const PAD_DEADZONE := 0.15
 const MAX_PITCH := deg_to_rad(89.0)
@@ -51,7 +51,7 @@ var _world: Node
 var _hud: Node
 var _yaw := 0.0
 var _pitch := 0.0
-var _looking := false  # right mouse button held
+var _look := MouseLook.new()  # right mouse button
 var _held_bus := false  # we took the bus's controls (it was not under external control already)
 var _stop := -1  # index of the last stop T jumped to
 
@@ -82,8 +82,8 @@ func _start_flying() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PAUSED:
-		_set_looking(false)  # the pause menu needs the mouse
+	if what in [NOTIFICATION_PAUSED, NOTIFICATION_EXIT_TREE, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_look.release()  # the pause menu, the main menu and other windows (alt-tab) need the mouse
 
 
 ## Starts flying where the bus camera is, looking the same way.
@@ -96,6 +96,8 @@ func enter() -> void:
 	_set_view(from.origin, -from.basis.z)
 	camera.current = true
 	if _rig:
+		if _rig.has_method("release_look"):
+			_rig.release_look()  # the ghost looks with its own mouse look
 		_rig.set_process_unhandled_input(false)  # C would switch its view unseen
 	if _bus and not _bus.get("external_control"):
 		if _bus.has_method("release_held_switches"):
@@ -114,7 +116,7 @@ func leave() -> void:
 	if not active:
 		return
 	active = false
-	_set_looking(false)
+	_look.release()
 	if _rig:
 		_rig.set_process_unhandled_input(true)
 		_rig.current = true
@@ -194,15 +196,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_RIGHT:
-				_set_looking(event.pressed)
+				_look.input(event)
 			MOUSE_BUTTON_WHEEL_UP:
 				if event.pressed:
 					speed = minf(speed * WHEEL_STEP, MAX_SPEED)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
 					speed = maxf(speed / WHEEL_STEP, MIN_SPEED)
-	elif event is InputEventMouseMotion and _looking:
-		look(-event.relative.x * MOUSE_LOOK, -event.relative.y * MOUSE_LOOK)
+	elif event is InputEventMouseMotion:
+		var turn := _look.input(event)
+		if turn != Vector2.ZERO:
+			look(turn.x, turn.y)
 
 
 func _process(delta: float) -> void:
@@ -328,12 +332,6 @@ func _ground_ray(from: Vector3, to: Vector3) -> Dictionary:
 			return hit
 		exclude.append(hit.rid)
 	return {}
-
-
-func _set_looking(on: bool) -> void:
-	_looking = on
-	if DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
 
 
 static func _key(key: Key) -> float:
