@@ -3,7 +3,7 @@ extends RefCounted
 ## Right-mouse-button look, shared by the bus cameras (bus/camera_rig.gd) and fly mode
 ## (world/fly_mode.gd). Holding the button looks around while it is held; a short click latches
 ## the look on (the mouse stays captured) until the next click. Key presses never end it: only a
-## click, the pause menu (`release()`) or leaving the scene do. A latch matters on laptops, where
+## click, the pause menu, leaving the window (alt-tab) or the scene do (`release()`). A latch matters on laptops, where
 ## the touchpad drops a held button as soon as a key is typed ("disable while typing").
 
 const SENSITIVITY := 0.0025  # rad per pixel

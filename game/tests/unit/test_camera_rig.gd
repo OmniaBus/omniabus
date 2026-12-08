@@ -203,6 +203,10 @@ func test_pause_and_release_end_the_look() -> void:
 	cam._notification(Node.NOTIFICATION_PAUSED)
 	assert_false(cam.looking(), "the pause menu frees the mouse")
 	_rmb(cam, true)
+	_rmb(cam, false)
+	cam._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	assert_false(cam.looking(), "alt-tab frees the mouse")
+	_rmb(cam, true)
 	cam.release_look()
 	assert_false(cam.looking(), "fly mode takes the mouse")
 

@@ -82,8 +82,8 @@ func _start_flying() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_EXIT_TREE:
-		_look.release()  # the pause menu and the main menu need the mouse
+	if what in [NOTIFICATION_PAUSED, NOTIFICATION_EXIT_TREE, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_look.release()  # the pause menu, the main menu and other windows (alt-tab) need the mouse
 
 
 ## Starts flying where the bus camera is, looking the same way.
