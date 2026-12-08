@@ -61,7 +61,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - Mouse look (bus cameras + fly mode): `core/mouse_look.gd` (`MouseLook`) — right button held looks, a click latches it
   (touchpads drop a held button while typing); only a click, pause or leaving the scene end it, never keys.
-  `bus/camera_rig.gd`: chase orbit (`look_yaw`/`look_pitch`, wheel `zoom`), cab head turn; middle button / C recentre.
+  `bus/camera_rig.gd`: chase orbit (`look_yaw`/`look_pitch`, wheel `zoom`), cab head turn; middle button recentres (C starts the other view centred); a ray pulls the chase camera in front of
+  obstacles (in at once, out eased).
   F4 (`ui/perf_overlay.gd`) steps the settings `msaa` + `aa_post` (`Game.set_settings`, saved) and names what the viewport does.
 - Fly mode ("Flugmodus", `world/fly_mode.gd`, node `FlyMode` in `linz.tscn`/`main.tscn`): G (pad Back)
   toggles a ghost camera; the bus is held (`external_control`, brake 1; an autopilot keeps it), the bus

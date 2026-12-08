@@ -2,7 +2,8 @@ extends Camera3D
 ## Follows the bus. C switches between chase and driver's seat view.
 ## Mouse (core/mouse_look.gd): right button held (or clicked to latch) looks around — the chase
 ## camera orbits the bus, in the cab the driver turns the head. The wheel moves the chase camera
-## closer or further; the middle button (and C) centres the view again. Keys keep driving.
+## closer or further; the middle button centres the view again (switching with C starts centred).
+## Keys keep driving.
 
 enum Mode { CHASE, DRIVER }
 
@@ -33,6 +34,8 @@ var zoom := 1.0
 var _target: Node3D
 var _chase_pos := Vector3.ZERO
 var _look := MouseLook.new()
+## Share of the bus → camera segment the chase camera uses (< 1 = pulled in front of an obstacle).
+var _reach := 1.0
 
 
 func _ready() -> void:
@@ -106,7 +109,7 @@ func _process(delta: float) -> void:
 			fov = 70.0
 			_chase_pos = _chase_pos.lerp(_desired_chase_position(), 1.0 - exp(-4.0 * delta))
 			var focus := xf.origin + Vector3.UP * 2.0
-			global_position = _unblocked(focus, xf.origin + _orbit(_chase_pos - xf.origin))
+			global_position = _unblocked(focus, xf.origin + _orbit(_chase_pos - xf.origin), delta)
 			look_at(focus, Vector3.UP)
 		Mode.DRIVER:
 			fov = 75.0
@@ -125,6 +128,7 @@ func _process(delta: float) -> void:
 ## Jumps the chase camera to its resting place behind the bus (after a teleport).
 func snap() -> void:
 	_chase_pos = _desired_chase_position()
+	_reach = 1.0
 
 
 ## The chase camera's offset from the bus with the mouse orbit and zoom applied to `rest` (the
@@ -145,18 +149,20 @@ func _orbit(rest: Vector3) -> Vector3:
 
 
 ## `to`, or pulled in toward `from` in front of the first thing in between (terrain on a slope,
-## a wall while orbiting): the camera never ends up inside the ground or behind a building.
-func _unblocked(from: Vector3, to: Vector3) -> Vector3:
-	if not is_inside_tree() or get_world_3d() == null:
-		return to
-	var query := PhysicsRayQueryParameters3D.create(from, to)
-	if _target is CollisionObject3D:
-		query.exclude = [(_target as CollisionObject3D).get_rid()]
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return to
-	var back := from - to
-	return hit.position + back.normalized() * minf(CHASE_CLEARANCE, back.length())
+## a wall while orbiting): the camera never ends up inside the ground or behind a building. It
+## moves in at once and back out smoothly, so a pole passing through the view does not pop it.
+func _unblocked(from: Vector3, to: Vector3, delta: float) -> Vector3:
+	var reach := 1.0
+	var length := from.distance_to(to)
+	if is_inside_tree() and get_world_3d() != null and length > 1e-4:
+		var query := PhysicsRayQueryParameters3D.create(from, to)
+		if _target is CollisionObject3D:
+			query.exclude = [(_target as CollisionObject3D).get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if not hit.is_empty():
+			reach = maxf(0.0, from.distance_to(hit.position) - CHASE_CLEARANCE) / length
+	_reach = reach if reach < _reach else lerpf(_reach, reach, 1.0 - exp(-4.0 * delta))
+	return from.lerp(to, _reach)
 
 
 func _desired_chase_position() -> Vector3:

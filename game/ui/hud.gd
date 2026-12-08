@@ -8,7 +8,7 @@ const GearSelector := preload("res://bus/gear_selector.gd")
 const NOTICE_TIME := 2.5  # s
 const FLY_HELP := "WASD fliegen  E/Leertaste hoch  Q/Strg runter  rechte Maustaste umsehen (Klick: bleibt an)  Mausrad Tempo  Umschalt schnell  Alt langsam  H zum Bus  T nächste Haltestelle  G zurück in den Bus\nF2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü\nPad: Sticks fliegen/umsehen, RT/LT hoch/runter, LB/RB Tempo, Y Bus, X Haltestelle, Back zurück"
 
-const DRIVE_HELP := "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  L Licht  Esc Menü\nC Kamera  rechte Maustaste umsehen (Klick: bleibt an)  mittlere Maustaste/C zentrieren  Mausrad Abstand  G Flugmodus  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer"
+const DRIVE_HELP := "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  L Licht  Esc Menü\nC Kamera  rechte Maustaste umsehen (Klick: bleibt an)  mittlere Maustaste zentrieren  Mausrad Abstand  G Flugmodus  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer"
 
 const SWITCH_LABELS := { "doors": "Türen", "door_front": "Vordertür", "stop_request": "Halt", "kneel": "Absenken",
 	"destination": "Ziel" }

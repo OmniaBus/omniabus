@@ -226,6 +226,31 @@ func test_chase_camera_stays_in_front_of_ground_and_walls() -> void:
 	wall.queue_free()
 	await tree.physics_frame
 	await tree.physics_frame
+	cam._process(0.1)
+	assert_true(cam.global_position.z > 9.5 and cam.global_position.z < 19.0, "eases back out, no pop")
+	cam.snap()
 	cam.look(0.0, 10.0)  # look up as far as it goes: the camera stays above the bus's level
 	cam._process(0.0)
 	assert_true(cam.global_position.y > Vector3(0, 6, 20).length() * sin(cam.CHASE_MIN_ELEVATION) - 1e-3, "min elevation")
+
+
+func test_the_ray_ignores_the_bus_itself() -> void:
+	set_env("OMNIABUS_CAMERA", "")
+	var root := Node3D.new()
+	var bus := StaticBody3D.new()  # a bus body around the look target
+	bus.name = "Bus"
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.5, 3.0, 4.0)
+	shape.shape = box
+	shape.position = Vector3(0, 2.0, 8.0)  # a body part the ray to the camera passes through
+	bus.add_child(shape)
+	root.add_child(bus)
+	var cam: Camera3D = RIG.new()
+	cam.target_path = NodePath("../Bus")
+	root.add_child(cam)
+	add_to_tree(root)
+	await tree.physics_frame
+	await tree.physics_frame
+	cam._process(0.0)
+	assert_vec_near(cam.global_position, Vector3(0, 6, 20), 1e-4, "not pulled onto the bus's own rear")
