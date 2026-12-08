@@ -168,6 +168,26 @@ func test_bare_304_is_unchanged_and_online() -> void:
 	assert_eq(r.state.error, "")
 
 
+func test_short_body_without_length_is_a_transport_error() -> void:
+	# Without Content-Length any close ends the body (ModHttp), so a cut shows only in the size.
+	var server: Node = add_to_tree(Http.new())
+	var base: String = server.start() + "/"
+	server.routes["/obj"] = {"raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhel"}
+	var f: CdnFetch = add_to_tree(CdnFetch.new())
+	f.base_url = base
+	f.backoff = 0.01
+	var ref := {"size": 5, "sha256": CdnFixture.sha256("hello".to_utf8_buffer())}
+	var r: Dictionary = await f.fetch_verified("obj", ref, 100)
+	assert_true(r.get("transport", false), "short body: transport error (%s)" % r.get("error", ""))
+	var to_file := ProjectSettings.globalize_path("user://sync-test-obj.tmp")
+	r = await f.fetch_verified_file("obj", ref, to_file)
+	assert_true(r.get("transport", false), "short file: transport error (%s)" % r.get("error", ""))
+	assert_false(FileAccess.file_exists(to_file), "the cut file is removed")
+	server.routes["/obj"] = {"raw": "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhellx"}
+	r = await f.fetch_verified("obj", ref, 100)
+	assert_false(r.get("transport", true), "full size, wrong hash: not a transport error")
+
+
 func test_swap_rule_parks_a_loaded_tile_in_pending() -> void:
 	var s := _sync_node(cdn.publish())
 	await _sync(s)
