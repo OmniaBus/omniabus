@@ -190,8 +190,10 @@ static func map_texts(st: Dictionary) -> Array[String]:
 		warning = "Routendaten voraus inkonsistent"
 	elif int(st.get("missing", 0)) > 0:
 		var m: float = st.get("missing_m", INF)
-		warning = "Kartendaten voraus fehlen" + ("" if not is_finite(m) else " (~%s)" % (
-			"%.0f m" % (roundf(m / 100.0) * 100.0) if m < 1000.0 else "%.0f km" % (m / 1000.0)))
+		var r := roundf(m / 100.0) * 100.0 if is_finite(m) else INF
+		warning = "Kartendaten voraus fehlen"
+		if is_finite(r) and r >= 100.0:  # right next to the bus: no distance
+			warning += " (~%s)" % ("%.0f m" % r if r < 1000.0 else "%.0f km" % (m / 1000.0))
 	return [corner, warning]
 
 

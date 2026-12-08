@@ -142,14 +142,19 @@ func test_leaving_midway_is_safe() -> void:
 	# this test flaky in full runs).
 	var outside: Array[WeakRef] = []
 	for i in 500:
-		if not world.loading:
-			break
-		for node: Node in world._pending_nodes + ([world._prepared.node] if world._prepared.get("node") else []):
-			if is_instance_valid(node) and not node.is_inside_tree():
-				outside.append(weakref(node))
-		if world._task >= 0 and not world._tree_models.is_empty():
+		if (world._task >= 0 and not world._tree_models.is_empty()) or not world.loading:
 			break
 		await tree.process_frame  # leaving happens between frames (change_scene, queue_free)
+	assert_true(world._task >= 0, "a tile is being prepared")
+	# Let the worker finish that tile without giving the loader a frame: its node then exists,
+	# prepared but outside the tree (deterministic, no timing luck).
+	var until := Time.get_ticks_msec() + 20000
+	while world._task >= 0 and not WorkerThreadPool.is_task_completed(world._task) and Time.get_ticks_msec() < until:
+		OS.delay_msec(1)
+	for node: Node in world._pending_nodes + ([world._prepared.node] if world._prepared.get("node") else []):
+		if is_instance_valid(node) and not node.is_inside_tree():
+			outside.append(weakref(node))
+	assert_true(outside.size() > 0, "a prepared tile waits outside the tree")
 	assert_true(world.loading, "left during the load")
 	world.get_parent().free()  # the scene is left (e.g. back to the menu)
 	assert_false(tree.paused, "the pause of the load is undone")

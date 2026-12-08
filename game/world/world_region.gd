@@ -799,6 +799,11 @@ func _route_end(tile_id: String, end: Vector3) -> String:
 func _match_variant_stops(anchor: String, stops: Array) -> Array:
 	var out := []
 	var anchor_origin := origin_of(anchor)
+	var by_id := {}  # OSM id -> index (the last stop with it, as the matching always took)
+	var by_abs := {}  # |OSM id| -> index
+	for i in stops.size():
+		by_id[int(stops[i].osm_id)] = i
+		by_abs[absi(int(stops[i].osm_id))] = i
 	for k: int in variant.get("stops", []):
 		if k < 0 or k >= catalogue_stops.size():
 			continue
@@ -806,13 +811,7 @@ func _match_variant_stops(anchor: String, stops: Array) -> Array:
 		var found := -1
 		var cid := int(c.get("osm_id", 0))
 		if cid != 0:
-			for i in stops.size():
-				if int(stops[i].osm_id) == cid:
-					found = i
-			if found < 0:
-				for i in stops.size():
-					if absi(int(stops[i].osm_id)) == absi(cid):
-						found = i
+			found = int(by_id.get(cid, by_abs.get(absi(cid), -1)))
 		if found < 0 and not anchor_origin.is_empty():
 			var at := Geo.frame_transform({"lon": c.lon, "lat": c.lat}, anchor_origin) * Vector3.ZERO
 			var name_folded := LineQuery.fold(str(c.get("name", "")))

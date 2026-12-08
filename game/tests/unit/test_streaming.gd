@@ -125,6 +125,8 @@ func test_map_texts() -> void:
 	assert_eq(t[0], "Karte ↓ 3 Kacheln · 12 MB")
 	assert_eq(t[1], "Kartendaten voraus fehlen (~2 km)")
 	assert_eq(HUD.map_texts({"missing": 2, "missing_m": 440.0})[1], "Kartendaten voraus fehlen (~400 m)")
+	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 970.0})[1], "Kartendaten voraus fehlen (~1 km)")
+	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 30.0})[1], "Kartendaten voraus fehlen", "adjacent: no distance")
 	assert_eq(HUD.map_texts({"inconsistent": true})[1], "Routendaten voraus inkonsistent")
 
 
