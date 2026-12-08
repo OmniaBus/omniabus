@@ -201,7 +201,7 @@ func test_sign_cells() -> void:
 	assert_eq(ObjectStyles.sign_cell_name("sign.warning.deer", 0), "warning", "unknown warning sign")
 	assert_eq(ObjectStyles.sign_cell_name("sign.weird", 0), "generic")
 	assert_eq(ObjectStyles.sign_cell_name("sign.info.city_limit_end", 0), "city_limit_end")
-	for name in ["stop", "city_limit", "city_limit_end", "speed_130", "speed_end_100", "zone_40", "ped_walk", "lamp", "panel", "bus_stop"]:
+	for name in ["stop", "city_limit", "city_limit_end", "city_limit_bar", "speed_130", "speed_end_100", "zone_40", "ped_walk", "lamp", "panel", "bus_stop"]:
 		assert_true(ObjectStyles.cell_index(name) >= 0, "atlas has " + name)
 	assert_true(ObjectStyles.cell_index("speed_50") != ObjectStyles.cell_index("speed_30"), "cells differ")
 	assert_true(ObjectStyles.cell_index("city_limit_end") != ObjectStyles.cell_index("city_limit"), "end sign differs")

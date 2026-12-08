@@ -189,6 +189,9 @@ func _layout_signs(stacks: Dictionary, poles: Dictionary) -> void:
 					var white: bool = pl[0] == "street_name"
 					_label(text, centre + b * Vector3(0, 0, -0.01), b, 64 if pl[0].begins_with("city_limit") else 36,
 						Color.WHITE if white else Color.BLACK)
+				if pl[0] == "city_limit_end":  # §53 17b: the red bar crosses the name
+					_add("sign_plate", Transform3D(b.scaled_local(Vector3(size[0], size[0], 1.0)),
+						centre + b * Vector3(0, 0, -0.015)), Color(ObjectStyles.cell_index("city_limit_bar"), 0, 0, 0))
 				y += visible + 0.05
 		_pole(poles, "sign", foot, y)
 

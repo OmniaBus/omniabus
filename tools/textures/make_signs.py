@@ -402,6 +402,10 @@ def cells():
     @cell("city_limit_end")  # §53 17b: the town sign with a red bar across the name
     def _(d):
         out["city_limit"](d)
+        out["city_limit_bar"](d)
+
+    @cell("city_limit_bar")  # the bar alone, drawn again in front of the town name label
+    def _(d):
         line(d, (-0.86, 0.48), (0.86, -0.48), 0.07, RED)
     return out
 
