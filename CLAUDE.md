@@ -167,6 +167,15 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `tests/framework/cdn_fixture.gd`), `test_cdn_fixture_sync.gd` (the importer's `cdn-fixture`, via
   `OMNIABUS_CDN_FIXTURE`). Migration: `OMNIABUS_WORLD_SOURCE` replaces `OMNIABUS_CDN_URL`/`OMNIABUS_CATALOGUE`
   and, for real data, `OMNIABUS_TILE` (which stays a debug-only loader for the synthetic region fixtures).
+- Store starts + streaming (ADR 0019 §4.5–4.8, §6): `Game.start_at({kind: "line", line, variant[, cc]})` or
+  `{kind: "tile", tile, fly}`, tools `OMNIABUS_START=line:<line id>/<relation>` | `tile:14/x/y` (with
+  `OMNIABUS_WORLD_SOURCE`): `world/cdn/store_start.gd` resolves it (catalogue variant, first stop, needed set) and
+  installs the load set behind the loading screen; `WorldRegion.from_store` (tiles of mixed formats 0.7–0.9) stitches
+  the variant from per-tile pieces by end-point matching (`end`: open / inconsistent / end). `TileWorld` streams on
+  every bus/ghost tile change (no pause): builds the load set on a worker, frees tiles outside both 5×5 rings
+  (per-tile cleanup in structures, signals, street lights, collision, masks), re-stitches (`route_changed`),
+  `scene_set()`, `stream_status()` → HUD corner indicator + early warning. Game version 0.2.0 = first that reads
+  tile format 0.9. E2E: `OMNIABUS_WORLD_SOURCE=file:///<cdn-fixture>/g2 OMNIABUS_START=line:r600/500 tools/route_drive_test.sh`.
 - World CDN download (contract cdn-world, ADR 0016 §2 / 0017): `world/region_download.gd` (`RegionDownload`)
   fetches a curated region when no local copy exists: `latest/world-1.json` (head, unhashed) → release index →
   region manifest → every part, each checked by size + sha256 before use, via `ModHttp` (HTTPS only, UA only);

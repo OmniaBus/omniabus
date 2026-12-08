@@ -512,7 +512,8 @@ func start_at(place: Dictionary) -> void:
 		return
 	if world and world.load_error != OK:
 		get_tree().root.disable_3d = false
-		_loading_failed(screen, "Die Karte konnte nicht geladen werden (%s)." % error_string(world.load_error))
+		_loading_failed(screen, str(world.get("load_error_text")) if not str(world.get("load_error_text")).is_empty()
+			else "Die Karte konnte nicht geladen werden (%s)." % error_string(world.load_error))
 		return
 	apply_world(scene)  # again: the tiles were not there when the scene entered the tree
 	get_tree().root.disable_3d = false
@@ -584,6 +585,11 @@ func _loading_failed(screen: CanvasLayer, message: String) -> void:
 
 
 func to_menu() -> void:
+	var sync := get_node_or_null("/root/WorldSync")
+	if sync:  # the menu downloads with 2 parallel requests (ADR 0019 §4.4); nothing is loaded now
+		sync.downloader().parallel = TileDownloader.MENU_PARALLEL
+		sync.store().set_scene_set([])
+		sync.store().set_session_tiles([])
 	if loading:
 		loading = false
 		apply_frame_pacing()

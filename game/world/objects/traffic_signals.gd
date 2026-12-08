@@ -38,6 +38,19 @@ func add_controllers(tile_id: String, list: Array, xf: Transform3D) -> void:
 	_slot_done = NO_SLOT  # new groups: recompute everything on the next update
 
 
+## Drops the controllers of tile `tile_id` and their groups and heads (the tile was unloaded).
+func remove_tile(tile_id: String) -> void:
+	var prefix := tile_id + ":"
+	for key: String in controllers.keys():
+		if key.begins_with(prefix):
+			controllers.erase(key)
+	for d: Dictionary in [_groups, _heads, _states, _lamps]:
+		for key: String in d.keys():
+			if key.begins_with(prefix):
+				d.erase(key)
+	_slot_done = NO_SLOT  # rebuild the timing wheel without them
+
+
 ## Whether `group_key` names a group of a loaded controller.
 func has_group(group_key: String) -> bool:
 	return _groups.has(group_key)

@@ -1,4 +1,4 @@
-# Tile format v0 (`format_version` "0.8")
+# Tile format v0 (`format_version` "0.9")
 
 > **Status: experimental.** v0 exists to get the first Linz map into the game. Breaking
 > changes are allowed until the MVP; every change bumps `format_version`.
@@ -11,6 +11,11 @@ which keys `tile.json` has. A 0.4 tile directory still loads for one release (as
 
 Since 0.8 a tile may have **water** (optional part `water.bin`, [below](#water-since-08)); a 0.7
 region (no water) still loads.
+
+Since 0.9 every tile carries the route pieces and stops of **every** bus, trolleybus and tram
+relation with a way in it (ADR 0019 §4.8, [below](#per-tile-routes-since-09)), so tiles can be built
+and delivered one by one through the tile index (ADR 0019 §1.2); games before 0.2.0 refuse 0.9
+(`min_game` "0.2.0" in the index).
 
 ## Regions (since 0.7)
 
@@ -497,7 +502,31 @@ lines on primary/secondary; no paint within 10 m of a way's ends (junctions). Si
 attached via `sidewalk*=yes/both/left/right` are 2 m wide on a 12 cm kerb; separately mapped
 sidewalks (`footway=sidewalk`) are raised by the same kerb height.
 
+### Per-tile routes (since 0.9)
+
+As 0.7 with these differences in `tile.json` (the importer's `route_pieces.py` is the reference):
+
+- `routes`: `{ osm_relation, ref, name, seq, points, lane_offsets }` for every route relation with a
+  way in the tile. `seq` numbers the relation's separate passes through this tile in the relation's
+  way order (local to the tile; replaces `piece`). A piece that leaves the tile ends exactly on the
+  tile edge, and the piece in the neighbouring tile starts at the same WGS84 point.
+- `stops`: every stop and platform of those relations inside the tile, `{ osm_id, name, position,
+  role }` with `role` `"stop"` or `"platform"`; platform ways have a negative `osm_id` (as in the
+  line catalogue).
+- The game stitches one catalogue variant (`WorldRegion.from_store` / `stitch_variant`): from the
+  piece of the variant's relation nearest its first stop, each piece's end point continues with the
+  unused piece of the same relation whose start lies within 0.05 m in plan (0.25 m in height: ground
+  edges on z11 cell borders are not shared) in the same or a neighbouring
+  tile. The route ends "open" at a tile edge whose neighbour is not loaded yet (extended when it
+  is), "inconsistent" when the loaded neighbour has no matching piece, or at the relation's end.
+  Stops follow the variant's order, matched by `osm_id` (sign ignored as a fallback), else by name
+  within 50 m of the catalogue position. 0.7/0.8 pieces stitch the same way (their `piece` numbers
+  are not needed).
+
 ## Changelog
+
+- 0.9 (ADR 0019 §4.8): per-tile route pieces (`seq`) and stops (`role`) of every transit relation;
+  game 0.2.0. Tiles of different formats (0.7–0.9) mix in one store region.
 
 - Optional part `ground.bin` (part_version 1, ADR 0018 stage 2 pilot): the constrained ground —
   one arrangement of road, sidewalk, path, hard-surface, rail, water, ground and hole faces per

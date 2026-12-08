@@ -53,5 +53,22 @@ static func frame_transform(from: Dictionary, to: Dictionary) -> Transform3D:
 	return Transform3D(Basis(cols[0], cols[1], cols[2]), origin)
 
 
+## [lon, lat] (degrees) of point `p` given in the frame of the tile with origin `origin` (lon, lat,
+## optional h), on the WGS84 ellipsoid (Bowring's formula; sub-millimetre for local points).
+static func lonlat_of(origin: Dictionary, p: Vector3) -> Vector2:
+	var axes := godot_axes(float(origin.lon), float(origin.lat))
+	var o := ecef(float(origin.lon), float(origin.lat), float(origin.get("h", 0.0)))
+	var v := [o[0], o[1], o[2]]
+	for i in 3:
+		v[i] += axes[0][i] * p.x + axes[1][i] * p.y + axes[2][i] * p.z
+	var lon := atan2(v[1], v[0])
+	var r := sqrt(v[0] * v[0] + v[1] * v[1])
+	var b := A * (1.0 - F)
+	var ep2 := (A * A - b * b) / (b * b)
+	var th := atan2(v[2] * A, r * b)
+	var lat := atan2(v[2] + ep2 * b * pow(sin(th), 3), r - E2 * A * pow(cos(th), 3))
+	return Vector2(rad_to_deg(lon), rad_to_deg(lat))
+
+
 static func _dot(a: Array, b: Array) -> float:
 	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

@@ -28,6 +28,7 @@ var _views := ""
 var _watch := false  # real time on a display, for people to watch
 var _views_at: Array = []  # route distances (m) for extra views
 var _view_list: Array = []
+var _route_end := "end"  # store starts: "open" until the tile ahead joins
 var _view_t := 0.0
 var _view_frame := 0
 
@@ -49,6 +50,8 @@ func _setup() -> bool:
 	if scene == null or not scene.has_node("TileWorld"):
 		return false
 	var world := scene.get_node("TileWorld")
+	if world.loading:
+		return false  # a store start (OMNIABUS_START) loads in the background
 	if world.tile.is_empty():
 		push_error("tile not loaded")
 		quit(2)
@@ -68,6 +71,35 @@ func _setup() -> bool:
 		scene.add_child(layer)
 	_bus.selector = 1
 	var route: Dictionary = world.tile.routes[0]
+	var d := _build_path(route)
+	# A store start streams: the route grows when the next tile joins (same start, same distances).
+	if world.has_signal("route_changed"):
+		world.route_changed.connect(func() -> void:
+			if not world.tile.routes.is_empty():
+				_route_end = str(world.tile.routes[0].get("end", "end"))
+				print("route extended: %.0f m (%s)" % [_build_path(world.tile.routes[0]), _route_end]))
+	_route_end = str(route.get("end", "end"))
+	print("route %s: %.0f m, %d points" % [route.name, d, _pts.size()])
+	if not _views.is_empty():
+		if _views_at.is_empty():
+			var stops_to_view := [3, 6, 8, 11]
+			if OS.has_environment("VIEW_STOPS"):
+				stops_to_view = Array(OS.get_environment("VIEW_STOPS").split(",")).map(func(x): return int(x))
+			for s in stops_to_view:
+				_view_list.append(world.tile.stops[route.stops[s]])
+		for at in _views_at:
+			var i := 0
+			while i < _cum.size() - 1 and _cum[i] < at:
+				i += 1
+			_view_list.append({"name": "at_%dm" % int(at), "position": [_pts[i].x, _pts[i].y, _pts[i].z]})
+	return true
+
+
+## Lane-shifted route points resampled to <= 2 m into _pts/_cum (rebuilt when the route grows).
+## Returns the length.
+func _build_path(route: Dictionary) -> float:
+	_pts = PackedVector3Array()
+	_cum = PackedFloat32Array()
 	# OSM route points can be 100 m apart on straight roads: resample to <= 2 m so the
 	# nearest point is a good measure of the lateral error.
 	# Drive in the lane: shift each OSM point by its lane offset (right of the centre line),
@@ -94,20 +126,8 @@ func _setup() -> bool:
 			_pts.append(prev.lerp(v, float(k) / n))
 			d += seg / n
 			_cum.append(d)
-	print("route %s: %.0f m, %d points" % [route.name, d, _pts.size()])
-	if not _views.is_empty():
-		if _views_at.is_empty():
-			var stops_to_view := [3, 6, 8, 11]
-			if OS.has_environment("VIEW_STOPS"):
-				stops_to_view = Array(OS.get_environment("VIEW_STOPS").split(",")).map(func(x): return int(x))
-			for s in stops_to_view:
-				_view_list.append(world.tile.stops[route.stops[s]])
-		for at in _views_at:
-			var i := 0
-			while i < _cum.size() - 1 and _cum[i] < at:
-				i += 1
-			_view_list.append({"name": "at_%dm" % int(at), "position": [_pts[i].x, _pts[i].y, _pts[i].z]})
-	return true
+	_idx = mini(_idx, _pts.size() - 1)
+	return d
 
 
 func _physics_process(_delta: float) -> bool:
@@ -138,8 +158,9 @@ func _physics_process(_delta: float) -> bool:
 	if remaining < 15.0:
 		_bus.throttle = 0.0
 		_bus.brake = 1.0
-		if speed < 0.1:
-			_finish(true, "reached the end of the line")
+		if speed < 0.1 and _route_end != "open":  # an open end waits for the next tile to stream in
+			_finish(_route_end == "end", "reached the end of the line" if _route_end == "end"
+				else "route data inconsistent ahead")
 		return false
 	if _t > TIMEOUT or best_d > 25.0 or _min_up < 0.7 or pos.y < -100.0:
 		_finish(false, "aborted: err %.1f m, up %.2f, y %.1f, t %.0f s" % [best_d, _min_up, pos.y, _t])

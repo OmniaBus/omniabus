@@ -17,9 +17,107 @@ var _since := 0.0
 var _level := -1.0
 
 
+var _by_tile := {}  # key -> lamp records of that tile (add_tile); "" = setup()'s
+var _meshes := {}  # shared meshes, built once
+
+
+## All lamps at once (a region loaded as a whole).
 func setup(data: PackedFloat32Array) -> void:
-	_lamps = data
-	_count = data.size() / RECORD
+	add_tile("", data)
+
+
+## The lamps of one tile (streaming, ADR 0019 §4.5): their meshes go below a child node of their
+## own, so remove_tile() can drop them again.
+func add_tile(key: String, data: PackedFloat32Array) -> void:
+	remove_tile(key)
+	_by_tile[key] = data
+	_rebuild_records()
+	var holder: Node3D = self
+	if not key.is_empty():
+		holder = Node3D.new()
+		holder.name = "Lamps_" + key.replace("/", "_")
+		add_child(holder)
+	_build_meshes(data, holder)
+	if _pool.is_empty():
+		_make_pool()
+
+
+## Drops the lamps of tile `key`.
+func remove_tile(key: String) -> void:
+	if not _by_tile.has(key):
+		return
+	_by_tile.erase(key)
+	_rebuild_records()
+	var holder := get_node_or_null("Lamps_" + key.replace("/", "_"))
+	if holder and not key.is_empty():
+		holder.queue_free()
+	if _count == 0:
+		for l in _pool:  # _process stops updating them when no lamp is left
+			l.visible = false
+
+
+func _rebuild_records() -> void:
+	_lamps = PackedFloat32Array()
+	for d: PackedFloat32Array in _by_tile.values():
+		_lamps.append_array(d)
+	_count = _lamps.size() / RECORD
+
+
+func _build_meshes(data: PackedFloat32Array, holder: Node3D) -> void:
+	if _meshes.is_empty():
+		_meshes = _make_meshes()
+	var pole: Mesh = _meshes.pole
+	var arm: Mesh = _meshes.arm
+	var cable: Mesh = _meshes.cable
+	var mast_head: Mesh = _meshes.mast_head
+	var hanging_head: Mesh = _meshes.hanging_head
+	var parts := {}  # chunk -> {mesh: Array[Transform3D]}
+	for i in data.size() / RECORD:
+		var b := i * RECORD
+		var head := Vector3(data[b], data[b + 1], data[b + 2])
+		var key := Vector2i(floori(head.x / CHUNK), floori(head.z / CHUNK))
+		if not parts.has(key):
+			parts[key] = {pole: [], arm: [], cable: [], mast_head: [], hanging_head: []}
+		var p: Dictionary = parts[key]
+		var heading := data[b + 3]
+		var a := Vector3(data[b + 5], data[b + 6], data[b + 7])
+		if int(data[b + 4]) == 0:  # mast: anchor A is the foot of the pole
+			var top := Vector3(a.x, head.y + 0.1, a.z)
+			p[pole].append(_between(a, top))
+			p[arm].append(_between(top, Vector3(head.x, top.y, head.z), true))
+			p[mast_head].append(Transform3D(Basis(Vector3.UP, heading), head))
+		else:  # suspended: cables to both anchors (house walls or poles)
+			var bb := Vector3(data[b + 9], data[b + 10], data[b + 11])
+			p[cable].append(_between(head + Vector3.UP * 0.25, a))
+			p[cable].append(_between(head + Vector3.UP * 0.25, bb))
+			for anchor in [[a, data[b + 8]], [bb, data[b + 12]]]:
+				if anchor[1] > 0.5:
+					p[pole].append(_between(Vector3(anchor[0].x, head.y - 7.5, anchor[0].z), anchor[0]))
+			p[hanging_head].append(Transform3D(Basis(Vector3.UP, heading), head))
+	for key in parts:
+		var centre := Vector3((key.x + 0.5) * CHUNK, 0.0, (key.y + 0.5) * CHUNK)
+		for mesh in parts[key]:
+			var xfs: Array = parts[key][mesh]
+			if xfs.is_empty():
+				continue
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = xfs.size()
+			for j in xfs.size():
+				var xf: Transform3D = xfs[j]
+				xf.origin -= centre
+				mm.set_instance_transform(j, xf)
+			var inst := MultiMeshInstance3D.new()
+			inst.multimesh = mm
+			inst.position = centre
+			inst.visibility_range_end = RANGE
+			if mesh == mast_head or mesh == hanging_head or mesh == cable:
+				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(inst)
+
+
+func _make_meshes() -> Dictionary:
 	var metal := StandardMaterial3D.new()
 	metal.albedo_color = Color(0.40, 0.42, 0.44)
 	metal.metallic = 0.6
@@ -57,51 +155,10 @@ func setup(data: PackedFloat32Array) -> void:
 	hanging_head.rings = 3
 	hanging_head.material = _head_mat
 
-	var parts := {}  # chunk -> {mesh: Array[Transform3D]}
-	for i in _count:
-		var b := i * RECORD
-		var head := Vector3(_lamps[b], _lamps[b + 1], _lamps[b + 2])
-		var key := Vector2i(floori(head.x / CHUNK), floori(head.z / CHUNK))
-		if not parts.has(key):
-			parts[key] = {pole: [], arm: [], cable: [], mast_head: [], hanging_head: []}
-		var p: Dictionary = parts[key]
-		var heading := _lamps[b + 3]
-		var a := Vector3(_lamps[b + 5], _lamps[b + 6], _lamps[b + 7])
-		if int(_lamps[b + 4]) == 0:  # mast: anchor A is the foot of the pole
-			var top := Vector3(a.x, head.y + 0.1, a.z)
-			p[pole].append(_between(a, top))
-			p[arm].append(_between(top, Vector3(head.x, top.y, head.z), true))
-			p[mast_head].append(Transform3D(Basis(Vector3.UP, heading), head))
-		else:  # suspended: cables to both anchors (house walls or poles)
-			var bb := Vector3(_lamps[b + 9], _lamps[b + 10], _lamps[b + 11])
-			p[cable].append(_between(head + Vector3.UP * 0.25, a))
-			p[cable].append(_between(head + Vector3.UP * 0.25, bb))
-			for anchor in [[a, _lamps[b + 8]], [bb, _lamps[b + 12]]]:
-				if anchor[1] > 0.5:
-					p[pole].append(_between(Vector3(anchor[0].x, head.y - 7.5, anchor[0].z), anchor[0]))
-			p[hanging_head].append(Transform3D(Basis(Vector3.UP, heading), head))
-	for key in parts:
-		var centre := Vector3((key.x + 0.5) * CHUNK, 0.0, (key.y + 0.5) * CHUNK)
-		for mesh in parts[key]:
-			var xfs: Array = parts[key][mesh]
-			if xfs.is_empty():
-				continue
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = mesh
-			mm.instance_count = xfs.size()
-			for j in xfs.size():
-				var xf: Transform3D = xfs[j]
-				xf.origin -= centre
-				mm.set_instance_transform(j, xf)
-			var inst := MultiMeshInstance3D.new()
-			inst.multimesh = mm
-			inst.position = centre
-			inst.visibility_range_end = RANGE
-			if mesh == mast_head or mesh == hanging_head or mesh == cable:
-				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(inst)
+	return {"pole": pole, "arm": arm, "cable": cable, "mast_head": mast_head, "hanging_head": hanging_head}
 
+
+func _make_pool() -> void:
 	for i in POOL_SIZE:
 		var light := SpotLight3D.new()
 		light.spot_range = 14.0
