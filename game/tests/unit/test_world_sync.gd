@@ -301,6 +301,24 @@ func test_sharded_index() -> void:
 	assert_true(again.index().is_sharded, "reloads from disk")
 
 
+func test_downloader_progress_counts_only_tiles_to_download() -> void:
+	cdn.tiles[T1].min_game = "99.0.0"
+	var s := _sync_node(cdn.publish())
+	await _sync(s)
+	var d: TileDownloader = s.downloader()
+	d.want([T1, "18/1/1"], TileDownloader.PRIO_PREFETCH)  # too new, not built: nothing to fetch
+	assert_true(d.busy())
+	assert_eq(d.progress(), {"tiles": 0, "bytes": 0, "total_bytes": 0}, "no \"2 tiles · 0 MB\"")
+	d.want([T0], TileDownloader.PRIO_PREFETCH)
+	var size := 0
+	for p: Dictionary in cdn.tiles[T0].parts.values():
+		size += int(p.size)
+	assert_eq(d.progress(), {"tiles": 1, "bytes": 0, "total_bytes": size}, "the index part sizes")
+	await _download(s, [])
+	assert_eq(s.store().status(T0), TileStore.Status.CURRENT)
+	assert_eq(d.progress().tiles, 0)
+
+
 func test_downloader_refuses_too_new_and_unbuilt_tiles() -> void:
 	cdn.tiles[T1].min_game = "99.0.0"
 	var s := _sync_node(cdn.publish())

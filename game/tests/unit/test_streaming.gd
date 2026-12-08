@@ -134,7 +134,9 @@ func test_map_texts() -> void:
 	assert_eq(HUD.map_texts({}), ["", ""] as Array[String])
 	var t := HUD.map_texts({"downloading": true, "tiles": 3, "bytes": 2e6, "total_bytes": 14e6, "missing": 1,
 		"missing_m": 2400.0})
-	assert_eq(t[0], "Karte ↓ 3 Kacheln · 12 MB")
+	assert_eq(t[0], "Karte ↓ 3 Kacheln · 11,4 MB")
+	assert_eq(HUD.map_texts({"downloading": true, "tiles": 1, "bytes": 1000, "total_bytes": 400000})[0],
+		"Karte ↓ 1 Kachel · 390 KB", "less than a megabyte is not \"0 MB\"")
 	assert_eq(t[1], "Kartendaten voraus fehlen (~2 km)")
 	assert_eq(HUD.map_texts({"missing": 2, "missing_m": 440.0})[1], "Kartendaten voraus fehlen (~400 m)")
 	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 970.0})[1], "Kartendaten voraus fehlen (~1 km)")

@@ -184,6 +184,28 @@ func test_bus_page_keeps_the_model_when_nothing_changed() -> void:
 	assert_true(page._model == model, "same bus and version: no reload")
 
 
+func test_bus_page_turntable_shows_the_vertex_colours() -> void:
+	set_env("OMNIABUS_BUS", "")
+	# The imported model's materials are cached and shared: switch the flag off first, so only
+	# the bus page can have switched it on again.
+	var probe := (load(BusPage.BUILTIN_MODEL) as PackedScene).instantiate()
+	var coloured: Array[BaseMaterial3D] = []
+	for mi in probe.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (mi as MeshInstance3D).mesh
+		for i in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(i) as BaseMaterial3D
+			if mat and mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR:
+				mat.vertex_color_use_as_albedo = false
+				coloured.append(mat)
+	probe.free()
+	assert_true(coloured.size() > 0, "the bus model carries COLOR_0")
+	var page: MenuScreen = BusPage.new()
+	_stack().push(page)
+	await tree.process_frame
+	for mat in coloured:
+		assert_true(mat.vertex_color_use_as_albedo, "paint colours from COLOR_0 on the turntable")
+
+
 func test_world_countries_narrow_the_catalogue() -> void:
 	var yy := Fixture.testland()
 	yy.cc = "YY"

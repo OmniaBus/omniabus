@@ -97,6 +97,31 @@ func test_map_look_here_starts_fly_mode_at_the_tile() -> void:
 	assert_true(s.look_button.disabled)
 
 
+func test_map_zooms_out_only_until_the_countries_fill_it() -> void:
+	var map: TileMapView = add_to_tree(TileMapView.new())
+	map.countries = {}
+	map.size = Vector2(1540, 860)
+	map.zoom = 0.01
+	assert_eq(map.zoom, TileMapView.MIN_ZOOM, "no countries: the global limit")
+	map.countries = {"AT": Rect2i(8580, 5600, 350, 170)}  # Austria at z14, roughly
+	map.zoom = 0.01
+	var at_width: float = 350.0 * map.zoom
+	assert_true(at_width > map.size.x * 0.5 and at_width <= map.size.x, "Austria fills the view: %.0f px" % at_width)
+	assert_true(170.0 * map.zoom <= map.size.y)
+	map.countries = {"AT": Rect2i(8836, 5668, 12, 10)}  # data only around Linz
+	map.zoom = 0.01
+	assert_eq(map.zoom, TileMapView.FIT_ZOOM_MAX, "a city alone still zooms out to the region")
+	map.countries = {"AT": Rect2i(8580, 5600, 350, 170), "XX": Rect2i(0, 0, 16000, 16000)}
+	map.zoom = 0.01
+	assert_eq(map.zoom, TileMapView.MIN_ZOOM, "the whole world: the global limit")
+	map.countries = {"AT": Rect2i(8580, 5600, 350, 170)}
+	map.size = Vector2(770, 430)
+	map.zoom = 0.01
+	assert_true(map.zoom < 2.5, "a small view zooms out further: %.2f" % map.zoom)
+	map.size = Vector2(1540, 860)
+	assert_eq(map.zoom, TileMapView.FIT_ZOOM_MAX, "re-clamped when the view grows")
+
+
 func test_map_draws_and_pans_and_zooms() -> void:
 	var s: MenuScreen = await _push(MapScreen)
 	var map: TileMapView = s.map

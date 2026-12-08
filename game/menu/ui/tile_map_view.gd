@@ -19,6 +19,10 @@ const STATUS_FILL := {
 const LAND := Color("26302a")
 const SEA := Color("101820")
 const MIN_ZOOM := 0.25  # pixels per z14 tile
+## Fully zoomed out the countries fill the view (min_zoom()), but the view still shows at least
+## this zoomed out (~530 z14 tiles ≈ 870 km across in a 1600 px panel at Austria's latitude), also
+## when only a city has data.
+const FIT_ZOOM_MAX := 3.0
 const MAX_ZOOM := 96.0
 const PAN_SPEED := 900.0  # px/s with a stick or the arrow keys
 const ZOOM_STEP := 1.25
@@ -41,7 +45,7 @@ var center := Vector2(8842.5, 5674.5)
 ## Pixels per z14 tile.
 var zoom := 6.0:
 	set(value):
-		zoom = clampf(value, MIN_ZOOM, MAX_ZOOM)
+		zoom = clampf(value, min_zoom(), MAX_ZOOM)
 		queue_redraw()
 ## Tile drawn with the amber selection outline (Vector2i(-1, -1) = none).
 var selected := Vector2i(-1, -1):
@@ -110,6 +114,7 @@ func refresh() -> void:
 				countries[c] = r
 	for c: String in catalogue_extents:
 		countries[c] = countries[c].merge(catalogue_extents[c]) if countries.has(c) else catalogue_extents[c]
+	zoom = zoom  # the countries set how far the map zooms out
 	queue_redraw()
 
 
@@ -177,6 +182,22 @@ func fit(tiles: Array) -> void:
 	var avail := size if size.x > 0 and size.y > 0 else custom_minimum_size
 	zoom = minf(avail.x / (r.size.x + 1.0), avail.y / (r.size.y + 1.0)) * 0.9
 	queue_redraw()
+
+
+## The furthest the map zooms out (px per z14 tile): all countries fill the view (with a margin),
+## not a small island in an empty sea. Between MIN_ZOOM and FIT_ZOOM_MAX; MIN_ZOOM before layout.
+func min_zoom() -> float:
+	if countries.is_empty() or size.x <= 0.0 or size.y <= 0.0:
+		return MIN_ZOOM
+	var r: Rect2i = countries.values()[0]
+	for c: Rect2i in countries.values():
+		r = r.merge(c)
+	return clampf(minf(size.x / (r.size.x + 1.0), size.y / (r.size.y + 1.0)) * 0.9, MIN_ZOOM, FIT_ZOOM_MAX)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		zoom = zoom  # a bigger view may zoom out less far
 
 
 ## Screen position (local px) of a point in z14 tile units, and back.

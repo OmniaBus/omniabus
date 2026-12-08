@@ -184,8 +184,8 @@ static func map_texts(st: Dictionary) -> Array[String]:
 	var corner := ""
 	var warning := ""
 	if st.get("downloading", false):
-		corner = "Karte ↓ %d %s · %.0f MB" % [st.tiles, "Kachel" if st.tiles == 1 else "Kacheln",
-			maxf(0.0, st.total_bytes - st.bytes) / 1e6]
+		corner = "Karte ↓ %d %s · %s" % [st.tiles, "Kachel" if st.tiles == 1 else "Kacheln",
+			WorldData.size_text(maxi(0, int(st.total_bytes) - int(st.bytes)))]
 	if st.get("inconsistent", false):
 		warning = "Routendaten voraus inkonsistent"
 	elif int(st.get("missing", 0)) > 0:

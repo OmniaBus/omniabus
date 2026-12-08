@@ -65,6 +65,16 @@ static func load_model(pkg: BusPackage) -> Dictionary:
 	return { "scene": root }
 
 
+## glTF vertex colours (COLOR_0) carry the paint colours, but Godot's importer does not turn
+## them on: enable them for every surface that has them (materials are shared, so once). Used by
+## the bus and the bus page's turntable.
+static func use_vertex_colours(mesh: Mesh) -> void:
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as BaseMaterial3D
+		if mat and mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR:
+			mat.vertex_color_use_as_albedo = true
+
+
 ## Runtime glTF textures come without mipmaps (the editor import would add them): generate
 ## them, otherwise distant textures shimmer (like the imported model's, docs: Textures).
 static func _add_mipmaps(node: Node, done: Dictionary) -> void:
