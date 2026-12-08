@@ -563,7 +563,7 @@ static func _apply_render_settings(node: Node, inherited: Vector2, shadow: bool)
 	if tags.get("shadow_only") is bool:
 		shadow_only = tags.shadow_only
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh:
-		_use_vertex_colours((node as MeshInstance3D).mesh)
+		PackageModel.use_vertex_colours((node as MeshInstance3D).mesh)
 	if node is GeometryInstance3D:
 		var g := node as GeometryInstance3D
 		if range_.x >= 0.0:
@@ -595,12 +595,3 @@ static func _valid_range(r: Variant) -> bool:
 	var b := float(r[0])
 	var e := float(r[1])
 	return is_finite(b) and is_finite(e) and b >= 0.0 and (e == 0.0 or e > b)
-
-
-## glTF vertex colours (COLOR_0) carry the paint colours, but Godot's importer does not turn
-## them on: enable them for every surface that has them (materials are shared, so once).
-static func _use_vertex_colours(mesh: Mesh) -> void:
-	for i in mesh.get_surface_count():
-		var mat := mesh.surface_get_material(i) as BaseMaterial3D
-		if mat and mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR:
-			mat.vertex_color_use_as_albedo = true

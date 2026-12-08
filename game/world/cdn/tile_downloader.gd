@@ -113,12 +113,21 @@ func cancel_all() -> void:
 
 
 ## {tiles: queued + running, bytes: downloaded in this batch, total_bytes: to download in it}.
+## Queued tiles that cannot be downloaded (not built, too new) do not count: they only wait to
+## end with tile_failed and would show as "n tiles, 0 MB" after every tile change.
 func progress() -> Dictionary:
 	var running := 0
 	for got: int in _inflight.values():
 		running += got
-	return {"tiles": _queue.size() + _active.size(), "bytes": _batch_done + running,
-		"total_bytes": maxi(_batch_total, _batch_done + running)}
+	var tiles := _active.size()
+	for id: String in _queue:
+		if _downloadable(id):
+			tiles += 1
+	return {"tiles": tiles, "bytes": _batch_done + running, "total_bytes": maxi(_batch_total, _batch_done + running)}
+
+
+func _downloadable(id: String) -> bool:
+	return store != null and store.status(id) in [TileStore.Status.MISSING, TileStore.Status.OUTDATED]
 
 
 func _needs_work(id: String) -> bool:
@@ -126,9 +135,9 @@ func _needs_work(id: String) -> bool:
 		TileStore.Status.TOO_NEW, TileStore.Status.UNAVAILABLE]
 
 
-## Bytes that must come over the network for the index version of `id`.
+## Bytes that must come over the network for the index version of `id` (0 if it cannot be had).
 func _missing_bytes(id: String) -> int:
-	if store == null or store.index == null:
+	if store == null or store.index == null or not _downloadable(id):
 		return 0
 	var total := 0
 	var e := store.index.entry(id)

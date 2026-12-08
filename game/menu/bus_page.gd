@@ -219,6 +219,9 @@ func _show_model(dir: String, key: String) -> void:
 	if root == null:
 		return
 	_hide_lod_doubles(root)
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).mesh != null:
+			PackageModel.use_vertex_colours((mi as MeshInstance3D).mesh)  # like the bus in the game
 	_model = Node3D.new()
 	_model.add_child(root)
 	pivot.add_child(_model)
