@@ -8,6 +8,7 @@ const CdnFixture := preload("res://tests/framework/cdn_fixture.gd")
 const WorldSyncScript := preload("res://world/cdn/world_sync.gd")
 const LinePicker := preload("res://menu/line_picker.gd")
 const MapScreen := preload("res://menu/map_screen.gd")
+const WorldErrorScreen := preload("res://menu/world_error_screen.gd")
 const ROOT := "user://fresh-profile/1"
 
 var _saved := {}
@@ -77,3 +78,32 @@ func test_first_sync_enables_fahren_and_reaches_the_line_picker() -> void:
 	var map: MenuScreen = menu.stack.top_screen()
 	assert_true(map is MapScreen, "Karte opened the map")
 	assert_true(map.status_label.text.begins_with("Speicher:"), "map footer: %s" % map.status_label.text)
+
+
+## A restart right after that first sync, now offline, still without a tile: the recent last_sync
+## must not skip the menu's sync (main_menu.check_data), and the failed sync shows the error.
+func test_offline_restart_without_tiles_shows_the_error() -> void:
+	var cdn := CdnFixture.new(ProjectSettings.globalize_path("user://fresh-cdn"))
+	cdn.add_region(fixture_tile_dir("mini-region"))
+	var first: Node = add_to_tree(WorldSyncScript.new())
+	first.configure({"url": cdn.publish(), "dev": true, "root": ROOT, "note": ""})
+	await first.sync()
+	assert_true(first.has_data())
+	first.queue_free()
+	var ws: Node = add_to_tree(WorldSyncScript.new())
+	ws.configure({"url": "file:///nonexistent/", "dev": true, "root": ROOT, "note": ""})
+	ws.set_backoff(0.01)
+	await ws.wait_local()
+	assert_true(ws.state().last_sync > 0, "synced moments ago")
+	WorldData.override = WorldData.Live.new(ws)
+	var failed := [false]
+	ws.failed.connect(func(_r): failed[0] = true)
+	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	add_to_tree(menu)
+	var until := Time.get_ticks_msec() + 20000
+	while not failed[0] and Time.get_ticks_msec() < until:
+		await tree.process_frame
+	await tree.process_frame
+	assert_true(failed[0], "the menu synced although the last sync is recent")
+	assert_true(menu.home.entry("Fahren").disabled, "Fahren disabled offline without a tile")
+	assert_true(menu.stack.top_screen() is WorldErrorScreen, "error screen")

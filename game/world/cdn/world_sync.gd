@@ -51,6 +51,7 @@ var _offline := false
 var _error := ""
 var _min_game_blocked := false
 var _syncing := false
+var _sync_ok := false  # the last sync of this run succeeded (has_data without tiles)
 var _tasks: Array[int] = []
 var _overview_fetch: CdnFetch
 var _overview := {}
@@ -102,6 +103,7 @@ func configure(src: Dictionary) -> void:
 	_error = ""
 	_min_game_blocked = false
 	_offline = false
+	_sync_ok = false
 	_syncing = false
 	var cfg := ConfigFile.new()
 	cfg.load(_path("state.cfg"))
@@ -159,13 +161,15 @@ func is_offline() -> bool:
 	return _offline or _downloader.offline
 
 
-## Whether there is map data (ADR 0019 §4.2): a local head and index. After a good sync (or before
-## the first attempt) that is enough — tiles download on demand. When the last sync failed or the
-## head needs a newer game, nothing can be downloaded, so at least one installed tile is needed too.
+## Whether there is map data (ADR 0019 §4.2): a local head and index, plus either a sync that
+## succeeded in this run (tiles download on demand) or at least one installed tile. Before the
+## first sync of a run, after a failed one or when the head needs a newer game nothing may be
+## downloadable, so installed tiles are needed then (and main_menu.check_data() syncs because of
+## it). Failing tile downloads (TileDownloader.offline) do not change it: the start reports them.
 func has_data() -> bool:
 	if _head.is_empty() or _index == null:
 		return false
-	return not (_offline or _min_game_blocked) or not _store.installed_ids().is_empty()
+	return _sync_ok or not _store.installed_ids().is_empty()
 
 
 ## The countries whose catalogue files are kept: the setting world_countries (Array of codes) if
@@ -319,6 +323,7 @@ func sync() -> Dictionary:
 	_syncing = false
 	# Any failure but "update the game" counts as offline (a hash mismatch too, ADR 0019 §4.2).
 	_offline = not problem.is_empty() and problem != UPDATE
+	_sync_ok = problem.is_empty()
 	if problem.is_empty():
 		_error = ""
 		_online = true

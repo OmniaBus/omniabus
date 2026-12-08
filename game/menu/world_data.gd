@@ -58,8 +58,8 @@ func valid() -> bool:
 
 
 ## {source (base URL), dev (a developer source, ADR 0019 §4.1), generation, generated, last_sync
-## (unix s, 0 = never), online, error, has_data, syncing, update_game}. has_data = a synced head + index are on this
-## computer, after a failed sync also an installed tile (ADR 0019 §4.2, WorldSync.has_data); update_game = the head needs a newer game (min_game).
+## (unix s, 0 = never), online, error, has_data, syncing, update_game}. has_data = a head + index are on this computer
+## and a sync succeeded in this run or a tile is installed (ADR 0019 §4.2, WorldSync.has_data); update_game = the head needs a newer game (min_game).
 func state() -> Dictionary:
 	return {"source": "", "dev": false, "generation": 0, "generated": "", "last_sync": 0, "online": false,
 		"error": "Die Kartendaten-Verwaltung fehlt in diesem Build.", "has_data": false, "syncing": false,
