@@ -14,6 +14,7 @@ extends Node
 ##   3. state.cfg gets the generation, ETag and time.
 ## Failures: with a local head, index and at least one installed tile → offline_warning(last_sync)
 ## (everything installed plays); without → failed(reason) (the menu shows the error screen).
+## A good sync needs no installed tile: the head + index are the data (has_data()).
 
 signal sync_started
 signal synced
@@ -100,6 +101,7 @@ func configure(src: Dictionary) -> void:
 	_online = false
 	_error = ""
 	_min_game_blocked = false
+	_offline = false
 	_syncing = false
 	var cfg := ConfigFile.new()
 	cfg.load(_path("state.cfg"))
@@ -157,9 +159,13 @@ func is_offline() -> bool:
 	return _offline or _downloader.offline
 
 
-## Whether there is something to play: a local head, an index and at least one installed tile.
+## Whether there is map data (ADR 0019 §4.2): a local head and index. After a good sync (or before
+## the first attempt) that is enough — tiles download on demand. When the last sync failed or the
+## head needs a newer game, nothing can be downloaded, so at least one installed tile is needed too.
 func has_data() -> bool:
-	return not _head.is_empty() and _index != null and not _store.installed_ids().is_empty()
+	if _head.is_empty() or _index == null:
+		return false
+	return not (_offline or _min_game_blocked) or not _store.installed_ids().is_empty()
 
 
 ## The countries whose catalogue files are kept: the setting world_countries (Array of codes) if
