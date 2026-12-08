@@ -149,3 +149,23 @@ func test_inconsistent_and_broken_pieces_end_the_route() -> void:
 	assert_true(open_route.points.size() > n)
 	assert_eq(open_route.points.size(), full.points.size())
 	assert_eq(open_route.end, "end")
+
+
+func test_piece_ends_may_differ_in_height_by_centimetres() -> void:
+	if info.is_empty():
+		return
+	var v := _variant(info.line.variants[0])
+	var anchor := _first_stop_tile(v)
+	var r := WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops)
+	var full: Dictionary = r.view(anchor).routes[0]
+	var second: String = full.tiles[1]
+	var rel := int(v.relation)
+	# Lift the first point of the next tile's piece (a z11 seam with skirts: heights differ by cm).
+	for piece: Dictionary in r.meta(second).routes:
+		if int(piece.osm_relation) == rel:
+			piece.points[0][1] += 0.04
+	assert_eq(r.view(anchor).routes[0].tiles.size(), full.tiles.size(), "4 cm higher: still stitched")
+	for piece: Dictionary in r.meta(second).routes:
+		if int(piece.osm_relation) == rel:
+			piece.points[0][1] += 1.0
+	assert_eq(r.view(anchor).routes[0].end, "inconsistent", "1 m apart: not the same point")

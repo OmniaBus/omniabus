@@ -625,7 +625,10 @@ static func _gltf_json(bytes: PackedByteArray) -> Dictionary:
 
 # --- Per-tile route pieces (ADR 0019 §4.8) -------------------------------------------------------
 
-const MATCH_TOLERANCE := 0.05  # m between the end of a piece and the start of the next
+const MATCH_TOLERANCE := 0.05  # m, horizontal, between the end of a piece and the start of the next
+## m, vertical: the importer cuts pieces in lon/lat, so ends meet exactly in plan; heights can differ
+## by centimetres where neighbours do not share their ground edge (z11 cell borders: skirts).
+const MATCH_HEIGHT_TOLERANCE := 0.25
 const NAME_MATCH_RADIUS := 50.0  # m: a stop without a known OSM id matches by name this close
 var _route_end_neighbour := ""
 ## Tile id -> origin of every tile ever read: kept after remove_tiles(), so a streamed region keeps
@@ -743,7 +746,8 @@ func _append_piece(route: Dictionary, piece: Dictionary, xf: Transform3D) -> boo
 
 
 ## {tile, piece}: the unused piece of `rel` in `tile_id` or a neighbour whose first point lies
-## within MATCH_TOLERANCE of `end` (in `tile_id`'s frame); {} if none.
+## within MATCH_TOLERANCE of `end` horizontally and MATCH_HEIGHT_TOLERANCE vertically (in
+## `tile_id`'s frame); {} if none.
 func _next_piece(tile_id: String, end: Vector3, rel: int, used: Dictionary) -> Dictionary:
 	var t := parse_tile_id(tile_id)
 	var best := {}
@@ -759,8 +763,9 @@ func _next_piece(tile_id: String, end: Vector3, rel: int, used: Dictionary) -> D
 						or not r.get("points") is Array or r.points.is_empty() or not _point_ok(r.points[0]) \
 						or used.has(_piece_key(nid, r)):
 					continue
-				var d := _vec(r.points[0]).distance_to(e)
-				if d <= best_d:
+				var s0 := _vec(r.points[0])
+				var d := Vector2(s0.x - e.x, s0.z - e.z).length()
+				if d <= best_d and absf(s0.y - e.y) <= MATCH_HEIGHT_TOLERANCE:
 					best_d = d
 					best = {"tile": nid, "piece": r}
 	return best

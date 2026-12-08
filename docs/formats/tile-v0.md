@@ -515,7 +515,8 @@ As 0.7 with these differences in `tile.json` (the importer's `route_pieces.py` i
   line catalogue).
 - The game stitches one catalogue variant (`WorldRegion.from_store` / `stitch_variant`): from the
   piece of the variant's relation nearest its first stop, each piece's end point continues with the
-  unused piece of the same relation whose start lies within 0.05 m in the same or a neighbouring
+  unused piece of the same relation whose start lies within 0.05 m in plan (0.25 m in height: ground
+  edges on z11 cell borders are not shared) in the same or a neighbouring
   tile. The route ends "open" at a tile edge whose neighbour is not loaded yet (extended when it
   is), "inconsistent" when the loaded neighbour has no matching piece, or at the relation's end.
   Stops follow the variant's order, matched by `osm_id` (sign ignored as a fallback), else by name
