@@ -296,9 +296,10 @@ func clear_cache(keep_pins: bool) -> void:
 	_store.clear(keep_pins)
 
 
-## Checks the head again if the last check is older than 15 min (returning to the main menu).
+## Checks the head again if the last check is older than 15 min (returning to the main menu), and
+## always while there is no usable data (has_data(): e.g. "Erneut versuchen" on the error screen).
 func maybe_resync() -> void:
-	if not _syncing and int(Time.get_unix_time_from_system()) - _last_check > RESYNC_AFTER:
+	if not _syncing and (not has_data() or int(Time.get_unix_time_from_system()) - _last_check > RESYNC_AFTER):
 		sync()
 
 
