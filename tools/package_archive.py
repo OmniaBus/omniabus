@@ -147,7 +147,6 @@ def _unicode_path_extra(extra: bytes) -> bool:
 
 def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]:
 	"""The rules every package archive must meet (ADR 0015); returns file entries and manifest."""
-	pin = {"archive": label}  # message prefix
 	check_structure(data, label)
 	try:
 		zf = zipfile.ZipFile(io.BytesIO(data))
@@ -159,57 +158,56 @@ def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]
 	if len(infos) != struct.unpack("<H", data[-12:-10])[0]:
 		raise ArchiveError(f"{label}: damaged central directory (entry count does not match its size)")
 	if len(infos) > MAX_FILES:
-		raise ArchiveError(f"{pin['archive']}: more than {MAX_FILES} entries")
+		raise ArchiveError(f"{label}: more than {MAX_FILES} entries")
 	files, seen, dir_keys, total = [], {}, set(), 0
 	for info in infos:
 		if not info.flag_bits & 0x800 and not info.filename.isascii():
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: the name must be UTF-8 (general purpose flag 11)")
+			raise ArchiveError(f"{label}: {info.filename!r}: the name must be UTF-8 (general purpose flag 11)")
 		if _unicode_path_extra(info.extra):
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: the name differs from its Unicode path record")
+			raise ArchiveError(f"{label}: {info.filename!r}: the name differs from its Unicode path record")
 		problem = check_entry_name(info.filename.removesuffix("/") if info.is_dir() else info.filename)
 		if problem:
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: {problem}")
+			raise ArchiveError(f"{label}: {info.filename!r}: {problem}")
 		if info.is_dir():
 			continue
 		key = info.filename.lower().replace("ß", "ss")
 		if key in seen:
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: names differ only in case")
+			raise ArchiveError(f"{label}: {info.filename!r}: names differ only in case")
 		parents = ["/".join(key.split("/")[:i]) for i in range(1, key.count("/") + 1)]
 		if key in dir_keys or any(p in seen for p in parents):
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: a file and a directory have the same name")
+			raise ArchiveError(f"{label}: {info.filename!r}: a file and a directory have the same name")
 		seen[key] = info.filename
 		dir_keys.update(parents)
 		mode = info.external_attr >> 16
 		if stat.S_IFMT(mode) and not stat.S_ISREG(mode):  # no type bits (e.g. Windows zips) = a file
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: not a regular file")
+			raise ArchiveError(f"{label}: {info.filename!r}: not a regular file")
 		if info.flag_bits & 0x1:
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: encrypted")
+			raise ArchiveError(f"{label}: {info.filename!r}: encrypted")
 		if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: only stored/deflate entries are allowed")
+			raise ArchiveError(f"{label}: {info.filename!r}: only stored/deflate entries are allowed")
 		if info.file_size > MAX_FILE:
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: larger than {MAX_FILE} bytes")
+			raise ArchiveError(f"{label}: {info.filename!r}: larger than {MAX_FILE} bytes")
 		if not allowed_file(info.filename):
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: file type not allowed in a package")
+			raise ArchiveError(f"{label}: {info.filename!r}: file type not allowed in a package")
 		if info.file_size > MAX_RATIO * max(info.compress_size, 1) and info.file_size > 1024 * 1024:
-			raise ArchiveError(f"{pin['archive']}: {info.filename!r}: compression ratio above {MAX_RATIO}")
-		check_local_header(data, info, pin["archive"])
+			raise ArchiveError(f"{label}: {info.filename!r}: compression ratio above {MAX_RATIO}")
+		check_local_header(data, info, label)
 		total += info.file_size
 		files.append(info)
 	if total > MAX_UNPACKED:
-		raise ArchiveError(f"{pin['archive']}: unpacks to more than {MAX_UNPACKED} bytes")
+		raise ArchiveError(f"{label}: unpacks to more than {MAX_UNPACKED} bytes")
 	names = {i.filename for i in files}
 	if "package.toml" not in names:
-		raise ArchiveError(f"{pin['archive']}: no package.toml at the archive root")
+		raise ArchiveError(f"{label}: no package.toml at the archive root")
 	return files, tomllib.loads(zf.read("package.toml").decode("utf-8"))
 
 
 def unpack(data: bytes, files: list[zipfile.ZipInfo], label: str, target: Path) -> Path:
 	"""Unpacks checked entries to target via a temporary sibling directory."""
-	pin = {"archive": label, "id": target.name}
 	dest = target.parent
 	dest.mkdir(parents=True, exist_ok=True)
 	zf = zipfile.ZipFile(io.BytesIO(data))
-	tmp = dest / (pin["id"] + ".new")
+	tmp = dest / (target.name + ".new")
 	if tmp.exists():
 		shutil.rmtree(tmp)
 	tmp.mkdir(parents=True)
@@ -221,13 +219,13 @@ def unpack(data: bytes, files: list[zipfile.ZipInfo], label: str, target: Path) 
 				written = 0
 				head = src.read(8)
 				if head.startswith(FORBIDDEN_MAGIC):
-					raise ArchiveError(f"{pin['archive']}: {info.filename!r}: executable, archive or bytecode content")
+					raise ArchiveError(f"{label}: {info.filename!r}: executable, archive or bytecode content")
 				written += len(head)
 				dst.write(head)
 				while chunk := src.read(1 << 20):
 					written += len(chunk)
 					if written > info.file_size:
-						raise ArchiveError(f"{pin['archive']}: {info.filename!r}: larger than declared")
+						raise ArchiveError(f"{label}: {info.filename!r}: larger than declared")
 					dst.write(chunk)
 			if out.suffix.lower() in IMPORTABLE:
 				out.with_name(out.name + ".import").write_text(KEEP_IMPORT)

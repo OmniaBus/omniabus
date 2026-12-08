@@ -148,10 +148,21 @@ func test_catalog_lists_builtin_and_installed_packages() -> void:
 	assert_true(list[i].installed and list[i].dir == PKG, "installed, with its directory")
 	assert_eq(VehicleCatalog.resolve(ID, list), PKG, "chosen by id")
 	var automatic := VehicleCatalog.resolve("", list)
-	assert_eq(VehicleCatalog.resolve("someone.gone", list), automatic, "an unknown id falls back to the automatic choice")
+	assert_eq(VehicleCatalog.resolve("someone.gone", list), VehicleCatalog.BUILTIN_ROOT.path_join("default"),
+			"a bus that is not installed falls back to the default bus (ADR 0019 §7)")
 	assert_true(automatic != PKG, "installed packages are never picked automatically")
 	set_env("OMNIABUS_BUS", "/somewhere/else")
 	assert_eq(VehicleCatalog.resolve(ID, list), "/somewhere/else", "OMNIABUS_BUS wins")
+
+
+func test_missing_bus_falls_back_to_the_default_even_with_the_linz_bus_installed() -> void:
+	set_env("OMNIABUS_BUS", "")
+	var list: Array[Dictionary] = [
+		{"id": "omniabus.bus-linz-ag", "dir": "user://vehicles/omniabus.bus-linz-ag"},
+		{"id": VehicleCatalog.DEFAULT_ID, "dir": "res://vehicles/default"}]
+	assert_eq(VehicleCatalog.resolve("", list), "user://vehicles/omniabus.bus-linz-ag", "automatic: preferred bus")
+	assert_eq(VehicleCatalog.resolve("someone.gone", list), "res://vehicles/default",
+			"a chosen bus that is gone: the default bus, not the preferred one (ADR 0019 §7)")
 
 
 func test_catalog_skips_a_directory_not_named_like_the_id() -> void:

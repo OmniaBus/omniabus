@@ -48,7 +48,8 @@ static func packages(include_withdrawn := false) -> Array[Dictionary]:
 
 
 ## Package directory for `id` ("" = automatic: the first of PREFERRED_IDS that is available).
-## OMNIABUS_BUS wins over everything; an unknown id falls back to the automatic choice.
+## OMNIABUS_BUS wins over everything; an id that is not installed (deleted, withdrawn) falls back
+## to the default bus (ADR 0019 §7), not to the automatic choice.
 static func resolve(id: String, available: Array[Dictionary] = []) -> String:
 	var forced := OS.get_environment("OMNIABUS_BUS")
 	if not forced.is_empty():
@@ -60,6 +61,8 @@ static func resolve(id: String, available: Array[Dictionary] = []) -> String:
 		by_id[p.id] = p.dir
 	if by_id.has(id):
 		return by_id[id]
+	if not id.is_empty():
+		return by_id.get(DEFAULT_ID, BUILTIN_ROOT.path_join("default"))
 	for preferred in PREFERRED_IDS:
 		if by_id.has(preferred):
 			return by_id[preferred]
