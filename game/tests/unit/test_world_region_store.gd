@@ -158,14 +158,26 @@ func test_piece_ends_may_differ_in_height_by_centimetres() -> void:
 	var anchor := _first_stop_tile(v)
 	var r := WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops)
 	var full: Dictionary = r.view(anchor).routes[0]
+	assert_true(full.tiles.size() > 1, "the route crosses a tile edge")
 	var second: String = full.tiles[1]
 	var rel := int(v.relation)
-	# Lift the first point of the next tile's piece (a z11 seam with skirts: heights differ by cm).
+	var first_point: Array = []  # [piece, its original first point]
 	for piece: Dictionary in r.meta(second).routes:
 		if int(piece.osm_relation) == rel:
-			piece.points[0][1] += 0.04
+			first_point.append([piece, (piece.points[0] as Array).duplicate()])
+	# Move the first point of the next tile's pieces by (dx, dy) from where it was.
+	var shift := func(dx: float, dy: float) -> void:
+		for entry: Array in first_point:
+			var p0: Array = entry[1]
+			entry[0].points[0] = [p0[0] + dx, p0[1] + dy, p0[2]]
+	# A z11 seam with skirts: heights differ by centimetres, plan positions are identical.
+	shift.call(0.0, 0.04)
 	assert_eq(r.view(anchor).routes[0].tiles.size(), full.tiles.size(), "4 cm higher: still stitched")
-	for piece: Dictionary in r.meta(second).routes:
-		if int(piece.osm_relation) == rel:
-			piece.points[0][1] += 1.0
-	assert_eq(r.view(anchor).routes[0].end, "inconsistent", "1 m apart: not the same point")
+	shift.call(0.0, 0.2)
+	assert_eq(r.view(anchor).routes[0].tiles.size(), full.tiles.size(), "20 cm higher: still stitched")
+	shift.call(0.0, 1.0)
+	assert_eq(r.view(anchor).routes[0].end, "inconsistent", "1 m apart in height: not the same point")
+	shift.call(0.1, 0.0)
+	assert_eq(r.view(anchor).routes[0].end, "inconsistent", "10 cm apart in plan: not the same point")
+	shift.call(0.0, 0.0)
+	assert_eq(r.view(anchor).routes[0].tiles.size(), full.tiles.size(), "restored")
