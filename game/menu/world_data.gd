@@ -15,6 +15,8 @@ signal failed(reason: String)
 signal tile_ready(id: Vector2i)
 ## The downloader has nothing left to do.
 signal downloads_idle
+## New overview rasters arrived (a map redraws its background).
+signal overview_updated
 
 const ZOOM := 14
 const STATUSES := ["current", "outdated", "pending", "missing", "too_new", "retired", "unavailable"]
@@ -219,6 +221,10 @@ class Live extends WorldData:
 		ws.connect("failed", _on_failed)
 		if ws.has_signal("offline_warning"):  # local data, but the sync failed
 			ws.connect("offline_warning", _on_offline)
+		if ws.has_signal("local_loaded"):  # the local head and index are read: screens refresh as after a sync
+			ws.connect("local_loaded", _on_synced)
+		if ws.has_signal("overview_updated"):
+			ws.connect("overview_updated", _on_overview)
 		var dl := _downloader()
 		if dl != null:
 			dl.connect("tile_ready", _on_tile_ready)
@@ -229,6 +235,9 @@ class Live extends WorldData:
 
 	func _on_synced() -> void:
 		synced.emit()
+
+	func _on_overview() -> void:
+		overview_updated.emit()
 
 	func _on_failed(reason: String) -> void:
 		failed.emit(reason)
@@ -286,7 +295,9 @@ class Live extends WorldData:
 			return
 		var gb := float(settings.get("world_cache_gb", 5.0))
 		var store := _store()
-		if store != null and "cache_cap_bytes" in store:
+		if store != null and store.has_method("set_cap_gb"):  # WP2: <= 0 = unlimited
+			store.call("set_cap_gb", gb)
+		elif store != null and "cache_cap_bytes" in store:
 			store.set("cache_cap_bytes", WorldData.cache_limit_bytes(gb) if gb > 0.0 else 1 << 62)  # unlimited
 
 	func disk_usage() -> Dictionary:
@@ -294,6 +305,8 @@ class Live extends WorldData:
 
 	func pinned_bytes() -> int:
 		var store := _store()
+		if store != null and store.has_method("pinned_bytes"):
+			return int(store.call("pinned_bytes"))
 		var seen := {}
 		var total := 0
 		for line in store.call("pins"):
@@ -369,7 +382,10 @@ class Live extends WorldData:
 		return ws.call("overview_image", z, x, y) if ws.has_method("overview_image") else null
 
 	func has_overview() -> bool:
-		return ws.has_method("has_overview") and ws.call("has_overview")
+		if ws.has_method("has_overview"):
+			return ws.call("has_overview")
+		# WP2 (world_sync.gd) has no public check yet: the head names an overview index.
+		return ws.has_method("_overview_levels") and not (ws.call("_overview_levels") as Dictionary).is_empty()
 
 	func download(ids: Array, priority := PRIORITY_NOW) -> void:
 		# Menu priorities map onto the downloader's: now = PRIO_LOAD (0), background = PRIO_BACKGROUND (3).
