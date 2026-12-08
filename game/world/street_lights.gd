@@ -51,6 +51,9 @@ func remove_tile(key: String) -> void:
 	var holder := get_node_or_null("Lamps_" + key.replace("/", "_"))
 	if holder and not key.is_empty():
 		holder.queue_free()
+	if _count == 0:
+		for l in _pool:  # _process stops updating them when no lamp is left
+			l.visible = false
 
 
 func _rebuild_records() -> void:

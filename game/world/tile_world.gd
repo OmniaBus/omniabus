@@ -440,6 +440,12 @@ func _open_region(dir: String, anchor_tile: String) -> Error:
 	tile = region.view(anchor)
 	if tile.is_empty():
 		return ERR_FILE_CORRUPT
+	if not store_start.is_empty() and store_start.kind == "line":
+		if tile.routes.is_empty() or tile.routes[0].stops.is_empty():
+			load_error_text = "Die Route der Linie %s ist in den Kartendaten nicht zu finden." % store_start.ref
+			return ERR_INVALID_DATA
+		_route = tile.routes[0]
+		_remember_route_stops()
 	_ms = {"open": (Time.get_ticks_usec() - _t0) / 1000.0}
 	return OK
 
@@ -2092,6 +2098,9 @@ var _building := ""  # tile on the worker or running its jobs
 var _build_jobs: Array = []
 var _failed := {}  # tile id -> reason (downloader)
 var missing := []  # ids of the load set or corridor that cannot be had (early warning)
+var _route := {}  # the session's route (line start): extended as tiles join, never re-based
+var _route_stops := {}  # OSM id -> stop dict (scene frame) of every variant stop matched so far
+var _unload_pending := false
 
 
 ## The loaded scene set (ADR 0019 §4.6): ids of the tiles whose nodes exist.
@@ -2120,20 +2129,18 @@ func _process(delta: float) -> void:
 		return
 	_stream_build_step()
 	_stream_t += delta
-	if _stream_t >= STREAM_INTERVAL:
-		_stream_check(_stream_t)
+	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0):
+		_stream_check(maxf(_stream_t, 0.001))
 		_stream_t = 0.0
 
 
-## The z14 tile under a scene position (the anchor tile's ENU frame on a sphere: metres of error
-## a few km out, enough to tell tiles apart).
+## The z14 tile under a scene position (the anchor tile's ENU frame, exact on the ellipsoid).
 func scene_tile(pos: Vector3) -> Vector2i:
 	var o: Dictionary = tile.get("origin", {})
 	if o.is_empty():
 		return Vector2i(-1, -1)
-	var lat := float(o.lat) + rad_to_deg(-pos.z / Geo.A)
-	var lon := float(o.lon) + rad_to_deg(pos.x / (Geo.A * cos(deg_to_rad(float(o.lat)))))
-	return StoreStart.lonlat_tile(lon, lat)
+	var ll := Geo.lonlat_of(o, pos)
+	return StoreStart.lonlat_tile(ll.x, ll.y)
 
 
 func _stream_check(dt: float) -> void:
@@ -2153,6 +2160,8 @@ func _stream_check(dt: float) -> void:
 		heading = atan2(fwd.x, -fwd.z)
 	_last_focus_pos = fp
 	if bus_tile == _bus_tile and focus_tile == _focus_tile:
+		if _unload_pending:
+			_unload_far()
 		return
 	if bus_tile != _bus_tile:
 		_route_index = NeededSet.advance_route_index(store_start.corridor, _route_index, bus_tile)
@@ -2208,13 +2217,15 @@ func _stream_build_step() -> void:
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
 			_build_jobs.clear()
-			_scene_tiles.erase(_building)
+			if _scene_tiles.has(_building):  # its node is in the tree already: take it out again
+				_unload_tile(_building)
 	if not _building.is_empty() and _build_jobs.is_empty():
 		var joined := _building
 		_building = ""
 		_tile_joined(joined)
 		return
-	if _building.is_empty() and not _build_queue.is_empty() and _task < 0:
+	# A ground job on the worker reads _lamps/_lamp_cells, which a joining tile rebuilds: wait.
+	if _building.is_empty() and not _build_queue.is_empty() and _task < 0 and _ground_task < 0:
 		var id: String = _build_queue.pop_front()
 		if not id in _needed.load:
 			return
@@ -2241,27 +2252,32 @@ func _tile_joined(id: String) -> void:
 		_drop_tile_lamps(id)
 		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
 		return
-	_refresh_view()
+	_refresh_view(true)
 	_update_missing()
 
 
-## Frees the tiles outside both 5×5 rings (bus and ghost), then promotes their waiting versions.
+## Frees one tile outside both 5×5 rings (bus and ghost) per call (the frame budget), then
+## promotes waiting versions; _unload_pending makes the stream timer come back for the rest, also
+## while a tile is being built or a ground job runs.
 func _unload_far() -> void:
-	if not _building.is_empty() or _ground_task >= 0:
-		return  # next check
-	var gone: Array[String] = []
+	_unload_pending = false
+	var far: Array[String] = []
 	for id: String in _scene_tiles.keys():
 		var t := NeededSet.tile(id)
 		var near_bus := absi(t.x - _bus_tile.x) <= KEEP_RING and absi(t.y - _bus_tile.y) <= KEEP_RING
 		var near_focus := absi(t.x - _focus_tile.x) <= KEEP_RING and absi(t.y - _focus_tile.y) <= KEEP_RING
 		if not near_bus and not near_focus:
-			_unload_tile(id)
-			gone.append(id)
-	if gone.is_empty():
+			far.append(id)
+	if far.is_empty():
 		return
+	_unload_pending = true
+	if not _building.is_empty() or _ground_task >= 0:
+		return  # the next timer tick
+	_unload_tile(far[0])
+	_unload_pending = far.size() > 1
 	var store: TileStore = get_node("/root/WorldSync").store()
 	store.promote_pending(_scene_tiles.keys())
-	_refresh_view()
+	_refresh_view(false)
 
 
 func _unload_tile(id: String) -> void:
@@ -2295,13 +2311,28 @@ func _drop_tile_lamps(id: String) -> void:
 		_street_lights.remove_tile(id)
 
 
-## Re-stitches the view after the scene set changed: the route grows into joined tiles (same
-## start, so the distance already driven stays valid), stops and the route line follow.
-func _refresh_view() -> void:
-	var view := region.view(anchor)
+## Updates the view after the scene set changed. The session route is never stitched anew: it
+## grows into joined tiles from its open end (extend_variant), so its start and the distance
+## driven stay valid after the start tile is unloaded. Stops of the route that left stay listed.
+func _refresh_view(joined: bool) -> void:
+	var view := region.view(anchor, _route.is_empty())
 	if view.is_empty():
 		return
-	tile = view
+	if not _route.is_empty():
+		if joined:
+			region.extend_variant(_route, anchor)
+		var loaded := {}
+		for st: Dictionary in view.stops:
+			loaded[int(st.osm_id)] = true
+		for osm: int in _route_stops:
+			if not loaded.has(osm):
+				view.stops.append(_route_stops[osm])
+		_route.stops = region.match_variant_stops(anchor, view.stops)
+		view.routes = [_route]
+		tile = view
+		_remember_route_stops()
+	else:
+		tile = view
 	_build_stops()
 	_build_route_line()
 	if route_inconsistent():  # neighbours from different snapshots: their updates first (§4.8)
@@ -2312,6 +2343,12 @@ func _refresh_view() -> void:
 		get_node("/root/WorldSync").downloader().want(ids, TileDownloader.PRIO_LOAD)
 	route_changed.emit()
 	stream_changed.emit()
+
+
+func _remember_route_stops() -> void:
+	for i: int in _route.get("stops", []):
+		var st: Dictionary = tile.stops[i]
+		_route_stops[int(st.osm_id)] = st
 
 
 ## Whether the route ends at a loaded tile without a matching piece ("Route data inconsistent").

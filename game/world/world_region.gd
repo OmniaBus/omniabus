@@ -371,6 +371,7 @@ func meta(tile_id: String) -> Dictionary:
 		return {}
 	_lock.lock()
 	_metas[tile_id] = t
+	_origins[tile_id] = t.origin
 	_lock.unlock()
 	return t
 
@@ -403,11 +404,21 @@ static func _corners_ok(v: Variant) -> bool:
 func transform(anchor: String, tile_id: String) -> Transform3D:
 	if legacy or anchor == tile_id:
 		return Transform3D.IDENTITY
-	var a := meta(anchor)
-	var t := meta(tile_id)
+	var a := origin_of(anchor)
+	var t := origin_of(tile_id)
 	if a.is_empty() or t.is_empty():
 		return Transform3D.IDENTITY
-	return Geo.frame_transform(t.origin, a.origin)
+	return Geo.frame_transform(t, a)
+
+
+## The frame origin of a tile (also of one unloaded from a store region), {} if never read.
+func origin_of(tile_id: String) -> Dictionary:
+	_lock.lock()
+	var known: Variant = _origins.get(tile_id)
+	_lock.unlock()
+	if known is Dictionary:
+		return known
+	return meta(tile_id).get("origin", {})
 
 
 ## The tile the region's spawn point lies in (0.4: the tile), else the first tile.
@@ -424,11 +435,11 @@ func spawn_tile() -> String:
 ## stops: [{osm_id, name, position: [x, y, z], tile}]; routes: whole routes stitched from their
 ## pieces, {osm_relation, ref, name, points, lane_offsets, stops: [indices into stops]};
 ## spawn: {position, heading_deg} or absent. Empty with an error if a tile or route is broken.
-func view(anchor: String) -> Dictionary:
-	var anchor_meta := meta(anchor)
-	if anchor_meta.is_empty():
+func view(anchor: String, with_routes := true) -> Dictionary:
+	var anchor_origin := origin_of(anchor)  # a streamed region may have unloaded its anchor tile
+	if anchor_origin.is_empty() and meta(anchor).is_empty():  # a 0.4 tile has no origin: fine
 		return {}
-	var out := {"id": id, "name": name, "origin": anchor_meta.get("origin", {}),
+	var out := {"id": id, "name": name, "origin": anchor_origin,
 		"attribution": manifest.get("attribution", []), "stops": [], "routes": [], "roads": 0}
 	if legacy:
 		for s: Dictionary in manifest.get("stops", []):
@@ -466,7 +477,7 @@ func view(anchor: String) -> Dictionary:
 				stop.role = s.role
 			out.stops.append(stop)
 	if from_store_:
-		if not variant.is_empty():
+		if with_routes and not variant.is_empty():
 			var route := stitch_variant(anchor, out.stops)
 			if not route.is_empty():
 				out.routes.append(route)
@@ -616,7 +627,10 @@ static func _gltf_json(bytes: PackedByteArray) -> Dictionary:
 
 const MATCH_TOLERANCE := 0.05  # m between the end of a piece and the start of the next
 const NAME_MATCH_RADIUS := 50.0  # m: a stop without a known OSM id matches by name this close
-var _route_end_neighbour := ""  # set by _route_end
+var _route_end_neighbour := ""
+## Tile id -> origin of every tile ever read: kept after remove_tiles(), so a streamed region keeps
+## its anchor frame (the anchor tile may be unloaded long before the session ends).
+var _origins := {}  # set by _route_end
 const EDGE_TOLERANCE := 0.5  # m: a route end this close to the tile outline leaves the tile
 const EDGE_STEP: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]  # N, E, S, W
 
@@ -649,26 +663,61 @@ func stitch_variant(anchor: String, stops: Array) -> Dictionary:
 		push_warning("region: tile %s has no piece of relation %d" % [start_tile, rel])
 		return {}
 	var route := {"osm_relation": rel, "ref": str(best.get("ref", "")), "name": str(best.get("name", "")),
-		"points": [], "lane_offsets": [], "stops": matched, "tiles": [], "end": "end"}
-	var cur_tile := start_tile
-	var cur := best
-	var used := {}
+		"points": [], "lane_offsets": [], "stops": matched, "tiles": [], "end": "end", "end_tile": "", "next_tile": "",
+		"used": {}}
+	_follow(route, anchor, start_tile, best)
+	return route
+
+
+## Continues a route from stitch_variant() at its open (or inconsistent) end with the pieces of
+## tiles that joined since (streaming): the points so far, and so the distance driven, stay as
+## they are, even after the start tile was unloaded. True if the route grew or its end changed.
+func extend_variant(route: Dictionary, anchor: String) -> bool:
+	if not route.get("end", "") in ["open", "inconsistent"] or not manifest.tiles.has(str(route.get("end_tile", ""))) \
+			or route.points.is_empty():
+		return false
+	var tile_id: String = route.end_tile
+	var last: Array = route.points[route.points.size() - 1]
+	var end := transform(tile_id, anchor) * _vec(last)
+	var next := _next_piece(tile_id, end, int(route.osm_relation), route.used)
+	if next.is_empty():
+		var was: String = route.end
+		route.end = _route_end(tile_id, end)
+		route.next_tile = _route_end_neighbour if route.end != "end" else ""
+		return route.end != was
+	_follow(route, anchor, next.tile, next.piece)
+	return true
+
+
+## Appends `piece` (in `tile_id`) and every following piece of the relation (end-point matching,
+## see stitch_variant) to `route`, then records why it stops.
+func _follow(route: Dictionary, anchor: String, tile_id: String, piece: Dictionary) -> void:
+	var rel := int(route.osm_relation)
+	var cur_tile := tile_id
+	var cur := piece
 	while true:
-		used[_piece_key(cur_tile, cur)] = true
+		route.used[_piece_key(cur_tile, cur)] = true
 		if not _append_piece(route, cur, transform(anchor, cur_tile)):
-			break
+			route.end = "inconsistent"  # a broken piece: guidance stops before it
+			route.end_tile = cur_tile
+			route.next_tile = ""
+			return
 		route.tiles.append(cur_tile)
 		var end := _vec(cur.points[cur.points.size() - 1])
-		var next := _next_piece(cur_tile, end, rel, used)
+		var next := _next_piece(cur_tile, end, rel, route.used)
 		if next.is_empty():
 			# A piece that matches but was already used: the relation is a closed loop.
 			route.end = "end" if not _next_piece(cur_tile, end, rel, {}).is_empty() else _route_end(cur_tile, end)
 			route.end_tile = cur_tile
 			route.next_tile = _route_end_neighbour if route.end != "end" else ""
-			break
+			return
 		cur_tile = next.tile
 		cur = next.piece
-	return route
+
+
+## Indices into `stops` of the variant's stops (variant order), see _match_variant_stops.
+func match_variant_stops(anchor: String, stops: Array) -> Array:
+	return _match_variant_stops(anchor, stops)
 
 
 func _piece_key(tile_id: String, piece: Dictionary) -> String:
@@ -742,7 +791,7 @@ func _route_end(tile_id: String, end: Vector3) -> String:
 ## the catalogue position. Stops not found (tile not loaded yet) are skipped.
 func _match_variant_stops(anchor: String, stops: Array) -> Array:
 	var out := []
-	var anchor_origin: Dictionary = meta(anchor).get("origin", {})
+	var anchor_origin := origin_of(anchor)
 	for k: int in variant.get("stops", []):
 		if k < 0 or k >= catalogue_stops.size():
 			continue

@@ -95,6 +95,13 @@ func test_line_start_downloads_and_places_the_bus() -> void:
 	var first: Array = world.tile.stops[route.stops[0]].position
 	assert_true(Vector2(bus.global_position.x - first[0], bus.global_position.z - first[2]).length() < 80.0,
 		"bus at the first stop")
+	# A variant whose relation has no pieces in the tiles is a start failure, not a free start.
+	var v: Dictionary = world.store_start.variant.duplicate()
+	v.relation = 999999
+	world.store_start.variant = v
+	world._route = {}
+	assert_eq(world._open_region("", ""), ERR_INVALID_DATA)
+	assert_true(world.load_error_text.contains("nicht zu finden"), world.load_error_text)
 
 
 func test_tile_start_and_failures() -> void:

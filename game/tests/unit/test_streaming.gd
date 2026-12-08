@@ -63,27 +63,47 @@ func test_moving_the_bus_streams_tiles_and_extends_the_route() -> void:
 	assert_true(far_west in world.scene_set())
 	var changes := [0]
 	world.route_changed.connect(func(): changes[0] += 1)
-	# Teleport two tiles east: the 3x3 there joins, the west column leaves the 5x5 ring.
+	var first_point: Array = world.tile.routes[0].points[0]
+	var stop_count: int = world.tile.routes[0].stops.size()
+	var start_stop: String = world.tile.stops[world.tile.routes[0].stops[0]].name
+	# Teleport three tiles east: the 3x3 there joins, the start column leaves the 5x5 ring.
 	var bus := world.get_node("../Bus") as Node3D
-	var east := NeededSet.tile_size_m(start.y) * 2.0
+	var east := NeededSet.tile_size_m(start.y) * 3.0
 	bus.global_position = Vector3(east, bus.global_position.y, bus.global_position.z)
 	var target := NeededSet.id(start + Vector2i(3, 0))
 	var frames := 0
-	while frames < 1200 and (not target in world.scene_set() or far_west in world.scene_set()):
+	while frames < 1500 and (not target in world.scene_set() or world.anchor in world.scene_set()
+			or far_west in world.scene_set()):
 		assert_false(tree.paused, "streaming never pauses")
 		await tree.process_frame
 		frames += 1
 	assert_true(target in world.scene_set(), "the tile ahead joined (%d frames)" % frames)
 	assert_false(far_west in world.scene_set(), "the tile behind left")
+	assert_false(world.anchor in world.scene_set(), "the start tile left too")
 	assert_false(world.region.tile_ids().has(far_west))
 	assert_true(changes[0] > 0, "route_changed emitted")
-	assert_eq(world.tile.routes[0].end, "end", "the route reaches its end now")
-	assert_eq(world.tile.routes[0].points[0], world.tile.routes[0].points[0], "same start")
+	var route: Dictionary = world.tile.routes[0]
+	assert_eq(route.end, "end", "the route reaches its end now")
+	assert_eq(route.points[0], first_point, "the route keeps its start after the start tile left")
+	assert_true(route.stops.size() >= stop_count, "stops of tiles that left stay on the route")
+	assert_eq(world.tile.stops[route.stops[0]].name, start_stop)
 	assert_true(world.get_node_or_null("Tile_" + far_west.replace("/", "_")) == null, "its nodes are freed")
-	assert_eq(world.missing, [], "nothing missing")
+	# g2 has no tiles at start + 4: they are in the load set now and warned about, nothing else.
+	for id: String in world.missing:
+		assert_eq(NeededSet.tile(id).x, start.x + 4, "only the unbuilt column is missing: %s" % id)
 	var st: Dictionary = world.stream_status()
-	assert_eq(st.missing, 0)
+	assert_eq(st.missing, world.missing.size())
 	assert_eq(_sync().store().status(target), TileStore.Status.CURRENT)
+
+
+func test_geo_lonlat_of_inverts_the_frame_transform() -> void:
+	var a := {"lon": 14.2858, "lat": 48.3069}
+	var b := {"lon": 14.55, "lat": 48.12}  # ~25 km away
+	var p := Geo.frame_transform(b, a) * Vector3.ZERO
+	var ll := Geo.lonlat_of(a, p)
+	# Transform3D is single precision: ~0.1 m at 25 km; the old spherical shortcut was ~150 m off.
+	assert_near(ll.x, b.lon, 2e-6)
+	assert_near(ll.y, b.lat, 2e-6)
 
 
 func test_early_warning_for_a_corridor_tile_this_game_cannot_load() -> void:

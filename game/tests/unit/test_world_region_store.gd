@@ -110,3 +110,42 @@ func test_route_stays_open_at_an_unloaded_tile() -> void:
 	assert_eq(again.end, "end")
 	r.remove_tiles([anchor])
 	assert_false(anchor in r.tile_ids())
+
+
+func test_inconsistent_and_broken_pieces_end_the_route() -> void:
+	if info.is_empty():
+		return
+	var v := _variant(info.line.variants[0])
+	var anchor := _first_stop_tile(v)
+	var r := WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops)
+	var full: Dictionary = r.view(anchor).routes[0]
+	var middle: String = full.tiles[1]
+	# The loaded middle tile without its pieces (a neighbour from another snapshot): inconsistent.
+	var meta := r.meta(middle)
+	var saved: Array = meta.routes
+	meta.routes = []
+	var route: Dictionary = r.view(anchor).routes[0]
+	assert_eq(route.end, "inconsistent")
+	assert_eq(route.end_tile, full.tiles[0])
+	assert_eq(route.next_tile, middle)
+	# A malformed piece in the middle: guidance stops before it.
+	var broken: Array = saved.duplicate(true)
+	for piece: Dictionary in broken:
+		piece.points = [[0.0, 0.0]]
+	meta.routes = broken
+	route = r.view(anchor).routes[0]
+	assert_eq(route.end, "inconsistent")
+	assert_eq(route.tiles.size(), 1)
+	meta.routes = saved
+	# extend_variant continues an open route without changing its start.
+	var part := WorldRegion.from_store(sync.store(), [anchor], v, country.stops)
+	var open_route: Dictionary = part.view(anchor).routes[0]
+	assert_eq(open_route.end, "open")
+	var start: Array = open_route.points[0]
+	var n: int = open_route.points.size()
+	part.add_tiles(sync.store(), info.tiles.ring)
+	assert_true(part.extend_variant(open_route, anchor))
+	assert_eq(open_route.points[0], start)
+	assert_true(open_route.points.size() > n)
+	assert_eq(open_route.points.size(), full.points.size())
+	assert_eq(open_route.end, "end")

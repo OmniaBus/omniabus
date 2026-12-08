@@ -66,12 +66,14 @@ static func resolve(place: Dictionary, sync: Node) -> Dictionary:
 			return out
 		var ccs: Array = [place.cc] if place.has("cc") else cat.countries().map(func(c: Dictionary) -> String: return c.cc)
 		for cc: String in ccs:
+			if not out.variant.is_empty():
+				break  # found: the other countries' catalogues are not needed
 			var country: Dictionary = await cat.country(cc)
 			for l: Dictionary in country.get("lines", []):
 				if l.id != out.line:
 					continue
 				for v: Dictionary in l.variants:
-					if v.relation == int(place.get("variant", 0)):
+					if v.relation == int(place.get("variant", 0)) and out.variant.is_empty():
 						out.variant = v
 						out.stops = country.stops
 						out.ref = l.ref
