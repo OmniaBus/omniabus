@@ -137,10 +137,10 @@ went wrong and what to do.
 extends MenuScreen
 
 func _build() -> void:
-	title = "Region herunterladen"
+	title = "Diagnose"
 	content.add_child(...)                    # your controls
-	set_primary("Herunterladen", _download)   # bottom right
+	set_primary("Jetzt prüfen", check_now)    # bottom right
 
 # open it from another screen:
-stack.push(preload("res://menu/region_download.gd").new())
+stack.push(preload("res://menu/diagnostics_screen.gd").new())
 ```

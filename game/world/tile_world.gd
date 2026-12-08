@@ -2046,7 +2046,7 @@ func _place_bus() -> void:
 		var route: Dictionary = tile.routes[0]
 		var name := str(route.get("name", ""))
 		var towards := name.get_slice("=>", 1).strip_edges() if name.contains("=>") else ""
-		_set_destination(bus, PlaceCatalog.line_of(route), towards)
+		_set_destination(bus, line_of(route), towards)
 	if not tile.has("spawn"):
 		return
 	var sp: Dictionary = tile.spawn
@@ -2117,9 +2117,18 @@ var _failed := {}  # tile id -> reason (downloader)
 var missing := []  # ids of the load set or corridor that cannot be had (early warning)
 var _route := {}  # the session's route (line start): extended as tiles join, never re-based
 var _route_stops := {}  # OSM id -> stop dict (scene frame) of every variant stop matched so far
+var _progress: DriveProgress  # line starts: counts the drive for LineHistory (ADR 0019 §6)
 var _unload_pending := false
 var _join_failed := false  # the tile being built had a failing job
 var _cleanup: Array[String] = []  # failed joins to take out again once no worker runs
+
+
+## The route's line number as shown on the displays ("38"); tolerates numeric refs in the JSON.
+static func line_of(route: Dictionary) -> String:
+	var ref: Variant = route.get("ref", "")
+	if (ref is float or ref is int) and float(ref) == floorf(float(ref)):
+		return str(int(ref))
+	return str(ref)
 
 
 ## The loaded scene set (ADR 0019 §4.6): ids of the tiles whose nodes exist.
@@ -2135,6 +2144,7 @@ func _start_streaming() -> void:
 	_route_index = store_start.route_index
 	if store_start.kind == "line":  # kept current from the menu afterwards (§4.3)
 		get_node("/root/WorldSync").remember_line_tiles(NeededSet.ids(store_start.corridor))
+		_progress = DriveProgress.new(drive_stop_ids(store_start))
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
 	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}
@@ -2162,11 +2172,27 @@ func scene_tile(pos: Vector3) -> Vector2i:
 	return StoreStart.lonlat_tile(ll.x, ll.y)
 
 
+## OSM ids of the chosen direction's stops in route order (store start of a line).
+static func drive_stop_ids(start: Dictionary) -> Array:
+	var ids := []
+	for i in start.get("variant", {}).get("stops", []):
+		ids.append(int(start.stops[i].get("osm_id", 0)))
+	return ids
+
+
+## Counts the session as driven for the line page ("schon gefahren", ADR 0019 §6) once
+## DriveProgress says so; `bus` in the scene frame.
+func check_drive(bus: Vector3) -> void:
+	if _progress != null and _progress.update(bus, _route_stops):
+		LineHistory.record_drive(store_start.line)
+
+
 func _stream_check(dt: float) -> void:
 	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 	var f := focus_node()
 	if bus == null or f == null:
 		return
+	check_drive(to_local(bus.global_position))
 	var bus_tile := scene_tile(to_local(bus.global_position))
 	var fp := to_local(f.global_position)
 	var focus_tile := scene_tile(fp)

@@ -14,7 +14,7 @@ const STALL_TIMEOUT := 60.0
 const FRAME_BUDGET_MS := 8  # reading per frame, so the menu stays smooth
 
 var stall_timeout := STALL_TIMEOUT  # tests shorten it
-var frame_budget_ms := FRAME_BUDGET_MS  # several parallel instances share the frame (RegionDownload)
+var frame_budget_ms := FRAME_BUDGET_MS  # several parallel instances share the frame
 var _clients: Array[HTTPClient] = []  # running transfers
 var _cancelled := false
 

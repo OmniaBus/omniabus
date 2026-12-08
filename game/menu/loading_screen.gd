@@ -40,7 +40,7 @@ func _init() -> void:
 	_root.add_child(bg)
 
 
-## Builds the screen for start place `place` (PlaceCatalog: name, region, line, towards, …).
+## Builds the screen for start place `place` (Game.start_place: name, region, ref/line, towards, …).
 func setup(place: Dictionary) -> void:
 	_place = place
 	var image := Control.new()
@@ -117,7 +117,8 @@ static func image_for(place: Dictionary) -> Texture2D:
 static func titles(place: Dictionary) -> Array:
 	if place.get("test_track", false):
 		return ["", str(place.get("name", "Teststrecke")), str(place.get("detail", ""))]
-	var line := str(place.get("line", ""))
+	# Store starts carry the catalogue line id in `line` ("r1148642") and the number in `ref`.
+	var line := str(place.get("ref", place.get("line", "")))
 	var towards := str(place.get("towards", ""))
 	var name := str(place.get("name", ""))
 	var region := str(place.get("region", ""))

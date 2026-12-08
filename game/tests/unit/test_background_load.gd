@@ -221,6 +221,9 @@ func test_loading_screen_titles() -> void:
 	assert_eq(LoadingScreen.titles({"name": "Rudolfstraße", "region": "Linz", "line": "38", "towards": "Jäger im Tal"}),
 		["38", "Richtung Jäger im Tal", "Start: Rudolfstraße · Linz"])
 	assert_eq(LoadingScreen.titles({"name": "Hauptplatz", "region": "Linz"}), ["", "Hauptplatz", "Linz"])
+	# A line start from the menus: the badge shows the line number, not the catalogue id.
+	assert_eq(LoadingScreen.titles({"kind": "line", "line": "r1148642", "ref": "38", "variant": 32260,
+		"name": "Rudolfstraße", "region": "Linz", "towards": "Jäger im Tal"})[0], "38")
 	assert_eq(LoadingScreen.titles({"name": "Teststrecke", "detail": "Physik- und Funktionstests", "test_track": true}),
 		["", "Teststrecke", "Physik- und Funktionstests"])
 	assert_eq(LoadingScreen.image_for({"tile_dir": "/nowhere/linz38"}), null, "no picture yet: placeholder")

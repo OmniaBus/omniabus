@@ -1,6 +1,8 @@
-# Menu flow: Fahren → line 38 → first direction → bus page → Losfahren, then the pause menu.
-# Needs the map data layer with line 38 (ADR 0019: OMNIABUS_WORLD_SOURCE). On a display it saves
-# screenshots to /tmp/ob_menu_*.png. Run: godot --path game --script res://tests/menu_flow_test.gd
+# Menu flow: Fahren → a line → first direction → bus page → Losfahren, then the pause menu.
+# Needs a world source with that line (ADR 0019 §4.1: OMNIABUS_WORLD_SOURCE=file:///<CDN dir>).
+# MENU_FLOW_SEARCH / MENU_FLOW_REF pick the line (default "Jäger im Tal" / "38"; the importer's
+# mini-CDN fixture: "Westend" / "99"). On a display it saves screenshots to /tmp/ob_menu_*.png.
+# Run: godot --path game --script res://tests/menu_flow_test.gd
 extends SceneTree
 
 var _step := 0
@@ -29,16 +31,17 @@ func _process(_d: float) -> bool:
 			if menu_picker().shown.is_empty() and _t < 600:
 				return false
 			var picker: Control = menu_picker()
-			picker.search.text = "Jäger im Tal"
+			picker.search.text = _env("MENU_FLOW_SEARCH", "Jäger im Tal")
 			picker.refresh_lines()
-			_ok(not picker.shown.is_empty() and picker.shown[0].ref == "38", "search finds line 38")
+			var ref := _env("MENU_FLOW_REF", "38")
+			_ok(not picker.shown.is_empty() and picker.shown[0].ref == ref, "search finds line %s" % ref)
 			picker.lines_list.select(0)
 			var page: Control = picker.open_selected()
 			_target = page.start_place()
-			_ok(_target.kind == "line" and _target.ref == "38", "line 38 start place")
+			_ok(_target.kind == "line" and _target.ref == ref, "line %s start place" % ref)
 			_shot("1_menu")
 			var bus_page: Control = page.go_on()
-			_ok(bus_page != null, "line 38 is drivable")
+			_ok(bus_page != null, "line %s is drivable" % ref)
 			bus_page.go()
 			_go_msec = Time.get_ticks_msec()
 			_next()
@@ -85,6 +88,10 @@ func _process(_d: float) -> bool:
 func _next() -> void:
 	_step = 1 if _step == 10 else _step + 1
 	_t = 0
+
+
+static func _env(name: String, fallback: String) -> String:
+	return OS.get_environment(name) if OS.has_environment(name) else fallback
 
 
 func menu_picker() -> Control:
