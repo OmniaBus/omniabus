@@ -2277,7 +2277,8 @@ func _unload_far() -> void:
 	_unload_pending = far.size() > 1
 	var store: TileStore = get_node("/root/WorldSync").store()
 	store.promote_pending(_scene_tiles.keys())
-	_refresh_view(false)
+	if not _unload_pending:  # stops and route line once the backlog is gone, not per tile
+		_refresh_view(false)
 
 
 func _unload_tile(id: String) -> void:

@@ -126,3 +126,49 @@ func test_map_texts() -> void:
 	assert_eq(t[1], "Kartendaten voraus fehlen (~2 km)")
 	assert_eq(HUD.map_texts({"missing": 2, "missing_m": 440.0})[1], "Kartendaten voraus fehlen (~400 m)")
 	assert_eq(HUD.map_texts({"inconsistent": true})[1], "Routendaten voraus inkonsistent")
+
+
+func test_failed_join_and_unload_retry() -> void:
+	if info.is_empty():
+		return
+	var world := _start("g2")
+	assert_eq(await world.load_finished, OK, world.load_error_text)
+	await tree.process_frame
+	var start := NeededSet.tile(world.anchor)
+	var store: TileStore = _sync().store()
+	var target := NeededSet.id(start + Vector2i(2, 0))
+	# Wait for the prefetch to install the tile two to the east, then damage one of its parts.
+	for i in 600:
+		if store.is_local(target):
+			break
+		await tree.process_frame
+	assert_true(store.is_local(target), "prefetched")
+	var part: String = store.paths(target).parts["terrain.bin"]
+	var f := FileAccess.open(part, FileAccess.READ_WRITE)
+	f.seek(8)
+	f.store_8(0x5A)
+	f.close()
+	expect_error("sha256 mismatch")
+	expect_error("streaming: tile")
+	expect_error("terrain")
+	expect_error("Compressed buffer size")  # the damaged part reads as empty
+	# Unload retry: a busy build defers it, the timer comes back once idle.
+	world._building = "busy"
+	var bus := world.get_node("../Bus") as Node3D
+	bus.global_position = Vector3(NeededSet.tile_size_m(start.y) * 2.0, bus.global_position.y, bus.global_position.z)
+	world._stream_check(0.5)
+	var far_west := NeededSet.id(start + Vector2i(-1, 0))
+	assert_true(far_west in world.scene_set(), "not unloaded while a tile is being built")
+	assert_true(world._unload_pending, "retry pending")
+	world._building = ""
+	for i in 900:
+		if not far_west in world.scene_set() and not world._unload_pending and world._building.is_empty() \
+				and world._build_queue.is_empty():
+			break
+		await tree.process_frame
+	assert_false(far_west in world.scene_set(), "unloaded once idle")
+	assert_false(world._unload_pending)
+	# The damaged tile failed to join and left nothing behind.
+	assert_false(target in world.scene_set(), "a tile whose part is damaged does not join")
+	assert_false(world.region.tile_ids().has(target))
+	assert_true(world.get_node_or_null("Tile_" + target.replace("/", "_")) == null)

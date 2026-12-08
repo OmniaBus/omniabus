@@ -731,10 +731,12 @@ func _append_piece(route: Dictionary, piece: Dictionary, xf: Transform3D) -> boo
 	if not pts is Array or pts.is_empty() or not offs is Array or (not offs.is_empty() and offs.size() != pts.size()):
 		push_warning("region: malformed route piece %s" % str(piece).left(120))
 		return false
+	for k in pts.size():  # check all of it first: a broken piece never leaves the route half appended
+		if not _point_ok(pts[k]) or (not offs.is_empty() and not _finite(offs[k])):
+			push_warning("region: malformed route piece %s" % str(piece).left(120))
+			return false
 	var from := 1 if not route.points.is_empty() else 0
 	for k in range(from, pts.size()):
-		if not _point_ok(pts[k]):
-			return false
 		route.points.append(_arr(xf * _vec(pts[k])))
 		route.lane_offsets.append(float(offs[k]) if not offs.is_empty() else 0.0)
 	return true
