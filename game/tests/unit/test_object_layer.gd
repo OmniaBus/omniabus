@@ -58,6 +58,29 @@ func test_objects_resolve_to_models() -> void:
 	assert_eq(east.find_children("*", "Label3D", false, false).size(), 2, "name labels on both plates")
 
 
+func test_a_shared_pole_links_every_stop_it_lists() -> void:
+	var o := PlacedObjects.decode(PlacedObjects.encode([
+		{"class": "bus_stop.pole", "pos": Vector3(0.0, 300.0, 0.0),
+			"params": {"name": "Gründberg", "stop": 101, "stops": "101;102;x;103"}},
+		{"class": "sign.info.city_limit_end", "pos": Vector3(5.0, 300.0, 0.0), "params": {"name": "Linz"}},
+	]))
+	var layer := ObjectLayer.create(o, [], "t", null)
+	add_to_tree(layer)
+	assert_eq(layer.linked_stops.keys(), [101, 102, 103], "no fallback pole for any of its stops; junk skipped")
+	var labels := layer.find_children("*", "Label3D", false, false)
+	assert_eq(labels.size(), 1, "the end sign shows the name")
+	var plates := _instances(layer, "sign_plate")
+	var cells := plates.map(func(i: Array) -> int: return int((i[2] as Color).r))
+	assert_true(ObjectStyles.cell_index("city_limit_end") in cells, "the end sign's plate")
+	var bars := plates.filter(func(i: Array) -> bool:
+		return int((i[2] as Color).r) == ObjectStyles.cell_index("city_limit_bar"))
+	assert_eq(bars.size(), 1, "the red bar drawn again over the name")
+	if bars.size() == 1:
+		var front: Vector3 = (bars[0][1] as Transform3D).basis.z.normalized() * -1.0
+		var label: Vector3 = (labels[0] as Label3D).position
+		assert_true(((bars[0][1] as Transform3D).origin - label).dot(front) > 0.0, "the bar lies in front of the name")
+
+
 func test_instanced_per_mesh_and_chunk() -> void:
 	var world := _world()
 	var west := _layer(world, WEST)

@@ -262,8 +262,8 @@ resolves by dropping its last name segment):
 |-------|-------------------------|
 | `traffic_light.vehicle.3aspect` | `height` f32 3.0 (bottom of the head), `mounting` str `pole` / `mast_arm`, `arm_length` f32 4.0, `signal_group` str. With `mast_arm` the pole stands at `pos` and the head hangs at `pos + arm_length · (cos h, 0, −sin h)` (over the carriageway) |
 | `traffic_light.pedestrian` | `height` f32 2.2, `signal_group` str |
-| `sign.<category>.<name>` | `value` i32 (number on the sign), `stack` i32 0 (0 = topmost of the signs at one position, which share a pole), `height` f32 2.2 (bottom of the lowest plate), `panel` str (additional panel below), `code` str (e.g. `AT:52a.10a`), `name` str (`city_limit`, `street_name`). Categories `priority`, `prohibition`, `mandatory`, `info`, `warning`; names as in the game's `world/objects/object_styles.gd` |
-| `bus_stop.pole`, `bus_stop.pole.linz_ag` | `name` str, `lines` str (`"12;33;38"`), `mode` str, `stop` i64 (OSM id of a stop in this tile's `stops`), `timetable`, `bay`, `tactile_paving` i32, `departures_board`, `kerb` str |
+| `sign.<category>.<name>` | `value` i32 (number on the sign), `stack` i32 0 (0 = topmost of the signs at one position, which share a pole), `height` f32 2.2 (bottom of the lowest plate), `panel` str (additional panel below), `code` str (e.g. `AT:52a.10a`), `name` str (`city_limit`, `city_limit_end`, `street_name`). Categories `priority`, `prohibition`, `mandatory`, `info`, `warning`; names as in the game's `world/objects/object_styles.gd` |
+| `bus_stop.pole`, `bus_stop.pole.linz_ag` | `name` str, `lines` str (`"12;33;38"`), `mode` str, `stop` i64 (OSM id of a stop in this tile's `stops`), `stops` str (`"id;id"`: every stop of `stops` the pole serves when several lines share it; the game draws no fallback pole for any of them), `timetable`, `bay`, `tactile_paving` i32, `departures_board`, `kerb` str |
 | `bus_stop.shelter` | `length` f32 3.0, `depth` f32 1.4 |
 | `bench` (`length` f32 1.8), `waste_basket`, `bollard`, `post_box`, `bicycle_parking` (`capacity` i32) | |
 
