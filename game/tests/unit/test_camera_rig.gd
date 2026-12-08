@@ -97,3 +97,111 @@ func test_env_starts_in_driver_view() -> void:
 	root.add_child(cam)
 	add_to_tree(root)
 	assert_eq(cam.mode, RIG.Mode.DRIVER)
+
+
+func _rmb(cam: Camera3D, pressed: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_RIGHT
+	e.pressed = pressed
+	cam._unhandled_input(e)
+
+
+func _move(cam: Camera3D, rel: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.relative = rel
+	cam._unhandled_input(e)
+
+
+func test_mouse_orbits_the_chase_camera() -> void:
+	var cam := _rig()
+	_rmb(cam, true)
+	assert_true(cam.looking(), "right button = look")
+	cam.look(PI / 2.0, 0.0)  # a quarter turn left: the camera swings to the bus's right (+x)
+	cam._process(0.0)
+	assert_vec_near(cam.global_position, Vector3(20, 6, 0), 1e-3, "orbit keeps distance and height")
+	var view := -cam.global_transform.basis.z
+	assert_vec_near(view, (Vector3(0, 2, 0) - Vector3(20, 6, 0)).normalized(), 1e-4, "still looks at the bus")
+	cam.look(-PI / 2.0, 0.3)  # back behind, looking up = camera lower
+	cam._process(0.0)
+	assert_true(cam.global_position.y < 6.0 - 1.0 and cam.global_position.z > 0.0, "looking up lowers the camera")
+	cam.look(0.0, 10.0)
+	cam._process(0.0)
+	assert_true(cam.global_position.y > 0.0, "never below the bus")
+	cam.look(0.0, -20.0)
+	cam._process(0.0)
+	assert_true(cam.global_position.y < 21.0, "never straight overhead")
+	cam.look(0.0, 10.0)
+	cam._process(0.0)
+	assert_true(cam.global_position.y < 6.0, "the clamp does not store pitch beyond the limit")
+
+
+func test_mouse_motion_turns_only_while_looking() -> void:
+	var cam := _rig()
+	_move(cam, Vector2(200, 0))
+	assert_eq(cam.look_yaw, 0.0, "no look without the button")
+	_rmb(cam, true)
+	_move(cam, Vector2(200, 0))
+	assert_near(cam.look_yaw, -200 * MouseLook.SENSITIVITY, 1e-6, "mouse right = yaw right")
+
+
+func test_keys_keep_the_look_and_drive() -> void:
+	var cam := _rig()
+	_rmb(cam, true)
+	for key in [KEY_W, KEY_A, KEY_D, KEY_S, KEY_SPACE]:
+		var k := InputEventKey.new()
+		k.physical_keycode = key
+		k.pressed = true
+		cam._unhandled_input(k)
+		assert_false(cam.get_viewport().is_input_handled(), "the rig leaves %s to the bus" % OS.get_keycode_string(key))
+	assert_true(cam.looking(), "keys do not end the look")
+	_move(cam, Vector2(50, 0))
+	assert_true(cam.look_yaw < 0.0, "still turning after the keys")
+
+
+func test_driver_turns_the_head() -> void:
+	var cam := _rig(Transform3D(Basis(Vector3.UP, PI), Vector3(10, 0, 10)))  # facing south (+z)
+	cam.mode = RIG.Mode.DRIVER
+	cam._process(0.016)
+	var eye := cam.global_position
+	cam.look(PI / 2.0, 0.0)  # head to the left of a south-facing driver = east (+x)
+	cam._process(0.016)
+	assert_vec_near(cam.global_position, eye, 1e-5, "the eye stays put")
+	assert_true((-cam.global_transform.basis.z).x > 0.95, "looks left (east)")
+	cam.look(10.0, 10.0)
+	assert_near(cam.look_yaw, cam.HEAD_MAX_YAW, 1e-6, "head yaw limit")
+	assert_near(cam.look_pitch, cam.HEAD_MAX_PITCH, 1e-6, "head pitch limit")
+
+
+func test_c_and_middle_button_recentre_wheel_zooms() -> void:
+	var cam := _rig()
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	cam._unhandled_input(wheel)
+	cam._process(0.0)
+	assert_near(cam.global_position.length(), Vector3(0, 6, 20).length() * cam.ZOOM_STEP, 1e-3, "wheel down = further")
+	cam.look(1.0, 0.1)
+	var middle := InputEventMouseButton.new()
+	middle.button_index = MOUSE_BUTTON_MIDDLE
+	middle.pressed = true
+	cam._unhandled_input(middle)
+	cam._process(0.0)
+	assert_vec_near(cam.global_position, Vector3(0, 6, 20), 1e-4, "middle button: behind the bus again")
+	cam.look(1.0, 0.1)
+	var c := InputEventKey.new()
+	c.physical_keycode = KEY_C
+	c.pressed = true
+	cam._unhandled_input(c)
+	assert_eq([cam.look_yaw, cam.look_pitch], [0.0, 0.0], "C: the new view starts centred")
+
+
+func test_pause_and_release_end_the_look() -> void:
+	var cam := _rig()
+	_rmb(cam, true)
+	_rmb(cam, false)  # a click: latched
+	assert_true(cam.looking())
+	cam._notification(Node.NOTIFICATION_PAUSED)
+	assert_false(cam.looking(), "the pause menu frees the mouse")
+	_rmb(cam, true)
+	cam.release_look()
+	assert_false(cam.looking(), "fly mode takes the mouse")

@@ -59,6 +59,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (agreed with the mod-index contract). Settings `mods_allow_network`, `mods_prerelease`, `mods_index_url`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
+- Mouse look (bus cameras + fly mode): `core/mouse_look.gd` (`MouseLook`) — right button held looks, a click latches it
+  (touchpads drop a held button while typing); only a click, pause or leaving the scene end it, never keys.
+  `bus/camera_rig.gd`: chase orbit (`look_yaw`/`look_pitch`, wheel `zoom`), cab head turn; middle button / C recentre.
+  F4 (`ui/perf_overlay.gd`) steps the settings `msaa` + `aa_post` (`Game.set_settings`, saved) and names what the viewport does.
 - Fly mode ("Flugmodus", `world/fly_mode.gd`, node `FlyMode` in `linz.tscn`/`main.tscn`): G (pad Back)
   toggles a ghost camera; the bus is held (`external_control`, brake 1; an autopilot keeps it), the bus
   camera keeps its view. WASD/E/Q/Space/Ctrl, right mouse look, wheel speed, Shift/Alt, H to the bus,
