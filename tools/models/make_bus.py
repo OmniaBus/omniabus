@@ -762,24 +762,36 @@ def build_interior():
         for z0, z1 in spans:
             q = [(sgn * w, floor_y, z1), (sgn * w, floor_y, z0), (sgn * w, 0.48, z0), (sgn * w, 0.48, z1)]
             mesh.quad("Interior", q if sgn > 0 else [q[1], q[0], q[3], q[2]])
-    # Wheel housings: boxes from the floor over the wheels (the far-side wheels stay hidden);
-    # 1 cm inside the underbody's liner walls, not in their plane.
+    # Raised rear platform over the engine.
+    pz, py = REAR_PLATFORM
+    # Seats; over a wheel housing or the platform they stand on it.
+    seats = []
+    for rows, x0, x1 in ((SEAT_ROWS_LEFT, -w + 0.03, -AISLE_X), (SEAT_ROWS_RIGHT, AISLE_X, w - 0.03)):
+        for z in rows:
+            base = housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (py if z > pz else floor_y)
+            seats.append((x0, x1, z, base))
+    # Wheel housings: boxes from the floor over the wheels (the far-side wheels stay hidden),
+    # 1 cm inside the underbody's liner walls, not in their plane; widened into a podium under
+    # every seat standing on them (no seat may hang over the edge).
     hx = HOUSING_X - 0.01
     for zc, r in ARCHES:
         top = WHEEL_Y + r + 0.06
-        box(mesh, "Interior", (hx, floor_y, zc - r), (w, top, zc + r), "xYzZ")
-        box(mesh, "Interior", (-w, floor_y, zc - r), (-hx, top, zc + r), "XYzZ")
-    # Raised rear platform over the engine.
-    pz, py = REAR_PLATFORM
+        for sgn in (-1.0, 1.0):
+            inner, z0, z1 = hx, zc - r, zc + r
+            for x0, x1, z, base in seats:
+                if base == top and (x0 + x1) * sgn > 0 and z < zc + r and z + SEAT_DEPTH + 0.1 > zc - r:
+                    inner = min(inner, min(abs(x0), abs(x1)))
+                    z0, z1 = min(z0, z), max(z1, z + SEAT_DEPTH + 0.1)
+            if sgn > 0:
+                box(mesh, "Interior", (inner, floor_y, z0), (w, top, z1), "xYzZ")
+            else:
+                box(mesh, "Interior", (-w, floor_y, z0), (-inner, top, z1), "XYzZ")
     box(mesh, "Floor", (-w, floor_y, pz), (w, py, back), "Yz")
     # Driver's partition (left half; the front door leads into the saloon on the right).
     box(mesh, "Cab_Black", (-w, floor_y, CAB_Z + 0.02), (-AISLE_X, 1.30, CAB_Z + 0.06), "XYzZ")
     box(mesh, "Cab_Black", (-1.24, floor_y, -5.6), (-0.25, 0.62, CAB_Z), "XYz")
-    # Seats; over a wheel housing or the platform they stand on it.
-    for rows, x0, x1 in ((SEAT_ROWS_LEFT, -w + 0.03, -AISLE_X), (SEAT_ROWS_RIGHT, AISLE_X, w - 0.03)):
-        for z in rows:
-            base = housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (py if z > pz else floor_y)
-            seat(mesh, x0, x1, z, base)
+    for x0, x1, z, base in seats:
+        seat(mesh, x0, x1, z, base)
     seat(mesh, -w + 0.03, w - 0.03, REAR_BENCH_Z, py)
     # Grab rails under the ceiling and poles at the doors and along the aisle. The right rail
     # ends at the door poles: the open leaves of doors 2 and 3 reach in to x ~0.62.
@@ -792,7 +804,7 @@ def build_interior():
             beam(mesh, "Pole", (RAIL[0], RAIL[1], z), (RAIL[0], RAIL[1], end), 0.035)
         z = z1 + 0.12
     poles = [(RAIL[0], z) for z0, z1 in DOORS[1:] for z in (z0 - 0.12, z1 + 0.12)]
-    poles += [(RAIL[0], DOORS[0][1] + 0.6), (-RAIL[0], -1.6), (-RAIL[0], 0.45), (-RAIL[0], 2.05)]
+    poles += [(RAIL[0], DOORS[0][1] + 0.6), (-RAIL[0], -1.6), (-RAIL[0], 0.45), (-RAIL[0], 1.95)]  # (1.95: in front of the rear podium)
     for x, z in poles:
         beam(mesh, "Pole", (x, floor_y, z), (x, ROOF - 0.12, z), 0.035)
     # Driver's console with a sloped instrument panel, low dash to the right (ends before the

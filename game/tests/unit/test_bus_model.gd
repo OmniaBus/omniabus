@@ -153,6 +153,19 @@ func test_door_leaves_swing_clear_of_the_interior() -> void:
 						"door %d %s at %d/8 open, y %.2f: leaf clear of the interior" % [door, side, k, y])
 
 
+func test_no_seat_hangs_in_the_air() -> void:
+	# Seats on the wheel housings stand on a podium under their whole cushion: looking up from
+	# just above the floor, the first thing hit is never the underside of a raised seat (floor
+	# seats' cushions are lower, podium tops are hit first).
+	var m := _model()
+	var cab := (m.find_child("Cab") as MeshInstance3D).mesh
+	for x in [-1.1, -0.9, -0.5, 0.5, 0.9, 1.1]:
+		for i in 205:
+			var z := -4.2 + i * 0.05
+			var up: Variant = _ray(cab, Vector3(x, 0.40, z), Vector3.UP)
+			assert_true(up == null or up.y < 1.3 or up.y > 1.8, "seat at x %.1f z %.2f stands on something" % [x, z])
+
+
 func test_open_doors_show_a_saloon_not_the_far_side() -> void:
 	# Through an open door: a floor over the whole length, a ceiling and something in front of
 	# the far wall — not the far-side wheels or the sky behind the bus.
