@@ -1464,16 +1464,31 @@ func _add_collision_bodies(node: Node3D) -> void:
 
 func _physics_process(_delta: float) -> void:
 	_collision_tick += 1
+	var t := Time.get_ticks_usec()
 	if _collision_tick % 15 == 0:
 		_queue_near_collision()
+		t = _hitch("queue near collision", t)
 		_update_ground_masks()
+		t = _hitch("ground masks", t)
 	if _collision_tick % 5 == 0 and not loading:
 		_ground_update()
+		t = _hitch("ground update", t)
 	var t0 := Time.get_ticks_usec()
 	while not _ground_col_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
 		_ground_collision_job()
+		t = _hitch("ground collision job", t)
 	while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
 		_build_collision_job()
+		t = _hitch("road/building collision job", t)
+
+
+## OMNIABUS_HITCH_LOG: prints `what` when it took longer than HITCH_MS since `since` (usec);
+## returns now, for the next step.
+static func _hitch(what: String, since: int) -> int:
+	var now := Time.get_ticks_usec()
+	if _hitch_log and now - since > HITCH_MS * 1000.0:
+		print("hitch: %s %.0f ms" % [what, (now - since) / 1000.0])
+	return now
 
 
 ## Queues the road/building meshes of every tile within `collision_reach` of the bus (all tiles
@@ -2098,6 +2113,9 @@ signal stream_changed  ## the corner indicator or the early warning has somethin
 
 const STREAM_INTERVAL := 0.5  # s between checks of the bus/ghost tile
 const STREAM_BUDGET_USEC := 4000  # main-thread work per frame for joining tiles
+## OMNIABUS_HITCH_LOG=1: print main-thread streaming/collision steps over HITCH_MS (tools/spot_probe.sh).
+const HITCH_MS := 20.0
+static var _hitch_log := OS.has_environment("OMNIABUS_HITCH_LOG")
 const KEEP_RING := 2  # tiles stay loaded within the 5×5 around the bus and the ghost
 
 var streaming := false
@@ -2156,11 +2174,14 @@ func _start_streaming() -> void:
 func _process(delta: float) -> void:
 	if not streaming:
 		return
+	var t := Time.get_ticks_usec()
 	_stream_build_step()
+	t = _hitch("stream build step", t)
 	_stream_t += delta
 	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0):
 		_stream_check(maxf(_stream_t, 0.001))
 		_stream_t = 0.0
+		_hitch("stream check", t)
 
 
 ## The z14 tile under a scene position (the anchor tile's ENU frame, exact on the ellipsoid).
@@ -2256,9 +2277,12 @@ func _stream_build_step() -> void:
 		_task = -1
 		_build_jobs = _finish_jobs(_prepared)
 		_prepared = {}
+		_hitch("finish jobs " + _building, t0)
 	while not _build_jobs.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_USEC:
 		var job: Array = _build_jobs.pop_front()
+		var tj := Time.get_ticks_usec()
 		var err: Error = (job[0] as Callable).call()
+		_hitch("join job '%s' %s" % [job[1], _building], tj)
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
 			_build_jobs.clear()
@@ -2270,7 +2294,9 @@ func _stream_build_step() -> void:
 			_join_failed = false
 			_cleanup.append(joined)  # taken out once no worker reads the region
 		else:
+			var tj := Time.get_ticks_usec()
 			_tile_joined(joined)
+			_hitch("tile joined " + joined, tj)
 		return
 	# Failed joins are taken out again only while no worker reads the region (tile list, lamps).
 	if not _cleanup.is_empty() and _task < 0 and _ground_task < 0:
@@ -2290,8 +2316,10 @@ func _stream_build_step() -> void:
 			return
 		var sync := get_node("/root/WorldSync")
 		var store: TileStore = sync.store()
+		var ta := Time.get_ticks_usec()
 		if region.add_tiles(store, [id]).is_empty():
 			return
+		ta = _hitch("region add tile " + id, ta)
 		store.set_scene_set(_scene_tiles.keys() + [id])
 		store.used(id)
 		var records := _lamp_records(id)
@@ -2300,6 +2328,7 @@ func _stream_build_step() -> void:
 			_rebuild_lamps()
 			if _street_lights:
 				_street_lights.add_tile(id, _tile_lamps[id])
+			ta = _hitch("lamps " + id, ta)
 		_building = id
 		_ground_focus = _ground_points()
 		_start_prepare(id)
@@ -2327,7 +2356,9 @@ func _unload_far() -> void:
 	_unload_pending = true
 	if not _building.is_empty() or _ground_task >= 0:
 		return  # the next timer tick
+	var t := Time.get_ticks_usec()
 	_unload_tile(far[0])
+	_hitch("unload " + far[0], t)
 	_unload_pending = far.size() > 1
 	var store: TileStore = get_node("/root/WorldSync").store()
 	store.promote_pending(_scene_tiles.keys())

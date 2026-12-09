@@ -14,13 +14,23 @@ apply live (menu and pause menu share `menu/settings_screen.gd`), except the ren
 | `tree_quality` | 0–3 → `TREE_QUALITY` (LOD 1/2 start, fade-out range) | `visibility_range_*` of the tree MultiMeshInstance3Ds (meta `tree_lod`) |
 | `terrain_quality` | 0–3 → `TERRAIN_QUALITY` (end of LOD 0 / LOD 1 chunks) | `visibility_range_*` of the terrain meshes (meta `terrain_lod`) |
 | `water_quality` | 0 opaque, sky reflection only / 1 screen-space reflections (16 steps) / 2 (28 steps) → `world/water.gd` `QUALITY` | material of the water meshes (group `water_mesh`; shader variant `water_opaque` / `water`) |
+| `auto_quality` | on / off | `QualityGovernor` (`core/quality_governor.gd`) via `Game._process`, see below |
 | `vsync`, `fps_limit` | on/off, 0 (unlimited) … 240 | `DisplayServer`, `Engine.max_fps` |
 | `renderer` | `forward_plus` / `mobile` | **needs a restart**, see below |
 
 The presets `low`, `medium`, `high`, `ultra` (`Game.PRESETS`) set the first eight rows;
 `Game.current_preset()` says `custom` as soon as one value differs. Vsync, fps limit, renderer,
-window mode, time and audio are not part of a preset. A first start on an integrated GPU selects
-`low`; the default on any other GPU is `high`.
+window mode, time, audio and `auto_quality` are not part of a preset. A first start on an
+integrated GPU selects `medium`; the default on any other GPU is `high`.
+
+**Automatic quality** (`auto_quality`, on by default, "Automatisch anpassen" under Grafik). While a
+world is driven (not loading, not paused) `Game` feeds the GPU time of every frame to the
+`QualityGovernor`: after a 5 s warm-up it takes the median over 8 s; above 20 ms (a little over
+the 60 fps budget) it steps the preset down one level (`custom` → `medium`), never below `low`, and
+the HUD says so ("Grafik automatisch auf „Mittel“ gesenkt …"). It only lowers. Choosing any
+graphics value or preset by hand switches it off — the player's choice wins. It stays off in tool
+runs (a SceneTree `--script`), headless, and while `OMNIABUS_PRESET` / `OMNIABUS_SETTINGS` set
+graphics values.
 
 **Renderer.** Godot reads the renderer at startup only. The choice is written to
 `user://override.cfg` (`application/config/project_settings_override` in `project.godot`); the

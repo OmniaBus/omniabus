@@ -67,7 +67,9 @@ func _copy(edit: Callable, edit_meta := Callable()) -> String:
 
 func _water(world: Node3D, tile_id: String, prefix: String) -> Array:
 	var node := world.get_node("Tile_" + tile_id.replace("/", "_"))
-	return node.find_children(prefix + "_*", "MeshInstance3D", true, false)
+	# Without the opaque far copies of the area chunks (same mesh).
+	return node.find_children(prefix + "_*", "MeshInstance3D", true, false).filter(
+		func(mi: MeshInstance3D) -> bool: return not mi.get_meta("water_far", false))
 
 
 ## Vertices of the given meshes in the scene frame.
@@ -193,6 +195,32 @@ func test_quality_picks_the_shader_variant() -> void:
 		assert_true(mi.material_override == low.area or mi.material_override == low.strip, "switched to low")
 	for preset: String in game().PRESETS:
 		assert_true(game().PRESETS[preset].has("water_quality"), preset + " sets water_quality")
+
+
+## SSR water only near the camera: a far area chunk alone in the frustum would make the renderer
+## copy the screen and depth buffer every frame. The far instance takes over with the opaque variant.
+func test_reflections_only_near() -> void:
+	var world := _world()
+	for q in [1, 2, 0]:
+		Water.apply_quality(world, q)
+		var near_end: float = Water.QUALITY[q].ssr_range
+		var near := 0
+		var far := 0
+		for mi: MeshInstance3D in world.get_tree().get_nodes_in_group(Water.GROUP):
+			if mi.get_meta("water_strip"):
+				continue
+			if mi.get_meta("water_far"):
+				far += 1
+				assert_eq(mi.material_override, Water.materials(0).area, "far: opaque")
+				assert_eq(mi.visible, q > 0, "far instance only next to SSR")
+				assert_eq(mi.visibility_range_begin, near_end, "far starts where SSR ends")
+				assert_true(String(mi.name).ends_with(Water.FAR_SUFFIX))
+			else:
+				near += 1
+				assert_eq(mi.material_override, Water.materials(q).area)
+				assert_eq(mi.visibility_range_end, near_end if q > 0 else Water.AREA_RANGE, "near range")
+		assert_true(near > 0 and near == far, "one far instance per area chunk")
+	assert_true(Water.QUALITY[1].ssr_range > 0.0 and Water.QUALITY[2].ssr_range > Water.QUALITY[1].ssr_range)
 
 
 ## Every shader variant compiles (the dummy renderer of --headless does not compile shaders: the

@@ -31,6 +31,8 @@ const PRESETS := {
 		"water_quality": 2},
 }
 
+const PRESET_LABELS := {"low": "Niedrig", "medium": "Mittel", "high": "Hoch", "ultra": "Ultra", "custom": "Benutzerdefiniert"}
+
 ## Tree LOD starts (m, LOD 0/1/2) and the distance beyond which trees fade out, per tree_quality.
 ## tile_world.gd tags every tree MultiMeshInstance3D with the meta "tree_lod".
 const TREE_QUALITY := [
@@ -83,6 +85,7 @@ var settings := {
 	"tree_quality": 2,
 	"terrain_quality": 2,
 	"water_quality": 1,
+	"auto_quality": true,  # QualityGovernor steps the preset down while the GPU cannot keep up
 	"time_mode": "real",  # real | fixed
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
@@ -105,6 +108,8 @@ var _env_original := {}
 var _defaults := {}
 var _save_timer: Timer
 var _shadow_level := 0  # last applied shadow atlas level (the server calls are skipped when unchanged)
+var _governor := QualityGovernor.new()
+var _measuring := false  # GPU time measurement of the root viewport switched on for the governor
 
 ## Where the session starts (ADR 0019 §6): from the menus a store start ({kind: "line", line, cc,
 ## variant, ref, towards, name, region} or {kind: "tile", tile, fly}, StoreStart); for the synthetic
@@ -159,9 +164,10 @@ func _run_package_check() -> void:
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
-		# First start: integrated GPUs get the low preset (medium is ~23 ms on an Intel UHD 630).
+		# First start: integrated GPUs get the medium preset (~15 ms on a Radeon Vega 8, ~23 ms on
+		# an Intel UHD 630, where auto_quality steps it down to low while driving).
 		if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
-			settings.merge(PRESETS.low, true)
+			settings.merge(PRESETS.medium, true)
 	else:
 		for key in settings:
 			settings[key] = cfg.get_value("settings", key, settings[key])
@@ -232,17 +238,23 @@ func set_setting(key: String, value, persist := true) -> void:
 
 
 ## set_setting for several keys at once (applied once).
+## A graphics value chosen by hand switches auto_quality off: the player's choice wins.
 func set_settings(values: Dictionary, persist := true) -> void:
 	for key in values:
 		settings[key] = values[key]
 		_env_original.erase(key)
+	if not values.has("auto_quality") and values.keys().any(func(k): return PRESETS.low.has(k)):
+		settings.auto_quality = false
 	_apply_all(persist)
 
 
-func apply_preset(preset: String) -> void:
+## `automatic`: chosen by the QualityGovernor (keeps auto_quality on); by hand it switches it off.
+func apply_preset(preset: String, automatic := false) -> void:
 	settings.merge(PRESETS[preset], true)
 	for key in PRESETS[preset]:
 		_env_original.erase(key)
+	if not automatic:
+		settings.auto_quality = false
 	_apply_all()
 
 
@@ -254,6 +266,7 @@ func _apply_all(persist := true) -> void:
 	else:
 		_save_timer.start()
 	settings_changed.emit()
+	_governor.reset()
 
 
 ## Writes a pending (deferred) save now: before quitting or restarting.
@@ -574,6 +587,32 @@ func to_menu() -> void:
 	_loading_screen = null
 	get_tree().paused = false
 	get_tree().change_scene_to_file(MENU_SCENE)
+
+
+## auto_quality: feeds the QualityGovernor with the GPU time of every frame while a world is
+## driven (not while loading or paused) and applies the lower preset it asks for, with a notice
+## in the HUD. Off for tool and test runs (a SceneTree script) and while OMNIABUS_PRESET /
+## OMNIABUS_SETTINGS hold graphics values: measurements must keep their settings.
+func _process(delta: float) -> void:
+	var scene := get_tree().current_scene
+	var world := scene.get_node_or_null("TileWorld") if scene else null
+	var active: bool = settings.auto_quality and world != null and not loading and not world.loading \
+		and not get_tree().paused and get_tree().get_script() == null and DisplayServer.get_name() != "headless" \
+		and not _env_original.keys().any(func(k): return PRESETS.low.has(k))
+	if not active:
+		_governor.reset()
+		return
+	if not _measuring:  # stays on (the perf overlay uses it too); costs a timestamp query
+		_measuring = true
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	var lower := _governor.feed(delta, RenderingServer.viewport_get_measured_render_time_gpu(
+		get_viewport().get_viewport_rid()), current_preset())
+	if lower.is_empty():
+		return
+	apply_preset(lower, true)
+	var hud := scene.get_node_or_null("HUD")
+	if hud and hud.has_method("show_notice"):
+		hud.show_notice(QualityGovernor.notice(PRESET_LABELS[lower], _governor.last_median_ms))
 
 
 func _on_node_added(node: Node) -> void:

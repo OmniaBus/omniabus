@@ -31,6 +31,8 @@ var _view_list: Array = []
 var _route_end := "end"  # store starts: "open" until the tile ahead joins
 var _view_t := 0.0
 var _view_frame := 0
+var _perf := {}  # ROUTE_PERF=1 with --watch: frame times per 5 s window
+var _perf_last_us := 0
 
 
 func _initialize() -> void:
@@ -61,7 +63,7 @@ func _setup() -> bool:
 	_bus.parking_brake = false
 	if _watch:
 		var banner := Label.new()
-		banner.text = "AUTOPILOT – Linie 38 Rudolfstraße → Jäger im Tal"
+		banner.text = "AUTOPILOT – %s" % world.tile.routes[0].get("name", "")
 		banner.add_theme_font_size_override("font_size", 22)
 		banner.add_theme_color_override("font_outline_color", Color.BLACK)
 		banner.add_theme_constant_override("outline_size", 8)
@@ -128,6 +130,35 @@ func _build_path(route: Dictionary) -> float:
 			_cum.append(d)
 	_idx = mini(_idx, _pts.size() - 1)
 	return d
+
+
+## ROUTE_PERF=1 (with --watch, real time on a display): every 5 s the mean and worst frame
+## interval, frames over 50 ms, GPU and physics time and the streaming state.
+func _process(_delta: float) -> bool:
+	if not _watch or not OS.has_environment("ROUTE_PERF") or _bus == null:
+		return false
+	var now := Time.get_ticks_usec()
+	if _perf_last_us == 0:
+		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+		_perf_last_us = now
+		_perf = {"start": now, "n": 0, "sum": 0.0, "max": 0.0, "slow": 0, "gpu": 0.0, "phys": 0.0}
+		return false
+	var ms := (now - _perf_last_us) / 1000.0
+	_perf_last_us = now
+	_perf.n += 1
+	_perf.sum += ms
+	_perf.max = maxf(_perf.max, ms)
+	_perf.slow += 1 if ms > 50.0 else 0
+	_perf.gpu += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
+	_perf.phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+	if now - int(_perf.start) >= 5000000:
+		var st: Dictionary = current_scene.get_node("TileWorld").stream_status()
+		print("perf %5.0f m  %4.1f km/h  %5.1f fps  frame mean %5.1f max %6.1f ms  >50 ms %3d  gpu %5.1f  phys %5.1f  %s" % [
+			_cum[_idx], _bus.linear_velocity.length() * 3.6, _perf.n / ((now - int(_perf.start)) / 1e6),
+			_perf.sum / _perf.n, _perf.max, _perf.slow, _perf.gpu / _perf.n, _perf.phys / _perf.n,
+			"downloading %d" % st.tiles if st.downloading else ""])
+		_perf = {"start": now, "n": 0, "sum": 0.0, "max": 0.0, "slow": 0, "gpu": 0.0, "phys": 0.0}
+	return false
 
 
 func _physics_process(_delta: float) -> bool:

@@ -118,6 +118,7 @@ func _build_graphics(box: VBoxContainer) -> void:
 		if key != "custom":
 			Game.apply_preset(key)
 			_refresh())
+	_check(box, "auto_quality", "Automatisch anpassen (senkt die Stufe, wenn die Grafikkarte nicht mitkommt)")
 	_slider(box, "render_scale", "Auflösungsskalierung", 0.5, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
 	_option(box, "upscaler", "Hochskalierung", [["bilinear", "Bilinear"], ["fsr1", "FSR 1"], ["fsr2", "FSR 2 (nur Forward+)"]])
 	_option(box, "msaa", "Kantenglättung (MSAA)", [[0, "Aus"], [2, "MSAA 2×"], [4, "MSAA 4×"]])

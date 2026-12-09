@@ -6,14 +6,19 @@ extends RefCounted
 
 const ENCODING := "omniabus-water-v1"
 const GROUP := "water_mesh"  # every water MeshInstance3D (apply_quality, Game.apply_terrain_quality)
-## Per water_quality setting: screen-space reflection steps of lakes and rivers; 0 = the opaque
-## variant with the sky reflection only (free on the UHD 630; the transparent SSR variant costs
-## 13-20 ms there with MSAA 4x, 5-8 ms on the low preset: docs/graphics-settings.md).
+## Per water_quality setting: screen-space reflection steps of lakes and rivers and the distance
+## (m, to the chunk centre) up to which they use them; 0 = the opaque variant with the sky
+## reflection only (free on the UHD 630; the transparent SSR variant costs 13-20 ms there with
+## MSAA 4x, 5-8 ms on the low preset: docs/graphics-settings.md). Farther chunks are drawn by a
+## second, opaque instance: as soon as one SSR chunk is in the view frustum, even hidden behind
+## buildings, the renderer copies the screen and the depth buffer (~7 ms on a Radeon Vega 8 iGPU
+## at Linz Hbf, the Danube 1.5 km away).
 const QUALITY := [
-	{"ssr_steps": 0},
-	{"ssr_steps": 16},
-	{"ssr_steps": 28},
+	{"ssr_steps": 0, "ssr_range": 0.0},
+	{"ssr_steps": 16, "ssr_range": 450.0},
+	{"ssr_steps": 28, "ssr_range": 900.0},
 ]
+const FAR_SUFFIX := "_far"  # the opaque far instance of an area chunk (meta "water_far")
 const AREA_RANGE := 6000.0  # m; lakes and rivers stay visible to the view distance (fog)
 ## Strips are lifted onto the finest terrain LOD only, so they end with it: Game.apply_terrain_quality
 ## sets their range to the LOD 0 end of the setting (this is the default's, terrain_quality 2).
@@ -48,22 +53,23 @@ static func build(id: String, meta: Dictionary, bytes: PackedByteArray, heights:
 	var stats := builder.get_last_stats()
 	if stats.is_empty():
 		return {}
-	var mats := materials(quality)
 	var root := Node3D.new()
 	root.name = "Water"
 	parent.add_child(root)
 	for c: Dictionary in chunks:
-		var mi := MeshInstance3D.new()
-		mi.name = c.name
-		mi.mesh = c.mesh
-		mi.position = c.position
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.material_override = mats.strip if c.strip else mats.area
-		mi.visibility_range_end = STRIP_RANGE if c.strip else AREA_RANGE
-		mi.visibility_range_end_margin = 10.0  # = the terrain LOD margin (strips end with LOD 0)
-		mi.set_meta("water_strip", c.strip)
-		mi.add_to_group(GROUP)
-		root.add_child(mi)
+		for far in ([false] if c.strip else [false, true]):
+			var mi := MeshInstance3D.new()
+			mi.name = c.name + (FAR_SUFFIX if far else "")
+			mi.mesh = c.mesh
+			mi.position = c.position
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = STRIP_RANGE if c.strip else AREA_RANGE
+			mi.visibility_range_end_margin = 10.0  # = the terrain LOD margin (strips end with LOD 0)
+			mi.set_meta("water_strip", c.strip)
+			mi.set_meta("water_far", far)
+			mi.add_to_group(GROUP)
+			root.add_child(mi)
+			_apply(mi, quality)
 	return stats
 
 
@@ -139,7 +145,25 @@ static func _ice_noise() -> NoiseTexture2D:
 
 ## Switches every water mesh below `scene` to the materials of `quality`.
 static func apply_quality(scene: Node, quality: int) -> void:
-	var mats := materials(quality)
 	for n in scene.get_tree().get_nodes_in_group(GROUP) if scene.is_inside_tree() else []:
 		if scene.is_ancestor_of(n):
-			n.material_override = mats.strip if n.get_meta("water_strip", false) else mats.area
+			_apply(n, quality)
+
+
+## Material and distances of one water mesh: strips keep their range (Game.apply_terrain_quality);
+## an area chunk uses SSR up to `ssr_range`, its far instance the opaque variant beyond it.
+## Without SSR the near instance is opaque all the way and the far one is hidden.
+static func _apply(mi: MeshInstance3D, quality: int) -> void:
+	var mats := materials(quality)
+	if mi.get_meta("water_strip", false):
+		mi.material_override = mats.strip
+		return
+	var near_end: float = QUALITY[clampi(quality, 0, QUALITY.size() - 1)].ssr_range
+	if mi.get_meta("water_far", false):
+		mi.material_override = materials(0).area
+		mi.visible = near_end > 0.0
+		mi.visibility_range_begin = near_end
+		mi.visibility_range_begin_margin = 10.0
+	else:
+		mi.material_override = mats.area
+		mi.visibility_range_end = near_end if near_end > 0.0 else AREA_RANGE
