@@ -163,6 +163,10 @@ func test_open_doors_show_a_saloon_not_the_far_side() -> void:
 		assert_true(down != null and down.y > 0.36 and down.y < 0.8, "floor at z %.1f" % z)
 		var up: Variant = _ray(cab, Vector3(0.0, 1.5, z), Vector3.UP)
 		assert_true(up != null and up.y > 2.6, "ceiling at z %.1f" % z)
+	# The threshold reaches the leaves' plane: no slit into the body at an open door.
+	for door_z in [-5.15, -0.6, 3.95]:
+		var sill: Variant = _ray(cab, Vector3(1.26, 2.0, door_z), Vector3.DOWN)
+		assert_true(sill != null and absf(sill.y - 0.37) < 0.01, "threshold under the open door at z %.2f" % door_z)
 	# Low across each door: the driver's platform (door 1), the far wall of the multi-purpose
 	# area (door 2), a seat's pedestal (door 3); at 1 m at least the far wall. Higher up, the
 	# far windows show the street.

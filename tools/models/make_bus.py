@@ -741,8 +741,9 @@ def build_interior():
     # Floor; at the doors it reaches the leaves' plane (threshold), with a step face below.
     mesh.quad("Floor", [(-w, floor_y, back), (w, floor_y, back), (w, floor_y, front), (-w, floor_y, front)])
     for z0, z1 in DOORS:
-        # (The step face sits behind the closed leaf's 3 cm, not in its outer plane: no z-fighting.)
-        step_x = DOOR_X - 0.035
+        # (The step face sits inside the closed leaf's 3 cm, 5 mm behind its outer face: hidden,
+        # no z-fighting; open, the floor reaches the leaves' plane.)
+        step_x = DOOR_X - 0.005
         mesh.quad("Floor", [(w, floor_y, z1), (step_x, floor_y, z1), (step_x, floor_y, z0), (w, floor_y, z0)])
         mesh.quad("Floor", [(step_x, FLOOR - 0.04, z1), (step_x, FLOOR - 0.04, z0), (step_x, floor_y, z0), (step_x, floor_y, z1)])
         # Jambs and header facing the opening: it shows a wall thickness, not a slit into the body.
