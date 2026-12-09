@@ -780,9 +780,16 @@ def build_interior():
             base = housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (py if z > pz else floor_y)
             seat(mesh, x0, x1, z, base)
     seat(mesh, -w + 0.03, w - 0.03, REAR_BENCH_Z, py)
-    # Grab rails under the ceiling and poles at the doors and along the aisle.
-    for sgn in (-1.0, 1.0):
-        beam(mesh, "Pole", (sgn * RAIL[0], RAIL[1], CAB_Z + 0.3), (sgn * RAIL[0], RAIL[1], REAR_PLATFORM[0]), 0.035)
+    # Grab rails under the ceiling and poles at the doors and along the aisle. The right rail
+    # ends at the door poles: the open leaves of doors 2 and 3 reach in to x ~0.62.
+    rail_z0, rail_z1 = CAB_Z + 0.3, REAR_PLATFORM[0]
+    beam(mesh, "Pole", (-RAIL[0], RAIL[1], rail_z0), (-RAIL[0], RAIL[1], rail_z1), 0.035)
+    z = rail_z0
+    for z0, z1 in DOORS[1:] + [(rail_z1 + 0.12, rail_z1 + 0.12)]:
+        end = min(z0 - 0.12, rail_z1)
+        if end > z:
+            beam(mesh, "Pole", (RAIL[0], RAIL[1], z), (RAIL[0], RAIL[1], end), 0.035)
+        z = z1 + 0.12
     poles = [(RAIL[0], z) for z0, z1 in DOORS[1:] for z in (z0 - 0.12, z1 + 0.12)]
     poles += [(RAIL[0], DOORS[0][1] + 0.6), (-RAIL[0], -1.6), (-RAIL[0], 0.45), (-RAIL[0], 2.05)]
     for x, z in poles:

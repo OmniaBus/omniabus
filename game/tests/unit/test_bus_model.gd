@@ -146,7 +146,7 @@ func test_door_leaves_swing_clear_of_the_interior() -> void:
 				var turn := Basis(Vector3.UP, angle * k / 8.0)
 				var dir := leaf.basis * turn * along
 				var mid := leaf.basis * turn * Vector3(-0.015, 0, 0)  # middle of the 3 cm leaf
-				for y in [0.45, 0.9, 1.5, 2.3]:
+				for y in [0.45, 0.9, 1.5, 2.0, 2.22, 2.3]:  # (2.22 = the grab rails)
 					var from := leaf.position + mid + Vector3(0, y - leaf.position.y, 0) + dir * 0.06
 					var hit: Variant = _ray(cab, from, dir)
 					assert_true(hit == null or from.distance_to(hit) > width - 0.06,

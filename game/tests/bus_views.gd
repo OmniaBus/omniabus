@@ -15,6 +15,7 @@ var _scene_path := "res://main.tscn"
 var _route_m := -1.0
 var _lights := false
 var _doors_open := false
+var _door_wait := 0
 var _views: Array = []
 var _frame := 0
 var _scene: Node
@@ -80,6 +81,12 @@ func _process(_d: float) -> bool:
 		_place()
 		return false
 	_frame += 1
+	if _doors_open and _frame >= 120 and not _doors_fully_open():
+		_door_wait += 1
+		if _door_wait > 600:  # 10 s: the "doors" switch does not open them
+			push_error("--doors=open: the doors did not open (no \"doors\" switch?)")
+			quit(1)
+		return false
 	if _frame >= 120:
 		var v: PackedStringArray = _views.pop_front()
 		var file := "%s/%s.png" % [_out, v[0]]
@@ -88,15 +95,18 @@ func _process(_d: float) -> bool:
 			quit(1)
 			return false
 		print("view ", file)
-		if _views.is_empty() and _doors_open and _bus.door_position(_bus.package.get_doors()[0].name) < 0.5:
-			push_error("--doors=open: the doors did not open (no \"doors\" switch?)")
-			quit(1)
-			return false
 		if _views.is_empty():
 			quit(0)
 			return false
 		_place()
 	return false
+
+
+func _doors_fully_open() -> bool:
+	for d: Dictionary in _bus.package.get_doors():
+		if _bus.door_position(d.name) < 0.99:
+			return false
+	return true
 
 
 func _place() -> void:
