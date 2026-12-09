@@ -18,7 +18,7 @@ names below are what the game (`game/bus/bus.gd`, `bus_lights.gd`) uses.
 | `LICENSE` | CC BY-SA 4.0 |
 
 Wheel positions and body size match the physics (`src/sim/bus_params.h`), checked by
-`game/tests/unit/test_bus_model.gd`. Triangles: ≈ 21 k in view at LOD 0.
+`game/tests/unit/test_bus_model.gd`. Triangles: ≈ 25 k in view at LOD 0.
 
 ## Model notes (v0.1)
 
@@ -44,8 +44,8 @@ Wheel positions and body size match the physics (`src/sim/bus_params.h`), checke
 | `Mirror_L`, `Mirror_R` | mesh | Origin at the mount point on the roof. Number plates are blank areas of the body (colour `Plate`). |
 | `Wiper_L`, `Wiper_R` | pivot + mesh | Origin at the wiper spindle; rotation about local +z (extras `axis`). |
 | `SteeringWheel` | pivot + mesh | Origin at the hub; local +y is the column axis (pointing at the driver). The game turns it about +y with the steering input. |
-| `Body_LOD0/1/2` | mesh | Body shell with roof units (LOD 0/1 also underbody and wheel housings). LOD 2 has no door openings (doors painted on). |
-| `Cab` | mesh | Driver's cab seen through the windscreen and from the driver's seat: inner skin of pillars/roof, floor, partition, console, seat. |
+| `Body_LOD0/1/2` | mesh | Body shell with roof units (LOD 0/1 also underbody and wheel housings). LOD 2 has no door openings (doors painted on). LOD 1/2 contain a plain inward-facing box (floor, walls, light ceiling) that stands in for the interior behind windows and open doors. |
+| `Cab` | mesh | Interior seen through windows, windscreen and open doors and from the driver's seat: inner skin of walls, pillars and ceiling, floor with door thresholds and jambs, wheel housings, raised rear platform, double seats and rear bench, grab rails and poles, driver's partition, console and seat. Without it the open doors would show the far-side wheels and the sky through a hollow shell. |
 | `DriverEye` | empty | The seated driver's eye point (-0.75, 1.95, -4.65); the driver camera sits here and looks along −z. |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`): coarse body, mirrors, wheels at nominal height. Body, doors, wheels and details cast no shadow themselves — every shadow-casting instance costs draw calls in each shadow split. |
 
@@ -58,8 +58,8 @@ Tags in `extras.omniabus`, applied by `game/bus/bus.gd`:
 - `cast_shadow: false` — no shadow for the meshes at or below the node.
 - `shadow_only: true` — this mesh only casts shadows (`ShadowProxy`).
 
-Current ranges: `LOD0` 0–40 m (≈ 21 k triangles in view incl. wheels, doors and cab; body 14 k), `LOD1`
-40–150 m (body ≈ 7 k), `LOD2` from 150 m (body ≈ 3.5 k); `LOD01` (doors, mirrors, displays) 0–150 m; `Interior` (cab) 0–30 m;
+Current ranges: `LOD0` 0–40 m (≈ 25 k triangles in view incl. wheels, doors and interior; body 14 k), `LOD1`
+40–150 m (body ≈ 7 k), `LOD2` from 150 m (body ≈ 3.5 k); `LOD01` (doors, mirrors, displays) 0–150 m; `Interior` (cab and saloon) 0–40 m, like LOD 0 — the far LODs bring their own inner box;
 wheel `_LOD1` meshes from 40 m; indicators 0–150 m. Head and tail lamps have no range (visible at night from far away).
 
 ### Materials and colours
@@ -67,11 +67,11 @@ wheel `_LOD1` meshes from 40 m; indicators 0–150 m. Head and tail lamps have n
 To keep draw calls down (≈ 0.1 ms per 10 on the UHD 630) the model uses a few shared materials
 and puts the colours into the **vertex colours** (`COLOR_0`, linear): `Paint` (glossy: body
 paint, trim), `Glass` (reflective: door glass, door and mirror frames), `Matte` (tyres, rims,
-plastics, underbody, plates), `Interior` (cab, double-sided). Godot's importer does not enable
+plastics, underbody, plates, the far LODs' inner box), `Interior` (cab and saloon, double-sided). Godot's importer does not enable
 vertex colours by itself; `bus.gd` turns on `vertex_color_use_as_albedo` for every surface that
-has them. Materials without vertex colours: `Window` (side and rear windows; `bus_lights.gd` makes a
-copy glow while the lights are on — the lit interior at night), `Glass_Clear` (alpha blend: windscreen, driver's
-window, front door), `Lamp_Head`, `Lamp_Tail`, `Lamp_Indicator`, `Display`. The livery lives in
+has them. Materials without vertex colours: `Window` (alpha blend, tinted: side and rear windows; `bus_lights.gd` makes a
+copy glow while the lights are on — the lit interior at night), `Glass_Clear` (alpha blend, lighter: windscreen, driver's
+window, the glass of all door leaves), `Lamp_Head`, `Lamp_Tail`, `Lamp_Indicator`, `Display`. The livery lives in
 `COLOURS` of `tools/models/make_bus.py`. No textures yet.
 
 ## Licence

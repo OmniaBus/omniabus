@@ -284,14 +284,14 @@ game's defaults and tools expect these names.
 | `Wiper_L`, `Wiper_R` | pivot + mesh | Origin at the spindle; rotation about local +z (extras `axis`). |
 | `Mirror_L`, `Mirror_R` | mesh | Origin at the mount point. |
 | `Body_LOD0`, `Body_LOD1`, `Body_LOD2` | mesh | Body shell (LOD 2 without door openings). |
-| `Cab` | mesh | Driver's cab / interior stub. |
+| `Cab` | mesh | Interior: driver's cab and passenger saloon (seen through windows and open doors). |
 | `DriverEye` | empty | Optional: the seated driver's eye point; the driver camera sits there and looks along −z. Default without it: (−0.75, 1.95, −4.65). |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`). |
 | `Needle_<gauge>`, `Switch_<name>`, `Lamp_<name>`, `Kneel` | — | **Reserved** for later: cockpit needles (origin at the pivot), switches, dashboard lamps/telltales, kneeling body pivot. |
 
 LOD and shadows via `extras.omniabus` on grouping nodes: `visibility_range: [begin, end]` (m,
 `end` 0 = unlimited; current groups `LOD0` 0–40, `LOD1` 40–150, `LOD2` from 150, `LOD01`
-0–150, `Interior` 0–30), `cast_shadow: false`, `shadow_only: true`. The lit interior at night
+0–150, `Interior` 0–40), `cast_shadow: false`, `shadow_only: true`. The lit interior at night
 uses the material `Window`.
 
 ## Packages outside the game
