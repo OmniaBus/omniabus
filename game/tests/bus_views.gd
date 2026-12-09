@@ -1,6 +1,7 @@
 # Renders views of the parked bus without HUD (model screenshots). Needs a display.
 # Run via tools/bus_views.sh <out_dir> [views]. Time of day via OMNIABUS_TIME.
 # User args (after "--"): --out=<dir> [--scene=res://main.tscn] [--route-m=<m>] [--lights=on]
+#   [--doors=open] (presses the package's "doors" switch: all doors open before the first view)
 #   [--views=<v>;<v>;…], each view "<name>:<distance m>:<height m>:<azimuth deg>[:<fov deg>
 #   [:<x>:<y>:<z>]]" (camera on a circle around the look-at point — default the bus centre,
 #   else x/y/z in the bus frame; azimuth 0 = straight ahead of the bus, 90 = its right side). The names "chase" and "driver" use the camera rig.
@@ -13,6 +14,7 @@ var _out := ""
 var _scene_path := "res://main.tscn"
 var _route_m := -1.0
 var _lights := false
+var _doors_open := false
 var _views: Array = []
 var _frame := 0
 var _scene: Node
@@ -32,8 +34,10 @@ func _initialize() -> void:
 			_route_m = float(a.substr(10))
 		elif a == "--lights=on":
 			_lights = true
+		elif a == "--doors=open":
+			_doors_open = true
 	if _out.is_empty():
-		push_error("usage: -- --out=<dir> [--scene=…] [--route-m=…] [--lights=on] [--views=…]")
+		push_error("usage: -- --out=<dir> [--scene=…] [--route-m=…] [--lights=on] [--doors=open] [--views=…]")
 		quit(2)
 		return
 	for v in spec.split(";", false):
@@ -64,6 +68,13 @@ func _process(_d: float) -> bool:
 			var layer := _scene.get_node_or_null(n) as CanvasLayer
 			if layer:
 				layer.visible = false
+		if _doors_open:
+			if _bus.scripts == null or _bus.package == null or _bus.package.get_doors().is_empty():
+				push_error("--doors=open: the bus has no scripted doors")
+				quit(1)
+				return false
+			_bus.press_switch("doors", true)
+			_bus.press_switch("doors", false)
 		if _route_m >= 0.0 and _scene.has_node("TileWorld"):
 			_park_on_route()
 		_place()
@@ -77,6 +88,10 @@ func _process(_d: float) -> bool:
 			quit(1)
 			return false
 		print("view ", file)
+		if _views.is_empty() and _doors_open and _bus.door_position(_bus.package.get_doors()[0].name) < 0.5:
+			push_error("--doors=open: the doors did not open (no \"doors\" switch?)")
+			quit(1)
+			return false
 		if _views.is_empty():
 			quit(0)
 			return false

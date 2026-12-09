@@ -47,7 +47,7 @@ SKIRT_TOP = 0.98  # silver below, black above
 WIN_BOT, WIN_TOP = 1.12, 2.52  # side windows
 DOOR_TOP = 2.42
 CAB_Z = -4.25  # driver's cab partition
-CAB_FLOOR = 0.40
+CAB_FLOOR = 0.37  # passenger floor = cab floor, 1 cm above the door leaves' bottom edge
 DOORS = [(-5.75, -4.55), (-1.25, 0.05), (3.30, 4.60)]  # right side, front to rear (z0, z1)
 LEFT_PANES = [(-5.745, -4.30), (-4.22, -2.90), (-2.82, -1.50), (-1.42, -0.10), (-0.02, 1.30),
               (1.38, 2.70), (2.78, 4.10), (4.18, 5.55)]
@@ -74,7 +74,7 @@ NO_SHADOW = {"omniabus": {"cast_shadow": False}}
 
 # LOD visibility ranges (m) — read by game/bus/bus.gd from the node names.
 LOD_RANGES = {"LOD0": (0.0, 40.0), "LOD1": (40.0, 150.0), "LOD2": (150.0, 0.0),
-              "LOD01": (0.0, 150.0), "Interior": (0.0, 30.0)}
+              "LOD01": (0.0, 150.0), "Interior": (0.0, 40.0)}
 
 
 # --- Materials -----------------------------------------------------------------------------
@@ -103,6 +103,12 @@ COLOURS = {
     "Rim_Silver": ((0.72, 0.72, 0.74), "Matte"),
     "Plate": ((0.92, 0.92, 0.92), "Matte"),
     "Interior": ((0.30, 0.31, 0.33), "Interior"),
+    "Ceiling": ((0.78, 0.78, 0.76), "Interior"),
+    "Floor": ((0.20, 0.20, 0.21), "Interior"),
+    "Pole": ((0.90, 0.68, 0.08), "Interior"),
+    # Coarse inner box of the far body LODs (Matte: no extra draw call there).
+    "Inner_Dark": ((0.12, 0.12, 0.13), "Matte"),
+    "Inner_Light": ((0.55, 0.55, 0.53), "Matte"),
     "Cab_Black": ((0.06, 0.06, 0.065), "Interior"),
     "Seat": ((0.10, 0.12, 0.20), "Interior"),
     "Lamp_Head": (None, "Lamp_Head"),
@@ -115,7 +121,8 @@ MATERIALS = {
     # name: (sRGB base colour or None = vertex colours, metallic, roughness, extra)
     "Paint": (None, 0.1, 0.25, {}),
     "Glass": (None, 0.5, 0.03, {}),
-    "Window": ((0.07, 0.085, 0.10), 0.5, 0.03, {}),  # side/rear windows; glow = lit interior
+    # Side/rear windows: tinted, the saloon shows through; glow = lit interior.
+    "Window": ((0.03, 0.04, 0.05), 0.5, 0.03, {"alpha": 0.82}),
     "Matte": (None, 0.0, 0.75, {}),
     "Interior": (None, 0.0, 0.8, {"double": True}),
     "Glass_Clear": ((0.08, 0.10, 0.11), 0.2, 0.02, {"alpha": 0.5}),
@@ -558,14 +565,14 @@ def body_lines(box, lod):
     return (box.lines(0, nround, xf, step), box.lines(1, nround, yf, step), box.lines(2, nround, zf, step))
 
 
-# The cab's inner skin comes from the coarser LOD 1 grid (enough for pillars and roof seen from
+# The inner skin comes from the coarser LOD 1 grid (enough for pillars and roof seen from
 # inside, a third of the triangles).
 INNER_SKIN_LOD = 1
 
 
 def build_body(lod):
-    """Body shell of one LOD -> {part name: Mesh}; INNER_SKIN_LOD also returns the cab's inner
-    skin ("inner")."""
+    """Body shell of one LOD -> {part name: Mesh}; INNER_SKIN_LOD also returns the inner skin
+    of cab and saloon ("inner")."""
     box = RoundedBox((-HALF_W, FLOOR, ZF), (HALF_W, ROOF, ZR), (RX, RX), (RY_BOT, RY_TOP), (RZ_FRONT, RZ_REAR))
     xs, ys, zs = body_lines(box, lod)
     parts = {"body": Mesh()}
@@ -582,10 +589,11 @@ def build_body(lod):
             corners = [add(v, mul(nv, 0.004)) for v, nv in zip(corners, normals)]
         mesh.quad(mat, corners, normals)
         # (Not the tight bottom edge below the cab floor: insetting would fold its faces.)
-        if lod == INNER_SKIN_LOD and c[2] < CAB_Z and c[1] > FLOOR + RY_BOT + 0.01 and "Glass" not in mat:
-            # Inner skin of the cab: pillars, header and roof seen from the driver's seat.
+        if lod == INNER_SKIN_LOD and c[1] > FLOOR + RY_BOT + 0.01 and "Glass" not in mat:
+            # Inner skin: side panels, pillars and the light ceiling seen through windows and doors.
             ins = [add(v, mul(nv, -0.025)) for v, nv in zip(corners, normals)]
-            inner.quad("Interior", ins[::-1], [mul(nv, -1.0) for nv in normals[::-1]])
+            colour = "Ceiling" if c[1] > WIN_TOP - 0.01 else "Interior"
+            inner.quad(colour, ins[::-1], [mul(nv, -1.0) for nv in normals[::-1]])
     if lod == INNER_SKIN_LOD:
         parts["inner"] = inner
     return parts
@@ -692,43 +700,118 @@ def build_shadow_wheel(rear):
     return mesh
 
 
-# --- Interior stub (seen through the windscreen) ------------------------------------------
-def rounded_section(z, inset, n=6):
-    """Cross-section polygon of the body at z (counter-clockwise seen from the front)."""
-    pts = []
-    corners = [((HALF_W - RX, ROOF - RY_TOP), (RX, RY_TOP), 0.0),
-               ((-HALF_W + RX, ROOF - RY_TOP), (RX, RY_TOP), 90.0),
-               ((-HALF_W + RX, FLOOR + RY_BOT), (RX, RY_BOT), 180.0),
-               ((HALF_W - RX, FLOOR + RY_BOT), (RX, RY_BOT), 270.0)]
-    for (cx, cy), (rx, ry), a0 in corners:
-        for i in range(n + 1):
-            a = math.radians(a0 + 90.0 * i / n)
-            pts.append((cx + (rx - inset) * math.cos(a), cy + (ry - inset) * math.sin(a), z))
-    return pts
+# --- Interior: cab and passenger saloon ---------------------------------------------------
+# Passenger saloon: double seats facing forward (front edge z, side), a raised platform over the
+# engine behind the rear door with the rear bench, and the multi-purpose area opposite door 2.
+SEAT_ROWS_LEFT = [-4.0, -3.2, -2.4, 0.5, 1.3, 2.1, 2.9, 3.7, 4.75]
+SEAT_ROWS_RIGHT = [-3.7, -2.9, -2.1, 0.40, 1.15, 1.90, 2.55, 4.75]  # (2.55: clear of door 3's leaf)
+REAR_PLATFORM = (DOORS[2][1] + 0.10, 0.72)  # front edge z, top y
+REAR_BENCH_Z = 5.42
+SEAT_DEPTH = 0.45
+AISLE_X = 0.30  # half width of the aisle between the double seats
+RAIL = (0.62, 2.22)  # ceiling grab rails: |x|, y (above the backrests of the seats on the housings)
+
+
+def housing_top(z0, z1, x):
+    """Top of the inner wheel housing under the span z0..z1 on the side of x, else None."""
+    for zc, r in ARCHES:
+        if z0 < zc + r and z1 > zc - r and abs(x) > HOUSING_X:
+            return WHEEL_Y + r + 0.06
+    return None
+
+
+def seat(mesh, x0, x1, z, base):
+    """Forward-facing seat (pair) from x0 to x1, front edge at z, standing on base."""
+    cushion = base + 0.45
+    box(mesh, "Cab_Black", (x0 + 0.15, base, z + 0.12), (x1 - 0.15, cushion - 0.08, z + 0.30), "xXzZ")
+    box(mesh, "Seat", (x0, cushion - 0.08, z), (x1, cushion, z + SEAT_DEPTH))
+    hexahedron(mesh, "Seat", [(x0, cushion, z + SEAT_DEPTH - 0.08), (x1, cushion, z + SEAT_DEPTH - 0.08),
+                              (x1, cushion, z + SEAT_DEPTH), (x0, cushion, z + SEAT_DEPTH),
+                              (x0, cushion + 0.55, z + SEAT_DEPTH + 0.02), (x1, cushion + 0.55, z + SEAT_DEPTH + 0.02),
+                              (x1, cushion + 0.55, z + SEAT_DEPTH + 0.10), (x0, cushion + 0.55, z + SEAT_DEPTH + 0.10)])
 
 
 def build_interior():
+    """Cab and passenger saloon (without the inner skin of the body): seen through the windows,
+    the windscreen and open doors, and from the driver's seat."""
     mesh = Mesh()
     w = HALF_W - 0.03
     floor_y = CAB_FLOOR
-    # Cab floor, partition (faces forward), driver's platform.
-    mesh.quad("Interior", [(-w, floor_y, CAB_Z), (w, floor_y, CAB_Z), (w, floor_y, ZF + 0.25), (-w, floor_y, ZF + 0.25)])
-    section = [p for p in rounded_section(CAB_Z, 0.03) if p[1] > floor_y - 0.01]
-    centre = (0.0, 1.6, CAB_Z)
-    for i in range(len(section)):
-        a, b = section[i], section[(i + 1) % len(section)]
-        mesh.tri("Interior", centre, b, a)
+    front, back = ZF + 0.05, ZR - 0.03
+    # Floor; at the doors it reaches the leaves' plane (threshold), with a step face below.
+    mesh.quad("Floor", [(-w, floor_y, back), (w, floor_y, back), (w, floor_y, front), (-w, floor_y, front)])
+    for z0, z1 in DOORS:
+        # (The step face sits behind the closed leaf's 3 cm, not in its outer plane: no z-fighting.)
+        step_x = DOOR_X - 0.035
+        mesh.quad("Floor", [(w, floor_y, z1), (step_x, floor_y, z1), (step_x, floor_y, z0), (w, floor_y, z0)])
+        mesh.quad("Floor", [(step_x, FLOOR - 0.04, z1), (step_x, FLOOR - 0.04, z0), (step_x, floor_y, z0), (step_x, floor_y, z1)])
+        # Jambs and header facing the opening: it shows a wall thickness, not a slit into the body.
+        box(mesh, "Cab_Black", (w - 0.02, floor_y, z0 - 0.04), (DOOR_X, DOOR_TOP, z0), "Z")
+        box(mesh, "Cab_Black", (w - 0.02, floor_y, z1), (DOOR_X, DOOR_TOP, z1 + 0.04), "z")
+        box(mesh, "Cab_Black", (w - 0.02, DOOR_TOP, z0), (DOOR_X, DOOR_TOP + 0.04, z1), "y")
+    # Kick plates along the walls (the inner skin stops above the bottom edge), not at the doors.
+    for sgn in (-1.0, 1.0):
+        spans = [(front, back)]
+        if sgn > 0:
+            spans, z = [], front
+            for z0, z1 in DOORS:
+                spans.append((z, z0))
+                z = z1
+            spans.append((z, back))
+        for z0, z1 in spans:
+            q = [(sgn * w, floor_y, z1), (sgn * w, floor_y, z0), (sgn * w, 0.48, z0), (sgn * w, 0.48, z1)]
+            mesh.quad("Interior", q if sgn > 0 else [q[1], q[0], q[3], q[2]])
+    # Wheel housings: boxes from the floor over the wheels (the far-side wheels stay hidden);
+    # 1 cm inside the underbody's liner walls, not in their plane.
+    hx = HOUSING_X - 0.01
+    for zc, r in ARCHES:
+        top = WHEEL_Y + r + 0.06
+        box(mesh, "Interior", (hx, floor_y, zc - r), (w, top, zc + r), "xYzZ")
+        box(mesh, "Interior", (-w, floor_y, zc - r), (-hx, top, zc + r), "XYzZ")
+    # Raised rear platform over the engine.
+    pz, py = REAR_PLATFORM
+    box(mesh, "Floor", (-w, floor_y, pz), (w, py, back), "Yz")
+    # Driver's partition (left half; the front door leads into the saloon on the right).
+    box(mesh, "Cab_Black", (-w, floor_y, CAB_Z + 0.02), (-AISLE_X, 1.30, CAB_Z + 0.06), "XYzZ")
     box(mesh, "Cab_Black", (-1.24, floor_y, -5.6), (-0.25, 0.62, CAB_Z), "XYz")
-    # Driver's console with a sloped instrument panel, low dash to the right.
+    # Seats; over a wheel housing or the platform they stand on it.
+    for rows, x0, x1 in ((SEAT_ROWS_LEFT, -w + 0.03, -AISLE_X), (SEAT_ROWS_RIGHT, AISLE_X, w - 0.03)):
+        for z in rows:
+            base = housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (py if z > pz else floor_y)
+            seat(mesh, x0, x1, z, base)
+    seat(mesh, -w + 0.03, w - 0.03, REAR_BENCH_Z, py)
+    # Grab rails under the ceiling and poles at the doors and along the aisle.
+    for sgn in (-1.0, 1.0):
+        beam(mesh, "Pole", (sgn * RAIL[0], RAIL[1], CAB_Z + 0.3), (sgn * RAIL[0], RAIL[1], REAR_PLATFORM[0]), 0.035)
+    poles = [(RAIL[0], z) for z0, z1 in DOORS[1:] for z in (z0 - 0.12, z1 + 0.12)]
+    poles += [(RAIL[0], DOORS[0][1] + 0.6), (-RAIL[0], -1.6), (-RAIL[0], 0.45), (-RAIL[0], 2.05)]
+    for x, z in poles:
+        beam(mesh, "Pole", (x, floor_y, z), (x, ROOF - 0.12, z), 0.035)
+    # Driver's console with a sloped instrument panel, low dash to the right (ends before the
+    # front door's leaf swings in).
     hexahedron(mesh, "Cab_Black", [(-1.22, 0.62, -5.95), (-0.30, 0.62, -5.95), (-0.30, 0.62, -5.45), (-1.22, 0.62, -5.45),
                                        (-1.22, 1.42, -5.95), (-0.30, 1.42, -5.95), (-0.30, 1.28, -5.45), (-1.22, 1.28, -5.45)])
-    hexahedron(mesh, "Cab_Black", [(-0.30, floor_y, -5.98), (1.18, floor_y, -5.98), (1.18, floor_y, -5.72), (-0.30, floor_y, -5.72),
-                                       (-0.30, 0.95, -6.0), (1.18, 0.95, -5.95), (1.18, 0.92, -5.78), (-0.30, 0.92, -5.78)])
+    hexahedron(mesh, "Cab_Black", [(-0.30, floor_y, -5.98), (0.55, floor_y, -5.98), (0.55, floor_y, -5.72), (-0.30, floor_y, -5.72),
+                                       (-0.30, 0.95, -6.0), (0.55, 0.95, -5.97), (0.55, 0.92, -5.78), (-0.30, 0.92, -5.78)])
     # Driver's seat on a pedestal, cushion 0.5 m above the platform (eye point DRIVER_EYE).
     box(mesh, "Cab_Black", (-0.88, 0.62, -4.75), (-0.62, 0.98, -4.50), "xXzZ")
     box(mesh, "Seat", (-1.0, 0.98, -4.92), (-0.50, 1.12, -4.40))
     hexahedron(mesh, "Seat", [(-1.0, 1.06, -4.46), (-0.50, 1.06, -4.46), (-0.50, 1.06, -4.32), (-1.0, 1.06, -4.32),
                               (-0.98, 1.85, -4.36), (-0.52, 1.85, -4.36), (-0.52, 1.85, -4.24), (-0.98, 1.85, -4.24)])
+    return mesh
+
+
+def build_inner_box():
+    """Far LODs (beyond the interior's range): a box inside the shell facing inwards, so windows
+    and open doors show a dim saloon with a light ceiling instead of the sky."""
+    outward = Mesh()
+    lo, hi = (-HALF_W + 0.06, CAB_FLOOR, ZF + 0.12), (HALF_W - 0.06, ROOF - 0.08, ZR - 0.10)
+    box(outward, "Inner_Dark", lo, hi, "xXyzZ")
+    box(outward, "Inner_Light", lo, hi, "Y")  # the ceiling
+    mesh = Mesh()
+    for mat, (pos, _nrm, _uv, idx, _lk) in outward.prims.items():
+        for t in range(0, len(idx), 3):
+            mesh.tri(mat, pos[idx[t]], pos[idx[t + 2]], pos[idx[t + 1]])  # reversed: seen from inside
     return mesh
 
 
@@ -767,7 +850,7 @@ DOOR_BOT = 0.36
 DOOR_X = HALF_W - 0.004
 
 
-def build_door_leaf(width, direction, glass):
+def build_door_leaf(width, direction):
     """Leaf in the hinge frame: hinge edge on the local y axis, leaf along direction * z,
     outer face at x = 0, 3 cm thick."""
     mesh = Mesh()
@@ -783,7 +866,7 @@ def build_door_leaf(width, direction, glass):
             mesh.quad("Frame_Black", q if outward else q[::-1])
         for c, d in ((f, 1.0 - DOOR_BOT - 0.03), (1.0 - DOOR_BOT + 0.03, h - f)):
             q = [(x, c, zi1), (x, c, zi0), (x, d, zi0), (x, d, zi1)]
-            mesh.quad(glass, q if outward else q[::-1])
+            mesh.quad("Glass_Clear", q if outward else q[::-1])
     box(mesh, "Frame_Black", (-t, 0.0, z0), (0.0, h, z1), "yYzZ")
     return mesh
 
@@ -990,6 +1073,8 @@ def build(out_path):
         body.add_mesh(roof)
         if lod < 2:
             body.add_mesh(build_underbody())
+        if lod > 0:
+            body.add_mesh(build_inner_box())  # LOD 0 has the full interior instead
         if lod == INNER_SKIN_LOD:
             inner_skin = parts.pop("inner")
         if lod == 0:
@@ -997,7 +1082,7 @@ def build(out_path):
             loose = parts
         lod_children[lod].append(g.node("Body_LOD%d" % lod, count("Body_LOD%d" % lod, body), extras=own_shadow))
 
-    # The cab is only seen through the windscreen and from the driver's seat.
+    # Cab and saloon: seen through windows and open doors and from the driver's seat (LOD 0 range).
     inner_skin.add_mesh(build_interior())
     interior = [g.node("Cab", count("Cab", inner_skin))]
     sw = build_steering_wheel()
@@ -1020,10 +1105,9 @@ def build(out_path):
     near_mid = []
     for i, (z0, z1) in enumerate(DOORS, start=1):
         width = (z1 - z0) * 0.5
-        glass = "Glass_Clear" if z1 < CAB_Z + 0.5 else "Door_Glass"
         for leaf, hinge_z, direction, open_sign in (("Front", z0, 1.0, -1.0), ("Rear", z1, -1.0, 1.0)):
             name = "Door%d_%s" % (i, leaf)
-            near_mid.append(g.node(name, count(name, build_door_leaf(width, direction, glass)),
+            near_mid.append(g.node(name, count(name, build_door_leaf(width, direction)),
                                    translation=(DOOR_X, DOOR_BOT, hinge_z),
                                    extras={"omniabus": {"role": "door_leaf", "door": i, "axis": [0, 1, 0], "cast_shadow": False,
                                                         "open_angle": round(open_sign * math.radians(95.0), 4)}}))

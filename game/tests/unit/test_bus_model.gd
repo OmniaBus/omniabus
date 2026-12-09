@@ -105,11 +105,103 @@ func test_door_leaves_hinge_at_the_opening_edges() -> void:
 			"door %d: leaves swing inwards" % door)
 
 
+func test_open_door_leaves_stay_inside_the_body() -> void:
+	var m := _model()
+	for door in [1, 2, 3]:
+		for side in ["Front", "Rear"]:
+			var leaf := m.find_child("Door%d_%s" % [door, side]) as MeshInstance3D
+			var open := Transform3D(leaf.basis * Basis(Vector3.UP, float(_omniabus(leaf).open_angle)), leaf.position)
+			var box := open * leaf.get_aabb()
+			assert_true(box.end.x <= 1.2751, "door %d %s: open leaf inside the body side" % [door, side])
+			assert_true(box.position.x > 0.3, "door %d %s: open leaf clear of the aisle" % [door, side])
+
+
+## Nearest hit of a ray on a mesh (either face side), or null.
+static func _ray(mesh: Mesh, from: Vector3, dir: Vector3) -> Variant:
+	var best: Variant = null
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for t in range(0, idx.size(), 3):
+			var hit: Variant = Geometry3D.ray_intersects_triangle(from, dir, v[idx[t]], v[idx[t + 1]], v[idx[t + 2]])
+			if hit != null and (best == null or from.distance_to(hit) < from.distance_to(best)):
+				best = hit
+	return best
+
+
+func test_door_leaves_swing_clear_of_the_interior() -> void:
+	# Rays along each leaf at several opening angles and heights: nothing of the interior
+	# (seats, poles, dash) may lie within the leaf's width. The first 6 cm (jambs) are skipped.
+	var m := _model()
+	var cab := (m.find_child("Cab") as MeshInstance3D).mesh
+	for door in [1, 2, 3]:
+		for side in ["Front", "Rear"]:
+			var leaf := m.find_child("Door%d_%s" % [door, side]) as MeshInstance3D
+			var box := leaf.get_aabb()
+			var width := box.size.z
+			var along := Vector3(0, 0, 1 if box.get_center().z > 0.0 else -1)
+			var angle := float(_omniabus(leaf).open_angle)
+			for k in 9:
+				var turn := Basis(Vector3.UP, angle * k / 8.0)
+				var dir := leaf.basis * turn * along
+				var mid := leaf.basis * turn * Vector3(-0.015, 0, 0)  # middle of the 3 cm leaf
+				for y in [0.45, 0.9, 1.5, 2.3]:
+					var from := leaf.position + mid + Vector3(0, y - leaf.position.y, 0) + dir * 0.06
+					var hit: Variant = _ray(cab, from, dir)
+					assert_true(hit == null or from.distance_to(hit) > width - 0.06,
+						"door %d %s at %d/8 open, y %.2f: leaf clear of the interior" % [door, side, k, y])
+
+
+func test_open_doors_show_a_saloon_not_the_far_side() -> void:
+	# Through an open door: a floor over the whole length, a ceiling and something in front of
+	# the far wall — not the far-side wheels or the sky behind the bus.
+	var m := _model()
+	var cab := (m.find_child("Cab") as MeshInstance3D).mesh
+	for z in [-5.5, -3.2, -0.6, 2.6, 3.9, 5.1]:
+		var down: Variant = _ray(cab, Vector3(0.0, 2.0, z), Vector3.DOWN)  # the aisle
+		assert_true(down != null and down.y > 0.36 and down.y < 0.8, "floor at z %.1f" % z)
+		var up: Variant = _ray(cab, Vector3(0.0, 1.5, z), Vector3.UP)
+		assert_true(up != null and up.y > 2.6, "ceiling at z %.1f" % z)
+	# Low across each door: the driver's platform (door 1), the far wall of the multi-purpose
+	# area (door 2), a seat's pedestal (door 3); at 1 m at least the far wall. Higher up, the
+	# far windows show the street.
+	for target in [[-5.15, -0.5], [-0.6, -1.28], [3.95, -1.0]]:
+		var low: Variant = _ray(cab, Vector3(1.4, 0.6, target[0]), Vector3.LEFT)
+		assert_true(low != null and low.x > target[1], "inside seen low through the door at z %.2f" % target[0])
+		var wall: Variant = _ray(cab, Vector3(1.4, 1.0, target[0]), Vector3.LEFT)
+		assert_true(wall != null and wall.x > -1.28, "far wall seen through the door at z %.2f" % target[0])
+	# Far LODs (no interior node) get an inward-facing box: floor and walls.
+	for lod in [1, 2]:
+		var body := (m.find_child("Body_LOD%d" % lod) as MeshInstance3D).mesh
+		var down: Variant = _ray(body, Vector3(0.0, 2.0, -0.6), Vector3.DOWN)
+		assert_true(down != null and down.y > 0.36, "LOD %d floor above the underbody" % lod)
+		var across: Variant = _ray(body, Vector3(0.0, 1.5, -0.6), Vector3.LEFT)
+		assert_true(across != null and across.x > -1.27, "LOD %d inner wall" % lod)
+
+
+func test_windows_and_door_glass_are_see_through() -> void:
+	var m := _model()
+	var body := (m.find_child("Body_LOD0") as MeshInstance3D).mesh
+	var window: BaseMaterial3D = null
+	for i in body.get_surface_count():
+		if body.surface_get_material(i).resource_name == "Window":
+			window = body.surface_get_material(i)
+	assert_true(window != null and window.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED, "side windows blend")
+	assert_between(window.albedo_color.a, 0.5, 0.95, "tinted, not clear and not opaque")
+	for door in [1, 2, 3]:
+		var leaf := (m.find_child("Door%d_Front" % door) as MeshInstance3D).mesh
+		var glass := false
+		for i in leaf.get_surface_count():
+			glass = glass or (leaf.surface_get_material(i) as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+		assert_true(glass, "door %d has see-through glass" % door)
+
+
 func test_bus_applies_lod_ranges() -> void:
 	var bus := add_to_tree(BUS_SCENE.instantiate()) as Node3D
 	var expect := {"Body_LOD0": Vector2(0, 40), "Body_LOD1": Vector2(40, 150), "Body_LOD2": Vector2(150, 0),
 		"Wheel_FL_LOD0": Vector2(0, 40), "Wheel_FL_LOD1": Vector2(40, 0), "Door1_Front": Vector2(0, 150),
-		"SteeringWheel": Vector2(0, 30), "Light_Head_L": Vector2(0, 0)}
+		"SteeringWheel": Vector2(0, 40), "Cab": Vector2(0, 40), "Light_Head_L": Vector2(0, 0)}
 	for node_name in expect:
 		var g := bus.model.find_child(node_name) as GeometryInstance3D
 		var r: Vector2 = expect[node_name]
