@@ -294,23 +294,25 @@ func test_surface_raster_goes_onto_the_tiles_terrain_material() -> void:
 	var world := _world()
 	for id: String in [WEST, EAST]:
 		var m := _terrain_material(world, id)
-		var tex := m.get_shader_parameter("surface_map") as Texture2D
-		assert_true(tex != null, "%s has a surface map" % id)
+		var tex := m.get_shader_parameter("surface_cover") as Texture2D
+		assert_true(tex != null, "%s has a surface coverage texture" % id)
 		var img := tex.get_image()
-		assert_eq(img.get_format(), Image.FORMAT_R8)
+		assert_eq(img.get_format(), Image.FORMAT_RGBA8)
+		assert_true(img.has_mipmaps(), "mipmapped: far away it is the averaged coverage")
 		# Fixture: 8-cell squares (index = cell / 8); palette grass paved paving gravel sand lava (unknown = grass).
-		var lut := m.get_shader_parameter("surface_type") as PackedFloat32Array
-		var type_at := func(c: int) -> int: return int(lut[int(img.get_pixel(c, 0).r * 255.0 + 0.5)])
-		assert_eq(type_at.call(0), 0, "grass in the corner")
-		assert_eq(type_at.call(8), 1, "paved next to it")
-		assert_eq(type_at.call(16), 2, "paving")
-		assert_eq(type_at.call(40), 0, "unknown name = grass")
+		# Channel k is the coverage of type k + 1.
+		assert_eq(img.get_pixel(0, 0), Color(0, 0, 0, 0), "grass in the corner")
+		assert_eq(img.get_pixel(8, 0), Color(1, 0, 0, 0), "paved next to it")
+		assert_eq(img.get_pixel(16, 0), Color(0, 1, 0, 0), "paving")
+		assert_eq(img.get_pixel(24, 0), Color(0, 0, 1, 0), "gravel")
+		assert_eq(img.get_pixel(32, 0), Color(0, 0, 0, 1), "sand")
+		assert_eq(img.get_pixel(40, 0), Color(0, 0, 0, 0), "unknown name = grass")
 		var rect: Vector4 = m.get_shader_parameter("surface_rect")
 		assert_true(rect.z > 0.0 and rect.w > 0.0, "rect scale set")
 		assert_eq((m.get_shader_parameter("hard_colour") as PackedVector4Array).size(), 5, "looks set")
 	assert_true(_terrain_material(world, WEST) != _terrain_material(world, EAST), "one material copy per tile")
 	assert_true(_terrain_material(world, WEST) != world._materials.terrain, "the shared grass material is untouched")
-	assert_true((world._materials.terrain as ShaderMaterial).get_shader_parameter("surface_map") == null)
+	assert_true((world._materials.terrain as ShaderMaterial).get_shader_parameter("surface_cover") == null)
 
 
 func test_tile_without_a_readable_surface_part_stays_grass() -> void:
@@ -318,7 +320,7 @@ func test_tile_without_a_readable_surface_part_stays_grass() -> void:
 	helper._copy(func(m: Dictionary) -> void: m.tiles[EAST].parts["surface.bin"].part_version = 2)
 	set_env("OMNIABUS_TILE", ProjectSettings.globalize_path(REGION_TEST.COPY))
 	var world := _world()
-	assert_true(_terrain_material(world, WEST).get_shader_parameter("surface_map") != null, "west still has it")
+	assert_true(_terrain_material(world, WEST).get_shader_parameter("surface_cover") != null, "west still has it")
 	assert_true(_terrain_material(world, EAST) == world._materials.terrain, "east: shared grass material")
 
 
@@ -332,11 +334,11 @@ func test_truncated_surface_raster_stays_grass() -> void:
 	assert_true(_terrain_material(world, WEST) != world._materials.terrain, "west keeps its raster")
 
 
-func test_ground_mask_copies_keep_the_tiles_surface_map() -> void:
+func test_ground_mask_copies_keep_the_tiles_surface_cover() -> void:
 	var world := _world()
 	var node := world.get_node("Tile_18_141475_90765") as Node3D
 	var own := world._terrain_material_of(node) as ShaderMaterial
-	assert_true(own.get_shader_parameter("surface_map") != null, "tile material has the raster")
+	assert_true(own.get_shader_parameter("surface_cover") != null, "tile material has the raster")
 	var copy := own.duplicate() as ShaderMaterial  # what _update_ground_masks does per masked tile
-	assert_true(copy.get_shader_parameter("surface_map") == own.get_shader_parameter("surface_map"), "copy shares it")
+	assert_true(copy.get_shader_parameter("surface_cover") == own.get_shader_parameter("surface_cover"), "copy shares it")
 	assert_true(world._terrain_material_of(world.get_node("Tile_18_141476_90765") as Node3D) != own, "per tile")

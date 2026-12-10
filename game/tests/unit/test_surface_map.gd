@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Hard ground surfaces (world/surface_map.gd, contract/ground): palette names, checks of the
-## `surface` meta and the R8 type image.
+## `surface` meta and the coverage texture.
 
 const SurfaceMap := preload("res://world/surface_map.gd")
 const T := SurfaceMap.Type
@@ -34,22 +34,29 @@ func test_lut_maps_every_index() -> void:
 	assert_eq(SurfaceMap.type_lut(range(40).map(func(_i: int) -> String: return "paved")).size(), SurfaceMap.MAX_PALETTE)
 
 
-func test_image_applies_the_palette() -> void:
-	var meta := _meta(["grass", "paved", "lava", "gravel"])
-	var raster := PackedByteArray([0, 1, 2, 3, 3, 3, 1, 0, 9, 1, 1, 1])  # 9: beyond the palette
-	var img := SurfaceMap.make_image(meta, raster, TERRAIN)
+func test_cover_image_has_one_channel_per_hard_type() -> void:
+	var meta := _meta(["grass", "paved", "lava", "gravel", "sand", "paving"], 4, 2)
+	var raster := PackedByteArray([0, 1, 2, 3, 4, 5, 9, 1])  # 9: beyond the palette
+	var img := SurfaceMap.cover_image(meta, raster, TERRAIN)
 	assert_true(img != null, "image made")
-	assert_eq(img.get_format(), Image.FORMAT_R8)
-	assert_eq(img.get_data(), raster, "palette indices are kept as they are")
+	assert_eq(img.get_format(), Image.FORMAT_RGBA8)
 	assert_eq(img.get_width(), 4)
-	assert_eq(img.get_height(), 3)
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -5.0), T.GRASS, "cell (0,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -7.0, -5.0), T.PAVED, "cell (1,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -5.0, -5.0), T.GRASS, "unknown name")
-	assert_eq(SurfaceMap.type_at(img, meta, -3.0, -5.0), T.GRAVEL, "cell (3,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -3.0), T.GRAVEL, "row 1 starts at min_z + spacing")
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -1.0), T.GRASS, "index beyond the palette")
-	assert_eq(SurfaceMap.type_at(img, meta, 99.0, 0.0), T.GRASS, "outside the raster")
+	assert_eq(img.get_height(), 2)
+	assert_true(img.has_mipmaps(), "mipmapped")
+	assert_eq(img.get_pixel(0, 0), Color(0, 0, 0, 0), "grass")
+	assert_eq(img.get_pixel(1, 0), Color(1, 0, 0, 0), "paved -> r")
+	assert_eq(img.get_pixel(2, 0), Color(0, 0, 0, 0), "unknown name -> grass")
+	assert_eq(img.get_pixel(3, 0), Color(0, 0, 1, 0), "gravel -> b")
+	assert_eq(img.get_pixel(0, 1), Color(0, 0, 0, 1), "sand -> a")
+	assert_eq(img.get_pixel(1, 1), Color(0, 1, 0, 0), "paving -> g")
+	assert_eq(img.get_pixel(2, 1), Color(0, 0, 0, 0), "index beyond the palette -> grass")
+	# The first mip level averages 2 x 2 cells: the coverage of each type.
+	var mip := img.get_mipmap_offset(1)
+	var data := img.get_data()
+	assert_near(data[mip] / 255.0, 0.25, 0.01, "one of four cells paved")
+	assert_near(data[mip + 3] / 255.0, 0.25, 0.01, "one sand")
+	assert_near(data[mip + 2] / 255.0, 0.0, 0.01, "no gravel (that is in the next 2 x 2 block)")
+	assert_true(SurfaceMap.cover_image(meta, raster.slice(0, 7), TERRAIN) == null, "broken raster: none")
 
 
 func test_problems() -> void:
@@ -66,4 +73,4 @@ func test_problems() -> void:
 	var big := ok.duplicate()
 	big.palette = range(SurfaceMap.MAX_PALETTE + 1).map(func(_i: int) -> String: return "paved")
 	assert_true(SurfaceMap.problem(big, four, TERRAIN) != "", "palette too long")
-	assert_true(SurfaceMap.make_image(big, four, TERRAIN) == null, "no image from a bad meta")
+	assert_true(SurfaceMap.cover_image(big, four, TERRAIN) == null, "no image from a bad meta")

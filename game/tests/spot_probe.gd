@@ -9,6 +9,10 @@
 #   hide:<category>        hides one category of scene geometry (see _category); a trailing *
 #                          hides every category starting with the rest ("hide:Rail/*")
 #   lamps_off              street-lamp spot lights off
+#   shader:<res path>      the ground shader (lit_surface.gdshader) replaced by another one, e.g.
+#                          a copy with a part switched off: compare shader versions in one run
+#   priority:<n>           render_priority of the ground materials (draw order)
+#   <variant>+<variant>    several at once ("shader:res://x.gdshader+set:ssao=false")
 # SPOT_VARIANTS="current,preset:low,…" picks the list (default: DEFAULT_VARIANTS + every category
 # found; "none" = no variants). SPOT_SHOTS=<dir> saves a screenshot per variant. Per variant it
 # prints the frame interval, the CPU and GPU render time, the process and physics time of the
@@ -26,6 +30,7 @@ const DEFAULT_VARIANTS := ["current", "preset:low", "preset:medium", "preset:hig
 	"set:msaa=0", "set:shadows=0", "set:shadow_distance=60", "set:ssao=false", "set:aa_post=off",
 	"set:render_scale=0.75", "set:view_distance=1200", "set:tree_quality=0", "set:terrain_quality=0",
 	"set:water_quality=0", "lamps_off"]
+const GPU_CLOCK_FILE := "/sys/class/drm/card0/gt_act_freq_mhz"
 const SETTLE := 45  # frames after a change before measuring
 const PLACE_TIMEOUT := 1200  # frames a spot may wait for ground below it
 const MEASURE := 120
@@ -41,6 +46,8 @@ var _acc := {}
 var _last_us := 0
 var _shots := ""
 var _hidden: Array[Node3D] = []
+var _swapped: Array = []  # [ShaderMaterial, its own shader] replaced by a shader: variant
+var _prioritised: Array = []  # [ShaderMaterial, its own render_priority] changed by a priority: variant
 var _rows: Array = []
 var _glide := 0.0  # m/s, 0 = no glide
 var _glide_d := 0.0  # m along route 0
@@ -113,6 +120,7 @@ func _process(_d: float) -> bool:
 		_add("gpu", RenderingServer.viewport_get_measured_render_time_gpu(vp))
 		_add("process", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 		_add("physics", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+		_add("clock", _gpu_clock())
 		for pass_name in ["vis", "shd"]:
 			var t := RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE if pass_name == "vis" \
 				else RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
@@ -303,12 +311,36 @@ func _restore() -> void:
 		if is_instance_valid(gi):
 			gi.visible = true
 	_hidden.clear()
+	for ms: Array in _swapped:
+		(ms[0] as ShaderMaterial).shader = ms[1]
+	_swapped.clear()
+	for mp: Array in _prioritised:
+		(mp[0] as ShaderMaterial).render_priority = mp[1]
+	_prioritised.clear()
 	_game.settings.merge(_base, true)
 	_apply_settings()
 
 
 func _apply(v: String) -> void:
-	if v.begins_with("preset:"):
+	if "+" in v:
+		for part in v.split("+", false):
+			_apply(part)
+		return
+	if v.begins_with("priority:"):
+		for m: ShaderMaterial in _ground_materials():
+			if not _prioritised.any(func(mp: Array) -> bool: return mp[0] == m):
+				_prioritised.append([m, m.render_priority])
+			m.render_priority = int(v.substr(9))
+	elif v.begins_with("shader:"):
+		var shader := load(v.substr(7)) as Shader
+		if shader == null:
+			push_error("spot probe: %s is not a shader, variant skipped" % v.substr(7))
+			return
+		for m: ShaderMaterial in _ground_materials():
+			if not _swapped.any(func(ms: Array) -> bool: return ms[0] == m):
+				_swapped.append([m, m.shader])
+			m.shader = shader
+	elif v.begins_with("preset:"):
 		_game.settings.merge(_game.PRESETS[v.substr(7)], true)
 	elif v.begins_with("set:"):
 		var kv := v.substr(4).split("=")
@@ -335,6 +367,20 @@ func _apply(v: String) -> void:
 	_apply_settings()
 
 
+## The ShaderMaterials of the scene that use the ground shader (each once), also those a
+## shader: variant has swapped to another one (so "shader:…+priority:…" reaches them).
+func _ground_materials() -> Array:
+	var out := []
+	for gi in _geometry():
+		var m := (gi as GeometryInstance3D).material_override as ShaderMaterial
+		if m == null or m in out:
+			continue
+		if (m.shader != null and m.shader.resource_path == "res://shaders/lit_surface.gdshader") \
+				or _swapped.any(func(ms: Array) -> bool: return ms[0] == m):
+			out.append(m)
+	return out
+
+
 func _apply_settings() -> void:
 	_game.apply_graphics(root)
 	_game.apply_world(_scene)
@@ -349,7 +395,15 @@ func _report() -> void:
 	_rows.append(r)
 	print("%-26s frame %6.1f ms (%5.1f fps)  cpu %5.1f  gpu %6.1f  proc %5.1f  phys %5.1f | color %5.0f draws %6.0f k prims %5.0f objs | shadow %5.0f draws %6.0f k prims %5.0f objs" % [
 		r.name, r.frame, 1000.0 / r.frame, r.cpu, r.gpu, r.process, r.physics,
-		r.vis_draws, r.vis_prims / 1000.0, r.vis_objs, r.shd_draws, r.shd_prims / 1000.0, r.shd_objs])
+		r.vis_draws, r.vis_prims / 1000.0, r.vis_objs, r.shd_draws, r.shd_prims / 1000.0, r.shd_objs]
+		+ (" | gpu clock %4.0f MHz" % r.clock if r.clock > 0.0 else ""))
+
+
+## The GPU's actual clock (MHz) where the driver tells it (Linux i915), else 0. A busy CPU takes
+## an integrated GPU's power budget: compare GPU times at their clocks.
+func _gpu_clock() -> float:
+	var f := FileAccess.open(GPU_CLOCK_FILE, FileAccess.READ)
+	return float(f.get_line()) if f else 0.0
 
 
 func _summary() -> void:

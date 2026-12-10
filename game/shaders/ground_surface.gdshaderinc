@@ -1,12 +1,12 @@
-// Hard ground surfaces for lit_surface.gdshader (contract/ground): a raster of palette indices per
-// tile, mapped by surface_type[] to surface types (world/surface_map.gd: 0 grass, 1 paved, 2 paving,
-// 3 gravel, 4 sand), replaces the grass look by the look of the type. Looks live in the arrays
-// below, indexed by the type (0 unused). The raster is read cell by cell (nearest filtering, no
-// blending between types), so narrow courtyards and strips stay sharp; the staircase of diagonal
-// edges is smoothed by the coverage of the four nearest cells (hard_type_smooth).
+// Hard ground surfaces for lit_surface.gdshader (contract/ground): per tile a coverage texture of
+// the surface types (world/surface_map.gd cover_image: channel k = type k + 1, i.e. paved, paving,
+// gravel, sand; none = grass) replaces the grass look by the look of the type. Looks live in the
+// arrays below, indexed by the type (0 unused). Read filtered and mipmapped in one fetch: near by
+// the bilinear coverage of the four nearest 2 m cells decides hard or grass (diagonal edges come
+// out straight, narrow courtyards and strips stay sharp) and its largest channel the type; far
+// away the mip levels hold the averaged coverage, which weights the looks' colours.
 
-uniform sampler2D surface_map : hint_default_black, filter_nearest, repeat_disable;
-uniform float surface_type[32];  // surface type per palette index
+uniform sampler2D surface_cover : hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform mat4 surface_from_world = mat4(1.0);  // world -> tile frame of the raster
 uniform vec4 surface_rect = vec4(0.0);  // tile frame x, z of the corner; 1 / size in x, z (z = 0: no raster)
 
@@ -24,35 +24,36 @@ uniform vec4 hard_mean[5];  // rgb: average linear colour of the texture, a: its
 uniform vec4 hard_tex[5];  // x: metres per repeat, y: normal strength, z: texture contrast, w: 1 = rotated second scale
 uniform vec4 hard_wet[5];  // x: wet response, y: puddles, z: snow cover level where it turns white, w: lamp light
 
-int hard_type_of(int idx) {
-	return idx < 32 ? int(surface_type[idx] + 0.5) : 0;
+// Surface type of a coverage texel: hard where the types together cover more than half, then the
+// one covering most.
+int hard_type_of(vec4 cover) {
+	if (cover.r + cover.g + cover.b + cover.a <= 0.5) {
+		return 0;
+	}
+	int t = 1;
+	float most = cover.r;
+	if (cover.g > most) {
+		t = 2;
+		most = cover.g;
+	}
+	if (cover.b > most) {
+		t = 3;
+		most = cover.b;
+	}
+	return cover.a > most ? 4 : t;
 }
 
-// Surface type at raster uv, shifted by `wobble` (m), with the staircase of the 2 m cells
-// smoothed: a bilinear coverage of "not grass" over the four nearest cells decides hard or grass
-// (diagonal edges come out straight), the type is that of the heaviest hard cell among them.
-int hard_type_smooth(vec2 uv, vec2 wobble) {
-	ivec2 size = textureSize(surface_map, 0);
-	vec2 tc = (uv + wobble * surface_rect.zw) * vec2(size) - 0.5;
-	ivec2 i0 = ivec2(floor(tc));
-	vec2 f = tc - vec2(i0);
-	ivec2 hi = size - 1;
-	float coverage = 0.0;
-	float best_w = 0.0;
-	int best = 0;
-	for (int k = 0; k < 4; k++) {
-		ivec2 o = ivec2(k % 2, k / 2);
-		int t = hard_type_of(int(texelFetch(surface_map, clamp(i0 + o, ivec2(0), hi), 0).r * 255.0 + 0.5));
-		float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y);
-		if (t > 0) {
-			coverage += w;
-			if (w > best_w) {
-				best_w = w;
-				best = t;
-			}
-		}
-	}
-	return coverage > 0.5 ? best : 0;
+// Entry `t` (1..4) of a look array. Picked from constant indices: indexing a uniform array with a
+// per-pixel value makes every read a memory request on some GPUs.
+vec4 hard_pick(int t, vec4 a1, vec4 a2, vec4 a3, vec4 a4) {
+	return t == 1 ? a1 : (t == 2 ? a2 : (t == 3 ? a3 : a4));
+}
+
+// Colour of the ground averaged over a coverage texel: the hard looks' tints and `grass` for the rest.
+vec3 hard_average_colour(vec4 cover, vec3 grass) {
+	float total = min(cover.r + cover.g + cover.b + cover.a, 1.0);
+	return cover.r * hard_colour[1].rgb + cover.g * hard_colour[2].rgb + cover.b * hard_colour[3].rgb
+			+ cover.a * hard_colour[4].rgb + grass * (1.0 - total);
 }
 
 vec3 hard_albedo_fetch(int t, vec2 uv, vec2 dx, vec2 dy) {

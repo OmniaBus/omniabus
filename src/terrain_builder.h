@@ -56,6 +56,11 @@ public:
 	// clockwise (Godot), so the normals point out of them.
 	static PackedVector3Array flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices);
 
+	// Coverage texels of the hard ground surfaces (src/terrain/surface_cover.h): `cells` = the
+	// surface raster (palette indices), `types` = surface type per palette index. RGBA8 bytes,
+	// one texel per cell.
+	static PackedByteArray surface_cover(const PackedByteArray &cells, const PackedByteArray &types);
+
 	// Meshes the heightfield. `terrain`: width, depth, spacing, min_x, min_z (tile.json), optional
 	// `clip`: the tile's corners [[x, z] NW, NE, SE, SW] (format 0.7) — the mesh ends on that quad.
 	// `ground`: width, depth, spacing, min_x, min_z of the ground-cover raster `classes`

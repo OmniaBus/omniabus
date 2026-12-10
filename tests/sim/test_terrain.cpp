@@ -7,6 +7,7 @@
 #include <random>
 #include <string>
 
+#include "terrain/surface_cover.h"
 #include "terrain/terrain_mesher.h"
 
 #include "check.h"
@@ -367,7 +368,26 @@ void test_clip_to_quad() {
 
 } // namespace
 
+void test_surface_cover() {
+	// Palette: 0 grass, 1 paved, 2 gravel, 3 sand, 4 paving, 5 unknown type 9; index 7 is beyond it.
+	const uint8_t types[] = { 0, 1, 3, 4, 2, 9 };
+	const uint8_t cells[] = { 0, 1, 2, 3, 4, 5, 7 };
+	const std::vector<uint8_t> c = surface_cover(cells, 7, types, 6);
+	check(c.size() == 28, "four bytes per cell");
+	auto texel = [&](int i) { return std::vector<uint8_t>(c.begin() + i * 4, c.begin() + i * 4 + 4); };
+	using V = std::vector<uint8_t>;
+	check(texel(0) == V{ 0, 0, 0, 0 }, "grass covers no channel");
+	check(texel(1) == V{ 255, 0, 0, 0 }, "paved -> r");
+	check(texel(4) == V{ 0, 255, 0, 0 }, "paving -> g");
+	check(texel(2) == V{ 0, 0, 255, 0 }, "gravel -> b");
+	check(texel(3) == V{ 0, 0, 0, 255 }, "sand -> a");
+	check(texel(5) == V{ 0, 0, 0, 0 }, "unknown type is grass");
+	check(texel(6) == V{ 0, 0, 0, 0 }, "index beyond the palette is grass");
+	check(surface_cover(cells, 0, types, 6).empty(), "empty raster");
+}
+
 void run_terrain_tests() {
+	test_surface_cover();
 	test_predictor();
 	test_chunks_and_vertices();
 	test_heights_normals_winding();

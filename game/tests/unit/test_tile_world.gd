@@ -106,6 +106,10 @@ func test_meshes_get_materials_and_visibility_ranges() -> void:
 		assert_true(mi.material_override is ShaderMaterial, "%s has its material" % mi.name)
 	assert_eq(roads.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "roads cast no shadow")
 	assert_eq(buildings.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED, "buildings")
+	# The ground is drawn after what stands on it (cheaper SSAO prepass, see GROUND_PRIORITY).
+	for key: String in ["terrain", "roads", "sidewalks", "kerbs", "markings"]:
+		assert_eq((world._materials[key] as ShaderMaterial).render_priority, world.GROUND_PRIORITY, key + " drawn late")
+	assert_eq((buildings.material_override as ShaderMaterial).render_priority, 0, "buildings first")
 
 
 ## Godot measures visibility ranges from the centre of the instance's AABB, one distance for a whole

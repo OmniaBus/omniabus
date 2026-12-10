@@ -341,8 +341,9 @@ warning). `tile.json` carries `"surface": { "encoding": "uint8", "spacing": 2.0,
   paving; `compacted`, `fine_gravel` → gravel; `dirt`, `soil`, `ground`, `earth` → sand.
   **Unknown names are grass.**
 - The raster classifies only the free ground; roads, sidewalks and buildings are meshes on top.
-  The game reads one cell per pixel (no blending between types; diagonal edges are smoothed by
-  the coverage of the four nearest cells) and decides the look (`game/world/surface_map.gd`).
+  The game reads the cells as a filtered coverage texture (no blending between types near by;
+  diagonal edges are smoothed by the coverage of the four nearest cells; far away the looks are
+  averaged by coverage) and decides the look (`game/world/surface_map.gd`).
 
 ### `ground.bin` (optional, `part_version` 1, ADR 0018 stage 2: the constrained ground)
 
