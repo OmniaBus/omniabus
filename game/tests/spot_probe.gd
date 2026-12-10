@@ -1,0 +1,298 @@
+# Frame cost at one spot, per quality knob and per scene part: where does the time go?
+# Run on a display without VSync: tools/spot_probe.sh (see there for the environment).
+# The bus stands where the session starts (OMNIABUS_START=line:... = first stop of the
+# direction); the camera is the normal chase (or OMNIABUS_CAMERA=driver) view.
+# Every variant starts from the settings the game loaded (settings.cfg + OMNIABUS_PRESET /
+# OMNIABUS_SETTINGS) and changes one thing:
+#   preset:<name>          a whole preset
+#   set:<key>=<value>      one setting
+#   hide:<category>        hides one category of scene geometry (see _category)
+#   lamps_off              street-lamp spot lights off
+# SPOT_VARIANTS="current,preset:low,…" picks the list (default: DEFAULT_VARIANTS + every category
+# found; "none" = no variants). SPOT_SHOTS=<dir> saves a screenshot per variant. Per variant it
+# prints the frame interval, the CPU and GPU render time, the process and physics time of the
+# frame (Performance monitors), draw calls, primitives and objects of the colour and the shadow pass.
+# SPOT_GLIDE=<m/s> then moves the bus along route 0 at that speed to its end (the region streams
+# as when driving; no physics, so no autopilot can get stuck) and prints the frame times every
+# 5 s: streaming and tile joins show up as frames over 50 ms.
+extends SceneTree
+
+const DEFAULT_VARIANTS := ["current", "preset:low", "preset:medium", "preset:high", "preset:ultra",
+	"set:msaa=0", "set:shadows=0", "set:shadow_distance=60", "set:ssao=false", "set:aa_post=off",
+	"set:render_scale=0.75", "set:view_distance=1200", "set:tree_quality=0", "set:terrain_quality=0",
+	"set:water_quality=0", "lamps_off"]
+const SETTLE := 45  # frames after a change before measuring
+const MEASURE := 120
+
+var _scene: Node
+var _world: Node
+var _game: Node
+var _base := {}
+var _variants: Array = []
+var _v := -1
+var _frame := 0
+var _acc := {}
+var _last_us := 0
+var _shots := ""
+var _hidden: Array[Node3D] = []
+var _rows: Array = []
+var _glide := 0.0  # m/s, 0 = no glide
+var _glide_d := 0.0  # m along route 0
+var _glide_acc := {}
+var _glide_started := false
+
+
+func _initialize() -> void:
+	_shots = OS.get_environment("SPOT_SHOTS")
+	change_scene_to_file("res://linz.tscn")
+
+
+func _process(_d: float) -> bool:
+	var now := Time.get_ticks_usec()
+	var dt := (now - _last_us) / 1000.0
+	_last_us = now
+	if _scene == null:
+		var s := current_scene
+		if s == null or not s.has_node("TileWorld") or s.get_node("TileWorld").loading:
+			return false
+		_scene = s
+		_world = s.get_node("TileWorld")
+		_game = root.get_node("Game")
+		_base = _game.settings.duplicate()
+		var bus: Node = s.get_node("Bus")
+		bus.external_control = true
+		bus.brake = 1.0
+		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+		_variants = _variant_list()
+		print("spot probe: %s, %s, %dx%d, settings %s" % [RenderingServer.get_video_adapter_name(),
+			_game.active_renderer(), root.size.x, root.size.y, _game.current_preset()])
+		_census()
+		return false
+	if _glide_started:
+		_glide_step(_d, dt)
+		return false
+	if _world.ground_masks_pending() or _world.stream_status().downloading:
+		_frame = 0
+		return false
+	if _v < 0:
+		_next()
+		return false
+	_frame += 1
+	if _frame > SETTLE:
+		var vp := root.get_viewport_rid()
+		_add("frame", dt)
+		_add("cpu", RenderingServer.viewport_get_measured_render_time_cpu(vp))
+		_add("gpu", RenderingServer.viewport_get_measured_render_time_gpu(vp))
+		_add("process", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+		_add("physics", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+		for pass_name in ["vis", "shd"]:
+			var t := RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE if pass_name == "vis" \
+				else RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
+			_add(pass_name + "_draws", RenderingServer.viewport_get_render_info(vp, t, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
+			_add(pass_name + "_prims", RenderingServer.viewport_get_render_info(vp, t, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME))
+			_add(pass_name + "_objs", RenderingServer.viewport_get_render_info(vp, t, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
+	if _frame == SETTLE + MEASURE:
+		_report()
+		if not _shots.is_empty():
+			var img := root.get_texture().get_image()
+			img.save_png(_shots.path_join("%02d_%s.png" % [_v, String(_variants[_v]).replace(":", "_").replace("=", "-").replace("/", "-")]))
+		_next()
+	return false
+
+
+## One glide frame: move the bus `delta` * speed along route 0 (re-read every frame: it grows and
+## is re-stitched while tiles stream in), log every 5 s, quit at the end of the route.
+func _glide_step(delta: float, frame_ms: float) -> void:
+	var pts: Array = _world.tile.routes[0].points
+	var a := 0
+	var along := 0.0
+	_glide_d += _glide * delta
+	while a < pts.size() - 2:
+		var seg := Vector3(pts[a + 1][0] - pts[a][0], 0, pts[a + 1][2] - pts[a][2]).length()
+		if along + seg >= _glide_d:
+			break
+		along += seg
+		a += 1
+	var p0 := Vector3(pts[a][0], pts[a][1], pts[a][2])
+	var p1 := Vector3(pts[a + 1][0], pts[a + 1][1], pts[a + 1][2])
+	var seg_len := maxf(Vector2(p1.x - p0.x, p1.z - p0.z).length(), 0.001)
+	var at := p0.lerp(p1, clampf((_glide_d - along) / seg_len, 0.0, 1.0))
+	var bus: Node3D = _scene.get_node("Bus")
+	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-(p1.x - p0.x), -(p1.z - p0.z))), at + Vector3.UP * 0.5)
+	var vp := root.get_viewport_rid()
+	var g := _glide_acc
+	if g.is_empty():
+		g.merge({"start": Time.get_ticks_usec(), "n": 0, "sum": 0.0, "max": 0.0, "slow": 0, "gpu": 0.0, "phys": 0.0})
+	g.n += 1
+	g.sum += frame_ms
+	g.max = maxf(g.max, frame_ms)
+	g.slow += 1 if frame_ms > 50.0 else 0
+	g.gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	g.phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+	var end := a >= pts.size() - 2 and _glide_d >= along + seg_len
+	if Time.get_ticks_usec() - int(g.start) >= 5000000 or end:
+		var st: Dictionary = _world.stream_status()
+		print("glide %5.0f m  %5.1f fps  frame mean %5.1f max %6.1f ms  >50 ms %3d  gpu %5.1f  phys %4.1f  tiles %d%s" % [
+			_glide_d, g.n / ((Time.get_ticks_usec() - int(g.start)) / 1e6), g.sum / g.n, g.max, g.slow,
+			g.gpu / g.n, g.phys / g.n, _world.find_children("Tile_*", "", false, false).size(),
+			"  downloading %d" % st.tiles if st.downloading else ""])
+		_glide_acc = {}
+	if end and str(_world.tile.routes[0].get("end", "end")) != "open":
+		print("glide: end of the route")
+		quit()
+
+
+func _add(key: String, value: float) -> void:
+	_acc[key] = _acc.get(key, 0.0) + value
+
+
+func _variant_list() -> Array:
+	var env := OS.get_environment("SPOT_VARIANTS")
+	if env == "none":
+		return []
+	if not env.is_empty():
+		return Array(env.split(",", false))
+	var out: Array = DEFAULT_VARIANTS.duplicate()
+	var cats := {}
+	for gi in _geometry():
+		cats[_category(gi)] = true
+	var keys := cats.keys()
+	keys.sort()
+	for c in keys:
+		out.append("hide:" + c)
+	return out
+
+
+func _geometry() -> Array:
+	return _world.find_children("*", "GeometryInstance3D", true, false)
+
+
+## "Meshes/buildings" style key: the container below the Tile_* node and the node name without
+## its chunk/LOD numbers, so all chunks of one kind fall together.
+func _category(gi: Node) -> String:
+	var n := String(gi.name)
+	var re := RegEx.create_from_string("([_-]?[0-9].*|_+)$")
+	var stem := re.sub(n, "")
+	var parent := gi.get_parent()
+	var container := ""
+	while parent != null and parent != _world:
+		var pn := String(parent.name)
+		if pn.begins_with("Tile_"):
+			break
+		container = re.sub(pn, "")
+		parent = parent.get_parent()
+	if gi is MultiMeshInstance3D and gi.has_meta("tree_lod"):
+		stem = "trees"
+	return (container + "/" if not container.is_empty() else "") + (stem if not stem.is_empty() else "?")
+
+
+func _census() -> void:
+	var count := {}
+	var tris := {}
+	for gi in _geometry():
+		var c := _category(gi)
+		count[c] = count.get(c, 0) + 1
+		var inst := 1
+		var mesh: Mesh = null
+		if gi is MeshInstance3D:
+			mesh = (gi as MeshInstance3D).mesh
+		elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh:
+			mesh = (gi as MultiMeshInstance3D).multimesh.mesh
+			inst = (gi as MultiMeshInstance3D).multimesh.instance_count
+		var t := 0
+		if mesh is ArrayMesh:
+			for s in (mesh as ArrayMesh).get_surface_count():
+				t += _surface_tris(mesh as ArrayMesh, s)
+		tris[c] = tris.get(c, 0) + t * inst
+	print("scene census (nodes, triangles incl. instances, all LODs):")
+	var keys := count.keys()
+	keys.sort()
+	for c in keys:
+		print("  %-34s %6d nodes %9.0f k tris" % [c, count[c], tris[c] / 1000.0])
+
+
+func _surface_tris(mesh: ArrayMesh, s: int) -> int:
+	var n := mesh.surface_get_array_index_len(s)
+	if n <= 0:
+		n = mesh.surface_get_array_len(s)
+	return n / 3
+
+
+func _next() -> void:
+	_restore()
+	_v += 1
+	_frame = 0
+	_acc = {}
+	if _v >= _variants.size():
+		_summary()
+		_glide = float(OS.get_environment("SPOT_GLIDE"))
+		if _glide > 0.0:
+			_glide_started = true
+			var bus: RigidBody3D = _scene.get_node("Bus")
+			bus.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+			bus.freeze = true
+			print("glide along %s at %.1f m/s" % [_world.tile.routes[0].get("name", "route 0"), _glide])
+			return
+		quit()
+		return
+	_apply(String(_variants[_v]))
+
+
+func _restore() -> void:
+	for gi in _hidden:
+		if is_instance_valid(gi):
+			gi.visible = true
+	_hidden.clear()
+	_game.settings.merge(_base, true)
+	_apply_settings()
+
+
+func _apply(v: String) -> void:
+	if v.begins_with("preset:"):
+		_game.settings.merge(_game.PRESETS[v.substr(7)], true)
+	elif v.begins_with("set:"):
+		var kv := v.substr(4).split("=")
+		var old = _game.settings[kv[0]]
+		match typeof(old):
+			TYPE_BOOL: _game.settings[kv[0]] = kv[1] in ["1", "true", "on"]
+			TYPE_INT: _game.settings[kv[0]] = int(kv[1])
+			TYPE_FLOAT: _game.settings[kv[0]] = float(kv[1])
+			_: _game.settings[kv[0]] = kv[1]
+	elif v.begins_with("hide:"):
+		var cat := v.substr(5)
+		for gi in _geometry():
+			if _category(gi) == cat and gi.visible:
+				gi.visible = false
+				_hidden.append(gi)
+	elif v == "lamps_off":
+		for l in _world.find_children("*", "Light3D", true, false):
+			if (l as Light3D).visible:
+				(l as Light3D).visible = false
+				_hidden.append(l)
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	_game.apply_graphics(root)
+	_game.apply_world(_scene)
+
+
+func _report() -> void:
+	var n := float(MEASURE)
+	var r := {}
+	for k in _acc:
+		r[k] = _acc[k] / n
+	r.name = _variants[_v]
+	_rows.append(r)
+	print("%-26s frame %6.1f ms (%5.1f fps)  cpu %5.1f  gpu %6.1f  proc %5.1f  phys %5.1f | color %5.0f draws %6.0f k prims %5.0f objs | shadow %5.0f draws %6.0f k prims %5.0f objs" % [
+		r.name, r.frame, 1000.0 / r.frame, r.cpu, r.gpu, r.process, r.physics,
+		r.vis_draws, r.vis_prims / 1000.0, r.vis_objs, r.shd_draws, r.shd_prims / 1000.0, r.shd_objs])
+
+
+func _summary() -> void:
+	if _rows.is_empty():
+		return
+	var base: Dictionary = _rows[0]
+	print("summary vs %s (GPU / frame ms deltas):" % base.name)
+	for r: Dictionary in _rows:
+		print("  %-26s gpu %6.1f (%+6.1f)  frame %6.1f (%+6.1f)" % [r.name, r.gpu, r.gpu - base.gpu, r.frame, r.frame - base.frame])

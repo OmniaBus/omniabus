@@ -35,7 +35,7 @@ func after_each() -> void:
 func _expected_first_start() -> Dictionary:
 	var d: Dictionary = _fresh.settings.duplicate()
 	if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
-		d.merge(GAME_SCRIPT.PRESETS.low, true)
+		d.merge(GAME_SCRIPT.PRESETS.medium, true)
 	return d
 
 
@@ -253,6 +253,51 @@ func test_apply_preset_keeps_other_settings() -> void:
 	assert_eq(game().settings.fps_limit, 90)
 	game().apply_preset("low")
 	assert_eq(game().settings.fps_limit, 90)
+
+
+## auto_quality: a graphics value or preset chosen by hand switches it off, the governor's own
+## step (apply_preset automatic) and other settings keep it.
+func test_manual_graphics_choice_ends_auto_quality() -> void:
+	assert_true(_fresh.settings.auto_quality, "on by default")
+	game().set_setting("auto_quality", true)
+	game().set_setting("fps_limit", 60)
+	game().set_setting("master_volume", 0.5)
+	assert_true(game().settings.auto_quality, "not a graphics value")
+	game().apply_preset("medium", true)
+	assert_true(game().settings.auto_quality, "the governor's own step")
+	assert_eq(game().current_preset(), "medium")
+	game().apply_preset("ultra")
+	assert_false(game().settings.auto_quality, "a preset picked by hand")
+	game().set_setting("auto_quality", true)
+	game().set_setting("msaa", 2)
+	assert_false(game().settings.auto_quality, "one graphics value by hand")
+	game().set_settings({"msaa": 0, "auto_quality": true})
+	assert_true(game().settings.auto_quality, "explicitly switched on together")
+
+
+func test_panel_auto_quality_toggle_follows_manual_choices() -> void:
+	var panel := _panel()
+	game().set_setting("auto_quality", true)
+	var cb: CheckButton = panel._rows["auto_quality"]
+	assert_true(cb.button_pressed)
+	_select(panel._rows["preset"], "low")
+	assert_false(cb.button_pressed, "picking a preset by hand switches it off")
+	cb.button_pressed = true
+	assert_true(game().settings.auto_quality)
+	assert_eq(game().current_preset(), "low", "the toggle keeps the preset")
+
+
+## A settings file from before auto_quality keeps the player's choices: auto stays off.
+func test_old_settings_file_keeps_auto_quality_off() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("settings", "msaa", 4)
+	cfg.save(PATH)
+	_fresh.load_settings()
+	assert_false(_fresh.settings.auto_quality, "file without the key")
+	cfg.set_value("settings", "auto_quality", true)
+	cfg.save(PATH)
+	_fresh.load_settings()
+	assert_true(_fresh.settings.auto_quality, "saved on")
 
 
 func test_new_settings_persist() -> void:
