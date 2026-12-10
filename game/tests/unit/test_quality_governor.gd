@@ -30,9 +30,29 @@ func test_slow_gpu_steps_down_once_per_window() -> void:
 	assert_eq(_run(g, 3.0 * w, 25.0, "low"), [], "never below low")
 
 
-func test_custom_steps_to_medium() -> void:
+func test_custom_steps_to_the_preset_below_it() -> void:
 	var g := QualityGovernor.new()
-	assert_eq(_run(g, 20.0, 30.0, "custom"), ["medium"])
+	assert_eq(_run(g, 20.0, 30.0, "custom:medium"), ["medium"])
+	assert_eq(_run(g, 40.0, 30.0, "custom:"), [], "no preset below the mix: keep it")
+
+
+## The custom step target never raises a value (round-2 review: a mix below medium went up).
+func test_preset_below_custom_never_raises() -> void:
+	var g := game()
+	var saved: Dictionary = g.settings.duplicate()
+	g.settings.merge(g.PRESETS.ultra, true)
+	g.settings.ssao = false
+	assert_eq(g.preset_below_custom(), "high" if not g.PRESETS.high.ssao else "medium", "ultra without SSAO")
+	g.settings.merge(g.PRESETS.low, true)
+	g.settings.shadows = 1
+	assert_eq(g.preset_below_custom(), "low", "low plus shadows")
+	g.settings.merge(g.PRESETS.low, true)
+	g.settings.render_scale = 0.5
+	assert_eq(g.preset_below_custom(), "", "below low: nothing to step to")
+	g.settings.merge(g.PRESETS.medium, true)
+	g.settings.aa_post = "fxaa"
+	assert_eq(g.preset_below_custom(), "medium", "fxaa is above medium's off")
+	g.settings = saved
 
 
 func test_median_ignores_short_spikes() -> void:

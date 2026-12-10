@@ -287,6 +287,19 @@ func test_panel_auto_quality_toggle_follows_manual_choices() -> void:
 	assert_eq(game().current_preset(), "low", "the toggle keeps the preset")
 
 
+## A settings file from before auto_quality keeps the player's choices: auto stays off.
+func test_old_settings_file_keeps_auto_quality_off() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("settings", "msaa", 4)
+	cfg.save(PATH)
+	_fresh.load_settings()
+	assert_false(_fresh.settings.auto_quality, "file without the key")
+	cfg.set_value("settings", "auto_quality", true)
+	cfg.save(PATH)
+	_fresh.load_settings()
+	assert_true(_fresh.settings.auto_quality, "saved on")
+
+
 func test_new_settings_persist() -> void:
 	game().set_setting("aa_post", "taa")
 	game().set_setting("upscaler", "fsr2")

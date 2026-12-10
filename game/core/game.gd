@@ -174,6 +174,9 @@ func load_settings() -> void:
 	else:
 		for key in settings:
 			settings[key] = cfg.get_value("settings", key, settings[key])
+		# A file from before auto_quality holds the player's own graphics choices: keep them.
+		if not cfg.has_section_key("settings", "auto_quality"):
+			settings.auto_quality = false
 	sanitize_settings()
 	apply_env_overrides()
 
@@ -603,14 +606,36 @@ func _process(delta: float) -> void:
 	if not _measuring:  # stays on (the perf overlay uses it too); costs a timestamp query
 		_measuring = true
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	var preset := current_preset()
 	var lower := _governor.feed(delta, RenderingServer.viewport_get_measured_render_time_gpu(
-		get_viewport().get_viewport_rid()), current_preset())
+		get_viewport().get_viewport_rid()), preset if preset != "custom" else "custom:" + preset_below_custom())
 	if lower.is_empty():
 		return
 	apply_preset(lower, true)
 	var hud := get_tree().current_scene.get_node_or_null("HUD")
 	if hud and hud.has_method("show_notice"):
 		hud.show_notice(QualityGovernor.notice(PRESET_LABELS[lower], _governor.last_median_ms))
+
+
+## For a custom mix: the highest preset that is nowhere above it (every graphics value <= the
+## current one; aa_post off < fxaa < taa, upscaler and render_scale only as numbers / not compared
+## when equal), or "" when every preset is above it somewhere. Stepping there never raises a value.
+func preset_below_custom() -> String:
+	var aa_rank := {"off": 0, "fxaa": 1, "taa": 2}
+	for name: String in ["ultra", "high", "medium", "low"]:
+		var below := true
+		for key: String in PRESETS[name]:
+			var want = PRESETS[name][key]
+			var have = settings[key]
+			if key == "aa_post":
+				below = below and aa_rank.get(want, 0) <= aa_rank.get(have, 0)
+			elif want is String:
+				below = below and want == have
+			else:
+				below = below and float(want) <= float(have) + 1e-6
+		if below:
+			return name
+	return ""
 
 
 ## Whether the QualityGovernor runs now: auto_quality on, a world scene driven (loaded, not

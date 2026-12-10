@@ -13,8 +13,9 @@ extends RefCounted
 const LIMIT_MS := 20.0
 const WARMUP := 5.0  ## s after a start, a load or a settings change before measuring
 const WINDOW := 8.0  ## s of frames per decision
-## Next lower preset; a custom mix steps to "medium" (to "low" once that is the current preset).
-const LOWER := {"ultra": "high", "high": "medium", "medium": "low", "custom": "medium"}
+## Next lower preset. A custom mix comes as "custom:<p>", p = the highest preset nowhere above it
+## (Game.preset_below_custom): it steps to p, or not at all when there is none.
+const LOWER := {"ultra": "high", "high": "medium", "medium": "low"}
 
 ## Median GPU ms of the last finished window (for the notice).
 var last_median_ms := 0.0
@@ -31,7 +32,7 @@ func reset() -> void:
 
 
 ## One rendered frame: `dt` its duration (s), `gpu_ms` the GPU time of the viewport. Returns the
-## preset to switch to, or "" (keep). `preset` = Game.current_preset().
+## preset to switch to, or "" (keep). `preset` = Game.current_preset(), a custom mix as "custom:<p>".
 func feed(dt: float, gpu_ms: float, preset: String) -> String:
 	if _wait > 0.0:
 		_wait -= dt
@@ -47,9 +48,11 @@ func feed(dt: float, gpu_ms: float, preset: String) -> String:
 	var median: float = sorted[sorted.size() / 2]
 	last_median_ms = median
 	reset()
-	if median <= LIMIT_MS or not LOWER.has(preset):
+	if median <= LIMIT_MS:
 		return ""
-	return LOWER[preset]
+	if preset.begins_with("custom"):
+		return preset.trim_prefix("custom").trim_prefix(":")
+	return LOWER.get(preset, "")
 
 
 ## The HUD message after a step to the preset labelled `preset_label`.

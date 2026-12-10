@@ -2181,7 +2181,7 @@ func _process(delta: float) -> void:
 	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0):
 		_stream_check(maxf(_stream_t, 0.001))
 		_stream_t = 0.0
-		_hitch("stream check", t)
+		_hitch("stream check", t)  # t = the end of the build step
 
 
 ## The z14 tile under a scene position (the anchor tile's ENU frame, exact on the ellipsoid).

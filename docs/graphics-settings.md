@@ -26,9 +26,11 @@ integrated GPU selects `medium`; the default on any other GPU is `high`.
 **Automatic quality** (`auto_quality`, on by default, "Automatisch anpassen" under Grafik). While a
 world is driven (not loading, not paused) `Game` feeds the GPU time of every frame to the
 `QualityGovernor`: after a 5 s warm-up it takes the median over 8 s; above 20 ms (a little over
-the 60 fps budget) it steps the preset down one level (`custom` → `medium`), never below `low`, and
+the 60 fps budget) it steps the preset down one level (a `custom` mix to the highest preset that is
+nowhere above it, `Game.preset_below_custom()`, or not at all), never below `low`, and
 the HUD says so ("Grafik automatisch auf „Mittel“ gesenkt …"). It only lowers. Choosing any
-graphics value or preset by hand switches it off — the player's choice wins. It stays off in tool
+graphics value or preset by hand switches it off — the player's choice wins; a settings file from
+before the option keeps it off. It stays off in tool
 runs (a SceneTree `--script`), headless, and while `OMNIABUS_PRESET` / `OMNIABUS_SETTINGS` set
 graphics values.
 
