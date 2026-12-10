@@ -7,6 +7,8 @@ extends RefCounted
 ## One instance per world; materials and instance meshes are shared by all tiles.
 
 ## Visibility range end per layer (m from the camera); beyond it the ballast alone shows the line.
+## Shorter ranges for rails and sleepers saved ~1.5 ms in a yard view (UHD 630) but lost the dark
+## track lines of the distant yard: far away the ballast shows mostly its slopes.
 const RANGES := {"rail_ballast": 2500.0, "rail_bed_grass": 1500.0, "rail_bed_paved": 1500.0,
 	"rail_rails": 400.0, "rail_inset": 300.0, "rail_crossing": 500.0, "rail_wires": 700.0,
 	"rail_sleepers_concrete": 250.0, "rail_sleepers_wood": 250.0, "rail_poles": 1500.0,
@@ -130,11 +132,13 @@ static func _make_materials() -> Dictionary:
 		"rail_boxes": _plain(Color(0.42, 0.44, 0.43), 0.7, 0.2), "rail_signs": signs}
 
 
-## Meshes of the instance layers (rail_mesher.h): unit cube, unit cylinder along +y (radius 1),
-## crossing sign with its post (origin at the foot, faces +z).
+## Meshes of the instance layers (rail_mesher.h): unit cube (sleepers without the bottom face,
+## which lies in the ballast), unit cylinder along +y (radius 1), crossing sign with its post
+## (origin at the foot, faces +z).
 static func _make_instance_meshes() -> Dictionary:
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
+	var sleeper := sleeper_mesh()
 	var pole := CylinderMesh.new()
 	pole.top_radius = 1.0
 	pole.bottom_radius = 1.0
@@ -144,8 +148,18 @@ static func _make_instance_meshes() -> Dictionary:
 	pole.cap_bottom = false
 	var arm := pole.duplicate() as CylinderMesh
 	arm.radial_segments = 5
-	return {"rail_sleepers_concrete": cube, "rail_sleepers_wood": cube, "rail_boxes": cube, "rail_poles": pole,
+	return {"rail_sleepers_concrete": sleeper, "rail_sleepers_wood": sleeper, "rail_boxes": cube, "rail_poles": pole,
 		"rail_arms": arm, "rail_signs": crossing_sign_mesh()}
+
+
+## Unit cube centred on the origin without its bottom face (10 triangles instead of 12), flat shaded.
+static func sleeper_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0xFFFFFFFF)  # flat: generate_normals would average the corners
+	_box(st, Vector3.ZERO, Vector3.ONE, Basis(), Color.WHITE, false)
+	st.generate_normals()
+	return st.commit()
 
 
 ## Placeholder level-crossing sign (Austrian "Andreaskreuz": white with red border) on a grey
@@ -163,13 +177,15 @@ static func crossing_sign_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-static func _box(st: SurfaceTool, centre: Vector3, size: Vector3, basis: Basis, colour: Color) -> void:
+static func _box(st: SurfaceTool, centre: Vector3, size: Vector3, basis: Basis, colour: Color, bottom := true) -> void:
 	var h := size * 0.5
 	# faces: normal n, in-plane axes u, v with n = u x v; triangles clockwise seen from the front
 	for f in [[Vector3.RIGHT, Vector3.UP, Vector3.BACK], [Vector3.LEFT, Vector3.UP, Vector3.FORWARD],
 			[Vector3.UP, Vector3.BACK, Vector3.RIGHT], [Vector3.DOWN, Vector3.FORWARD, Vector3.RIGHT],
 			[Vector3.BACK, Vector3.UP, Vector3.LEFT], [Vector3.FORWARD, Vector3.UP, Vector3.RIGHT]]:
 		var n: Vector3 = f[0]
+		if n == Vector3.DOWN and not bottom:
+			continue
 		var u: Vector3 = f[1]
 		var v: Vector3 = f[2]
 		var c := n * h

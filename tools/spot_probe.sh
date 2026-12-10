@@ -3,6 +3,9 @@
 # Usage: [OMNIABUS_START=line:<line>/<relation>] [OMNIABUS_WORLD_SOURCE=…] [SPOT_VARIANTS=…]
 #        [SPOT_SHOTS=<dir>] [SPOT_RESOLUTION=1920x1080] tools/spot_probe.sh [extra godot args]
 # Example (Linz Hbf, first stop of line 77): OMNIABUS_START=line:r1147453/70224 tools/spot_probe.sh
+# Same start, the road along the freight yard south of the Hbf (sand and gravel ground, tracks):
+#   OMNIABUS_START=line:r1147453/70224 SPOT_AT=-436,352,200 tools/spot_probe.sh
+# Other spots: SPOT_ROUTE_M=<m>,… along the line (game/tests/spot_probe.gd).
 # Stop the watch/game service first: a second Godot instance skews every number.
 set -eu
 cd "$(dirname "$0")/.."

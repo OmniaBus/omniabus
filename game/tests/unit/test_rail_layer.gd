@@ -107,6 +107,10 @@ func test_materials_and_ranges() -> void:
 	assert_eq((wires.material_override as ShaderMaterial).shader.resource_path, "res://shaders/rail_wire.gdshader")
 	var poles := _rail(world, WEST).find_children("rail_poles_*", "MultiMeshInstance3D", false, false)[0] as MultiMeshInstance3D
 	assert_eq(poles.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "poles cast shadows")
+	var sleepers := _rail(world, WEST).find_children("rail_sleepers_concrete_*", "MultiMeshInstance3D", false, false)[0] as MultiMeshInstance3D
+	assert_eq(sleepers.visibility_range_end, RailLayer.RANGES.rail_sleepers_concrete)
+	assert_true(sleepers.multimesh.mesh is ArrayMesh and sleepers.multimesh.mesh.get_faces().size() == 30,
+		"sleepers: open-bottom box")
 
 
 ## The tram rails along the road (z = -1.5 m north of the centre line) meet at the shared edge.
@@ -237,3 +241,24 @@ func test_crossing_sign_mesh_faces_front() -> void:
 		if c.length() > 1e-6 and c.dot(normals[i]) > 0.0:  # clockwise from the front: cross points away
 			bad += 1
 	assert_eq(bad, 0, "every sign triangle faces outwards")
+
+
+func test_sleeper_mesh_has_no_bottom() -> void:
+	var mesh := RailLayer.sleeper_mesh()
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	assert_eq(verts.size(), 30, "10 triangles")
+	assert_eq(mesh.get_aabb(), AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE), "unit cube")
+	var down := 0
+	var bad := 0
+	var smooth := 0
+	for i in range(0, verts.size(), 3):
+		down += 1 if normals[i].y < -0.5 else 0
+		var c := (verts[i + 1] - verts[i]).cross(verts[i + 2] - verts[i])
+		bad += 1 if c.dot(normals[i]) > 0.0 else 0
+		for k in 3:  # flat: every vertex normal is the face normal
+			smooth += 1 if absf(normals[i + k].dot(-c.normalized())) < 0.99 else 0
+	assert_eq(down, 0, "no face looks down")
+	assert_eq(bad, 0, "every face looks outwards")
+	assert_eq(smooth, 0, "flat shaded (no averaged corner normals)")
