@@ -152,10 +152,11 @@ static func _make_instance_meshes() -> Dictionary:
 		"rail_arms": arm, "rail_signs": crossing_sign_mesh()}
 
 
-## Unit cube centred on the origin without its bottom face (10 triangles instead of 12).
+## Unit cube centred on the origin without its bottom face (10 triangles instead of 12), flat shaded.
 static func sleeper_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0xFFFFFFFF)  # flat: generate_normals would average the corners
 	_box(st, Vector3.ZERO, Vector3.ONE, Basis(), Color.WHITE, false)
 	st.generate_normals()
 	return st.commit()

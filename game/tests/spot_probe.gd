@@ -93,7 +93,7 @@ func _process(_d: float) -> bool:
 		# Again every frame until it settles: tiles joining under a far spot bring its ground
 		# (collision) and the stitched route only now.
 		placed = _place(_spot)
-	if _world.ground_masks_pending() or _world.stream_status().downloading or _world.stream_busy() \
+	if _world.ground_masks_pending() or _world.stream_status().downloading or _world.stream_busy() or _world.ground_pending() \
 			or (not _spots.is_empty() and (_placed_frames < 2 * SETTLE or not placed and _placed_frames < PLACE_TIMEOUT)):
 		_frame = 0
 		return false

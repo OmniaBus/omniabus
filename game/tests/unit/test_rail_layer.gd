@@ -252,9 +252,13 @@ func test_sleeper_mesh_has_no_bottom() -> void:
 	assert_eq(mesh.get_aabb(), AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE), "unit cube")
 	var down := 0
 	var bad := 0
+	var smooth := 0
 	for i in range(0, verts.size(), 3):
 		down += 1 if normals[i].y < -0.5 else 0
 		var c := (verts[i + 1] - verts[i]).cross(verts[i + 2] - verts[i])
 		bad += 1 if c.dot(normals[i]) > 0.0 else 0
+		for k in 3:  # flat: every vertex normal is the face normal
+			smooth += 1 if absf(normals[i + k].dot(-c.normalized())) < 0.99 else 0
 	assert_eq(down, 0, "no face looks down")
 	assert_eq(bad, 0, "every face looks outwards")
+	assert_eq(smooth, 0, "flat shaded (no averaged corner normals)")
