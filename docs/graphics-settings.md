@@ -129,3 +129,8 @@ Before / after, UHD 630, 1920×1080, GPU ms (`tools/spot_probe.sh`; spots: rail 
 A trivial ground shader would reach ~56 ms (SSAO on) / ~40 ms (off) at the yard, High: of the
 ground's ~16 ms (with SSAO) ~5 remain. Screenshots before/after differ in < 0.6 % of the pixels
 (> 8/255), none on the ground near the bus.
+
+Memory: the coverage texture is RGBA8 with mip levels, ~5.3 bytes per 2 m cell against 1 byte of
+the R8 raster before: ~3.4 MB instead of ~0.64 MB per z14 tile, ~+70 MB of (shared) video memory
+for the 5×5 ring of a tile with hard surfaces everywhere. If that ever matters: a compressed format
+or fewer cells for the far mip levels.

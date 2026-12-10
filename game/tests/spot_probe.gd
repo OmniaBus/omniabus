@@ -333,12 +333,13 @@ func _apply(v: String) -> void:
 			m.render_priority = int(v.substr(9))
 	elif v.begins_with("shader:"):
 		var shader := load(v.substr(7)) as Shader
-		var ground := "res://shaders/lit_surface.gdshader"
-		for gi in _geometry():
-			var m := (gi as GeometryInstance3D).material_override as ShaderMaterial
-			if m != null and m.shader != null and m.shader.resource_path == ground:
+		if shader == null:
+			push_error("spot probe: %s is not a shader, variant skipped" % v.substr(7))
+			return
+		for m: ShaderMaterial in _ground_materials():
+			if not _swapped.any(func(ms: Array) -> bool: return ms[0] == m):
 				_swapped.append([m, m.shader])
-				m.shader = shader
+			m.shader = shader
 	elif v.begins_with("preset:"):
 		_game.settings.merge(_game.PRESETS[v.substr(7)], true)
 	elif v.begins_with("set:"):
@@ -366,12 +367,16 @@ func _apply(v: String) -> void:
 	_apply_settings()
 
 
-## The ShaderMaterials of the scene that use the ground shader (each once).
+## The ShaderMaterials of the scene that use the ground shader (each once), also those a
+## shader: variant has swapped to another one (so "shader:…+priority:…" reaches them).
 func _ground_materials() -> Array:
 	var out := []
 	for gi in _geometry():
 		var m := (gi as GeometryInstance3D).material_override as ShaderMaterial
-		if m != null and m.shader != null and m.shader.resource_path == "res://shaders/lit_surface.gdshader" and not m in out:
+		if m == null or m in out:
+			continue
+		if (m.shader != null and m.shader.resource_path == "res://shaders/lit_surface.gdshader") \
+				or _swapped.any(func(ms: Array) -> bool: return ms[0] == m):
 			out.append(m)
 	return out
 

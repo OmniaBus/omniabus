@@ -63,13 +63,6 @@ static func type_lut(palette: Array) -> PackedFloat32Array:
 	return out
 
 
-## R8 image of palette indices (row 0 = min_z) from a checked raster; null if `problem` is not "".
-static func make_image(meta: Dictionary, bytes: PackedByteArray, terrain: Dictionary) -> Image:
-	if problem(meta, bytes, terrain) != "":
-		return null
-	return Image.create_from_data(int(meta.width), int(meta.depth), false, Image.FORMAT_R8, bytes)
-
-
 ## Coverage texture of the hard types from a checked raster (null if `problem` is not ""): RGBA8,
 ## channel k = 1 where the cell is of type k + 1 (paved, paving, gravel, sand), mipmapped. The ground
 ## shader reads it filtered: the largest channel is the type near by, the channels weight the
@@ -84,16 +77,6 @@ static func cover_image(meta: Dictionary, bytes: PackedByteArray, terrain: Dicti
 		TerrainBuilder.surface_cover(bytes, types))
 	img.generate_mipmaps()
 	return img
-
-
-## Type of the cell holding tile-local (x, z) (outside the raster: grass); for tests and tools.
-static func type_at(img: Image, meta: Dictionary, x: float, z: float) -> int:
-	var cx := floori((x - float(meta.min_x)) / float(meta.spacing))
-	var cz := floori((z - float(meta.min_z)) / float(meta.spacing))
-	if cx < 0 or cz < 0 or cx >= img.get_width() or cz >= img.get_height():
-		return Type.GRASS
-	var idx := int(img.get_pixel(cx, cz).r * 255.0 + 0.5)
-	return int(type_lut(meta.palette)[idx]) if idx < MAX_PALETTE else Type.GRASS
 
 
 ## Look of every type (index = Type; grass keeps the terrain material's own look): sRGB tint,

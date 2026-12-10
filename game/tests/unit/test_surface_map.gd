@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Hard ground surfaces (world/surface_map.gd, contract/ground): palette names, checks of the
-## `surface` meta and the R8 type image.
+## `surface` meta and the coverage texture.
 
 const SurfaceMap := preload("res://world/surface_map.gd")
 const T := SurfaceMap.Type
@@ -32,24 +32,6 @@ func test_lut_maps_every_index() -> void:
 	assert_eq(lut.size(), SurfaceMap.MAX_PALETTE)
 	assert_eq(lut.slice(0, 5), PackedFloat32Array([T.GRASS, T.PAVED, T.GRASS, T.SAND, T.GRASS]))
 	assert_eq(SurfaceMap.type_lut(range(40).map(func(_i: int) -> String: return "paved")).size(), SurfaceMap.MAX_PALETTE)
-
-
-func test_image_applies_the_palette() -> void:
-	var meta := _meta(["grass", "paved", "lava", "gravel"])
-	var raster := PackedByteArray([0, 1, 2, 3, 3, 3, 1, 0, 9, 1, 1, 1])  # 9: beyond the palette
-	var img := SurfaceMap.make_image(meta, raster, TERRAIN)
-	assert_true(img != null, "image made")
-	assert_eq(img.get_format(), Image.FORMAT_R8)
-	assert_eq(img.get_data(), raster, "palette indices are kept as they are")
-	assert_eq(img.get_width(), 4)
-	assert_eq(img.get_height(), 3)
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -5.0), T.GRASS, "cell (0,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -7.0, -5.0), T.PAVED, "cell (1,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -5.0, -5.0), T.GRASS, "unknown name")
-	assert_eq(SurfaceMap.type_at(img, meta, -3.0, -5.0), T.GRAVEL, "cell (3,0)")
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -3.0), T.GRAVEL, "row 1 starts at min_z + spacing")
-	assert_eq(SurfaceMap.type_at(img, meta, -9.0, -1.0), T.GRASS, "index beyond the palette")
-	assert_eq(SurfaceMap.type_at(img, meta, 99.0, 0.0), T.GRASS, "outside the raster")
 
 
 func test_cover_image_has_one_channel_per_hard_type() -> void:
@@ -91,4 +73,4 @@ func test_problems() -> void:
 	var big := ok.duplicate()
 	big.palette = range(SurfaceMap.MAX_PALETTE + 1).map(func(_i: int) -> String: return "paved")
 	assert_true(SurfaceMap.problem(big, four, TERRAIN) != "", "palette too long")
-	assert_true(SurfaceMap.make_image(big, four, TERRAIN) == null, "no image from a bad meta")
+	assert_true(SurfaceMap.cover_image(big, four, TERRAIN) == null, "no image from a bad meta")
