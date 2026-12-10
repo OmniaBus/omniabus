@@ -93,3 +93,39 @@ largest cost: hiding the terrain saved ~23 ms, a trivial shader as much (geometr
 fragment code a second time, so SSAO cost 20–33 ms here instead of the ~10 ms elsewhere. All rail
 geometry together (ballast, rails, sleepers, wires, masts) cost ~5 ms; shorter rail and sleeper
 ranges saved ~1.5 ms but lost the track lines of the distant yard.
+
+### Cheaper ground shader (GROUND-PERF)
+
+What the ground shader costs and why (UHD 630, Mesa): with SSAO the normal/roughness prepass
+compiles the ground's fragment code without the colour-only parts, but everything that feeds
+`ROUGHNESS` and `NORMAL` (noise, surface type, both colour fetches through the roughness, normal
+map, road mask, cover map) runs again — ~1040 instructions and 57 memory sends against 88 and 4 of
+a trivial shader. It runs once per pixel (not per MSAA sample), but it *builds* the depth: every
+ground fragment behind something drawn later was shaded as well.
+
+Changes: the hard surfaces are one filtered fetch of a mipmapped per-tile coverage texture
+(`SurfaceMap.cover_image`, channel per type; before: 4 `texelFetch` + a palette lookup near by and
+16 more far away for the averaged colour), the looks are picked by constant indices (no per-pixel
+uniform-array indexing), the second texture scale is fetched only where the noise blends it in,
+the road-mask edge code is skipped once its bands have faded, and the ground materials are drawn
+after everything standing on them (`TileWorld.GROUND_PRIORITY`, ~3 ms here with SSAO).
+Tried without measurable gain (reverted): fading out the normal map beyond 40–120 m, roughness
+without the colour texture, implicit instead of explicit texture gradients. Anisotropic filtering
+on all ground textures costs ~4.7 ms, but without it the ground blurs at grazing angles (kept).
+
+Before / after, UHD 630, 1920×1080, GPU ms (`tools/spot_probe.sh`; spots: rail yard =
+`SPOT_AT=-436,352,200`, city = Hbf line 77 start, countryside = Jäger im Tal, line 38
+`OMNIABUS_START=line:r1148642/1148636`; another session loaded the CPU, so ±2–3 ms):
+
+| spot | preset | SSAO on (preset) | SSAO off |
+|------|--------|-----------------:|---------:|
+| rail yard | High | 68.0 / 69.5 → 60.9 / 60.0 | 46.3 / 50.4 → 44.3 / 43.4 |
+| rail yard | Ultra | 80.1 / 78.2 → 72.2 | 58.2 / 57.4 → 55.5 |
+| city (Hbf) | High | 65.8 → 59.3 | 46.2 → 43.2 |
+| city (Hbf) | Ultra | 72.8 → 63.6 | 50.3 → 47.0 |
+| countryside | High | 81.3 → 70.9 | 56.6 → 58.4 |
+| countryside | Ultra | 99.5 → 78.1 | 64.1 → 60.9 |
+
+A trivial ground shader would reach ~56 ms (SSAO on) / ~40 ms (off) at the yard, High: of the
+ground's ~16 ms (with SSAO) ~5 remain. Screenshots before/after differ in < 0.6 % of the pixels
+(> 8/255), none on the ground near the bus.

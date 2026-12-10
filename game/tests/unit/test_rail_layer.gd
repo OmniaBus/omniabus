@@ -103,6 +103,11 @@ func test_materials_and_ranges() -> void:
 	assert_eq((inset.material_override as ShaderMaterial).shader.resource_path, "res://shaders/rail_inset.gdshader")
 	assert_eq(inset.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	assert_eq(inset.visibility_range_end, RailLayer.RANGES.rail_inset)
+	var ballast := _rail(world, WEST).find_children("rail_ballast_*", "MeshInstance3D", false, false)
+	assert_true(not ballast.is_empty(), "the fixture has ballast")
+	for mi: MeshInstance3D in ballast:
+		assert_eq((mi.material_override as ShaderMaterial).render_priority, world.GROUND_PRIORITY,
+			"ballast drawn late like the ground")
 	var wires := _rail(world, WEST).find_children("rail_wires_*", "MeshInstance3D", false, false)[0] as MeshInstance3D
 	assert_eq((wires.material_override as ShaderMaterial).shader.resource_path, "res://shaders/rail_wire.gdshader")
 	var poles := _rail(world, WEST).find_children("rail_poles_*", "MultiMeshInstance3D", false, false)[0] as MultiMeshInstance3D

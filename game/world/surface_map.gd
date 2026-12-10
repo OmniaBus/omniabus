@@ -1,9 +1,9 @@
 extends RefCounted
 ## Hard ground surfaces (tile part `surface.bin`, contract/ground, docs/formats/tile-v0.md): a
 ## raster of 2 m cells over the tile, one palette index per cell naming the surface of the free
-## ground. The tile states the semantics, the game decides the look. The raster becomes an R8
-## texture of palette indices, sampled nearest by `lit_surface.gdshader`, which maps them to
-## surface types with the lookup table of `type_lut` (no per-cell work on the CPU). Unknown
+## ground. The tile states the semantics, the game decides the look. The raster becomes a
+## mipmapped RGBA coverage texture of the hard types (`cover_image`), read filtered by
+## `lit_surface.gdshader` (one fetch gives the type near by and the averaged look far away). Unknown
 ## names, indices beyond the palette and a missing part all mean grass, the look the ground had
 ## before the part existed.
 
@@ -68,6 +68,22 @@ static func make_image(meta: Dictionary, bytes: PackedByteArray, terrain: Dictio
 	if problem(meta, bytes, terrain) != "":
 		return null
 	return Image.create_from_data(int(meta.width), int(meta.depth), false, Image.FORMAT_R8, bytes)
+
+
+## Coverage texture of the hard types from a checked raster (null if `problem` is not ""): RGBA8,
+## channel k = 1 where the cell is of type k + 1 (paved, paving, gravel, sand), mipmapped. The ground
+## shader reads it filtered: the largest channel is the type near by, the channels weight the
+## looks far away. Built in C++ (TerrainBuilder.surface_cover). Worker-thread safe.
+static func cover_image(meta: Dictionary, bytes: PackedByteArray, terrain: Dictionary) -> Image:
+	if problem(meta, bytes, terrain) != "":
+		return null
+	var types := PackedByteArray()
+	for t: float in type_lut(meta.palette):
+		types.append(int(t))
+	var img := Image.create_from_data(int(meta.width), int(meta.depth), false, Image.FORMAT_RGBA8,
+		TerrainBuilder.surface_cover(bytes, types))
+	img.generate_mipmaps()
+	return img
 
 
 ## Type of the cell holding tile-local (x, z) (outside the raster: grass); for tests and tools.

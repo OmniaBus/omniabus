@@ -86,6 +86,7 @@ void fragment() {
 
 	// Surface type of the ground here (0 = the material's own look, i.e. grass).
 	int hard = 0;
+	vec4 hard_cover = vec4(0.0);  // coverage of the hard types here (ground_surface.gdshaderinc)
 	// Derivatives are taken here, in uniform control flow (they are undefined inside branches
 	// that neighbouring pixels do not all take, e.g. at the borders between surface types).
 	vec2 su_dx = dFdx(surface_uv);
@@ -93,7 +94,10 @@ void fragment() {
 	vec2 p_dx = dFdx(p);  // also for the edge and puddle code below, whose branches vary per pixel
 	vec2 p_dy = dFdy(p);  // where the surface type changes
 	if (surface_rect.z > 0.0) {
-		hard = hard_type_smooth(surface_uv, (texture(ground_noise, p / 9.0).r - 0.5) * vec2(1.4, 1.0));
+		// Borders wobble by up to ~0.7 m with a fine noise.
+		vec2 wobble = (texture(ground_noise, p / 9.0).r - 0.5) * vec2(1.4, 1.0) * surface_rect.zw;
+		hard_cover = textureGrad(surface_cover, surface_uv + wobble, su_dx, su_dy);
+		hard = hard_type_of(hard_cover);
 	}
 	float l_macro = macro_amount;
 	float l_tile = tile_size;
@@ -108,19 +112,25 @@ void fragment() {
 	int l_snow_mode = snow_mode;
 	float l_lamp = lamp_strength;
 	int l_edge = edge_mode;
+	vec3 hard_tint = vec3(0.0);
 	if (hard > 0) {
-		l_macro = hard_colour[hard].a;
-		l_tile = hard_tex[hard].x;
-		l_mean = hard_mean[hard].rgb;
-		l_tex_rough = hard_mean[hard].a;
-		l_nstrength = hard_tex[hard].y;
-		l_detail = hard_tex[hard].z;
-		l_rotate = hard_tex[hard].w > 0.5;
-		l_wet = hard_wet[hard].x;
-		l_puddle = hard_wet[hard].y;
-		l_snow_from = hard_wet[hard].z;
+		vec4 colour = hard_pick(hard, hard_colour[1], hard_colour[2], hard_colour[3], hard_colour[4]);
+		vec4 mean = hard_pick(hard, hard_mean[1], hard_mean[2], hard_mean[3], hard_mean[4]);
+		vec4 tex = hard_pick(hard, hard_tex[1], hard_tex[2], hard_tex[3], hard_tex[4]);
+		vec4 wet = hard_pick(hard, hard_wet[1], hard_wet[2], hard_wet[3], hard_wet[4]);
+		hard_tint = colour.rgb;
+		l_macro = colour.a;
+		l_tile = tex.x;
+		l_mean = mean.rgb;
+		l_tex_rough = mean.a;
+		l_nstrength = tex.y;
+		l_detail = tex.z;
+		l_rotate = tex.w > 0.5;
+		l_wet = wet.x;
+		l_puddle = wet.y;
+		l_snow_from = wet.z;
 		l_snow_mode = 0;  // generic: white from the cover level of the surface
-		l_lamp = hard_wet[hard].w;
+		l_lamp = wet.w;
 		l_edge = 0;
 	}
 
@@ -138,21 +148,13 @@ void fragment() {
 	if (surface_rect.z > 0.0) {
 		vec3 grass_base = base;
 		if (hard > 0) {
-			base = hard_colour[hard].rgb;  // no seasonal hue on hard ground
+			base = hard_tint;  // no seasonal hue on hard ground
 			green = 0.0;
 		}
-		// Far away the 2 m cells are smaller than a pixel and would flicker: average a few
-		// taps over the pixel's footprint instead.
+		// Far away the 2 m cells are smaller than a pixel and would flicker: the mip levels of the
+		// coverage average them over the pixel's footprint.
 		float far_hard = smoothstep(70.0, 140.0, dist);
-		if (far_hard > 0.0) {
-			vec3 sum = vec3(0.0);
-			for (int i = 0; i < 4; i++) {
-				vec2 o = vec2(i % 2 == 0 ? -0.3 : 0.3, i < 2 ? -0.1 : 0.1);
-				int t = hard_type_smooth(surface_uv + su_dx * o.x + su_dy * o.y, vec2(0.0));
-				sum += t > 0 ? hard_colour[t].rgb : grass_base;
-			}
-			base = mix(base, sum * 0.25, far_hard);
-		}
+		base = mix(base, hard_average_colour(hard_cover, grass_base), far_hard);
 	}
 	base *= 1.0 + l_macro * variation;
 
@@ -174,11 +176,18 @@ void fragment() {
 		vec2 dy = p_dy / l_tile;
 		vec2 dx2 = rot * p_dx / (l_tile * 3.7);
 		vec2 dy2 = rot * p_dy / (l_tile * 3.7);
+		// The second scale only where the noise blends it in (w > 0: about half of the ground).
 		vec3 tex;
 		if (hard > 0) {
-			tex = mix(hard_albedo_fetch(hard, uv, dx, dy), hard_albedo_fetch(hard, uv2, dx2, dy2), w * 0.7);
+			tex = hard_albedo_fetch(hard, uv, dx, dy);
+			if (w > 0.0) {
+				tex = mix(tex, hard_albedo_fetch(hard, uv2, dx2, dy2), w * 0.7);
+			}
 		} else {
-			tex = mix(textureGrad(albedo_tex, uv, dx, dy).rgb, textureGrad(albedo_tex, uv2, dx2, dy2).rgb, w * 0.7);
+			tex = textureGrad(albedo_tex, uv, dx, dy).rgb;
+			if (w > 0.0) {
+				tex = mix(tex, textureGrad(albedo_tex, uv2, dx2, dy2).rgb, w * 0.7);
+			}
 		}
 		// Detail ~1 on average, so the material/ground colour is kept: mostly the brightness
 		// variation of the texture, with a little of its own hue.
@@ -215,10 +224,12 @@ void fragment() {
 	// road mask leaves covered places out, so roads there skip the edge effects.
 	vec4 covered = cover_at(world_pos);
 	float under = under_cover(world_pos, covered);
-	if (l_edge != 0 && road_mask_rect.z > 0.0 && !(l_edge == 2 && under > 0.5)) {
+	// Footprint of the pixel in road-mask levels: the edge bands fade out by level 4.5 (below).
+	float mask_lod = log2(max(length(p_dx), length(p_dy)) / road_mask_texel);
+	if (l_edge != 0 && road_mask_rect.z > 0.0 && !(l_edge == 2 && under > 0.5) && mask_lod < 4.5) {
 		vec2 muv = (p - road_mask_rect.xy) * road_mask_rect.zw;
 		// Never sharper than the pixel footprint, so distant edges don't shimmer.
-		float lod = log2(max(length(p_dx), length(p_dy)) / road_mask_texel);
+		float lod = mask_lod;
 		vec2 near_mask = textureLod(road_mask, muv, max(lod, 0.6)).rg;  // ~1 m falloff
 		vec2 wide_mask = textureLod(road_mask, muv, max(lod, 2.0)).rg;  // ~4 m falloff
 		// Thresholds hold for the sharp levels only: fade the narrow bands out once the

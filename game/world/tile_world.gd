@@ -12,6 +12,12 @@ const GROUNDCOVER_ENCODING := "uint8"
 const LAMP_RECORD := 13  # floats per lamp in lamps.bin
 const GroundCover := preload("res://world/ground_cover.gd")
 const SurfaceMap := preload("res://world/surface_map.gd")
+## render_priority of the ground materials (lit_surface.gdshader): drawn after buildings, vehicles
+## and objects, so the depth they leave rejects the ground hidden behind them before it is shaded.
+## With SSAO the normal/roughness prepass runs the whole ground shader and builds the depth itself:
+## drawn first, the ground was shaded wherever anything stood in front of it (~3-5 ms at the
+## Linz rail yard on a UHD 630). rail_layer.gd uses the same value for its ballast and bed.
+const GROUND_PRIORITY := 1
 const GroundMask := preload("res://world/ground_mask.gd")
 const Water := preload("res://world/water.gd")
 const GROUND_MASK_MARGIN := 30.0  # m around a tile: its ground mask also shows the neighbours' roads
@@ -783,20 +789,20 @@ func _terrain_material_of(node: Node3D) -> ShaderMaterial:
 	return node.get_meta("terrain_material", _materials.terrain)
 
 
-## Surface raster of the tile (optional part surface.bin, contract/ground) as an R8 texture of
-## surface types: {texture, types, rect} for _apply_surface_map, {} without one. Anything wrong
-## with it: grass, as before. Worker-thread safe.
+## Surface raster of the tile (optional part surface.bin, contract/ground) as a mipmapped coverage
+## texture of the hard surface types (SurfaceMap.cover_image): {texture, rect} for
+## _apply_surface_map, {} without one. Anything wrong with it: grass, as before. Worker-thread safe.
 func _surface_map(id: String, meta: Dictionary) -> Dictionary:
 	if not region.has_part(id, "surface.bin") or OS.has_environment("OMNIABUS_DEBUG_NO_SURFACE"):
 		return {}
 	var s: Variant = meta.get("surface")
 	var bytes := region.part(id, "surface.bin")
-	var img := SurfaceMap.make_image(s, bytes, meta.terrain) if s is Dictionary else null
+	var img := SurfaceMap.cover_image(s, bytes, meta.terrain) if s is Dictionary else null
 	if img == null:
 		push_warning("tile %s: surface raster ignored: %s" % [id, SurfaceMap.problem(s, bytes, meta.terrain)])
 		return {}
 	var spacing := float(s.spacing)
-	return {"texture": ImageTexture.create_from_image(img), "types": SurfaceMap.type_lut(s.palette),
+	return {"texture": ImageTexture.create_from_image(img),
 		"rect": Vector4(float(s.min_x), float(s.min_z), 1.0 / (img.get_width() * spacing), 1.0 / (img.get_height() * spacing))}
 
 
@@ -809,8 +815,7 @@ func _apply_surface_map(node: Node3D, surface: Dictionary) -> void:
 	var m := (_materials.terrain as ShaderMaterial).duplicate() as ShaderMaterial
 	for k: String in _surface_look:
 		m.set_shader_parameter(k, _surface_look[k])
-	m.set_shader_parameter("surface_map", surface.texture)
-	m.set_shader_parameter("surface_type", surface.types)
+	m.set_shader_parameter("surface_cover", surface.texture)
 	m.set_shader_parameter("surface_from_world", Projection(node.global_transform.affine_inverse()))
 	m.set_shader_parameter("surface_rect", surface.rect)
 	node.set_meta("terrain_material", m)
@@ -1852,6 +1857,7 @@ func _texture(m: ShaderMaterial, name: String, tile_size: float, mean: Vector3, 
 func _surface(shader: Shader, colour: Color, vertex_rgb: bool, roughness: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = shader
+	m.render_priority = GROUND_PRIORITY
 	m.set_shader_parameter("albedo_color", colour)  # source_color: Godot converts sRGB itself
 	m.set_shader_parameter("use_vertex_rgb", vertex_rgb)
 	m.set_shader_parameter("roughness_value", roughness)

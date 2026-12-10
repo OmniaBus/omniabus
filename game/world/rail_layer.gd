@@ -77,6 +77,7 @@ func _dress(gi: GeometryInstance3D, layer: String) -> void:
 static func _ground(texture: String, colour: Color, tile_size: float, mean: Vector3, roughness: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://shaders/lit_surface.gdshader")
+	m.render_priority = 1  # drawn after what stands on it, like the tile's ground (TileWorld.GROUND_PRIORITY)
 	m.set_shader_parameter("albedo_color", colour)
 	m.set_shader_parameter("roughness_value", 0.9)
 	m.set_shader_parameter("lamp_strength", 0.0)  # no baked lamp glow in the rail meshes

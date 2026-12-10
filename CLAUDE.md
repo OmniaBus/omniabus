@@ -206,8 +206,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps
   (gravel/soil shipped that way: ~8 ms in a sand/gravel view; `test_texture_imports.gd` guards it).
-  SSAO runs a normal/roughness prepass with the full material fragment code: ground shader cost
-  counts twice with SSAO on (`docs/graphics-settings.md`, ground-heavy views).
+  SSAO runs a normal/roughness prepass with everything that feeds ROUGHNESS/NORMAL: ground shader cost
+  counts twice with SSAO on, and that prepass builds the depth, so the ground materials are drawn last
+  (`TileWorld.GROUND_PRIORITY`; `docs/graphics-settings.md`, ground-heavy views). Hard surfaces = one
+  filtered fetch of a mipmapped per-tile RGBA coverage texture (`SurfaceMap.cover_image`, C++
+  `TerrainBuilder.surface_cover`). `spot_probe.sh` variants `shader:<res path>` / `priority:<n>` / `a+b`
+  compare shader versions in one run (machine load skews separate runs by ±3 ms).
   Ground surfaces (`shaders/lit_surface.gdshader`) sample in world space at two rotated scales
   (anti-tiling), vary at large scale with `world/ground_noise.tres` (meadow patches; texture
   contrast fades beyond ~40–260 m) and use a top-down road mask (`world/ground_mask.gd`, rendered

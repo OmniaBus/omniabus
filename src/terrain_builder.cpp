@@ -13,6 +13,7 @@
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include "terrain/surface_cover.h"
 #include "terrain/terrain_mesher.h"
 
 using namespace godot;
@@ -46,6 +47,19 @@ void TerrainBuilder::_bind_methods() {
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("check_grid", "terrain"), &TerrainBuilder::check_grid);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("flat_normals", "vertices", "indices"),
 			&TerrainBuilder::flat_normals);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("surface_cover", "cells", "types"),
+			&TerrainBuilder::surface_cover);
+}
+
+PackedByteArray TerrainBuilder::surface_cover(const PackedByteArray &cells, const PackedByteArray &types) {
+	const std::vector<uint8_t> c = ot::surface_cover(cells.ptr(), static_cast<size_t>(cells.size()), types.ptr(),
+			static_cast<size_t>(types.size()));
+	PackedByteArray out;
+	out.resize(static_cast<int64_t>(c.size()));
+	if (!c.empty()) {
+		std::memcpy(out.ptrw(), c.data(), c.size());
+	}
+	return out;
 }
 
 PackedVector3Array TerrainBuilder::flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices) {
