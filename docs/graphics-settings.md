@@ -77,3 +77,19 @@ The opaque variant costs nothing (it hides the riverbed). The reflecting variant
 reads the depth and screen textures — with MSAA the depth resolve alone cost 2–4 ms, receiving sun
 shadows ~3 ms (water receives none) — so the presets use it only from High up.
 
+
+### Ground-heavy views (rail yard south of the Hbf, `tools/spot_probe.sh` with `SPOT_AT`)
+
+UHD 630, 1920×1080, High (= the maintainer's settings), two runs each, GPU ms:
+
+| | High | High, SSAO off | High, MSAA off | Medium |
+|-|-----:|------:|------:|------:|
+| gravel/soil textures without mipmaps (before) | 75.8 / 80.2 | 49.4 / 50.7 | 55.7 / 60.3 | 39.8 / 42.7 |
+| with mipmaps | 68.8 / 70.6 | 46.9 / 48.4 | 49.8 / 50.1 | 37.4 / 42.6 |
+
+Where the ground fills the lower half of the screen, the ground shader (`lit_surface`) is the
+largest cost: hiding the terrain saved ~23 ms, a trivial shader as much (geometry costs nothing).
+**SSAO doubles it**: with SSAO Forward+ renders a normal/roughness prepass that runs the material's
+fragment code a second time, so SSAO cost 20–33 ms here instead of the ~10 ms elsewhere. All rail
+geometry together (ballast, rails, sleepers, wires, masts) cost ~5 ms; shorter rail and sleeper
+ranges saved ~1.5 ms but lost the track lines of the distant yard.

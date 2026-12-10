@@ -204,7 +204,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (Testland catalogue `tests/unit/fixtures/catalogue_fixture.gd`).
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
-  maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps.
+  maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps
+  (gravel/soil shipped that way: ~8 ms in a sand/gravel view; `test_texture_imports.gd` guards it).
+  SSAO runs a normal/roughness prepass with the full material fragment code: ground shader cost
+  counts twice with SSAO on (`docs/graphics-settings.md`, ground-heavy views).
   Ground surfaces (`shaders/lit_surface.gdshader`) sample in world space at two rotated scales
   (anti-tiling), vary at large scale with `world/ground_noise.tres` (meadow patches; texture
   contrast fades beyond ~40–260 m) and use a top-down road mask (`world/ground_mask.gd`, rendered

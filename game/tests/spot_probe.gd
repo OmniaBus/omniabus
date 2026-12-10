@@ -6,7 +6,8 @@
 # OMNIABUS_SETTINGS) and changes one thing:
 #   preset:<name>          a whole preset
 #   set:<key>=<value>      one setting
-#   hide:<category>        hides one category of scene geometry (see _category)
+#   hide:<category>        hides one category of scene geometry (see _category); a trailing *
+#                          hides every category starting with the rest ("hide:Rail/*")
 #   lamps_off              street-lamp spot lights off
 # SPOT_VARIANTS="current,preset:low,…" picks the list (default: DEFAULT_VARIANTS + every category
 # found; "none" = no variants). SPOT_SHOTS=<dir> saves a screenshot per variant. Per variant it
@@ -15,6 +16,10 @@
 # SPOT_GLIDE=<m/s> then moves the bus along route 0 at that speed to its end (the region streams
 # as when driving; no physics, so no autopilot can get stuck) and prints the frame times every
 # 5 s: streaming and tile joins show up as frames over 50 ms.
+# SPOT_ROUTE_M=<m>[,<m>…] runs the variants at these distances along route 0 instead of the start
+# (the bus is frozen and set onto the route there, facing along it; streaming settles first).
+# SPOT_AT=<x>,<z>,<heading deg> instead puts it at a scene position (heading 0 = north, 90 = east)
+# on the ground below, e.g. a view the route does not pass. The scene frame is the start tile's.
 extends SceneTree
 
 const DEFAULT_VARIANTS := ["current", "preset:low", "preset:medium", "preset:high", "preset:ultra",
@@ -40,6 +45,10 @@ var _glide := 0.0  # m/s, 0 = no glide
 var _glide_d := 0.0  # m along route 0
 var _glide_acc := {}
 var _glide_started := false
+var _spots: Array = []  # m along route 0 (SPOT_ROUTE_M); empty = the start place
+var _spot := 0
+var _placed_frames := 0  # frames since the bus was put on the current spot
+var _at := Vector3.INF  # SPOT_AT: x, heading (deg), z
 
 
 func _initialize() -> void:
@@ -64,6 +73,15 @@ func _process(_d: float) -> bool:
 		bus.brake = 1.0
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 		_variants = _variant_list()
+		for m in OS.get_environment("SPOT_ROUTE_M").split(",", false):
+			_spots.append(float(m))
+		var at := OS.get_environment("SPOT_AT").split(",", false)
+		if at.size() == 3:
+			_spots = [-1.0]  # one spot, placed by _place()
+			_at = Vector3(float(at[0]), float(at[2]), float(at[1]))
+		if not _spots.is_empty():
+			_freeze_bus()
+			_place(0)
 		print("spot probe: %s, %s, %dx%d, settings %s" % [RenderingServer.get_video_adapter_name(),
 			_game.active_renderer(), root.size.x, root.size.y, _game.current_preset()])
 		_census()
@@ -71,7 +89,11 @@ func _process(_d: float) -> bool:
 	if _glide_started:
 		_glide_step(_d, dt)
 		return false
-	if _world.ground_masks_pending() or _world.stream_status().downloading:
+	_placed_frames += 1
+	if _placed_frames == SETTLE and not _spots.is_empty():
+		_place(_spot)  # again: the ground under a far spot has collision only now
+	if _world.ground_masks_pending() or _world.stream_status().downloading or _world.loading \
+			or (not _spots.is_empty() and _placed_frames < 2 * SETTLE):
 		_frame = 0
 		return false
 	if _v < 0:
@@ -95,7 +117,7 @@ func _process(_d: float) -> bool:
 		_report()
 		if not _shots.is_empty():
 			var img := root.get_texture().get_image()
-			img.save_png(_shots.path_join("%02d_%s.png" % [_v, String(_variants[_v]).replace(":", "_").replace("=", "-").replace("/", "-")]))
+			img.save_png(_shots.path_join("%s%02d_%s.png" % ["" if _spots.is_empty() or _at != Vector3.INF else "m%05.0f_" % _spots[_spot], _v, String(_variants[_v]).replace(":", "_").replace("=", "-").replace("/", "-")]))
 		_next()
 	return false
 
@@ -103,22 +125,8 @@ func _process(_d: float) -> bool:
 ## One glide frame: move the bus `delta` * speed along route 0 (re-read every frame: it grows and
 ## is re-stitched while tiles stream in), log every 5 s, quit at the end of the route.
 func _glide_step(delta: float, frame_ms: float) -> void:
-	var pts: Array = _world.tile.routes[0].points
-	var a := 0
-	var along := 0.0
 	_glide_d += _glide * delta
-	while a < pts.size() - 2:
-		var seg := Vector3(pts[a + 1][0] - pts[a][0], 0, pts[a + 1][2] - pts[a][2]).length()
-		if along + seg >= _glide_d:
-			break
-		along += seg
-		a += 1
-	var p0 := Vector3(pts[a][0], pts[a][1], pts[a][2])
-	var p1 := Vector3(pts[a + 1][0], pts[a + 1][1], pts[a + 1][2])
-	var seg_len := maxf(Vector2(p1.x - p0.x, p1.z - p0.z).length(), 0.001)
-	var at := p0.lerp(p1, clampf((_glide_d - along) / seg_len, 0.0, 1.0))
-	var bus: Node3D = _scene.get_node("Bus")
-	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-(p1.x - p0.x), -(p1.z - p0.z))), at + Vector3.UP * 0.5)
+	var end := _place_on_route(_glide_d)
 	var vp := root.get_viewport_rid()
 	var g := _glide_acc
 	if g.is_empty():
@@ -129,7 +137,6 @@ func _glide_step(delta: float, frame_ms: float) -> void:
 	g.slow += 1 if frame_ms > 50.0 else 0
 	g.gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 	g.phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
-	var end := a >= pts.size() - 2 and _glide_d >= along + seg_len
 	if Time.get_ticks_usec() - int(g.start) >= 5000000 or end:
 		var st: Dictionary = _world.stream_status()
 		print("glide %5.0f m  %5.1f fps  frame mean %5.1f max %6.1f ms  >50 ms %3d  gpu %5.1f  phys %4.1f  tiles %d%s" % [
@@ -140,6 +147,46 @@ func _glide_step(delta: float, frame_ms: float) -> void:
 	if end and str(_world.tile.routes[0].get("end", "end")) != "open":
 		print("glide: end of the route")
 		quit()
+
+
+## Puts the bus `d` m along route 0 (re-read every call: it grows and is re-stitched while tiles
+## stream in), facing along it. True at the end of the route.
+func _place_on_route(d: float) -> bool:
+	var pts: Array = _world.tile.routes[0].points
+	var a := 0
+	var along := 0.0
+	while a < pts.size() - 2:
+		var seg := Vector3(pts[a + 1][0] - pts[a][0], 0, pts[a + 1][2] - pts[a][2]).length()
+		if along + seg >= d:
+			break
+		along += seg
+		a += 1
+	var p0 := Vector3(pts[a][0], pts[a][1], pts[a][2])
+	var p1 := Vector3(pts[a + 1][0], pts[a + 1][1], pts[a + 1][2])
+	var seg_len := maxf(Vector2(p1.x - p0.x, p1.z - p0.z).length(), 0.001)
+	var at := p0.lerp(p1, clampf((d - along) / seg_len, 0.0, 1.0))
+	var bus: Node3D = _scene.get_node("Bus")
+	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-(p1.x - p0.x), -(p1.z - p0.z))), at + Vector3.UP * 0.5)
+	return a >= pts.size() - 2 and d >= along + seg_len
+
+
+func _place(i: int) -> void:
+	if _at == Vector3.INF:
+		_place_on_route(_spots[i])
+		return
+	var space := (_scene as Node3D).get_world_3d().direct_space_state
+	var bus: Node3D = _scene.get_node("Bus")
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(_at.x, 3000.0, _at.z),
+			Vector3(_at.x, -1000.0, _at.z), 0xFFFFFFFF, [bus.get_rid()]))
+	var y: float = hit.position.y if not hit.is_empty() else bus.global_position.y
+	var h := deg_to_rad(_at.y)
+	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-sin(h), cos(h))), Vector3(_at.x, y + 0.5, _at.z))
+
+
+func _freeze_bus() -> void:
+	var bus: RigidBody3D = _scene.get_node("Bus")
+	bus.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	bus.freeze = true
 
 
 func _add(key: String, value: float) -> void:
@@ -223,14 +270,20 @@ func _next() -> void:
 	_v += 1
 	_frame = 0
 	_acc = {}
+	if _v >= _variants.size() and _spot + 1 < _spots.size():
+		_summary()
+		_rows.clear()
+		_spot += 1
+		_v = -1
+		_placed_frames = 0
+		_place(_spot)
+		return
 	if _v >= _variants.size():
 		_summary()
 		_glide = float(OS.get_environment("SPOT_GLIDE"))
 		if _glide > 0.0:
 			_glide_started = true
-			var bus: RigidBody3D = _scene.get_node("Bus")
-			bus.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
-			bus.freeze = true
+			_freeze_bus()
 			print("glide along %s at %.1f m/s" % [_world.tile.routes[0].get("name", "route 0"), _glide])
 			return
 		quit()
@@ -260,8 +313,11 @@ func _apply(v: String) -> void:
 			_: _game.settings[kv[0]] = kv[1]
 	elif v.begins_with("hide:"):
 		var cat := v.substr(5)
+		var prefix := cat.ends_with("*")
+		cat = cat.trim_suffix("*")
 		for gi in _geometry():
-			if _category(gi) == cat and gi.visible:
+			var c := _category(gi)
+			if (c.begins_with(cat) if prefix else c == cat) and gi.visible:
 				gi.visible = false
 				_hidden.append(gi)
 	elif v == "lamps_off":
@@ -282,7 +338,7 @@ func _report() -> void:
 	var r := {}
 	for k in _acc:
 		r[k] = _acc[k] / n
-	r.name = _variants[_v]
+	r.name = ("@%.0f " % _spots[_spot] if not _spots.is_empty() and _at == Vector3.INF else "") + String(_variants[_v])
 	_rows.append(r)
 	print("%-26s frame %6.1f ms (%5.1f fps)  cpu %5.1f  gpu %6.1f  proc %5.1f  phys %5.1f | color %5.0f draws %6.0f k prims %5.0f objs | shadow %5.0f draws %6.0f k prims %5.0f objs" % [
 		r.name, r.frame, 1000.0 / r.frame, r.cpu, r.gpu, r.process, r.physics,
