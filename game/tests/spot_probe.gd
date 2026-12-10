@@ -27,6 +27,7 @@ const DEFAULT_VARIANTS := ["current", "preset:low", "preset:medium", "preset:hig
 	"set:render_scale=0.75", "set:view_distance=1200", "set:tree_quality=0", "set:terrain_quality=0",
 	"set:water_quality=0", "lamps_off"]
 const SETTLE := 45  # frames after a change before measuring
+const PLACE_TIMEOUT := 1200  # frames a spot may wait for ground below it
 const MEASURE := 120
 
 var _scene: Node
@@ -72,7 +73,6 @@ func _process(_d: float) -> bool:
 		bus.external_control = true
 		bus.brake = 1.0
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
-		_variants = _variant_list()
 		for m in OS.get_environment("SPOT_ROUTE_M").split(",", false):
 			_spots.append(float(m))
 		var at := OS.get_environment("SPOT_AT").split(",", false)
@@ -81,22 +81,28 @@ func _process(_d: float) -> bool:
 			_at = Vector3(float(at[0]), float(at[2]), float(at[1]))
 		if not _spots.is_empty():
 			_freeze_bus()
-			_place(0)
 		print("spot probe: %s, %s, %dx%d, settings %s" % [RenderingServer.get_video_adapter_name(),
 			_game.active_renderer(), root.size.x, root.size.y, _game.current_preset()])
-		_census()
 		return false
 	if _glide_started:
 		_glide_step(_d, dt)
 		return false
 	_placed_frames += 1
-	if _placed_frames == SETTLE and not _spots.is_empty():
-		_place(_spot)  # again: the ground under a far spot has collision only now
-	if _world.ground_masks_pending() or _world.stream_status().downloading or _world.loading \
-			or (not _spots.is_empty() and _placed_frames < 2 * SETTLE):
+	var placed := true
+	if not _spots.is_empty() and _v < 0:
+		# Again every frame until it settles: tiles joining under a far spot bring its ground
+		# (collision) and the stitched route only now.
+		placed = _place(_spot)
+	if _world.ground_masks_pending() or _world.stream_status().downloading or _world.stream_busy() \
+			or (not _spots.is_empty() and (_placed_frames < 2 * SETTLE or not placed and _placed_frames < PLACE_TIMEOUT)):
 		_frame = 0
 		return false
 	if _v < 0:
+		if not placed:
+			push_warning("spot probe: no ground below SPOT_AT %s after %d frames, the bus keeps its height" % [_at, PLACE_TIMEOUT])
+		# The census and the default hide: list from where the bus stands now (each spot).
+		_variants = _variant_list()
+		_census()
 		_next()
 		return false
 	_frame += 1
@@ -170,17 +176,19 @@ func _place_on_route(d: float) -> bool:
 	return a >= pts.size() - 2 and d >= along + seg_len
 
 
-func _place(i: int) -> void:
+## Puts the bus on spot `i`; false if SPOT_AT found no ground below (it keeps its height).
+func _place(i: int) -> bool:
 	if _at == Vector3.INF:
 		_place_on_route(_spots[i])
-		return
+		return true
 	var space := (_scene as Node3D).get_world_3d().direct_space_state
 	var bus: Node3D = _scene.get_node("Bus")
 	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(_at.x, 3000.0, _at.z),
 			Vector3(_at.x, -1000.0, _at.z), 0xFFFFFFFF, [bus.get_rid()]))
-	var y: float = hit.position.y if not hit.is_empty() else bus.global_position.y
+	var y: float = hit.position.y + 0.5 if not hit.is_empty() else bus.global_position.y
 	var h := deg_to_rad(_at.y)
-	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-sin(h), cos(h))), Vector3(_at.x, y + 0.5, _at.z))
+	bus.global_transform = Transform3D(Basis(Vector3.UP, atan2(-sin(h), cos(h))), Vector3(_at.x, y, _at.z))
+	return not hit.is_empty()
 
 
 func _freeze_bus() -> void:
@@ -276,7 +284,6 @@ func _next() -> void:
 		_spot += 1
 		_v = -1
 		_placed_frames = 0
-		_place(_spot)
 		return
 	if _v >= _variants.size():
 		_summary()

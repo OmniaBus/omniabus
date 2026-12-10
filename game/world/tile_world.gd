@@ -2473,6 +2473,11 @@ func _update_missing() -> void:
 
 ## For the HUD (ADR 0019 §4.5): {downloading: bool, tiles, bytes, total_bytes, missing: int,
 ## missing_m: distance from the bus to the nearest missing tile (m, INF if none), inconsistent}.
+## True while streamed tiles are being built, joined or taken out (tools wait for it to settle).
+func stream_busy() -> bool:
+	return streaming and (not _building.is_empty() or not _build_queue.is_empty() or _ground_task >= 0 or _unload_pending)
+
+
 func stream_status() -> Dictionary:
 	var out := {"downloading": false, "tiles": 0, "bytes": 0, "total_bytes": 0, "missing": missing.size(), "missing_m": INF,
 		"inconsistent": route_inconsistent()}
