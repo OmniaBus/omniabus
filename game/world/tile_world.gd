@@ -2277,12 +2277,14 @@ func _stream_build_step() -> void:
 		_task = -1
 		_build_jobs = _finish_jobs(_prepared)
 		_prepared = {}
-		_hitch("finish jobs " + _building, t0)
+		if _hitch_log:
+			_hitch("finish jobs " + _building, t0)
 	while not _build_jobs.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_USEC:
 		var job: Array = _build_jobs.pop_front()
 		var tj := Time.get_ticks_usec()
 		var err: Error = (job[0] as Callable).call()
-		_hitch("join job '%s' %s" % [job[1], _building], tj)
+		if _hitch_log:
+			_hitch("join job '%s' %s" % [job[1], _building], tj)
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
 			_build_jobs.clear()
@@ -2296,7 +2298,8 @@ func _stream_build_step() -> void:
 		else:
 			var tj := Time.get_ticks_usec()
 			_tile_joined(joined)
-			_hitch("tile joined " + joined, tj)
+			if _hitch_log:
+				_hitch("tile joined " + joined, tj)
 		return
 	# Failed joins are taken out again only while no worker reads the region (tile list, lamps).
 	if not _cleanup.is_empty() and _task < 0 and _ground_task < 0:
@@ -2319,7 +2322,8 @@ func _stream_build_step() -> void:
 		var ta := Time.get_ticks_usec()
 		if region.add_tiles(store, [id]).is_empty():
 			return
-		ta = _hitch("region add tile " + id, ta)
+		if _hitch_log:
+			ta = _hitch("region add tile " + id, ta)
 		store.set_scene_set(_scene_tiles.keys() + [id])
 		store.used(id)
 		var records := _lamp_records(id)
@@ -2328,7 +2332,8 @@ func _stream_build_step() -> void:
 			_rebuild_lamps()
 			if _street_lights:
 				_street_lights.add_tile(id, _tile_lamps[id])
-			ta = _hitch("lamps " + id, ta)
+			if _hitch_log:
+				_hitch("lamps " + id, ta)
 		_building = id
 		_ground_focus = _ground_points()
 		_start_prepare(id)
@@ -2358,7 +2363,8 @@ func _unload_far() -> void:
 		return  # the next timer tick
 	var t := Time.get_ticks_usec()
 	_unload_tile(far[0])
-	_hitch("unload " + far[0], t)
+	if _hitch_log:
+		_hitch("unload " + far[0], t)
 	_unload_pending = far.size() > 1
 	var store: TileStore = get_node("/root/WorldSync").store()
 	store.promote_pending(_scene_tiles.keys())

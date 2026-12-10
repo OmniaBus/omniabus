@@ -110,6 +110,8 @@ var _save_timer: Timer
 var _shadow_level := 0  # last applied shadow atlas level (the server calls are skipped when unchanged)
 var _governor := QualityGovernor.new()
 var _measuring := false  # GPU time measurement of the root viewport switched on for the governor
+## A tool or test run (SceneTree --script) or headless: no automatic quality (set in _ready).
+var _tool_run := true
 
 ## Where the session starts (ADR 0019 §6): from the menus a store start ({kind: "line", line, cc,
 ## variant, ref, towards, name, region} or {kind: "tile", tile, fly}, StoreStart); for the synthetic
@@ -148,6 +150,7 @@ func _ready() -> void:
 	_save_timer.timeout.connect(save_settings)
 	add_child(_save_timer)
 	MenuStack.ensure_gamepad_actions()
+	_tool_run = get_tree().get_script() != null or DisplayServer.get_name() == "headless"
 	load_settings()
 	apply_display()
 	get_tree().node_added.connect(_on_node_added)
@@ -594,12 +597,7 @@ func to_menu() -> void:
 ## in the HUD. Off for tool and test runs (a SceneTree script) and while OMNIABUS_PRESET /
 ## OMNIABUS_SETTINGS hold graphics values: measurements must keep their settings.
 func _process(delta: float) -> void:
-	var scene := get_tree().current_scene
-	var world := scene.get_node_or_null("TileWorld") if scene else null
-	var active: bool = settings.auto_quality and world != null and not loading and not world.loading \
-		and not get_tree().paused and get_tree().get_script() == null and DisplayServer.get_name() != "headless" \
-		and not _env_original.keys().any(func(k): return PRESETS.low.has(k))
-	if not active:
+	if not auto_quality_active():
 		_governor.reset()
 		return
 	if not _measuring:  # stays on (the perf overlay uses it too); costs a timestamp query
@@ -610,9 +608,22 @@ func _process(delta: float) -> void:
 	if lower.is_empty():
 		return
 	apply_preset(lower, true)
-	var hud := scene.get_node_or_null("HUD")
+	var hud := get_tree().current_scene.get_node_or_null("HUD")
 	if hud and hud.has_method("show_notice"):
 		hud.show_notice(QualityGovernor.notice(PRESET_LABELS[lower], _governor.last_median_ms))
+
+
+## Whether the QualityGovernor runs now: auto_quality on, a world scene driven (loaded, not
+## paused), no tool run and no env override of a graphics value.
+func auto_quality_active() -> bool:
+	if not settings.auto_quality or loading or _tool_run or get_tree().paused:
+		return false
+	for key in _env_original:
+		if PRESETS.low.has(key):
+			return false
+	var scene := get_tree().current_scene
+	var world := scene.get_node_or_null("TileWorld") if scene else null
+	return world != null and not world.loading
 
 
 func _on_node_added(node: Node) -> void:

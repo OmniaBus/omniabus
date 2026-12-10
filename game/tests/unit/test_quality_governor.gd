@@ -57,3 +57,43 @@ func test_unmeasured_frames_and_reset() -> void:
 func test_notice_names_preset_and_time() -> void:
 	var t := QualityGovernor.notice("Mittel", 38.6)
 	assert_true(t.contains("Mittel") and t.contains("39 ms"), t)
+
+
+## Game.auto_quality_active: only while a loaded world is driven, never in tool runs, while paused
+## or under an env override of a graphics value.
+func test_game_runs_the_governor_only_while_driving() -> void:
+	var g := game()
+	var saved := {"auto": g.settings.auto_quality, "tool": g._tool_run, "env": g._env_original.duplicate(),
+		"scene": tree.current_scene}
+	var scene := Node.new()
+	var script := GDScript.new()
+	script.source_code = "extends Node\nvar loading := false\n"
+	script.reload()
+	var world: Node = script.new()
+	world.name = "TileWorld"
+	scene.add_child(world)
+	add_to_tree(scene)
+	tree.current_scene = scene
+	g.settings.auto_quality = true
+	g._env_original = {}
+	g._tool_run = false
+	assert_true(g.auto_quality_active(), "a loaded world")
+	world.loading = true
+	assert_false(g.auto_quality_active(), "world still loading")
+	world.loading = false
+	g._tool_run = true
+	assert_false(g.auto_quality_active(), "tool run / headless")
+	g._tool_run = false
+	g._env_original = {"msaa": 4}
+	assert_false(g.auto_quality_active(), "OMNIABUS_SETTINGS holds a graphics value")
+	g._env_original = {"vsync": true}
+	assert_true(g.auto_quality_active(), "a non-graphics override does not count")
+	g.settings.auto_quality = false
+	assert_false(g.auto_quality_active(), "switched off")
+	g.settings.auto_quality = true
+	tree.current_scene = null
+	assert_false(g.auto_quality_active(), "no scene")
+	tree.current_scene = saved.scene
+	g.settings.auto_quality = saved.auto
+	g._tool_run = saved.tool
+	g._env_original = saved.env

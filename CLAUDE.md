@@ -216,7 +216,9 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (~10 ms on the UHD 630). Glow was dropped (~7 ms, little gain).
 - Graphics presets Low/Medium/High/Ultra + Custom, all options live except the renderer (Forward+ /
   Mobile, via `user://override.cfg`): `docs/graphics-settings.md` (settings table, measured ms per
-  preset on the UHD 630). First start on an integrated GPU selects Low (~12 ms). FSR 1 costs 3–6 ms,
+  preset on the UHD 630). First start on an integrated GPU selects Medium; `auto_quality` (on by default,
+  `core/quality_governor.gd`) steps the preset down while the median GPU time stays over 20 ms, a choice by hand
+  switches it off. FSR 1 costs 3–6 ms,
   TAA 4–6 ms, FSR 2 ~17 ms there. Tools: `OMNIABUS_PRESET=…` / `OMNIABUS_SETTINGS="k=v,…"` in memory.
 - **Stop the watch/game service before measuring performance** — a second Godot instance on
   `:0` skewed every measurement by 5–8 ms once.
@@ -298,6 +300,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   Long runs the user should watch: start them with `systemd-run --user --unit=<name> …` —
   processes started from the session (even with setsid/nohup) get cleaned up when a turn ends.
   Never `pkill -f <pattern>` from the shell: the pattern matches the shell's own command line.
+- `tools/spot_probe.sh` — cost per quality knob / preset / hidden scene category at the start spot
+  (`OMNIABUS_START=line:r1147453/70224` = Linz Hbf, line 77); `SPOT_GLIDE=<m/s>` then moves the bus along the route
+  (streaming hitches); `OMNIABUS_HITCH_LOG=1` prints main-thread streaming/collision steps over 20 ms. Water SSR only
+  within 450/900 m (`water.gd` QUALITY `ssr_range`): one far SSR chunk in the frustum costs a screen + depth copy.
 - `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 5 route positions (no VSync;
   `OMNIABUS_PERF_SPOTS=0.72,0.735` = other route fractions, 0.735 = spruce group).
 - `tools/perf_breakdown.sh` (`RENDERER=mobile` optional) — GPU cost per feature (shadows, MSAA,
