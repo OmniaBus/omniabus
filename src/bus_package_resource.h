@@ -34,7 +34,8 @@ public:
 	Array get_instruments() const;
 	Array get_sounds() const;
 	// [sound] (format 0.3): cylinders, engine_volume, turbo, hum, growl, clatter, roughness,
-	// muffling, fan, cab_damping, drivetrain_volume, whine, tyres, wind,
+	// muffling, fan, cab_damping, compressor, drivetrain_volume, whine, tyres, wind, loops
+	// ([{file, rpm, load: 0 | 1 | -1 = every, view: "" | "outside" | "inside", volume}]), files ({effect: path}),
 	// air_volume, signals_volume (defaults without the table), idle_rpm and governor_rpm (from
 	// [engine]) and engine_position /
 	// air_position / signals_position (Vector3) only where the package sets them.

@@ -177,7 +177,7 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 			position_[l] -= std::floor(position_[l]);
 		}
 		// Off or stalled: a loop cannot slow down to nothing, so it fades below ~150 rpm.
-		out[i] = soft_clip(x * running_.step(running > 0.5f ? 1.0f : 0.0f) * smoothstep(60.0f, 150.0f, rpm));
+		out[i] = to_output(x * running_.step(running > 0.5f ? 1.0f : 0.0f) * smoothstep(60.0f, 150.0f, rpm));
 	}
 }
 

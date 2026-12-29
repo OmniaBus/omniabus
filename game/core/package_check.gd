@@ -161,6 +161,15 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 			var p: Vector3 = cfg[key]
 			if absf(p.x) > half.x or absf(p.z) > half.z or p.y < -1.0 or p.y > body.ground_clearance + body.size.y + 1.0:
 				r.warnings.append("vehicle.toml: sound.%s: %s is more than 1 m off the body" % [key.trim_suffix("_position") , p])
+	# Stricter than the game, which replaces a broken recording by its own sound.
+	var recordings := PackageSounds.load_all(pkg)
+	for p in recordings.problems:
+		r.errors.append("vehicle.toml: " + p)
+	for s in recordings.seams:
+		r.warnings.append("vehicle.toml: %s: the game crossfades it, cut the loop at a matching point" % s)
+	for g in PackageSounds.rpm_gaps(cfg.loops, cfg.idle_rpm, cfg.governor_rpm):
+		r.warnings.append("vehicle.toml: sound.engine.loops: record the engine at about %d rpm too%s%s: the next loop is stretched more than %d times there"
+				% [g[0], " " + g[1] if g[1] else "", " in the cab" if g[2] == "inside" else "", int(PackageSounds.MAX_PITCH)])
 	var stream := VehicleSoundStream.new()
 	stream.configure("engine", BusSound.voice_config(cfg, cfg))
 	var params := PackedFloat32Array()

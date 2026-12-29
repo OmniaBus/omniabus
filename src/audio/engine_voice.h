@@ -54,13 +54,15 @@ struct EngineCharacter {
 	float fire_spread = 0.05f; // strength differences from firing to firing
 
 	EngineCharacter shaped(const EngineTraits &t) const;
+	// Only what a recording of the engine leaves to the game: turbo, gearbox, converter, compressor.
+	EngineCharacter without_engine() const;
 };
 
 // Per-vehicle settings of the engine voice ([engine], [sound.engine], [sound.drivetrain]).
 struct EngineConfig {
 	int cylinders = 6; // 4-stroke, even firing
 	float idle_rpm = 600.0f, max_rpm = 2300.0f; // idle and governed speed
-	float engine_gain = 1.0f, turbo_gain = 1.0f, drivetrain_gain = 1.0f;
+	float engine_gain = 1.0f, turbo_gain = 1.0f, drivetrain_gain = 1.0f, compressor_gain = 1.0f;
 	uint32_t seed = 1;
 	EngineCharacter character;
 };

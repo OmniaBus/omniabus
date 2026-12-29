@@ -12,8 +12,10 @@ const PKG := "user://test-sound-bus"
 func after_each() -> void:
 	super.after_each()
 	if DirAccess.dir_exists_absolute(PKG):
-		for d in ["scripts", ""]:
+		for d in ["scripts", "sounds", ""]:
 			var dir := PKG.path_join(d)
+			if not DirAccess.dir_exists_absolute(dir):
+				continue
 			for f in DirAccess.get_files_at(dir):
 				DirAccess.remove_absolute(dir.path_join(f))
 			DirAccess.remove_absolute(dir)
@@ -341,3 +343,172 @@ func test_check_package_warns_about_a_far_sound_position() -> void:
 	var check := PackageCheck.run(ProjectSettings.globalize_path(PKG))
 	assert_eq(check.code, PackageCheck.EXIT_OK, "a warning only")
 	assert_true(" ".join(check.warnings).contains("sound.air"), "warns: %s" % [check.warnings])
+
+
+# --- own recordings (sounds/, format 0.3) -----------------------------------------------------
+
+const RATE := 24000
+
+
+## Writes a sine of `hz` as sounds/<name> of the package: whole periods, so it loops.
+func _record(name: String, hz: float, seconds := 1.0, level := 0.5) -> void:
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("sounds"))
+	var x := PackedFloat32Array()
+	x.resize(int(RATE * seconds))
+	for i in x.size():
+		x[i] = level * sin(TAU * hz * i / RATE)
+	VehicleSoundStream.to_wav(x, RATE, false).save_to_wav(PKG.path_join("sounds").path_join(name))
+
+
+## Strongest of `candidates` (Hz) in `x`, and its amplitude.
+func _strongest(x: PackedFloat32Array, candidates: Array) -> Array:
+	var best := [0.0, -1.0]
+	for hz in candidates:
+		var c := 0.0
+		var s := 0.0
+		for i in x.size():
+			c += x[i] * cos(TAU * hz * i / RATE)
+			s += x[i] * sin(TAU * hz * i / RATE)
+		var a := 2.0 * sqrt(c * c + s * s) / x.size()
+		if a > best[1]:
+			best = [hz, a]
+	return best
+
+
+func _loops(entries: Array) -> String:
+	return "".join(entries.map(func(e): return '[[sound.engine.loops]]\nfile = "sounds/%s"\n%s\n' % e))
+
+
+func test_decoded_files() -> void:
+	var ogg := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/sounds/tone.ogg").simplify_path())
+	var d := VehicleSoundStream.decode_sound(ogg, true)
+	assert_false(d.has("error"), "Ogg decodes: %s" % d.get("error", ""))
+	assert_eq([d.rate, d.samples.size()], [32000, 19200], "at its own rate and length")
+	var off := 0.0
+	for i in 19200:
+		var t := i / 32000.0
+		off = maxf(off, absf(d.samples[i] - 0.25 * sin(TAU * 440.0 * t) - 0.125 * sin(TAU * 660.0 * t)))
+	assert_true(off < 0.03, "both channels mixed, not shifted by a sample (%f)" % off)
+	assert_true(VehicleSoundStream.decode_sound(ogg.slice(0, 3000), true).has("error"), "cut-off file")
+	assert_true(VehicleSoundStream.decode_sound(PackedByteArray(), false).has("error"), "empty file")
+	var ramp := PackedFloat32Array()
+	for i in RATE:
+		ramp.append(float(i) / RATE)
+	var wav := VehicleSoundStream.to_wav(ramp, RATE, false)
+	_package()
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("sounds"))
+	wav.save_to_wav(PKG.path_join("sounds/ramp.wav"))
+	var bytes := FileAccess.get_file_as_bytes(PKG.path_join("sounds/ramp.wav"))
+	assert_true(VehicleSoundStream.decode_sound(bytes, true).seam > PackageSounds.MAX_LOOP_SEAM, "a jump at the loop point is measured")
+	assert_eq(VehicleSoundStream.decode_sound(bytes, true).samples.size(), RATE - RATE / 20, "and crossfaded")
+	assert_eq(VehicleSoundStream.decode_sound(bytes, false).samples.size(), RATE, "a single sound stays as it is")
+
+
+func test_recorded_engine_replaces_the_synthesized_one() -> void:
+	var dir := _package(_loops([["low.wav", "rpm = 600"], ["high.wav", "rpm = 1800"]]))
+	_record("low.wav", 200.0)
+	_record("high.wav", 900.0)
+	var bus := _bus_in_tree(dir)
+	assert_true(bus.sound.is_playing("EngineLoops"), "the recordings play")
+	assert_true(bus.sound.is_playing("Engine"), "turbo and compressor stay")
+	assert_true(bus.sound.get_node_or_null("EngineLoopsCab") == null, "no cab recording, no cab player")
+	await _frames(3)
+	var stream := bus.sound.get_node("EngineLoops").stream as VehicleSoundStream
+	assert_eq(stream.get_voice(), "loops")
+	# Pitch follows the rpm between, below and above the recordings.
+	for c in [[600.0, 200.0], [300.0, 100.0], [1800.0, 900.0], [2400.0, 1200.0]]:
+		var params := PackedFloat32Array()
+		for i in 120:
+			params.append_array([c[0], 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1, 0.5])
+		var x := stream.render_offline(params, 200, RATE)
+		assert_eq(_strongest(x.slice(x.size() / 2), [100.0, 200.0, 300.0, 600.0, 900.0, 1200.0])[0], c[1], "%d rpm" % c[0])
+	# What is left of the synthesized voice is quiet: no hum below the recording.
+	var voice := BusSound.voice_config({}, {})
+	var idle := PackedFloat32Array()
+	for i in 120:
+		idle.append_array([600.0, 0.3, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0])
+	var level := []
+	for recorded in [false, true]:
+		voice.recorded = recorded
+		var s := VehicleSoundStream.new()
+		s.configure("engine", voice)
+		var sum := 0.0
+		for v in s.render_offline(idle, 200, RATE):
+			sum += v * v
+		level.append(sqrt(sum / (120 * 200)))
+	assert_true(level[1] < 0.02 * level[0], "the synthesized engine is off at idle: %s" % [level])
+
+
+func test_cab_recordings_are_heard_inside_only() -> void:
+	var dir := _package(_loops([["out.wav", "rpm = 600"], ["in.wav", 'rpm = 600\nview = "inside"']]))
+	_record("out.wav", 200.0)
+	_record("in.wav", 300.0)
+	var bus := _bus_in_tree(dir)
+	var outside := bus.sound.get_node("EngineLoops") as AudioStreamPlayer3D
+	var cab := bus.sound.get_node("EngineLoopsCab") as AudioStreamPlayer3D
+	assert_eq([outside.bus, cab.bus], [AudioMix.ENGINE, AudioMix.ENGINE_CAB], "the cab recording skips the cab filter")
+	assert_eq(AudioServer.get_bus_effect_count(AudioServer.get_bus_index(AudioMix.ENGINE_CAB)), 0)
+	assert_true(cab.volume_db < -60.0 and outside.volume_db > 0.0, "outside: %f, %f" % [cab.volume_db, outside.volume_db])
+	bus.sound._muffle = 1.0
+	bus.sound._mix_loops()
+	assert_true(cab.volume_db > -10.0 and outside.volume_db < -60.0, "in the cab: %f, %f" % [cab.volume_db, outside.volume_db])
+
+
+func test_own_effects_and_warning_sounds() -> void:
+	var dir := _package('[sound.files]\nparking_brake_off = "sounds/hiss.wav"\nreverse_beep = "sounds/beep.wav"\n')
+	var vehicle := FileAccess.get_file_as_string(PKG.path_join("vehicle.toml"))
+	var with_file := vehicle.replace('name = "door_warning"\nkind = "buzzer"', 'name = "door_warning"\nkind = "buzzer"\nfile = "sounds/beep.wav"')
+	assert_true(with_file != vehicle, "anchor")
+	var f := FileAccess.open(PKG.path_join("vehicle.toml"), FileAccess.WRITE)
+	f.store_string(with_file)
+	f.close()
+	_record("hiss.wav", 500.0, 0.2)
+	_record("beep.wav", 1000.0, 0.5)
+	var bus := _bus_in_tree(dir)
+	var beeper := bus.sound.get_node("ReverseBeeper") as AudioStreamPlayer3D
+	assert_eq([beeper.stream.mix_rate, beeper.stream.loop_mode], [RATE, AudioStreamWAV.LOOP_FORWARD], "own beeper, loops")
+	var buzzer := bus.sounds.get_node("Sound_door_warning") as AudioStreamPlayer3D
+	assert_eq([buzzer.stream.mix_rate, buzzer.stream.loop_mode], [RATE, AudioStreamWAV.LOOP_FORWARD], "own door warning, loops")
+	await _frames(2)
+	bus.parking_brake = false
+	await _frames(2)
+	assert_eq(bus.sound.last_effect("SpringBrake"), "parking_brake_off")
+	assert_eq(bus.sound.get_node("SpringBrake").stream.mix_rate, RATE, "own hiss")
+	bus.parking_brake = true
+	await _frames(2)
+	assert_eq(bus.sound.get_node("SpringBrake").stream.mix_rate, BusSound.EFFECT_RATE, "the other one stays synthesized")
+
+
+func test_broken_files_cost_only_their_own_sound() -> void:
+	var dir := _package(_loops([["low.wav", "rpm = 600"], ["gone.wav", "rpm = 1800"]])
+			+ '[sound.files]\nselector = "sounds/text.wav"\nshift = "sounds/ok.wav"\n')
+	_record("low.wav", 200.0)
+	_record("ok.wav", 300.0, 0.2)
+	var f := FileAccess.open(PKG.path_join("sounds/text.wav"), FileAccess.WRITE)
+	f.store_string("not a sound at all")
+	f.close()
+	expect_error("gone.wav")
+	expect_error("text.wav")
+	var bus := _bus_in_tree(dir)
+	assert_true(bus.package != null, "the bus still loads")
+	assert_true(bus.sound.get_node_or_null("EngineLoops") == null, "one broken loop: the synthesized engine")
+	assert_eq(bus.sound._effect("selector"), BusSound.effect("selector"), "synthesized instead of the broken file")
+	assert_eq(bus.sound.get_node("Gearbox").stream.mix_rate, RATE, "the good file plays")
+	var check := PackageCheck.run(dir)
+	assert_eq(check.code, PackageCheck.EXIT_INVALID, "--check-package is strict")
+	var errors := "\n".join(check.errors)
+	assert_true(errors.contains("sound.engine.loops[1]") and errors.contains("sound.files.selector"), errors)
+
+
+func test_check_package_names_the_missing_rpm() -> void:
+	var dir := _package(_loops([["low.wav", "rpm = 600"]]))
+	_record("low.wav", 200.0)
+	var check := PackageCheck.run(dir)
+	assert_eq(check.code, PackageCheck.EXIT_OK, "a warning only: %s" % [check.errors])
+	assert_true(" ".join(check.warnings).contains("record the engine at about 2300 rpm"), "%s" % [check.warnings])
+	var loop := func(rpm, load := -1, view := ""): return { "rpm": rpm, "load": load, "view": view }
+	assert_eq(PackageSounds.rpm_gaps([loop.call(600.0), loop.call(1500.0)], 600.0, 2300.0), [], "enough")
+	assert_eq(PackageSounds.rpm_gaps([loop.call(1300.0)], 600.0, 2300.0), [[600, "", "outside"]], "idle missing")
+	assert_eq(PackageSounds.rpm_gaps([loop.call(500.0), loop.call(2200.0)], 600.0, 2300.0), [[1050, "", "outside"]], "middle missing")
+	assert_eq(PackageSounds.rpm_gaps([loop.call(600.0, 0), loop.call(1500.0, 0), loop.call(1500.0, 1), loop.call(1000.0, -1, "inside")],
+			600.0, 2300.0), [[600, "with load", "outside"], [2300, "", "inside"]], "per load and view")

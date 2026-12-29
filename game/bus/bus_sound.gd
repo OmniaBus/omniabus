@@ -1,6 +1,7 @@
 class_name BusSound
 extends Node3D
-## Sound of the player's bus, all synthesized (src/audio/, no recordings): the diesel engine with
+## Sound of the player's bus, synthesized (src/audio/) unless the package brings recordings
+## (bus/package_sounds.gd): the diesel engine with
 ## turbo, compressor and drivetrain and the tyres/wind run as endless VehicleSoundStreams on the
 ## audio thread; air (brakes, parking brake, air dryer, doors, kneeling), door thumps, relay and
 ## selector clicks, the reversing beeper and rain/thunder are effects rendered once at start.
@@ -21,6 +22,7 @@ const USE_DOOR := 0.03  # bar per door movement
 const USE_KNEEL := 0.3  # bar to raise the bus from fully lowered
 const BRAKE_RELEASE_FROM := 0.2  # pedal level that makes a release audible
 const KNEEL_FLOW := 2.5  # air-flow loop level per (kneel position / s)
+const CAB_LOOP_DB := -5.0  # cab recordings: as loud there as the others are through the wall
 const DOOR_MUFFLE := 0.55  # open doors take this much of the cab muffling away (all doors fully open)
 ## Lamp kinds whose switching clicks the indicator relay.
 const RELAY_KINDS := ["indicator_left", "indicator_right", "hazard"]
@@ -74,13 +76,17 @@ var _thunder_db := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _brake_armed := true  # pedal was let go: the next press may hiss (keyboard ramps it up)
 var _seeded := false  # _parking/_selector/_gear taken from the bus on the first tick
 var _drivetrain_db := 0.0
+var _own := {}  # effect name -> recording of the package
+var _loops: Array = []  # recorded engine: [[player, VehicleSoundStream, inside], …]
 var _muffle := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
-## Builds the players for `bus` (game/bus/bus.gd; package may be null = the built-in bus).
-func setup(bus: Node3D) -> void:
+## Builds the players for `bus` (game/bus/bus.gd; package may be null = the built-in bus) with the
+## package's recordings, if it has any.
+func setup(bus: Node3D, recordings: PackageSounds = null) -> void:
 	_bus = bus
+	_own = recordings.effects if recordings else {}
 	_rng.seed = 7
 	AudioMix.ensure()
 	var package: BusPackage = bus.package
@@ -93,9 +99,20 @@ func setup(bus: Node3D) -> void:
 
 	AudioMix.set_cab_damping(cfg.get("cab_damping", 1.0))
 	engine_stream = VehicleSoundStream.new()
-	engine_stream.configure("engine", voice_config(cfg, bus.get_sim_params()))
+	var voice := voice_config(cfg, bus.get_sim_params())
+	voice.recorded = recordings != null and recordings.has_engine()
+	engine_stream.configure("engine", voice)
 	_engine = _player("Engine", engine_pos, AudioMix.ENGINE, 14.0, 6.0)
 	_engine.stream = engine_stream
+	if voice.recorded:
+		var outside := _player("EngineLoops", engine_pos, AudioMix.ENGINE, 14.0, 6.0)
+		_loops.append([outside, _loop_stream(recordings.outside), false])
+		if not recordings.inside.is_empty():
+			# Taken at the driver's seat: from there, not from the far end of the bus.
+			var cab := _player("EngineLoopsCab", bus.driver_eye, AudioMix.ENGINE_CAB, 14.0, CAB_LOOP_DB)
+			_loops.append([cab, _loop_stream(recordings.inside), true])
+		for l in _loops:
+			l[0].stream = l[1]
 	road_stream = VehicleSoundStream.new()
 	road_stream.configure("road", { "tyre_gain": cfg.get("tyres", 1.0), "wind_gain": cfg.get("wind", 1.0), "seed": 7 })
 	_road = _player("Road", Vector3(0.0, 0.4, 0.0), AudioMix.SURROUNDINGS, 12.0, 6.0)
@@ -108,14 +125,14 @@ func setup(bus: Node3D) -> void:
 	_dryer = _player("AirDryer", air_pos + Vector3(0.6, 0.0, 0.0), AudioMix.SURROUNDINGS, 6.0, air_db)
 	_pedal = _player("BrakeValve", bus.driver_eye + Vector3(0.0, -1.1, -0.5), AudioMix.SURROUNDINGS, 2.0, air_db - 8.0)
 	_gearbox = _player("Gearbox", engine_pos + Vector3(0.0, 0.0, -1.2), AudioMix.ENGINE, 6.0, -10.0)
-	_gearbox.stream = effect("shift")
+	_gearbox.stream = _effect("shift")
 	_signals = _player("Signals", signals_pos, AudioMix.SIGNALS, 2.0, signals_db - 4.0)
 	# Outside at the rear: muffled in the cab like the rest of the outside world.
 	_beeper = _player("ReverseBeeper", Vector3(0.0, 1.0, size.z * 0.5), AudioMix.SURROUNDINGS, 6.0, signals_db - 6.0)
-	_beeper.stream = effect("reverse_beep")
+	_beeper.stream = _effect("reverse_beep")
 	var kneel_pos := Vector3(size.x * 0.4, 0.3, _front_axle_z(bus))
 	_kneel = _player("Kneel", kneel_pos, AudioMix.SURROUNDINGS, 5.0, air_db - 4.0)
-	_kneel.stream = effect("air_flow")
+	_kneel.stream = _effect("air_flow")
 
 	for d in package.get_doors() if package else []:
 		var x := size.x * 0.5 * (1.0 if d.side == "right" else -1.0)
@@ -157,6 +174,9 @@ func setup(bus: Node3D) -> void:
 	if bus.has_signal("reversing_changed"):
 		bus.reversing_changed.connect(_on_reversing)
 	_engine.play()
+	for l in _loops:
+		l[0].play()
+	_mix_loops()
 	_road.play()
 
 
@@ -165,10 +185,32 @@ func setup(bus: Node3D) -> void:
 static func voice_config(cfg: Dictionary, sim: Dictionary) -> Dictionary:
 	var out := { "cylinders": cfg.get("cylinders", 6), "idle_rpm": sim.get("idle_rpm", 600.0),
 		"max_rpm": sim.get("governor_rpm", 2300.0), "engine_gain": cfg.get("engine_volume", 1.0),
-		"turbo_gain": cfg.get("turbo", 1.0), "drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "seed": 1 }
+		"turbo_gain": cfg.get("turbo", 1.0), "drivetrain_gain": cfg.get("drivetrain_volume", 1.0),
+		"compressor_gain": cfg.get("compressor", 1.0), "seed": 1 }
 	for key in ENGINE_TRAITS:
 		out[key] = cfg.get(key, 1.0)
 	return out
+
+
+static func _loop_stream(loops: Array) -> VehicleSoundStream:
+	var stream := VehicleSoundStream.new()
+	stream.configure("loops", { "loops": loops })
+	return stream
+
+
+## The package's recording of effect `name`, else the synthesized one.
+func _effect(name: String) -> AudioStreamWAV:
+	return _own[name] if _own.has(name) else effect(name)
+
+
+## With recordings from the cab the listener inside hears those, outside the others; in between
+## (open doors, camera moving through the wall) both at constant power.
+func _mix_loops() -> void:
+	if _loops.size() < 2:
+		return
+	for l in _loops:
+		var share := sin(_muffle * PI * 0.5) if l[2] else cos(_muffle * PI * 0.5)
+		l[0].volume_db = float(l[0].get_meta("base_db")) + linear_to_db(maxf(share, 0.0001))
 
 
 ## Effect `name` (VehicleSoundStream.render_effect), rendered once per run and shared.
@@ -193,6 +235,8 @@ func tick(delta: float) -> void:
 	engine_stream.set_engine(rpm, bus.get_engine_load(), 1.0, bus.get_turbine_rpm(), bus.get_axle_rpm(),
 			bus.get_drive_torque(), bus.get_converter_slip(), 1.0 if compressor_on else 0.0,
 			bus.get_gear(), bus.get_engine_pedal())
+	for l in _loops:
+		l[1].set_engine(rpm, bus.get_engine_load(), 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bus.get_gear(), bus.get_engine_pedal())
 	var wet := 0.0
 	var wind := 0.0
 	if _weather:
@@ -236,6 +280,7 @@ func _process(delta: float) -> void:
 			target = 1.0 - DOOR_MUFFLE * open
 	_muffle = move_toward(_muffle, target, delta * 10.0)
 	AudioMix.set_cab(_muffle)
+	_mix_loops()
 
 
 func _exit_tree() -> void:
@@ -401,7 +446,7 @@ func last_effect(player_name: String) -> String:
 
 
 func _play(player: AudioStreamPlayer3D, name: String, volume_db := 0.0) -> void:
-	player.stream = effect(name)
+	player.stream = _effect(name)
 	player.volume_db = float(player.get_meta("base_db", 0.0)) + volume_db
 	player.set_meta("effect", name)
 	player.play()

@@ -482,6 +482,61 @@ void check_path(Section &s, const std::string &key, const std::string &path, con
 	}
 }
 
+// A recording: sounds/<...>.wav or .ogg.
+std::string sound_file(Section &s, const std::string &key, bool required) {
+	const std::string path = s.string(key, "", required);
+	if (path.empty()) {
+		return path;
+	}
+	const toml::node *n = s.table()->get(key);
+	const std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : "";
+	if (!is_safe_relative_path(path) || path.rfind("sounds/", 0) != 0) {
+		s.error(n, key, "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\"");
+	} else if (ext != ".wav" && ext != ".ogg") {
+		s.error(n, key, "must end in .wav or .ogg");
+	}
+	return path;
+}
+
+// The sounds a package may replace with its own recording ([sound.files]).
+constexpr const char *SOUND_FILE_KEYS[] = { "door_open", "door_opened", "door_close", "door_closed", "brake_apply",
+	"brake_release", "parking_brake_on", "parking_brake_off", "air_purge", "relay_on", "relay_off", "selector", "shift",
+	"air_flow", "reverse_beep" };
+
+void read_sound_loops(Section &engine, std::vector<SoundLoop> &loops) {
+	bool outside = false;
+	const toml::node *first = nullptr;
+	for (Section &s : engine.list("loops", false, 24)) {
+		SoundLoop l;
+		l.file = sound_file(s, "file", true);
+		l.rpm = s.number("rpm", 0.0, true, 100.0, 8000.0);
+		if (const toml::node *n = s.get("load", false)) {
+			const double load = s.number("load", 0.0, false, 0.0, 1.0);
+			if (load != 0.0 && load != 1.0) {
+				s.error(n, "load", "must be 0.0 (no load) or 1.0 (full load); leave it out for a loop that fits both");
+			}
+			l.load = load >= 0.5 ? 1 : 0;
+		}
+		if (s.get("view", false) != nullptr) {
+			l.view = s.choice("view", "outside", false, { "outside", "inside" });
+		}
+		l.volume = s.number("volume", 1.0, false, 0.0, 4.0);
+		s.finish();
+		for (const SoundLoop &o : loops) {
+			if (o.rpm == l.rpm && o.load == l.load && o.view == l.view) {
+				s.error(s.table()->get("rpm"), "rpm", "another loop has the same rpm, load and view");
+				break;
+			}
+		}
+		outside = outside || l.view != "inside";
+		first = first != nullptr ? first : s.table();
+		loops.push_back(std::move(l));
+	}
+	if (!loops.empty() && !outside) {
+		engine.error(first, "loops", "needs a loop for the outside too (one without view = \"inside\")");
+	}
+}
+
 void read_kneeling(Section s, omnia::sim::KneelingParams &k) {
 	const std::string side = s.choice("side", "right", true, { "left", "right", "both" });
 	k.enabled = true;
@@ -935,6 +990,10 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		x.name = s.name("name", true);
 		x.kind = s.choice("kind", "buzzer", true, { "buzzer", "chime" });
 		x.node = s.string("node", "", false);
+		x.file = sound_file(s, "file", false);
+		if (format_minor < 3 && !x.file.empty()) {
+			s.error(s.table()->get("file"), "file", "needs format_version \"0.3\" in package.toml");
+		}
 		s.finish();
 		unique(s, "sound", x.name);
 		d.sounds.push_back(std::move(x));
@@ -961,6 +1020,8 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 				x.muffling = engine.number("muffling", x.muffling, false, 0.0, 3.0);
 				x.fan = engine.number("fan", x.fan, false, 0.0, 3.0);
 				x.cab_damping = engine.number("cab_damping", x.cab_damping, false, 0.0, 2.0);
+				x.compressor = engine.number("compressor", x.compressor, false, 0.0, 4.0);
+				read_sound_loops(engine, x.loops);
 				engine.finish();
 			}
 			Section drivetrain = s.sub("drivetrain", false);
@@ -988,6 +1049,16 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 				x.signals_position = signals.vec3("position", false, -50.0, 50.0);
 				x.signals_volume = signals.number("volume", x.signals_volume, false, 0.0, 4.0);
 				signals.finish();
+			}
+			Section files = s.sub("files", false);
+			if (files.present()) {
+				for (const char *key : SOUND_FILE_KEYS) {
+					const std::string path = sound_file(files, key, false);
+					if (!path.empty()) {
+						x.files.emplace_back(key, path);
+					}
+				}
+				files.finish();
 			}
 			s.finish();
 		}

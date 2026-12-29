@@ -698,7 +698,7 @@
     },
     "sound": {
       "type": "object",
-      "description": "Vehicle sound character (format 0.3 and later). The game synthesizes the sounds; every key is optional and packages without [sound] get the defaults.",
+      "description": "Vehicle sound character and own recordings (format 0.3 and later). The game synthesizes the sounds; every key is optional and packages without [sound] get the defaults.",
       "additionalProperties": false,
       "properties": {
         "engine": {
@@ -776,6 +776,22 @@
               "description": "How much of the engine the closed cab keeps out: 0 = hardly anything (engine beside the driver), 2 = nearly everything. 1 = the default bus.",
               "minimum": 0.0,
               "maximum": 2.0
+            },
+            "compressor": {
+              "type": "number",
+              "description": "Air compressor. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "loops": {
+              "type": "array",
+              "description": "Engine recordings, up to 24; they replace the synthesized engine (turbo, gearbox and compressor stay synthesized, each with its own key).",
+              "minItems": 1,
+              "maxItems": 24,
+              "items": {
+                "$ref": "#/$defs/sound_loop"
+              },
+              "errorMessage": "must be an array of at most 24 tables (at least one)"
             }
           }
         },
@@ -862,6 +878,58 @@
               "description": "Signal level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
               "minimum": 0.0,
               "maximum": 4.0
+            }
+          }
+        },
+        "files": {
+          "type": "object",
+          "description": "Own recordings instead of single synthesized sounds (air_flow and reverse_beep are loops).",
+          "additionalProperties": false,
+          "properties": {
+            "door_open": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "door_opened": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "door_close": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "door_closed": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "brake_apply": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "brake_release": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "parking_brake_on": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "parking_brake_off": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "air_purge": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "relay_on": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "relay_off": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "selector": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "shift": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "air_flow": {
+              "$ref": "#/$defs/sound_file"
+            },
+            "reverse_beep": {
+              "$ref": "#/$defs/sound_file"
             }
           }
         }
@@ -1327,6 +1395,10 @@
           "description": "Model node the sound comes from (default: the driver's position).",
           "maxLength": 256,
           "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/sound_file",
+          "description": "Own recording instead of the synthesized tone (format 0.3): a loop for a buzzer, a single sound for a chime."
         }
       }
     },
@@ -1388,6 +1460,69 @@
             "minimum": -100.0,
             "maximum": 100.0
           }
+        }
+      }
+    },
+    "sound_file": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/node_string"
+        },
+        {
+          "$ref": "#/$defs/package_path"
+        },
+        {
+          "pattern": "^sounds/",
+          "errorMessage": "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\""
+        },
+        {
+          "pattern": "^[\\s\\S]+\\.(?:wav|ogg)$",
+          "errorMessage": "must end in .wav or .ogg"
+        }
+      ],
+      "description": "Recording in the package's sounds/ folder: WAV (PCM 16/24 bit) or Ogg Vorbis, mono or stereo, 22.05 to 48 kHz, at most 8 MiB. Loops last 0.5 to 20 s, other sounds at most 10 s."
+    },
+    "sound_loop": {
+      "type": "object",
+      "description": "An engine recording at a fixed rpm. rpm + load + view must differ from every other loop; at least one loop must not be view = \"inside\".",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "rpm"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/sound_file",
+          "description": "The loop; its end must meet its start."
+        },
+        "rpm": {
+          "type": "number",
+          "description": "Engine speed of the recording. Unit: rpm.",
+          "minimum": 100.0,
+          "maximum": 8000.0
+        },
+        "load": {
+          "enum": [
+            0.0,
+            1.0
+          ],
+          "type": "number",
+          "description": "0.0 = recorded without load, 1.0 = under full load; left out = used for every load.",
+          "errorMessage": "must be 0.0 (no load) or 1.0 (full load); leave it out for a loop that fits both"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "outside",
+            "inside"
+          ],
+          "description": "inside = recorded in the cab, heard there instead of the others and without the cab filter; left out or outside = everything else."
+        },
+        "volume": {
+          "type": "number",
+          "description": "Level of this loop, linear gain (default 1).",
+          "minimum": 0.0,
+          "maximum": 4.0
         }
       }
     }

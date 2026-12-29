@@ -16,7 +16,7 @@ const MAX_MANIFEST := 64 * 1024
 const MAX_NAME_BYTES := 256
 ## File types the game loads (tools/package_archive.py; the index policy follows it).
 const ALLOWED_SUFFIXES: Array[String] = [".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp",
-		".md", ".txt"]
+		".wav", ".ogg", ".md", ".txt"]
 ## Text files without extension (licence, readme, …), as tools/package_archive.py.
 const TEXT_NAME := "^(?i)(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$"
 ## Licence texts in a top-level LICENSES/ directory (ADR 0015: LICENSES/CC0-1.0, LICENSES/MIT.txt).

@@ -30,7 +30,7 @@ MAX_UNPACKED = 512 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
 MAX_FILES = 2000
 MAX_RATIO = 200  # per-file compression ratio (zip bombs)
-ALLOWED_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
+ALLOWED_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".ogg", ".md", ".txt"}
 ALLOWED_NAMES = re.compile(r"^(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$", re.IGNORECASE)
 # Licence texts in a top-level LICENSES/ directory: no suffix, .txt, .md or an SPDX version (".0").
 LICENSES_NAME = re.compile(r"^LICENSES/[A-Za-z0-9+-]+(\.[A-Za-z0-9+-]+)*$")

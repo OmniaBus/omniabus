@@ -11,7 +11,8 @@
 > `route.next_stop`, `route.next_stop_index`, `route.at_stop` and the events
 > `service.doors_open`, `service.doors_close`.
 >
-> **0.3** (game 0.3.0) = 0.2 + the optional table `[sound]`. The game loads 0.1 to 0.3; older
+> **0.3** (game 0.3.0) = 0.2 + the optional table `[sound]` with own recordings, and `file` in
+> `[[sounds]]`. The game loads 0.1 to 0.3; older
 > packages keep working unchanged and get the default sound (every bus sounds, `[sound]` only
 > places, weights and shapes it). Packages that use `[sound]` should say `game_version = ">=0.3"`.
 
@@ -25,7 +26,7 @@ without recompiling anything (ADR 0003). It holds:
 | `model.glb` | no | glTF 2.0 binary; moving parts are separate named nodes (see *Model node names*). Loaded at runtime (no import step). Without a model the game shows its built-in Linz city bus model. |
 | `scripts/*.lua` | no | Vehicle scripts, sandboxed (see *Scripts*). |
 | `textures/` | no | Extra textures referenced by the glTF file. |
-| `sounds/` | no | Reserved for sound files in a later version (format 0.3 sounds are synthesized by the game). |
+| `sounds/*.wav`, `*.ogg` | no | Own recordings (format 0.3), see *Own recordings*. Without them the game synthesizes every sound. |
 | `LICENSE`, `README.md` | recommended | License text and description. |
 
 All paths inside the package are **relative, with forward slashes**, never absolute, never
@@ -226,14 +227,16 @@ Keys the game reserves (a package switch on one gets the warning "already used")
 
 `name`, `kind` (`"buzzer"`: sounds while the output is true, e.g. the door warning; `"chime"`:
 rings once each time the output turns true, e.g. the stop request), `node` *opt.* (model node
-the sound comes from; default the driver's position). Output `sound.<name>` (bool). The game
-synthesizes the tones. Up to 16. A package without `[[sounds]]` still gets a door warning and
+the sound comes from; default the driver's position), `file` *opt.* (format 0.3: own recording,
+a loop for a buzzer, a single sound for a chime). Output `sound.<name>` (bool). Without `file`
+the game synthesizes the tones. Up to 16. A package without `[[sounds]]` still gets a door warning and
 a stop chime when it has lights named `door_warning` (the buzzer sounds while that lamp is lit,
 so a blinking lamp beeps) and `stop_request` (one chime each time it lights).
 
 ### `[sound]` — vehicle sound (format 0.3, optional)
 
-The game synthesizes every vehicle sound from the simulation (no recordings): the engine, a
+The game synthesizes every vehicle sound from the simulation unless the package brings its own
+recording: the engine, a
 silenced city-bus diesel, follows rpm and load (idle, pulling, coasting), with turbocharger, air
 compressor, gearbox and final-drive whine and torque-converter churn; tyres and wind follow the
 speed (wet roads hiss, sliding tyres squeal); compressed air sounds for service brake release,
@@ -254,6 +257,7 @@ optional; volumes are linear gains 0..4 on top of the player's settings (default
 | `engine.roughness` | number 0..3 | 1 | how unevenly it fires: 0 = machine-like, 2 and more = old and worn |
 | `engine.muffling` | number 0..3 | 1 | silencer and engine bay cladding; how dull the engine noise is: 0 = open pipe, 2 and more = well silenced |
 | `engine.fan` | number 0..3 | 1 | cooling fan and intake |
+| `engine.compressor` | number 0..4 | 1 | air compressor |
 | `engine.cab_damping` | number 0..2 | 1 | how much of the engine the closed cab keeps out: 0 = hardly anything (engine beside the driver), 2 = nearly everything |
 | `drivetrain.volume` | number 0..4 | 1 | gearbox/final-drive whine, converter churn |
 | `drivetrain.whine` | number 0..4 | 1 | gearbox and final-drive whine alone (1 = barely audible, 3 = clearly) |
@@ -309,6 +313,108 @@ whine = 3.0
 
 Unknown keys and tables are errors, like everywhere in `vehicle.toml`. The rpm range of the
 sound comes from `[engine]` (`idle_rpm`, `governor_rpm`).
+
+### Own recordings (format 0.3)
+
+Recordings lie in the package's `sounds/` folder (subfolders are fine) and replace single
+sounds; everything you leave out stays synthesized. One engine loop is enough to start:
+
+```toml
+[[sound.engine.loops]]
+file = "sounds/idle.wav"
+rpm = 600
+
+[sound.files]
+door_open = "sounds/door_open.ogg"
+```
+
+A fuller engine:
+
+```toml
+[sound.engine]
+turbo = 0.0        # the recordings already contain turbo and compressor
+compressor = 0.0
+[sound.drivetrain]
+whine = 0.0
+
+[[sound.engine.loops]]
+file = "sounds/idle.wav"
+rpm = 600
+load = 0.0
+
+[[sound.engine.loops]]
+file = "sounds/1400_pull.wav"
+rpm = 1400
+load = 1.0
+
+[[sound.engine.loops]]
+file = "sounds/cab_1200.wav"
+rpm = 1200
+view = "inside"
+```
+
+**`[[sound.engine.loops]]`** — the engine, up to 24 loops:
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `file` | path | the loop, `sounds/….wav` or `.ogg` |
+| `rpm` | number 100..8000 | engine speed of the recording |
+| `load` | 0.0 or 1.0, *opt.* | recorded without load (idle, coasting, revving in neutral) or under full load; left out = used for every load |
+| `view` | `"outside"` or `"inside"`, *opt.* | `inside` = recorded in the cab. In the cab only these are heard, without the cab filter; the others are heard outside. Without `inside` loops the others are heard in the cab too, muffled by it (`cab_damping`). At least one loop must not be `inside` |
+| `volume` | number 0..4, *opt.* | level of this loop (default 1) |
+
+- The game blends neighbouring loops by rpm and load and shifts their pitch to the current
+  rpm. Below the lowest and above the highest loop the pitch keeps following the rpm.
+- With loops the synthesized engine is off: `hum`, `growl`, `clatter`, `roughness` and `fan`
+  then do nothing. `volume`, `position` and `cab_damping` apply to the loops. Turbo, gearbox
+  whine, converter and compressor stay synthesized; switch off what your recordings contain
+  (`engine.turbo`, `engine.compressor`, `drivetrain.whine`, or `drivetrain.volume` for all of
+  the drivetrain).
+- Loops of one load only still react to the accelerator: recorded without load, they get
+  louder and brighter under load; recorded under load, softer and duller off the pedal. Loops
+  for both loads sound better.
+
+**`[sound.files]`** — one file per sound: `door_open`, `door_close` (the leaves start to move),
+`door_opened`, `door_closed` (they arrive), `brake_apply`, `brake_release`, `parking_brake_on`,
+`parking_brake_off`, `air_purge` (air dryer), `relay_on`, `relay_off` (indicator), `selector`
+(gear selector), `shift` (gear change), and the loops `air_flow` (kneeling) and `reverse_beep`.
+Volumes and positions of `[sound.air]` and `[sound.signals]` apply as usual.
+
+**Files:** WAV (PCM, 16 or 24 bit) or Ogg Vorbis, mono or stereo (mixed to mono: the game places
+the sound in the world), 22.05 to 48 kHz, at most 8 MiB each. Loops (engine, `air_flow`,
+`reverse_beep`, buzzers) last 0.5 to 20 s, single sounds at most 10 s. All sounds of a package
+together: 64 MiB decoded, about 6 minutes at 48 kHz.
+
+**A file that is missing or broken** costs only its own sound: the game logs a warning and plays
+the synthesized one (one broken engine loop = the whole engine synthesized). `--check-package`
+and `tools/validate_bus_package.py` are strict and refuse the package. `--check-package` also
+decodes the files and warns about
+
+- a stretch between `idle_rpm` and `governor_rpm` where the next loop is stretched more than
+  twice; it names the rpm worth recording;
+- a loop whose end does not meet its start (the game crossfades it, which can blur the sound).
+
+#### How to record an engine
+
+1. **Where:** outside about 1 m from the engine bay, away from the exhaust stream and out of the
+   wind; for `inside` loops at the driver's head, windows and doors closed. Fan, heating and radio
+   off.
+2. **Constant rpm:** hold each speed for 10 s or more. Good steps are idle, 900, 1200, 1500, 1900
+   and governed speed; one loop never has to stretch more than about a third then. Three (idle,
+   1200, 2000) already work.
+3. **Load:** without load = standing, in neutral. Full load = pulling uphill or against the
+   brake on a dynamometer, only where it is safe and allowed. Without such recordings leave
+   `load` out.
+4. **Level:** the same recording level for all speeds, never into clipping. Bring full load to
+   about −15 dBFS RMS, which is as loud as the synthesized engine; idle then lies about 10 dB below.
+5. **Cut the loop** at two rising zero crossings a whole number of engine cycles apart (one cycle
+   = 120 / rpm seconds, so 0.2 s at 600 rpm), 2 to 5 s long. Listen to it repeating: a click means
+   the ends do not meet, a "wow" means the rpm drifted.
+6. Export as WAV, or Ogg Vorbis at quality 6 or better to save space.
+
+**Licence:** use your own recordings, or files whose licence allows redistribution and changes
+(CC0, CC BY, CC BY-SA). The mod index accepts nothing with NC or ND and no sounds taken from
+other games or videos. Name source, author and licence of every foreign file in `CREDITS.md`.
 
 ### `[[instruments]]` — cockpit needles
 
@@ -446,7 +552,7 @@ from the mod index like any mod (mod browser: Herunterladen / Aktualisieren / L�
 `vehicle` that is not installed falls back to the default bus with the notice "Bus nicht
 installiert — unter Mods herunterladen". `tools/package_archive.py --unpack ZIP DIR` checks an
 archive with the installer's rules (safe relative paths, regular files, file types `.toml .lua
-.glb .png .jpg .jpeg .webp .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/`COPYING*`, size and
+.glb .png .jpg .jpeg .webp .wav .ogg .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/`COPYING*`, size and
 compression limits, shared vectors `tests/fixtures/archives/vectors.json`) and unpacks it with
 "keep" `.import` files; `check-package.yml` uses it for archive artifacts.
 

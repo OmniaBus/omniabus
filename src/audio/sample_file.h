@@ -17,7 +17,6 @@ namespace omnia::audio {
 constexpr std::size_t MAX_SOUND_FILE_BYTES = 8u << 20;
 constexpr int MIN_SOUND_RATE = 22050, MAX_SOUND_RATE = 48000; // Hz
 constexpr double MIN_LOOP_SECONDS = 0.5, MAX_LOOP_SECONDS = 20.0, MAX_SHOT_SECONDS = 10.0;
-constexpr std::size_t MAX_SOUND_FILES = 64;
 constexpr std::size_t MAX_DECODED_BYTES = 64u << 20; // all sounds of a package together, as floats
 
 struct SoundInfo {
@@ -42,5 +41,6 @@ bool decode_wav(const uint8_t *data, std::size_t size, std::vector<float> &out, 
 float loop_seam(const std::vector<float> &x);
 // Blends the end of a loop into its start (`fade` frames, shortens it by as much).
 void crossfade_loop(std::vector<float> &x, std::size_t fade);
+constexpr float MAX_LOOP_SEAM = 1.5f; // above it the game crossfades the loop and the checker warns
 
 } // namespace omnia::audio
