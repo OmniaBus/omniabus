@@ -20,6 +20,10 @@ const LOOK_FROM := 70.0  # m: people look towards the bus from here on
 const LOOK_TURN := 0.6  # rad at most
 const TICK := 0.4  # s: who is shown, who looks where
 const TURN_SPEED := 5.0  # rad/s
+const GRACE := 0.25  # s: this close to their time people count as through the door
+const MAX_PLACES := 200  # seats and standing places a model may bring (docs/formats/bus-package-v0.md)
+const CUSHION := 0.45  # m, a seat above the floor in front of it
+const PLATFORM := 0.15  # m: more than this above the door is a raised platform
 const STEP_UP := 0.35  # m a spot may lie above the stop: more is a bench, a wall, a roof
 const STEP_DOWN := 0.6
 ## What waiting people do: [clip, share].
@@ -48,6 +52,7 @@ class Person:
 	var due := 0.0  # s of _clock: through the door
 	var path: Array[Vector3] = []
 	var seat: Place
+	var leaves := false  # on the way back to the seat because the door closed: first to get off next
 
 
 ## A seat or a place to stand inside.
@@ -113,7 +118,7 @@ static func places_of(bus: Node3D) -> Array[Place]:
 	var out: Array[Place] = []
 	for kind in ["Seat", "Stand"]:
 		var n := 1
-		while true:
+		while out.size() < MAX_PLACES:
 			var node := bus.find_child("%s_%d" % [kind, n], true, false) as Node3D
 			if node == null:
 				break
@@ -157,6 +162,7 @@ func _on_waiting_changed(i: int, n: int) -> void:
 		here.erase(p)
 		if p.state == WAITING:  # nobody saw them board: they are gone
 			_outside.remove(p.id)
+			_movers.erase(p)
 	while here.size() < n:
 		_add_waiting(i)
 
@@ -184,8 +190,10 @@ func _on_boarding(i: int, door: int, n: int, duration_s: float) -> void:
 	for other: int in _batches:
 		if free.size() < n and other != door:
 			var late: Array = _batches[other].filter(func(p: Person) -> bool: return p in _stops[i])
-			_release(late)
+			for p: Person in late:
+				_batches[other].erase(p)
 			free.append_array(late)
+			_release(late)
 	free.sort_custom(func(a: Person, b: Person) -> bool:
 		return a.at.distance_squared_to(portal.outside) < b.at.distance_squared_to(portal.outside))
 	var each := _seconds_each(n, duration_s, false)
@@ -205,19 +213,20 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 	var portal := _portal(door)
 	if portal.is_empty():
 		return
-	var z: float = _bus.to_local(portal.inside).z
+	var z: float = _bus.to_local(_world.to_global(portal.inside)).z
 	var each := _seconds_each(n, duration_s, true)
-	var people: Array = _seats.filter(func(s: Place) -> bool: return s.who != null and s.who.state == INSIDE)
+	var people: Array = _seats.filter(func(s: Place) -> bool:
+		return s.who != null and (s.who.state == INSIDE or (s.who.state == TO_PLACE and s.who.leaves)))
 	for other: int in _exits:
 		if people.size() < n and other != door:
 			for p: Person in _exits[other].duplicate():
 				_sit_down_again(p)
-				if p.seat != null:
+				if p.seat != null and p.state != TO_EXIT:
 					people.append(p.seat)
 	# Near the door, but not strictly: who sits close is not always who gets off.
 	var rank := {}
 	for s: Place in people:
-		rank[s.who.id] = absf(s.at.origin.z - z) + _rng.randf() * 3.0
+		rank[s.who.id] = absf(s.at.origin.z - z) + _rng.randf() * 3.0 - (100.0 if s.who.leaves else 0.0)
 	people.sort_custom(func(a: Place, b: Place) -> bool: return rank[a.who.id] < rank[b.who.id])
 	for k in n:
 		var due := _clock + duration_s - (n - 1 - k) * each
@@ -226,7 +235,7 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 			p = people[k].who
 		else:  # more on board than there are places to show: they come from further back
 			p = _person(_rng.randi())
-			p.at = Vector3(0.0, _bus.to_local(portal.inside).y, z)
+			p.at = Vector3(0.0, _bus.to_local(_world.to_global(portal.inside)).y, z)
 			p.id = _inside.add(p.body, Transform3D(Basis(), p.at), p.dye, "walk", 0.0)
 			p.hidden = true
 			_inside.fade(p.id, 0.0)
@@ -236,7 +245,7 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 		p.due = due
 		p.path = _way_out(p, portal)
 		_exits[door].append(p)
-		_movers.append(p)
+		_start(p)
 
 
 func _on_exchange_done(i: int) -> void:
@@ -261,13 +270,19 @@ func _seconds_each(n: int, duration_s: float, off: bool) -> float:
 # --- Every frame ------------------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_clock += delta
+	# While the ground guard holds the bus the service stands still, and so does everybody it counts.
+	var held: bool = "ground_hold_s" in _world and _world.ground_hold_s > 0.0
+	if not held:
+		_clock += delta
 	_tick -= delta
 	if _tick <= 0.0:
 		_tick = TICK
 		_choose_stops()
 		_look_at_bus()
 	for p: Person in _movers.duplicate():
+		if held and p.state in [TO_DOOR, TO_EXIT]:
+			_halt(p)
+			continue
 		match p.state:
 			WAITING:
 				_walk_back(p, delta)
@@ -284,6 +299,13 @@ func _process(delta: float) -> void:
 func _walk_to_door(p: Person, delta: float) -> void:
 	var portal := _portal(p.door)
 	if portal.is_empty():
+		return
+	if not portal.open:
+		if _waits(p):  # the door closed on them: back to their spot until the next batch
+			_batches.get(p.door, []).erase(p)
+			p.state = WAITING
+		else:
+			_enter(p, portal)
 		return
 	var ahead := 0
 	for other: Person in _batches.get(p.door, []):
@@ -303,19 +325,22 @@ func _walk_to_door(p: Person, delta: float) -> void:
 			target = portal.inside
 	var way: float = p.at.distance_to(target) + (step if target != portal.inside else 0.0)
 	var speed := clampf(way / maxf(left, 0.05), WALK, HURRY)
-	if _go(_outside, p, target, speed, delta, _yaw(-out)) and target == portal.inside:
-		_enter(p)
-	elif left < -1.5 or (left < 0.0 and not portal.open):
-		_enter(p)
+	var there: bool = target == portal.inside and p.at.distance_to(target) < 0.08
+	if not there:
+		_go(_outside, p, target, speed, delta, _yaw(-out))
+	elif not _waits(p) or left < -GRACE:  # not before the service has counted them
+		_enter(p, portal)
+	elif left < -1.5:
+		_enter(p, portal)
 
 
 ## Through the door: from here on they belong to the bus.
-func _enter(p: Person) -> void:
+func _enter(p: Person, portal: Dictionary) -> void:
 	_batches.get(p.door, []).erase(p)
 	for i: int in _stops:
 		_stops[i].erase(p)
 	_outside.remove(p.id)
-	var from := _bus.to_local(_world.to_global(p.at))
+	var from := _bus.to_local(_world.to_global(portal.inside))
 	var seat := _free_place(from.z, p.body)
 	if seat == null:
 		_movers.erase(p)
@@ -326,9 +351,7 @@ func _enter(p: Person) -> void:
 	p.at = from
 	p.yaw = PI / 2 if from.x > 0.0 else -PI / 2
 	p.id = _inside.add(p.body, _pose(p), p.dye, "walk", _cadence(_inside, p.body, INSIDE_WALK), _rng.randf())
-	var floor_y := from.y
-	var to: Vector3 = seat.at.origin
-	p.path = [Vector3(0.0, floor_y, from.z), Vector3(0.0, floor_y, to.z), Vector3(to.x, to.y if not seat.sit else floor_y, to.z)]
+	p.path = _way_in(seat, from)
 
 
 func _walk_to_place(p: Person, delta: float) -> void:
@@ -346,23 +369,67 @@ func _settle(p: Person) -> void:
 	p.at = seat.at.origin
 	p.yaw = seat.at.basis.get_euler().y + (0.0 if seat.sit else (p.mood - 0.5) * 0.9)
 	p.walking = false
+	p.leaves = false
 	_inside.fade(p.id, 1.0)
 	_inside.move(p.id, _pose(p))
 	var clip: String = ("sit_talk" if p.mood > 0.88 else "sit") if seat.sit else _pick(STANDING_CLIPS, p.mood)
 	_play(_inside, p, clip)
 
 
+## Along the aisle from a door (frame of the bus) to `z`. The floor rises where every place from there
+## to the end of the bus stands higher than the door: a platform. Single seats on a wheel housing do
+## not lift the aisle.
+func _aisle(door: Vector3, z: float) -> Array[Vector3]:
+	var side := 1.0 if z >= door.z else -1.0
+	var flat := 0.0  # distance of the last place that is not raised
+	for s: Place in _seats:
+		if _floor_of(s) <= door.y + PLATFORM:
+			flat = maxf(flat, (s.at.origin.z - door.z) * side)
+	var edge := INF
+	var top := INF
+	for s: Place in _seats:
+		var far: float = (s.at.origin.z - door.z) * side
+		if far > flat + 0.05:
+			edge = minf(edge, maxf(far - 0.35, 0.3))  # they need room for their feet
+			top = minf(top, _floor_of(s))
+	var out: Array[Vector3] = [Vector3(0.0, door.y, door.z)]
+	if (z - door.z) * side < edge:
+		out.append(Vector3(0.0, door.y, z))
+	else:
+		out.append(Vector3(0.0, door.y, door.z + side * (edge - 0.3)))
+		out.append(Vector3(0.0, top, door.z + side * edge))
+		out.append(Vector3(0.0, top, z))
+	return out
+
+
+static func _floor_of(s: Place) -> float:
+	return s.at.origin.y - (CUSHION if s.sit else 0.0)
+
+
+func _way_in(seat: Place, door: Vector3) -> Array[Vector3]:
+	var to: Vector3 = seat.at.origin
+	var out := _aisle(door, to.z)
+	out.append(Vector3(to.x, out.back().y if seat.sit else to.y, to.z))
+	return out
+
+
 func _way_out(p: Person, portal: Dictionary) -> Array[Vector3]:
-	var door := _bus.to_local(portal.inside)
+	var door := _bus.to_local(_world.to_global(portal.inside))
 	if p.seat == null:
 		return [door]
-	return [Vector3(0.0, door.y, p.at.z), Vector3(0.0, door.y, door.z), door]
+	var out := _aisle(door, p.at.z)
+	out.reverse()
+	out.append(door)
+	return out
 
 
 func _walk_out(p: Person, delta: float) -> void:
 	var portal := _portal(p.door)
-	if portal.is_empty() or (p.due < _clock and not portal.open):
+	if portal.is_empty() or (p.due <= _clock and not portal.open):
 		_leave_unseen(p)
+		return
+	if not portal.open:
+		_sit_down_again(p)
 		return
 	var way: float = 0.0
 	var from: Vector3 = p.at
@@ -371,12 +438,13 @@ func _walk_out(p: Person, delta: float) -> void:
 		from = q
 	# They stay seated until it is time to go, and come through one after the other.
 	var left: float = p.due - _clock
-	if not p.walking and way / INSIDE_WALK < left:
+	if way / INSIDE_WALK < left - (0.3 if p.walking else 0.0):
+		_halt(p)
 		return
 	if p.hidden:
 		p.hidden = false
 		_inside.fade(p.id, 1.0)
-	if p.seat != null and not p.walking:
+	if p.seat != null and p.at == p.seat.at.origin:
 		p.at.y = p.path[0].y
 	if _go(_inside, p, p.path[0], clampf(way / maxf(left, 0.05), INSIDE_WALK * 0.6, HURRY), delta, p.yaw):
 		p.path.remove_at(0)
@@ -419,12 +487,25 @@ func _leave_unseen(p: Person) -> void:
 		p.seat = null
 
 
+## Not off the bus after all: they go back to their place. Whoever the service has counted off goes on.
 func _sit_down_again(p: Person) -> void:
 	_exits.get(p.door, []).erase(p)
+	if p.due <= _clock + GRACE:
+		return
 	if p.seat == null:
 		_leave_unseen(p)
+	elif p.at == p.seat.at.origin:  # had not got up yet
+		p.state = INSIDE
+		_movers.erase(p)
 	else:
-		_settle(p)
+		p.state = TO_PLACE
+		p.leaves = true
+		var door := _bus.to_local(_world.to_global(_portal(p.door).inside))
+		var way := _way_in(p.seat, door)
+		var done := absf(p.at.z - door.z) - 0.1
+		while way.size() > 2 and absf(way[0].z - door.z) < done:
+			way.remove_at(0)
+		p.path = way
 
 
 func _walk_back(p: Person, delta: float) -> void:
@@ -436,16 +517,25 @@ func _walk_back(p: Person, delta: float) -> void:
 		_play(_outside, p, p.clip)
 
 
-## People of a batch who are not through yet wait again; a new batch may take them at once.
+## People of a batch who are not through yet wait again; a new batch may take them at once. Those the
+## service has counted as on board go on to the door.
 func _release(people: Array) -> void:
-	for p: Person in people.duplicate():
-		if p.state != TO_DOOR:
-			continue
-		if _stops.values().any(func(here: Array) -> bool: return p in here):
+	for p: Person in people:
+		if p.state == TO_DOOR and _waits(p):
 			p.state = WAITING
-		else:  # already counted as on board
-			_enter(p)
 	people.clear()
+
+
+## Whether the service still counts them at a stop.
+func _waits(p: Person) -> bool:
+	return _stops.values().any(func(here: Array) -> bool: return p in here)
+
+
+## Stands still where they are.
+func _halt(p: Person) -> void:
+	if p.walking:
+		p.walking = false
+		_play(_outside if p.state == TO_DOOR else _inside, p, "idle")
 
 
 func _start(p: Person) -> void:

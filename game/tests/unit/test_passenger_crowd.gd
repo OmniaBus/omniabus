@@ -34,6 +34,11 @@ class FakeService:
 		waiting_changed.emit(i, counts[i])
 
 
+class FakeWorld:
+	extends Node3D
+	var ground_hold_s := 0.0
+
+
 class FakePackage:
 	func get_doors() -> Array:
 		return DOORS
@@ -51,7 +56,7 @@ class FakeBus:
 		return {}
 
 
-var world: Node3D
+var world: FakeWorld
 var bus: FakeBus
 var service: FakeService
 var crowd: PassengerCrowd
@@ -62,7 +67,7 @@ func before_each() -> void:
 
 
 func _start(seats := 6, stands := 4) -> void:
-	world = Node3D.new()
+	world = FakeWorld.new()
 	add_to_tree(world)
 	bus = FakeBus.new()
 	var model := Node3D.new()
@@ -101,6 +106,44 @@ func _board(door: int, n: int, duration: float, seconds := -1.0) -> void:
 		while done[0] < n and t >= duration - (n - 1 - done[0]) * 1.5:
 			done[0] += 1
 			service.board(0))
+
+
+## The service's own exchange at stop 0, passed on through the fake's signals.
+func _exchange(aboard: int) -> PassengerExchange:
+	var flow := PassengerFlow.new(1, [1, 2], PackedFloat32Array(), "2026-12-29", 12)
+	flow._waiting[0] = range(service.counts[0]).map(func(_k: int) -> int: return 1)
+	flow._aboard[0] = aboard
+	flow.total = aboard
+	var x := PassengerExchange.new(flow)
+	x.boarding.connect(func(i: int, d: int, n: int, s: float) -> void: service.boarding.emit(i, d, n, s))
+	x.alighting.connect(func(i: int, d: int, n: int, s: float) -> void: service.alighting.emit(i, d, n, s))
+	x.waiting_changed.connect(func(i: int, n: int) -> void:
+		service.counts[i] = n
+		service.waiting_changed.emit(i, n))
+	x.done.connect(func(i: int) -> void: service.exchange_done.emit(i))
+	x.begin(0)
+	return x
+
+
+## Runs the exchange and the crowd in step for `s` seconds with the doors as the bus has them.
+func _serve(x: PassengerExchange, s: float) -> void:
+	for k in roundi(s / 0.05):
+		var doors := {}
+		for d in DOORS.size():
+			if bus.open[DOORS[d].name]:
+				doors[d] = {"walk": 3.0, "boards": true}
+		x.update(0.05, doors)
+		crowd._process(0.05)
+
+
+## Puts people on board at the places with these indices.
+func _seat(places: Array) -> void:
+	for k: int in places:
+		var p := crowd._person(k)
+		p.seat = crowd._seats[k]
+		p.seat.who = p
+		p.id = crowd._inside.add(p.body, p.seat.at, p.dye, "sit")
+		crowd._settle(p)
 
 
 func test_places_come_from_the_model_nodes() -> void:
@@ -281,3 +324,145 @@ func test_leaving_the_scene_takes_the_people_inside_along() -> void:
 	world.remove_child(crowd)
 	assert_true(inside.is_queued_for_deletion(), "the renderer in the bus goes too")
 	crowd.free()
+
+
+func test_a_closed_doors_people_go_to_the_open_door() -> void:
+	_start()
+	service.boarding.emit(0, 0, 4, 9.0)
+	service.boarding.emit(0, 1, 4, 9.0)
+	_run(2.0)
+	bus.open.front = false
+	service.boarding.emit(0, 1, 8, 13.0)  # before the crowd has seen the door closing
+	assert_eq(crowd._batches[1].size(), 8, "all go to the rear door")
+	assert_eq(crowd._batches[0].size(), 0)
+	service.boarding.emit(0, 0, 0, 0.0)
+	assert_eq(crowd._batches[1].filter(func(p: PassengerCrowd.Person) -> bool: return p.state == PassengerCrowd.TO_DOOR).size(), 8, "the old door has no say over them")
+
+
+func test_two_doors_one_closes_with_the_real_exchange() -> void:
+	_start(8, 4)
+	var x := _exchange(0)
+	_serve(x, 5.0)
+	bus.open.front = false
+	_serve(x, 40.0)
+	assert_true(x.finished)
+	assert_eq(x.boarded, 8)
+	assert_eq(crowd.inside_shown(), 8, "everybody who got on is there")
+	assert_eq(crowd._outside.count(), 0)
+	assert_eq(crowd.moving(), 0)
+
+
+func test_nobody_goes_through_closed_doors() -> void:
+	_start(8, 4)
+	var x := _exchange(0)
+	_serve(x, 6.0)
+	var on := x.boarded
+	assert_true(on > 0 and on < 8, "in the middle of it: %d" % on)
+	bus.open = {"front": false, "rear": false}
+	_serve(x, 20.0)
+	assert_false(x.finished, "the exchange waits for the doors")
+	assert_eq(crowd.inside_shown(), on, "as many as the service counted")
+	assert_eq(crowd.waiting_shown(0), 8 - on)
+	assert_eq(crowd._outside.count(), 8 - on)
+	assert_eq(crowd.moving(), 0, "back at their spots")
+	bus.open = {"front": true, "rear": true}
+	_serve(x, 40.0)
+	assert_eq(crowd.inside_shown(), 8, "they get on once the doors open again")
+	assert_eq(crowd._outside.count(), 0)
+
+
+func test_doors_closing_on_people_getting_off() -> void:
+	_start()
+	_seat([0, 1, 2, 3, 4])
+	service.counts[0] = 0
+	service.waiting_changed.emit(0, 0)
+	var x := _exchange(5)
+	bus.open.rear = false
+	_serve(x, 4.4)
+	var off := x.alighted
+	assert_true(off > 0 and off < 5, "in the middle of it: %d" % off)
+	bus.open.front = false
+	var before := {}
+	for s: PassengerCrowd.Place in crowd._seats:
+		if s.who != null:
+			before[s.who] = s.who.at
+	_serve(x, 0.05)
+	for s: PassengerCrowd.Place in crowd._seats:
+		if s.who != null:
+			assert_true(s.who.at.distance_to(before[s.who]) < 0.2, "nobody jumps back to their seat")
+	_serve(x, 20.0)
+	assert_eq(crowd.inside_shown(), 5 - off, "the others are still on board")
+	assert_eq(crowd.moving(), 0)
+	bus.open.front = true
+	_serve(x, 20.0)
+	assert_eq(x.alighted, 5)
+	assert_eq(crowd.inside_shown(), 0)
+
+
+func test_the_last_one_off_does_not_come_back() -> void:
+	_start(10, 0)
+	service.counts[0] = 0
+	service.waiting_changed.emit(0, 0)
+	_seat([9])  # 9 m behind the front door
+	bus.open.rear = false
+	var x := _exchange(1)
+	_serve(x, 2.0)
+	assert_true(x.finished, "counted off after 1.5 s")
+	assert_eq(crowd.inside_shown(), 1, "still in the aisle")
+	_serve(x, 5.0)
+	assert_eq(crowd.inside_shown(), 0, "and then out")
+	assert_eq(crowd._seats[9].who, null, "the seat is free")
+
+
+func test_somebody_taken_away_while_walking_back() -> void:
+	_start()
+	service.boarding.emit(0, 0, 5, 9.5)
+	_run(3.0)
+	service.exchange_done.emit(0)
+	assert_true(crowd.moving() > 0, "on the way back")
+	service.counts[0] = 0
+	service.waiting_changed.emit(0, 0)
+	assert_eq(crowd.moving(), 0)
+	_run(1.0)
+	assert_eq(crowd._outside.count(), 0)
+
+
+func test_the_crowd_stands_still_while_the_bus_is_held() -> void:
+	_start()
+	_seat([0, 1])
+	service.alighting.emit(0, 0, 2, 3.0)
+	service.boarding.emit(0, 0, 4, 9.0)
+	_run(1.0)
+	var clock := crowd._clock
+	world.ground_hold_s = 0.5
+	_run(20.0)
+	assert_eq(crowd._clock, clock)
+	assert_eq(crowd.inside_shown(), 2, "nobody off")
+	assert_eq(crowd.waiting_shown(0), 8, "nobody on")
+	world.ground_hold_s = 0.0
+	_run(8.5)
+	assert_eq(crowd.waiting_shown(0), 4, "as announced, later by the hold")
+
+
+func test_the_aisle_rises_to_a_platform_only() -> void:
+	_start()
+	crowd._seats.clear()
+	for at: Array in [[Vector3(-0.9, 1.35, 2.4), true], [Vector3(0.0, 0.37, 4.42), false], [Vector3(-0.9, 1.17, 5.02), true], [Vector3(0.0, 1.17, 5.69), true]]:
+		var place := PassengerCrowd.Place.new()
+		place.at.origin = at[0]
+		place.sit = at[1]
+		crowd._seats.append(place)
+	var door := Vector3(0.9, 0.37, -4.0)
+	for v in crowd._aisle(door, 2.4):
+		assert_near(v.y, 0.37, 1e-4, "level to a seat on a wheel housing")
+	var way := crowd._aisle(door, 5.69)
+	assert_vec_near(way[-1], Vector3(0.0, 0.72, 5.69), 1e-4)
+	assert_vec_near(way[-2], Vector3(0.0, 0.72, 4.67), 1e-4, "up before the first row there")
+	assert_near(way[-3].y, 0.37, 1e-4)
+	assert_vec_near(crowd._way_in(crowd._seats[2], door)[-1], Vector3(-0.9, 0.72, 5.02), 1e-4, "on the platform to the seat")
+	crowd._seats.clear()
+
+
+func test_a_model_cannot_bring_endless_places() -> void:
+	_start(260, 5)
+	assert_eq(crowd._seats.size(), PassengerCrowd.MAX_PLACES)
