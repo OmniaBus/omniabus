@@ -325,9 +325,14 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
 - Bridges/tunnels: optional tile part `structures.bin` (contract/structures, tile-v0.md) → C++
   `src/structures/` (pure: parse, mesher, collision, cover quads, terrain holes; tests
   `tests/sim/test_structures.cpp`) behind `StructureBuilder`; `world/structures.gd`
-  (`StructureLayer`: materials `shaders/structure.gdshader`, collision, tunnel lights, cover map =
+  (`StructureLayer`: materials `shaders/structure.gdshader` / `structure_inside.gdshader` (lining, lamps), collision, tunnel lights, cover map =
   globals `cover_map`/`cover_rect` read via `shaders/cover.gdshaderinc`: dry/no snow below decks
-  and in tunnels, tunnel AO/lamp light). Terrain holes at portals in the mesher and as NaN
+  and in tunnels, tunnel AO/lamp light). A tube's outer roof/walls are left out where the full heightfield buries them
+  (`tube_skin`; coarse ground LODs cut below them: white slabs in the meadow), kept in terrain holes; there the cover map's
+  clear height is negative and `seen_through_skin()` keeps dipping ground bright and hides lining/lamps from outside
+  (view-ray march; its code alone costs ~4 ms in the lining's shader, so `StructureLayer` swaps in the plain shader while the camera is in a tunnel;
+  the lining casts double-sided shadows then, else low sun leaks in where the skin is missing)
+  (pixel test `test_cover_shader.gd`, real renderer only). Terrain holes at portals in the mesher and as NaN
   samples in the Jolt heightfield (NaN = hole; INF breaks it). Precipitation stops at geometry via
   a camera-following `GPUParticlesCollisionHeightField3D`. Fixture `tests/fixtures/tiles/
   structures-region` (`make_structures_region.py`: bridge across a tile edge + tunnel), test

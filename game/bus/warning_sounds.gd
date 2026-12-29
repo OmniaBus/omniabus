@@ -7,10 +7,16 @@ extends Node3D
 const MIX_RATE := 22050
 const BUZZER_HZ := 1150.0  # door buzzer: harsh square-ish tone
 const CHIME_HZ := [1318.5, 1046.5]  # stop request "ding-dong" (E6, C6)
-## Levels (dB) at the source, measured with tools/sound_drive.sh: -6 dB put the buzzer ~24 dB above
-## the idling engine in the cab; a real door buzzer is ~15 dB above it.
+## Levels (dB) at `UNIT_SIZE` m from the source; closer it gets louder, up to the ceiling below.
 const BUZZER_DB := -24.0
 const CHIME_DB := -16.0
+const UNIT_SIZE := 4.0
+## Ceilings: the level at the ear next to the source. Without a node a sound sits right at the driver's
+## eye, so in the cab the ceiling alone sets its level and BUZZER_DB/CHIME_DB only count farther away.
+## Buzzer: ~20 LU above the idling engine at the driver's seat and ~8 LU above full throttle, measured
+## with tools/sound_drive.sh (at 0 dB it was ~25 LU above idle: too loud on a test drive).
+const BUZZER_EAR_DB := -5.0
+const CHIME_EAR_DB := 0.0
 
 static var _buzzer: AudioStreamWAV
 static var _chime: AudioStreamWAV
@@ -27,9 +33,12 @@ func setup(bus: Node3D, defs: Array, recordings := {}) -> void:
 		player.stream = recordings.get(d.name)
 		if player.stream == null:
 			player.stream = buzzer_stream() if d.kind == "buzzer" else chime_stream()
-		player.unit_size = 4.0
+		player.unit_size = UNIT_SIZE
 		player.volume_db = BUZZER_DB if d.kind == "buzzer" else CHIME_DB
-		player.max_db = 0.0  # no boost at the driver's ear
+		player.max_db = BUZZER_EAR_DB if d.kind == "buzzer" else CHIME_EAR_DB
+		if d.kind == "buzzer":
+			# Godot's distance filter works on any level below 0 dB: at the driver's ear it would dull the tone.
+			player.attenuation_filter_cutoff_hz = 20500.0  # off, as in BusSound._player()
 		player.bus = AudioMix.SIGNALS
 		var node: Node3D = bus.model.find_child(d.node) as Node3D if not d.node.is_empty() and bus.model else null
 		if not d.node.is_empty() and node == null:

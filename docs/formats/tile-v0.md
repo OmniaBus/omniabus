@@ -436,7 +436,8 @@ The C++ `StructureBuilder` (`src/structures/`) meshes every deck (slab on a narr
 solid spandrel section for arches, stone, brick and timber), parapets, truss members, cable fans
 from pylons (cable-stayed), arch ribs with hangers over each span (tied arch; suspension bridges
 are drawn as beams for now), supports,
-tunnel tubes (lining inside, shell outside), portal facades (up to the terrain above them),
+tunnel tubes (lining inside, shell outside; the shell is left out where the full `terrain.bin`
+heights bury it, as the coarser ground LODs cut below its edges), portal facades (up to the terrain above them),
 culvert headwalls and tunnel lamps, per 256 m chunk and material (`structures_<material>_…`,
 small parts `structdetail_…` with a shorter view distance), plus collision (deck tops, parapets,
 supports, tunnel walls, ceilings and portals). Covered areas (below decks, inside tunnels) go

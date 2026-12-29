@@ -582,7 +582,7 @@ void extrude(Emitter &e, const Section &sec, const std::vector<std::array<double
 // vectors and widths per end), cut into pieces of at most 4 m so the conservative per-piece
 // height (the lower end) stays within a few dm of a sloped cover.
 void add_cover(Built &out, V a, V b, V la, V lb, double wla, double wra, double wlb, double wrb, bool tunnel,
-		float light, float height) {
+		float light, float height, const std::vector<std::array<double, 2>> &buried = {}) {
 	const double len = std::hypot(b.x - a.x, b.z - a.z);
 	const int pieces = static_cast<int>(std::clamp(std::ceil(len / 4.0), 1.0, 4096.0));
 	for (int k = 0; k < pieces && out.cover.size() < MAX_COVER_QUADS; ++k) {
@@ -600,6 +600,9 @@ void add_cover(Built &out, V a, V b, V la, V lb, double wla, double wra, double 
 		q.tunnel = tunnel;
 		q.light = light;
 		q.height = height;
+		for (const auto &b : buried) {
+			q.buried = q.buried || (b[0] < t1 && b[1] > t0);
+		}
 		out.cover.push_back(q);
 	}
 	if (out.cover.size() >= MAX_COVER_QUADS) {
@@ -965,8 +968,179 @@ std::vector<std::array<double, 2>> tube_profile(const Tunnel &t, double grow) {
 	return { { hw, -grow }, { hw, t.height + grow }, { -hw, t.height + grow }, { -hw, -grow } };
 }
 
+// Where the full-detail ground hides a tube from outside: above it by COVER_MARGIN, and drawn there
+// at all (it is not inside a terrain hole). Look-ups are budgeted per tile: once they are used up,
+// everything counts as bare and is drawn (hostile input must not cost endless work).
+class GroundCoverTest {
+public:
+	GroundCoverTest(const omnia::terrain::Heightfield *ground, const std::vector<Hole> &holes) :
+			ground_(ground), holes_(holes) {
+		if (ground == nullptr) {
+			return;
+		}
+		step_ = std::max(ground->spacing, 1.0);
+		max_x_ = ground->min_x + (ground->width - 1) * ground->spacing;
+		max_z_ = ground->min_z + (ground->depth - 1) * ground->spacing;
+		for (const Hole &h : holes) {
+			std::array<double, 4> b{ 1e18, 1e18, -1e18, -1e18 };
+			for (size_t i = 0; i + 1 < h.xz.size(); i += 2) {
+				b = { std::min(b[0], double(h.xz[i])), std::min(b[1], double(h.xz[i + 1])),
+					std::max(b[2], double(h.xz[i])), std::max(b[3], double(h.xz[i + 1])) };
+			}
+			boxes_.push_back(b);
+		}
+	}
+
+	// Side length (m) of the cells a face is tested in: one ground sample.
+	double step() const { return step_; }
+
+	bool available() const { return ground_ != nullptr && work_ < MAX_WORK; }
+
+	// Whether the ground hides the planar cell a, b, c, d (in order around it).
+	bool hides(V a, V b, V c, V d) {
+		if (!available()) {
+			return false;
+		}
+		// Corners, edge middles and the centre: at most half a ground sample apart.
+		for (int i = 0; i <= 2; ++i) {
+			for (int k = 0; k <= 2; ++k) {
+				const V p = (a * (1.0 - i * 0.5) + b * (i * 0.5)) * (1.0 - k * 0.5) + (d * (1.0 - i * 0.5) + c * (i * 0.5)) * (k * 0.5);
+				if (!hides(p)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+private:
+	static constexpr double COVER_MARGIN = 0.1; // m
+	static constexpr size_t MAX_WORK = 20000000; // ground samples + hole vertices looked at
+
+	bool hides(V p) {
+		++work_;
+		if (!(p.x >= ground_->min_x && p.x <= max_x_ && p.z >= ground_->min_z && p.z <= max_z_)) {
+			return false; // the heightfield says nothing about this place
+		}
+		if (!(ground_->sample(p.x, p.z) >= p.y + COVER_MARGIN)) {
+			return false;
+		}
+		for (size_t i = 0; i < holes_.size(); ++i) {
+			++work_;
+			const auto &b = boxes_[i];
+			if (p.x < b[0] || p.z < b[1] || p.x > b[2] || p.z > b[3]) {
+				continue;
+			}
+			work_ += holes_[i].xz.size() / 2;
+			if (inside(holes_[i].xz, p.x, p.z)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	const omnia::terrain::Heightfield *ground_;
+	const std::vector<Hole> &holes_;
+	std::vector<std::array<double, 4>> boxes_; // min x, min z, max x, max z per hole
+	double step_ = 1.0, max_x_ = 0.0, max_z_ = 0.0;
+	size_t work_ = 0;
+};
+
+// The outer roof and walls of a tube, left out where the ground hides them: the coarser ground
+// meshes cut below a buried roof edge, so it would stick out of the meadow. Tested in cells of one
+// ground sample. A wall (or vault side) goes only where everything above it on its side is hidden
+// too: below a bare roof edge it stays down to its foot, or one could look into the tube there.
+// Returns the stretches (fractions of each segment) where anything is left out.
+std::vector<std::vector<std::array<double, 2>>> tube_skin(Emitter &e, const Section &sec, const std::vector<std::array<double, 2>> &profile, double centre_v,
+		GroundCoverTest &cover) {
+	// The profile (left foot, over the top, right foot) with its flat parts cut into cells.
+	struct Strip {
+		std::array<double, 2> a, b; // s, v
+		double hs, hv; // outward
+	};
+	std::vector<Strip> strips;
+	std::vector<size_t> edge_of;
+	for (size_t k = 0; k + 1 < profile.size(); ++k) {
+		const auto a = profile[k], b = profile[k + 1];
+		const double ms = (a[0] + b[0]) * 0.5, mv = (a[1] + b[1]) * 0.5 - centre_v;
+		const double len = std::max(std::sqrt(ms * ms + mv * mv), 1e-6);
+		const int cells = std::max(1, int(std::ceil(std::fabs(a[0] - b[0]) / cover.step() - 1e-9)));
+		for (int c = 0; c < cells; ++c) {
+			const double f = double(c) / cells, g = double(c + 1) / cells;
+			strips.push_back({ { a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f },
+					{ a[0] + (b[0] - a[0]) * g, a[1] + (b[1] - a[1]) * g }, ms / len, mv / len });
+			edge_of.push_back(k);
+		}
+	}
+	const size_t m = strips.size();
+	std::vector<std::vector<std::array<double, 2>>> buried(sec.origin.size());
+	for (size_t i = 0; i + 1 < sec.origin.size() && !e.full(); ++i) {
+		// Point (s, v) of the cross-section at fraction f of this segment.
+		auto at = [&](double f, const std::array<double, 2> &p) {
+			return (sec.origin[i] + sec.left[i] * p[0]) * (1.0 - f) + (sec.origin[i + 1] + sec.left[i + 1] * p[0]) * f + UP * p[1];
+		};
+		auto emit = [&](double f, double g, const std::array<double, 2> &a, const std::array<double, 2> &b, const Strip &s) {
+			const V hint = (sec.left[i] + sec.left[i + 1]) * (0.5 * s.hs) + UP * s.hv;
+			e.quad(at(f, a), at(f, b), at(g, b), at(g, a), hint, M_CONCRETE, false, false);
+		};
+		const double length_i = length(sec.origin[i + 1] - sec.origin[i]);
+		const int rows = std::max(1, int(std::ceil(length_i / cover.step() - 1e-9)));
+		// Rows with the same drawn strips make one block: neighbouring faces share their corners.
+		struct Block {
+			int from, to;
+			std::vector<bool> drawn;
+		};
+		std::vector<Block> blocks;
+		bool hidden_any = false;
+		for (int r = 0; r < rows; ++r) {
+			if (!cover.available()) {
+				blocks.push_back({ r, rows, std::vector<bool>(m, true) });
+				break;
+			}
+			const double f = double(r) / rows, g = double(r + 1) / rows;
+			std::vector<bool> drawn(m);
+			for (size_t k = 0; k < m; ++k) {
+				drawn[k] = !cover.hides(at(f, strips[k].a), at(f, strips[k].b), at(g, strips[k].b), at(g, strips[k].a));
+			}
+			// Down both sides from the top: what lies lower than a drawn strip is drawn.
+			auto mid = [&](size_t k) { return strips[k].a[1] + strips[k].b[1]; };
+			for (size_t k = m / 2 + 1; k < m; ++k) {
+				drawn[k] = drawn[k] || (drawn[k - 1] && mid(k) < mid(k - 1) - 1e-6);
+			}
+			for (size_t k = (m - 1) / 2; k-- > 0;) {
+				drawn[k] = drawn[k] || (drawn[k + 1] && mid(k) < mid(k + 1) - 1e-6);
+			}
+			hidden_any = hidden_any || std::find(drawn.begin(), drawn.end(), false) != drawn.end();
+			if (!blocks.empty() && blocks.back().drawn == drawn) {
+				blocks.back().to = r + 1;
+			} else {
+				blocks.push_back({ r, r + 1, std::move(drawn) });
+			}
+		}
+		if (!hidden_any) { // bare all along: one face per edge of the profile
+			for (size_t k = 0; k < m; ++k) {
+				if (k == 0 || edge_of[k] != edge_of[k - 1]) {
+					emit(0.0, 1.0, profile[edge_of[k]], profile[edge_of[k] + 1], strips[k]);
+				}
+			}
+			continue;
+		}
+		for (const Block &b : blocks) {
+			if (std::find(b.drawn.begin(), b.drawn.end(), false) != b.drawn.end()) {
+				buried[i].push_back({ double(b.from) / rows, double(b.to) / rows });
+			}
+			for (size_t k = 0; k < m; ++k) {
+				if (b.drawn[k]) {
+					emit(double(b.from) / rows, double(b.to) / rows, strips[k].a, strips[k].b, strips[k]);
+				}
+			}
+		}
+	}
+	return buried;
+}
+
 void build_tunnel(Emitter &e, const Tunnel &t, const BuildParams &bp, const omnia::terrain::Heightfield *ground,
-		Built &out) {
+		GroundCoverTest &cover, Built &out) {
 	const size_t n = t.points.size();
 	std::vector<V> tan;
 	std::vector<double> arc;
@@ -986,25 +1160,22 @@ void build_tunnel(Emitter &e, const Tunnel &t, const BuildParams &bp, const omni
 	const auto inner = tube_profile(t, 0.0);
 	const auto outer = tube_profile(t, shell);
 	const double centre_v = t.shape == PIPE ? t.width * 0.5 : t.height * 0.5;
-	auto profile_edges = [&](const std::vector<std::array<double, 2>> &prof, double sign, int mat, bool collide) {
-		for (size_t k = 0; k + 1 < prof.size(); ++k) {
-			const auto a = prof[k], b = prof[k + 1];
-			std::vector<std::array<double, 4>> edge(n, { a[0], a[1], b[0], b[1] });
-			// Face towards (sign < 0) or away from (sign > 0) the tube axis.
-			const double ms = (a[0] + b[0]) * 0.5, mv = (a[1] + b[1]) * 0.5 - centre_v;
-			const double len = std::max(std::sqrt(ms * ms + mv * mv), 1e-6);
-			extrude(e, sec, edge, sign * ms / len, sign * mv / len, mat, false, collide);
-		}
-	};
 	e.light = light;
-	profile_edges(inner, -1.0, water ? M_CONCRETE : M_LINING, !water);
+	for (size_t k = 0; k + 1 < inner.size(); ++k) { // the lining, facing the tube axis
+		const auto a = inner[k], b = inner[k + 1];
+		const double ms = (a[0] + b[0]) * 0.5, mv = (a[1] + b[1]) * 0.5 - centre_v;
+		const double len = std::max(std::sqrt(ms * ms + mv * mv), 1e-6);
+		extrude(e, sec, std::vector<std::array<double, 4>>(n, { a[0], a[1], b[0], b[1] }), -ms / len, -mv / len,
+				water ? M_CONCRETE : M_LINING, false, !water);
+	}
 	if (t.shape != PIPE) { // floor between the walls (below the road/track)
 		std::vector<std::array<double, 4>> floor(n, { t.width * 0.5, 0.0, -t.width * 0.5, 0.0 });
 		extrude(e, sec, floor, 0, 1, M_CONCRETE, false, true);
 	}
 	e.light = 0.0f;
+	std::vector<std::vector<std::array<double, 2>>> buried;
 	if (!water) { // culverts are buried
-		profile_edges(outer, 1.0, M_CONCRETE, false);
+		buried = tube_skin(e, sec, outer, centre_v, cover);
 	}
 
 	// Portals (headwalls for culverts) where the tube really ends.
@@ -1095,7 +1266,7 @@ void build_tunnel(Emitter &e, const Tunnel &t, const BuildParams &bp, const omni
 	const double hw = t.width * 0.5 + shell;
 	for (size_t i = 0; i + 1 < n; ++i) {
 		add_cover(out, sec.origin[i] + UP * ceiling, sec.origin[i + 1] + UP * ceiling, sec.left[i], sec.left[i + 1], hw,
-				hw, hw, hw, true, light, float(ceiling));
+				hw, hw, hw, true, light, float(ceiling), buried[i]);
 	}
 }
 
@@ -1212,6 +1383,7 @@ Built build(const Structures &s, const BuildParams &params, const omnia::terrain
 	Built out;
 	Emitter e(params);
 	const double tol = 0.02; // m
+	GroundCoverTest cover(ground, s.holes);
 	for (const Deck &d : s.decks) {
 		if (e.full()) {
 			out.truncated = true;
@@ -1239,7 +1411,7 @@ Built build(const Structures &s, const BuildParams &params, const omnia::terrain
 			simple.points.push_back(t.points[i]);
 		}
 		if (t.carries != WATER) {
-			build_tunnel(e, simple, params, ground, out);
+			build_tunnel(e, simple, params, ground, cover, out);
 			continue;
 		}
 		// Culverts are buried: only the pipe near a headwall can be seen.
@@ -1249,20 +1421,20 @@ Built build(const Structures &s, const BuildParams &params, const omnia::terrain
 		}
 		const double visible = params.culvert_visible;
 		if (length <= 2.0 * visible) {
-			build_tunnel(e, simple, params, ground, out);
+			build_tunnel(e, simple, params, ground, cover, out);
 			continue;
 		}
 		if (!(t.flags & START_OPEN)) {
 			Tunnel head = simple;
 			head.points = cut(simple.points, 0.0, visible);
 			head.flags |= END_OPEN;
-			build_tunnel(e, head, params, ground, out);
+			build_tunnel(e, head, params, ground, cover, out);
 		}
 		if (!(t.flags & END_OPEN)) {
 			Tunnel tail = simple;
 			tail.points = cut(simple.points, length - visible, length);
 			tail.flags |= START_OPEN;
-			build_tunnel(e, tail, params, ground, out);
+			build_tunnel(e, tail, params, ground, cover, out);
 		}
 	}
 	e.finish(out);
@@ -1416,10 +1588,16 @@ std::vector<float> rasterize_cover(const std::vector<CoverQuad> &quads, double x
 					continue;
 				}
 				float *t = &out[(size_t(r) * size + c) * 4];
+				// Lowest floor of the tunnels so far: a deck or tube above must not hide the lower tube.
+				float floor_y = q.tunnel ? q.y - q.height : std::numeric_limits<float>::infinity();
+				if (t[1] > 0.0f) {
+					floor_y = std::min(floor_y, t[0] - std::fabs(t[3]));
+				}
 				t[0] = std::max(t[0], q.y);
+				const bool bare = q.tunnel ? !q.buried || (t[1] > 0.0f && t[3] >= 0.0f) : t[3] >= 0.0f;
 				t[1] = std::max(t[1], q.tunnel ? 1.0f : 0.0f);
 				t[2] = std::max(t[2], q.light);
-				t[3] = std::max(t[3], q.height);
+				t[3] = std::isfinite(floor_y) ? (t[0] - floor_y) * (bare ? 1.0f : -1.0f) : 0.0f;
 			}
 		}
 	}

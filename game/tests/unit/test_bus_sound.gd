@@ -190,6 +190,31 @@ func test_doors_and_builtin_warning_sounds() -> void:
 	assert_false(s.is_playing("DoorWarning"), "warning over")
 
 
+## What Godot plays at `ear`: inverse distance law, then the ceiling max_db.
+func _level_at(p: AudioStreamPlayer3D, ear: Vector3) -> float:
+	var d := p.global_position.distance_to(ear)
+	return minf(linear_to_db(1.0 / (d / p.unit_size + 0.00001)) + p.volume_db, p.max_db)
+
+
+func test_buzzer_level_at_the_driver() -> void:
+	# At the driver's eye only max_db counts: a change of volume_db alone would not be heard there.
+	var own := _bus_in_tree()
+	await _frames(2)
+	var ear := own.to_global(own.driver_eye)
+	var buzzer := own.sounds.get_node("Sound_door_warning") as AudioStreamPlayer3D
+	assert_near(_level_at(buzzer, ear), WarningSounds.BUZZER_EAR_DB, 0.01, "[[sounds]] buzzer")
+	assert_near(buzzer.attenuation_filter_cutoff_hz, 20500.0, 0.1, "no distance filter: it would also dull a level below 0 dB")
+	assert_near(_level_at(own.sounds.get_node("Sound_stop_chime"), ear), WarningSounds.CHIME_EAR_DB, 0.01, "chime")
+	var far := _level_at(buzzer, ear + Vector3(0.0, 0.0, 10.0))
+	var bare := _bus_in_tree(_package("", true))
+	await _frames(2)
+	ear = bare.to_global(bare.driver_eye)
+	var builtin := bare.sound.get_node("DoorWarning") as AudioStreamPlayer3D
+	assert_near(_level_at(builtin, ear), WarningSounds.BUZZER_EAR_DB, 0.01, "built-in buzzer: as loud")
+	assert_near(_level_at(builtin, ear + Vector3(0.0, 0.0, 10.0)), far, 0.01, "also farther away")
+	assert_near(builtin.attenuation_filter_cutoff_hz, buzzer.attenuation_filter_cutoff_hz, 0.1, "same timbre")
+
+
 func test_reverse_beeper_and_selector_click() -> void:
 	var bus := _bus_in_tree()
 	await _frames(30)
