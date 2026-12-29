@@ -191,6 +191,19 @@ func test_lining_takes_the_plain_shader_while_the_camera_is_in_a_tunnel() -> voi
 	assert_true(st.in_tunnel(at), "in the tunnel, below a bridge over it")
 
 
+func test_in_tunnel_at_the_tube_wall() -> void:
+	# A tube from x -10 to 0.4, ceiling 5 m above its floor at y 0: the cell 0..1 is uncovered (its
+	# centre lies outside), but the tube reaches into it, as at slanted walls and kinks.
+	_load()
+	var st: StructureLayer = _world.structures
+	st._cover = PackedFloat32Array([-10.0, -10.0, 0.4, -10.0, 0.4, 10.0, -10.0, 10.0, 5.0, 1.0, 0.7, 5.0])
+	st._update_cover(Vector2.ZERO)
+	assert_true(st.in_tunnel(Vector3(-5.0, 2.0, 0.2)), "in the middle")
+	assert_true(st.in_tunnel(Vector3(0.2, 2.0, 0.2)), "at the wall, own cell uncovered")
+	assert_false(st.in_tunnel(Vector3(0.8, 2.0, 0.2)), "beyond the wall, next to the open")
+	assert_false(st.in_tunnel(Vector3(0.2, 7.0, 0.2)), "above the roof")
+
+
 func test_cover_raster() -> void:
 	# A deck quad 10 x 10 m at underside y 5 and a 6 m high tunnel quad beside it.
 	var quads := PackedFloat32Array([0, 0, 10, 0, 10, 10, 0, 10, 5.0, 0.0, 0.0, 0.0,

@@ -289,16 +289,23 @@ func _show_cover(rgba: PackedFloat32Array, at: Vector2) -> void:
 	_publish_rect(Vector4(x0, z0, COVER_CELL, COVER_CELLS))
 
 
-## Whether `at` lies in a tunnel tube, from the cover map (own cell; heights as tube_at() in
-## cover.gdshaderinc).
+## Whether `at` lies in a tunnel tube, from the cover map. The same test as tube_at() in
+## cover.gdshaderinc (own cell, then the three next nearest: cells at slanted walls and at kinks are
+## uncovered although part of them lies in the tube): keep the two alike.
 func in_tunnel(at: Vector3) -> bool:
 	if _cover_image == null:
 		return false
-	var cell := Vector2i(floori((at.x - published_rect.x) / COVER_CELL), floori((at.z - published_rect.y) / COVER_CELL))
-	if not Rect2i(0, 0, COVER_CELLS, COVER_CELLS).has_point(cell):
-		return false
-	var c := _cover_image.get_pixelv(cell)
-	return c.g > 0.5 and at.y <= c.r + 0.5 and at.y >= c.r - absf(c.a) - 1.0
+	var p := Vector2(at.x - published_rect.x, at.z - published_rect.y) / COVER_CELL
+	var cell := Vector2i(p.floor())
+	var side := Vector2i(1 if p.x - cell.x >= 0.5 else -1, 1 if p.y - cell.y >= 0.5 else -1)
+	for i in 4:
+		var near := cell + Vector2i(side.x * (i & 1), side.y * (i >> 1))
+		if not Rect2i(0, 0, COVER_CELLS, COVER_CELLS).has_point(near):
+			continue
+		var c := _cover_image.get_pixelv(near)
+		if c.g > 0.5 and at.y <= c.r + 0.5 and at.y >= c.r - absf(c.a) - 1.0:
+			return true
+	return false
 
 
 ## Seen from inside a tunnel, lining and lamps take the plain shader: the test whether they are
