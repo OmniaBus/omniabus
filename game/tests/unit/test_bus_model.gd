@@ -166,6 +166,25 @@ func test_no_seat_hangs_in_the_air() -> void:
 			assert_true(up == null or up.y < 1.3 or up.y > 1.8, "seat at x %.1f z %.2f stands on something" % [x, z])
 
 
+func test_passenger_places_are_on_cushions_and_on_the_floor() -> void:
+	var m := _model()
+	var cab := (m.find_child("Cab") as MeshInstance3D).mesh
+	var taken := []
+	for kind in ["Seat", "Stand"]:
+		var places := m.find_children(kind + "_*", "", true, false)
+		assert_true(places.size() >= 30, "%d %s nodes" % [places.size(), kind])
+		for i in places.size():
+			var node := m.find_child("%s_%d" % [kind, i + 1]) as Node3D
+			assert_true(node != null, "%s_%d: numbered without gaps" % [kind, i + 1])
+			var hit: Variant = _ray(cab, node.position + Vector3.UP * 0.25, Vector3.DOWN)
+			assert_true(hit != null and absf(hit.y - node.position.y) < 0.02, "%s_%d rests on something: %s" % [kind, i + 1, hit])
+			var head: Variant = _ray(cab, node.position + Vector3.UP * 0.05, Vector3.UP)
+			assert_true(head == null or head.y > node.position.y + (0.9 if kind == "Seat" else 1.8), "%s_%d: room above" % [kind, i + 1])
+			for other: Vector3 in taken:
+				assert_true(other.distance_to(node.position) > 0.38, "%s_%d: nobody else there" % [kind, i + 1])
+			taken.append(node.position)
+
+
 func test_open_doors_show_a_saloon_not_the_far_side() -> void:
 	# Through an open door: a floor over the whole length, a ceiling and something in front of
 	# the far wall — not the far-side wheels or the sky behind the bus.

@@ -2,13 +2,12 @@
 # Run via tools/crowd_probe.sh. In each view the crowd is switched off and on in turn, so load and
 # clock drifts of the machine hit both sides; prints the median GPU time of each and their difference.
 #   CROWD_INSIDE=100 CROWD_WAITING=40  numbers of people
-#   CROWD_TRIS=<sides>x<rings>,<sides>x<rings>  near and far figure (default ~1.5k and ~400 triangles)
+#   CROWD_TRIS=<sides>x<rings>,<sides>x<rings>  placeholders of this size instead of the real people
 #   CROWD_NEAR=<m> CROWD_NEAR_MAX=<n>  who gets the near figure (default: PassengerRenderer's)
 #   CROWD_PRESETS=low,medium   CROWD_ROUNDS=4   CROWD_SHOTS=<dir>
 extends SceneTree
 
 const Figures := preload("res://tests/framework/placeholder_figures.gd")
-const BODIES := 5
 const SETTLE := 8
 const MEASURE := 30
 # View name -> [camera position, look-at] in the bus frame; [] = the game's own chase camera.
@@ -125,15 +124,15 @@ static func _env(name: String, fallback: String) -> String:
 	return OS.get_environment(name) if OS.has_environment(name) else fallback
 
 
-## Inside: every seat, the rest standing in the aisle and at the doors. Waiting: a ring beside the
+## Inside: every place, the rest squeezed into the aisle. Waiting: a ring beside the
 ## front door on the ground.
 func _build_crowd() -> void:
 	_crowd = Node3D.new()
 	_crowd.name = "Crowd"
 	_scene.add_child(_crowd)
-	var tris := _env("CROWD_TRIS", "11x7,6x3").split(",")
-	var bodies := []
-	for b in BODIES:
+	var tris := _env("CROWD_TRIS", "").split(",", false)
+	var bodies := PassengerBody.load_all() if tris.is_empty() else []
+	for b in 0 if tris.is_empty() else 5:
 		var levels := []
 		for l in 2:
 			var size := tris[l].split("x")
@@ -146,10 +145,8 @@ func _build_crowd() -> void:
 	rng.seed = 7
 	var inside := _renderer(bodies)
 	inside.global_transform = _bus.global_transform
-	for side in [[[-4.0, -3.2, -2.4, 0.5, 1.3, 2.1, 2.9, 3.7, 4.75], -1.0], [[-3.7, -2.9, -2.1, 0.4, 1.15, 1.9, 2.55, 4.75], 1.0]]:
-		for z in side[0]:
-			for x in [0.52, 0.95]:
-				_person(inside, Transform3D(Basis(), Vector3(side[1] * x, 0.37 + (0.35 if z > 4.0 else 0.0), z + 0.25)), "sit", rng)
+	for place: RefCounted in load("res://service/passenger_crowd.gd").places_of(_bus):
+		_person(inside, place.at, "sit" if place.sit else "idle", rng)
 	while inside.count() < int(_env("CROWD_INSIDE", "100")):
 		_person(inside, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(rng.randf_range(-0.25, 0.25)
 				+ (rng.randf_range(0, 0.8) if rng.randf() < 0.4 else 0.0), 0.37, rng.randf_range(-3.8, 4.0))), "idle", rng)
@@ -175,5 +172,5 @@ func _renderer(bodies: Array) -> PassengerRenderer:
 
 
 func _person(r: PassengerRenderer, at: Transform3D, clip: String, rng: RandomNumberGenerator) -> void:
-	r.add(r.count() % BODIES, at, Color.from_hsv(rng.randf(), 0.5, rng.randf_range(0.25, 0.9)), clip,
+	r.add(r.count() % r.body_count(), at, PassengerBody.DYES[rng.randi() % PassengerBody.DYES.size()], clip,
 			1.0 if clip == "walk" else 0.3, rng.randf())

@@ -4,6 +4,11 @@ extends Node3D
 ## ADR 0020 §2): one near and one far draw call per body. Every frame it picks who is in the picture
 ## and who is close enough for the detailed figure; the buffers are only written when that changes or
 ## somebody moved. Positions are in this node's frame (a child of the bus for the people inside).
+## One more draw call per renderer puts a soft blob under everybody standing (they cast no shadow).
+
+const FADE_SHADER := preload("res://shaders/passenger_fade.gdshader")
+const BLOB_SHADER := preload("res://shaders/passenger_blob.gdshader")
+const BLOB_RANGE := 40.0
 
 ## Near figures: at most this many (the closest ones) and only within this distance (m).
 var near_max := 10
@@ -11,20 +16,30 @@ var near_range := 8.0
 ## People further away than this are not drawn (m).
 var draw_range := 150.0
 
-# Per body: {near: MultiMeshInstance3D, far: MultiMeshInstance3D, clips: {name: [row, frames]}}
+# Per body: {near, far, fading: MultiMeshInstance3D, clips: {name: [row, frames]}}
 var _bodies: Array[Dictionary] = []
-# id -> {body, at: Transform3D, color: Color, custom: Color, scale: float}
+# id -> {body, at: Transform3D, color: Color (alpha = how solid), custom: Color, blob: bool}
 var _people := {}
 var _next_id := 1
 var _dirty := true
-var _picked: Array = []  # the ids drawn now: per body [near ids, far ids]
+var _picked: Array = []  # the ids drawn now: per body [near ids, far ids, fading ids]
+var _blobs: MultiMeshInstance3D
+var _blob_ids := PackedInt32Array()
 
 
 ## `bodies`: [{near: Mesh, near_material, far: Mesh, far_material, clips}] (assets or placeholders).
 func setup(bodies: Array) -> void:
 	for b: Dictionary in bodies:
-		_bodies.append({ "near": _instance(b.near, b.near_material), "far": _instance(b.far, b.far_material), "clips": b.clips })
-		_picked.append([PackedInt32Array(), PackedInt32Array()])
+		var fading := (b.near_material as ShaderMaterial).duplicate() as ShaderMaterial
+		fading.shader = FADE_SHADER
+		_bodies.append({ "near": _instance(b.near, b.near_material), "far": _instance(b.far, b.far_material),
+				"fading": _instance(b.near, fading), "clips": b.clips })
+		_picked.append([PackedInt32Array(), PackedInt32Array(), PackedInt32Array()])
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(0.95, 0.75)
+	var material := ShaderMaterial.new()
+	material.shader = BLOB_SHADER
+	_blobs = _instance(quad, material)
 
 
 func body_count() -> int:
@@ -39,7 +54,7 @@ func count() -> int:
 func add(body: int, at: Transform3D, dye: Color, clip: String, speed := 0.0, phase := 0.0) -> int:
 	var id := _next_id
 	_next_id += 1
-	_people[id] = { "body": body, "at": at, "color": dye, "custom": _custom(body, clip, speed, phase) }
+	_people[id] = { "body": body, "at": at, "color": dye, "custom": _custom(body, clip, speed, phase), "blob": not clip.begins_with("sit") }
 	_dirty = true
 	return id
 
@@ -51,7 +66,19 @@ func move(id: int, at: Transform3D) -> void:
 
 func play(id: int, clip: String, speed := 0.0, phase := 0.0) -> void:
 	_people[id].custom = _custom(_people[id].body, clip, speed, phase)
+	_people[id].blob = not clip.begins_with("sit")
 	_dirty = true
+
+
+## How solid a person is: below 1 they dissolve (own draw call while there are any).
+func fade(id: int, solid: float) -> void:
+	_people[id].color.a = clampf(solid, 0.0, 1.0)
+	_dirty = true
+
+
+## The clip table of a body: name -> [row, frames, seconds, walking speed].
+func clips(body: int) -> Dictionary:
+	return _bodies[body].clips
 
 
 func remove(id: int) -> void:
@@ -74,15 +101,20 @@ func refresh(camera: Camera3D) -> void:
 		planes[i] = to_here * planes[i]
 	var close: Array = []  # [distance², id]
 	var picked := []
+	var blobs := PackedInt32Array()
 	for b in _bodies.size():
-		picked.append([PackedInt32Array(), PackedInt32Array()])
+		picked.append([PackedInt32Array(), PackedInt32Array(), PackedInt32Array()])
 	for id: int in _people:
 		var p: Dictionary = _people[id]
 		var middle: Vector3 = p.at.origin + Vector3(0.0, 0.9, 0.0)
 		var d := eye.distance_squared_to(middle)
 		if d > draw_range * draw_range or not _in_picture(planes, middle):
 			continue
-		if d < near_range * near_range:
+		if p.blob and d < BLOB_RANGE * BLOB_RANGE:
+			blobs.append(id)
+		if p.color.a < 1.0:
+			picked[p.body][2].append(id)
+		elif d < near_range * near_range:
 			close.append([d, id])
 		else:
 			picked[p.body][1].append(id)
@@ -91,10 +123,13 @@ func refresh(camera: Camera3D) -> void:
 		var id: int = close[i][1]
 		picked[_people[id].body][0 if i < near_max else 1].append(id)
 	for b in _bodies.size():
-		for l in 2:
-			if _dirty or picked[b][l] != _picked[b][l]:
-				_write(_bodies[b].near if l == 0 else _bodies[b].far, picked[b][l])
+		for l in 3:
+			if (_dirty and not (picked[b][l].is_empty() and _picked[b][l].is_empty())) or picked[b][l] != _picked[b][l]:
+				_write(_bodies[b][["near", "far", "fading"][l]], picked[b][l])
+	if _dirty or blobs != _blob_ids:
+		_write(_blobs, blobs)
 	_picked = picked
+	_blob_ids = blobs
 	_dirty = false
 
 

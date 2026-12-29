@@ -302,6 +302,7 @@ game's defaults and tools expect these names.
 | `Body_LOD0`, `Body_LOD1`, `Body_LOD2` | mesh | Body shell (LOD 2 without door openings). |
 | `Cab` | mesh | Interior: driver's cab and passenger saloon (seen through windows and open doors). |
 | `DriverEye` | empty | Optional: the seated driver's eye point; the driver camera sits there and looks along −z. Default without it: (−0.75, 1.95, −4.65). |
+| `Seat_<n>`, `Stand_<n>` | empty | Optional, `n` = 1, 2, … without gaps: places of passengers inside. `Seat` = on the cushion below the hips, `Stand` = on the floor between the feet; the passenger faces the node's −z. Without any the game draws nobody inside. |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`). |
 | `Needle_<gauge>`, `Switch_<name>`, `Lamp_<name>`, `Kneel` | — | **Reserved** for later: cockpit needles (origin at the pivot), switches, dashboard lamps/telltales, kneeling body pivot. |
 
