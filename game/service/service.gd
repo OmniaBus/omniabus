@@ -69,6 +69,7 @@ var _boarding := {}  # stop index -> BoardingRules rule of its region
 var _bound := PackedFloat32Array()
 var _missing := []  # tiles that could not be had at the last binding
 var _start_m := NAN  # route metres of the stop the bus was placed at
+var _to_place := false  # the bus stands where the game put it, StopService does not know the place yet
 var _in_zone := false
 var _bound_to := []  # [route points, end] the stops were last placed on
 var _joined := []  # tiles that were there at the last check
@@ -103,6 +104,7 @@ func setup(world: Node3D, bus: Node3D, start := {}) -> void:
 	stops = StopService.new(n)
 	stops.start_zone_end = start.get("zone_end", 0.0)
 	_start_m = start.get("stop_m", NAN)
+	_to_place = not start.is_empty()
 	stops.next_changed.connect(_on_next)
 	stops.served.connect(_on_served)
 	stops.missed.connect(_on_missed)
@@ -229,6 +231,8 @@ func current_report() -> RunReport:
 			_count_passengers(at_stop)
 		for i in stop_count():
 			report.stops[i].state = stops.states[i]
+		if stops.states[stops.start_stop] == StopService.State.PASSED:  # people may have been left there
+			report.stops[stops.start_stop].demanded = flow.demanded(stops.start_stop)
 		report.clock_offset = _clock_offset
 		report.comfort_events = comfort.events
 	return report
@@ -269,6 +273,9 @@ func _step(delta: float) -> void:
 	_off_route = _beside > (OFF_ROUTE.x if _off_route else OFF_ROUTE.y)
 	var open := _open_doors(OPEN)
 	if q.distance <= RouteTrack.LOST:
+		if _to_place:
+			stops.placed = Vector2(q.m, q.lateral)
+			_to_place = false
 		stops.update(q.m, q.lateral, speed, open.map(func(d: int) -> String: return _doors[d].side), _bus_sides)
 	if finished:
 		return

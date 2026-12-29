@@ -718,3 +718,118 @@ func test_stop_marker_only_near_the_next_stop() -> void:
 	game().settings.route_guidance = "off"
 	assert_false(StopMarker.shown(service))
 	game().settings.route_guidance = "line"
+
+
+## An arc of `turn` degrees (right +) and `radius`, with `before` m of straight road ahead of it.
+func _arc(turn: float, radius: float, before := 0.0) -> Array:
+	var pts := [[0.0, 0.0, 0.0]]
+	var at := Vector2(0.0, -before)
+	var dir := Vector2.UP
+	if before > 0.0:
+		pts.append([at.x, 0.0, at.y])
+	for k in 12 if turn != 0.0 else 0:
+		dir = dir.rotated(deg_to_rad(turn / 24.0))
+		at += dir * radius * deg_to_rad(absf(turn)) / 12.0
+		dir = dir.rotated(deg_to_rad(turn / 24.0))
+		pts.append([at.x, 0.0, at.y])
+	at += dir * 400.0
+	pts.append([at.x, 0.0, at.y])
+	return pts
+
+
+## A line start on the route `pts` at its point `at`, as TileWorld does it; people wait there. The second
+## stop lies at the end.
+func _start_on(pts: Array, at := 0, lanes := LANE) -> void:
+	_start(2)
+	world.queue_free()
+	var stops: Array = world.tile.stops
+	stops[0].position = pts[at]
+	stops[1].position = pts[-1]
+	var tile := {"stops": stops, "routes": [{"points": pts, "lane_offsets": pts.map(func(_p: Array) -> float: return lanes), "end": "end"}]}
+	var start := world.store_start
+	world = FakeWorld.new()
+	world.store_start = start
+	world.tile = tile
+	world.region.found = [0, 1]
+	bus = FakeBus.new()
+	world.add_child(bus)
+	var pose := StoreStart.pose_at_stop(tile.routes[0], Vector3(pts[at][0], pts[at][1], pts[at][2]))
+	bus.transform = Transform3D(Basis(Vector3.UP, pose.heading), pose.position)
+	service = PassengerService.new()
+	service.setup(world, bus, pose)
+	service.set_physics_process(false)
+	service.stop_served.connect(func(i: int, _d: float) -> void: events.append(["served", i]))
+	service.stop_missed.connect(func(i: int) -> void: events.append(["missed", i]))
+	world.add_child(service)
+	add_to_tree(world)
+	events = []
+
+
+## Drives `m` metres along the route from where the front door is.
+func _follow(m: float) -> void:
+	bus.speed = 8.0
+	var from := service.route_m
+	for k in range(0, int(m), 2):
+		var p := service.track.at(from + k)
+		bus.transform = Transform3D(Basis.looking_at(p.forward), p.position - p.forward * 5.2)
+		_wait(0.25)
+	bus.speed = 0.0
+
+
+## The maintainer's test drive, line 33 from Pleschinger See: the start lies in a turning loop.
+func test_people_get_in_where_the_line_starts() -> void:
+	for turn in [0.0, 200.0, -200.0, 90.0, -90.0]:
+		for radius in [9.0, 14.0, 30.0]:
+			for before in [0.0, 6.0, 300.0]:  # the last: the line starts at a stop in the middle of the route
+				var what := "%d° r %d after %d m" % [turn, radius, before]
+				_start_on(_arc(turn, radius, before), 1 if before > 0.0 else 0)
+				service._physics_process(0.05)
+				service.flow._waiting[0] = [1, 1]
+				assert_eq(service.next_stop, 0, what)
+				assert_near(service._beside, 0.0, 0.1, what + ": the front door is in the lane")
+				bus.open = true
+				_wait(15.0)
+				assert_eq([service.at_stop, service.aboard()], [0, 2], what)
+				bus.open = false
+				_follow(60.0)
+				assert_eq([events, service.next_stop], [[["served", 0]], 1], what)
+
+
+func test_the_start_faces_along_the_route_wherever_the_front_door_is() -> void:
+	for turn in [0.0, 90.0, -90.0]:
+		for door_z in [-5.2, -2.0, -0.5, -0.05, 0.0, 0.05, 0.5, 2.5, 4.0]:  # behind the vehicle's origin: a bus with a centre door only
+			var pts := _arc(turn, 30.0, 100.0)
+			var route := {"points": pts, "lane_offsets": pts.map(func(_p: Array) -> float: return LANE)}
+			var pose := StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, -100.0), door_z)
+			var what := "%d°, door at %.2f m" % [turn, door_z]
+			var forward := Vector3.FORWARD.rotated(Vector3.UP, pose.heading)
+			assert_true(forward.dot(Vector3.FORWARD) > 0.9, what + ": looks along the route")
+			var track := RouteTrack.new()
+			track.set_route(route)
+			var q := track.project(pose.position - forward * door_z)
+			assert_near(q.lateral, 0.0, 0.05, what + ": the door is in the lane")
+
+
+func test_a_start_beside_the_zone_still_serves_the_first_stop() -> void:
+	for off: Vector2 in [Vector2(2.5, 0.0), Vector2(-2.5, 0.0), Vector2(0.0, 14.0), Vector2(0.0, -8.0), Vector2(2.0, 9.0)]:
+		_start_on(_arc(0.0, 30.0, 100.0), 1)
+		bus.position += Vector3(off.x, 0.0, off.y)
+		service._physics_process(0.05)
+		service.flow._waiting[0] = [1]
+		bus.open = true
+		_wait(20.0)
+		assert_eq([service.at_stop, service.aboard()], [0, 1], "%s m off" % off)
+
+
+## Leaving the start without opening the doors: no message and no penalty, the people stay behind.
+func test_driving_off_from_the_start_with_closed_doors() -> void:
+	_start_on(_arc(90.0, 14.0))
+	service._physics_process(0.05)
+	service.flow._waiting[0] = [1]
+	_follow(60.0)
+	assert_eq([events, service.next_stop, service.waiting(0)], [[], 1, 1])
+	service.abort()
+	var first: Dictionary = service.report.stops[0]
+	assert_eq([first.state, first.demanded], [StopService.State.PASSED, true])
+	assert_eq(preload("res://menu/run_summary_screen.gd").stop_cells(service.report, first)[-1], "nicht bedient")
+	assert_eq(service.report.count(StopService.State.MISSED), 0)

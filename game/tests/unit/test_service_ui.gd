@@ -318,3 +318,32 @@ func test_arrow_directions() -> void:
 	assert_near(TurnArrow.shown_angle(K.ROUNDABOUT, deg_to_rad(175.0)), -PI, 0.001, "around a roundabout: to the left")
 	assert_near(TurnArrow.shown_angle(K.ROUNDABOUT, 0.0), 0.0, 0.001)
 	assert_near(TurnArrow.shown_angle(K.OFF_ROUTE, deg_to_rad(33.0)), deg_to_rad(30.0), 0.001)
+
+
+## Where the run starts the panel shows that stop, its departure and what to do, not the way to it.
+func test_panel_at_the_start() -> void:
+	var service := _service()
+	service.stops.states.fill(S.AHEAD)
+	service.stops.stop_m = PackedFloat32Array([0.0, 300.0, 600.0, 900.0])
+	service.stops.placed = Vector2(11.0, 1.4)
+	service._variant = {"stops": [0, 1, 2, 3]}
+	for name in ["Pleschinger See", "Plesching", "Karlhof", "Riesenhof"]:
+		service._stop_table.append({"name": name})
+	service.timetable = Timetable.new(PackedInt32Array([0, 60, 120, 180]), 4, 36000.0)
+	service.now = 36000.0
+	service.flow._waiting[0] = [1]
+	service.stops.demanded = service.flow.demanded
+	service.stops.update(11.0, 1.4, 0.0, [], ["right"])
+	var panel: ServicePanel = add_to_tree(ServicePanel.new())
+	panel.set_process(false)
+	panel.bus = service._bus
+	service._bus.keys = [["O", "doors"]]
+	panel.refresh(service)
+	assert_eq([panel._caption.text, panel._stop.text], ["Haltestelle", "Pleschinger See"])
+	assert_true(panel._where.text.begins_with("Abfahrt "), panel._where.text)
+	assert_eq(panel._hint.text, "Türen öffnen: Taste O")
+	service.stops.update(40.0, 0.0, 5.0, [], ["right"])
+	assert_eq(service.next_stop, 1)
+	panel.refresh(service)
+	assert_eq([panel._caption.text, panel._stop.text, panel._hint.visible], ["Nächste Haltestelle", "Plesching", false])
+	service.free()

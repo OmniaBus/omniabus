@@ -51,6 +51,11 @@ stop point (interpolated on the route, door `z` from the package) instead of tod
 the nearest route vertex (`StoreStart.pose_at_stop`, which leaves the door ~5 m past the point);
 if the route has no geometry behind the first stop, the bus starts with its rear at the route
 start and the first stop's zone is widened to cover it. The first stop is served like any other.
+Amended 2026-12-29 (line 33 starts in a turning loop, the door stood 1.4 m beside the lane and nobody
+got in; 8 of 151 starts in Linz): in a bend the bus is turned so that the **door** stands in the lane,
+and wherever the game puts the bus belongs to the first stop's zone. The HUD shows that stop, its
+departure and the door key until the doors open. Driving off without opening them is no missed stop
+(no message, no points): the people stay behind and the summary says "nicht bedient".
 
 **Holding:** a door interlock ("Türbremse") holds the bus and cuts throttle while any door is
 not fully closed. `bus.gd` (which owns the door positions) passes a hold flag to `BusVehicle`,

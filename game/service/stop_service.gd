@@ -1,7 +1,7 @@
 class_name StopService
 extends RefCounted
 ## The state of every stop of the run (ADR 0020 §1): ahead → approach → in_zone → served | missed.
-## A stop nobody needed is `passed` (no penalty), one the map data lacks is `unavailable`. Stops are
+## A stop nobody needed is `passed` (no penalty), and so is the start if the bus leaves it unserved; one the map data lacks is `unavailable`. Stops are
 ## indices of the catalogue variant. Pure logic: Service feeds it the bus and binds the stops.
 
 signal next_changed(i: int)  ## stop to head for; count() once the last one is behind the bus
@@ -15,6 +15,8 @@ const APPROACH_M := 150.0
 const STANDSTILL := 0.3  # m/s
 const DEPARTED := 0.8  # m/s
 const MAX_LATERAL := 1.2  # m from the lane centre
+const START_REACH := 25.0  # m along the route between the start stop and the bus placed for it
+const START_LATERAL := 0.5  # m the bus may stand further beside the lane than where it was placed
 const MISS_MARGIN := 10.0  # m beyond the zone before a stop is given up (the bus may still roll or back up)
 
 var zone := Vector2(-8.0, 3.0)  # m the front door may stand before / past the stop point
@@ -28,6 +30,7 @@ var at_stop := -1  # served and not left yet
 var last_served := -1
 var start_stop := 0  # where the bus was placed: the first stop the map data has
 var start_zone_end := 0.0  # m past its stop point its zone reaches at least (see StoreStart)
+var placed := Vector2(NAN, 0.0)  # where the game put the front door: m along the route, m beside the lane; NAN: nowhere
 var demanded := Callable()  # (i) -> bool: someone wants to get on or off
 var data_issues := {}  # stop index -> text: served although the data looks wrong
 var _front := NAN
@@ -128,9 +131,16 @@ func zone_of(i: int) -> Vector2:
 
 func _wide_zone(i: int) -> Vector2:
 	var z := Vector2(stop_m[i] + zone.x, stop_m[i] + (maxf(zone.y, start_zone_end) if i == start_stop else zone.y))
+	if _placed_at(i):  # the game chose this place: it is the stop's, whatever the map data looks like
+		z = Vector2(minf(z.x, placed.x - 1.0), maxf(z.y, placed.x + 1.0))
 	if is_nan(pole_m[i]):
 		return z
 	return Vector2(minf(z.x, pole_m[i] - pole_margin), maxf(z.y, pole_m[i] + pole_margin))
+
+
+## Whether the game placed the bus for stop `i`.
+func _placed_at(i: int) -> bool:
+	return i == start_stop and absf(placed.x - stop_m[i]) < START_REACH
 
 
 ## Stop point and pole of stop `i` in route order (the same twice without a pole).
@@ -149,10 +159,17 @@ func _neighbour(i: int, step: int) -> int:
 
 ## Whether the front door stands in the zone of stop `i` (at the last update()).
 func in_zone(i: int) -> bool:
-	if i < 0 or i >= count() or is_nan(stop_m[i]) or absf(_lateral) > MAX_LATERAL:
+	if i < 0 or i >= count() or is_nan(stop_m[i]):
+		return false
+	if absf(_lateral) > (maxf(MAX_LATERAL, absf(placed.y) + START_LATERAL) if _placed_at(i) else MAX_LATERAL):
 		return false
 	var z := zone_of(i)
 	return _front >= z.x and _front <= z.y
+
+
+## Whether the bus still stands where the run starts and its doors were not open yet.
+func at_start() -> bool:
+	return at_stop < 0 and next == start_stop and in_zone(next)
 
 
 ## Whether doors may open here: in the zone of the next stop or of the one just served.
@@ -196,7 +213,7 @@ func _leave() -> void:
 
 
 func _give_up(i: int) -> void:
-	var wanted: bool = demanded.is_valid() and demanded.call(i)
+	var wanted: bool = demanded.is_valid() and demanded.call(i) and not _placed_at(i)
 	states[i] = State.MISSED if wanted else State.PASSED
 	if wanted:
 		missed.emit(i)

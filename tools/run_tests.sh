@@ -14,7 +14,7 @@
 #   /tmp/omniabus-gpu.lock) and/or the local Linz region (~/OmniaBus/data/tiles/linz38, else the
 #   0.4 tile linz38-dev, or OMNIABUS_LINZ_TILE):
 #   unit tests on the real renderer, the tree MultiMesh test on the Linz tile, the menu flow
-#   test and the line 38 autopilot drive.
+#   test, the start of every line (with OMNIABUS_WORLD_SOURCE) and the line 38 autopilot drive.
 #
 # GODOT overrides the Godot binary, PYTHON the Python 3.11+ interpreter with jsonschema
 # (default: the workspace venv, else python3; `pip install jsonschema` once — without it the
@@ -160,6 +160,7 @@ if [ "$LOCAL_GPU" = 1 ]; then
 	# Menu flow through the data layer (ADR 0019 §4.1): a world source with line 38, else the
 	# importer's mini-CDN fixture (its line 99), else skipped.
 	if [ -n "${OMNIABUS_WORLD_SOURCE:-}" ]; then
+		run line-starts godot_headless --script res://tests/line_starts_test.gd
 		run menu-flow env DISPLAY="${DISPLAY:-:0}" flock /tmp/omniabus-gpu.lock \
 			timeout 600 "$GODOT" --path game --script res://tests/menu_flow_test.gd
 	elif [ -n "${OMNIABUS_CDN_FIXTURE:-}" ]; then
