@@ -7,7 +7,7 @@ extends CanvasLayer
 @export var bus_path: NodePath
 
 const GearSelector := preload("res://bus/gear_selector.gd")
-const NOTICE_WIDTH := 480.0  # px: beside the panels in a 1280 px window
+const NOTICE_WIDTH := 480.0  # px at most; less where the panels leave less room in the middle
 const NOTICE_TIME := 2.5  # s
 const HINT_TIME := 10.0  # s of driving the "F1 Hilfe" shows
 const MARGIN := 16.0  # px from the edges of the screen
@@ -46,10 +46,6 @@ func _ready() -> void:
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_notice.offset_top = 90.0
 	_notice.offset_bottom = 90.0
-	_notice.offset_left = -NOTICE_WIDTH * 0.5
-	_notice.offset_right = NOTICE_WIDTH * 0.5
-	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.visible = false
 	if _bus.has_signal("selector_refused"):
 		_bus.selector_refused.connect(_on_selector_refused)
@@ -84,13 +80,26 @@ func _ready() -> void:
 	_map_status.visible = false
 	_map_warning = _outlined(22, UiStyle.AMBER)
 	_map_warning.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_map_warning.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_map_warning.offset_top = 40.0
-	_map_warning.offset_bottom = 40.0
+	_map_warning.offset_top = MARGIN
+	_map_warning.offset_bottom = MARGIN
 	_map_warning.visible = false
+	for l: Label in [_notice, _map_warning]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	get_viewport().size_changed.connect(_fit_notices)
+	_fit_notices()
 
 	_debug = _outlined(14)
 	_debug.visible = false
+
+
+## The texts in the middle top stay between the panels and, in a small window, wrap.
+func _fit_notices() -> void:
+	var beside := MARGIN + _panel.get_combined_minimum_size().x + UiStyle.GAP
+	var half := clampf(_panel.get_viewport_rect().size.x * 0.5 - beside, 100.0, NOTICE_WIDTH * 0.5)
+	for l: Label in [_notice, _map_warning]:
+		l.offset_left = -half
+		l.offset_right = half
 
 
 ## A label over the world, readable on any background.

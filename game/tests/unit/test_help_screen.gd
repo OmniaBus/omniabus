@@ -80,18 +80,37 @@ func test_shows_every_key_and_the_bus_switches() -> void:
 	assert_eq(HelpScreen.switch_rows(null).size(), 1, "a bus without switches says so")
 
 
-func test_it_fits_without_scrolling() -> void:
+func _shown(size: Vector2i) -> Array:
 	var view := SubViewport.new()
-	view.size = Vector2i(1280, 720)
+	view.size = size
 	var stack := MenuStack.new()
 	view.add_child(stack)
 	add_to_tree(view)
 	var s := HelpScreen.new()
-	s.bus = KeyBus.new()
+	var bus := KeyBus.new()
+	s.bus = bus
 	stack.push(s)
+	bus.free()
 	for i in 3:
 		await tree.process_frame
-	var scroll: ScrollContainer = s.content.get_child(0)
+	return [view, s.scroll]
+
+
+func test_it_fits_without_scrolling() -> void:
+	var scroll: ScrollContainer = (await _shown(Vector2i(1280, 720)))[1]
 	assert_true(scroll.get_child(0).size.y <= scroll.size.y, "%s in %s" % [scroll.get_child(0).size, scroll.size])
 	assert_true(scroll.get_child(0).size.x <= scroll.size.x)
-	s.bus.free()
+
+
+func test_down_scrolls_to_the_end_in_a_small_window() -> void:
+	var shown: Array = await _shown(Vector2i(1152, 648))
+	var scroll: ScrollContainer = shown[1]
+	assert_true(scroll.get_child(0).size.x <= scroll.size.x, "nothing is cut off at the side")
+	var rest: float = scroll.get_child(0).size.y - scroll.size.y
+	for i in ceili(rest / HelpScreen.SCROLL_STEP):
+		var e := InputEventAction.new()
+		e.action = "ui_down"
+		e.pressed = true
+		shown[0].push_input(e)
+	await tree.process_frame
+	assert_true(scroll.scroll_vertical >= rest - 1.0, "%d of %.0f px" % [scroll.scroll_vertical, rest])

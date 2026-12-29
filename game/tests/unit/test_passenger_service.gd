@@ -677,8 +677,12 @@ func test_guidance_to_the_next_stop() -> void:
 	assert_eq(g.kind, K.TURN)
 	assert_near(g.distance, 100.0, 1.0)
 	assert_near(rad_to_deg(g.angle), 90.0, 2.0, "right")
-	service._bound[1] = 150.0  # the stop comes before the turn
-	assert_eq(service.guidance().kind, K.STRAIGHT)
+	service._bound[1] = 180.0  # the stop comes shortly before the turn: nobody may want it
+	assert_near(service.guidance().distance, 100.0, 1.0)
+	service.guide.turns[0].m = 290.0
+	service.guide.turns[0].end = 290.0
+	assert_eq(service.guidance().kind, K.STRAIGHT, "far past the stop: later")
+	service.guide.turns.clear()
 	bus.rotation.y = PI
 	bus.position = Vector3(0, 0, -100.0 - 5.2)
 	service._step(0.05)

@@ -69,6 +69,47 @@ func test_one_metre_above_the_road() -> void:
 	assert_near(_y(line, 285.0), 11.0, 0.02, "no collision yet: above the route")
 
 
+func test_a_deck_that_comes_after_the_ground() -> void:
+	var world := _world()
+	_box(world, Vector3(0, 3.5, -150.0), Vector3(60, 1, 320))  # the valley
+	_box(world, Vector3(0, 7.9, -20.0), Vector3(60, 1, 30))  # the bank, less than RAY_DOWN below the deck
+	var line := await _line(world)
+	assert_near(_y(line, 150.0), 11.0, 0.02, "not down in the valley")
+	_box(world, Vector3(0, 9.5, -150.0), Vector3(10, 1, 320))  # its collision is built
+	line._wait = 0.0
+	for i in 20:
+		await tree.physics_frame
+	assert_near(_y(line, 150.0), 11.0, 0.02)
+	world.get_node("Bus").position.z = -12.0
+	for i in 90:
+		await tree.physics_frame
+	assert_near(_y(line, 30.0), 11.0, 0.02, "what lay below was looked up again near the bus")
+
+
+func test_with_a_service_until_the_run_is_over() -> void:
+	var service := PassengerService.new()
+	service.track.set_route({"points": [[0.0, 10.0, 0.0], [0.0, 10.0, -300.0]], "end": "end"})
+	service.route_m = 40.0
+	service.set_physics_process(false)
+	var world := _world()
+	var line := RouteLine.new()
+	line.setup(world, world.get_node("Bus"))
+	world.add_child(line)
+	line._service = service
+	line.track = service.track
+	add_to_tree(world)
+	await tree.physics_frame
+	await tree.physics_frame
+	assert_near(line.front, 40.0, 0.01, "the service knows where the bus is")
+	assert_eq(line.mesh.get_surface_count(), 1)
+	service.finished = true
+	await tree.physics_frame
+	await tree.physics_frame
+	assert_eq(line.mesh.get_surface_count(), 0)
+	line._service = null
+	service.free()
+
+
 func test_starts_ahead_of_the_bus() -> void:
 	var line := await _line(_world())
 	assert_near(line.front, 6.2, 0.3, "the front of a bus whose centre is 1 m along the route")

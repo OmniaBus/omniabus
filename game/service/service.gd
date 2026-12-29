@@ -27,6 +27,7 @@ const AREA_REACH := 25.0  # m along the route: a pole or platform further from t
 const AREA_WIDTH := 15.0  # m beside the lane, likewise
 const HOLD_SETTLE := 2.0  # s without comfort events after TileWorld's ground guard held the bus: put back, its wheels still spin
 const OFF_ROUTE := Vector2(12.0, 20.0)  # m beside the lane: back on the route below x, off it above y
+const BEYOND_STOP := 100.0  # m past the next stop a turn is already shown: nobody may want the stop
 const WRONG_WAY := -0.5  # cosine between the bus and the route
 const DOOR_RETRY := 3.0  # s: Einfach asks for the doors again
 const DOOR_TRIES := 2  # requests before the driver is told to use the key (doors take a while to close)
@@ -188,7 +189,7 @@ func display_time(t: float) -> float:
 	return t + _clock_offset
 
 
-## What the driver has to do next to stay on the route up to the next stop: {kind (RouteGuide.Kind), angle
+## What the driver has to do next to stay on the route up to the next stop and just past it: {kind (RouteGuide.Kind), angle
 ## (rad, right positive; where the arrow points), distance (m, NAN: none to show)}, {} before and after the run.
 func guidance() -> Dictionary:
 	if finished or is_nan(route_m) or track.is_empty():
@@ -202,7 +203,7 @@ func guidance() -> Dictionary:
 		return {"kind": RouteGuide.Kind.OFF_ROUTE, "angle": heading.angle_to(Vector2(back.x, back.z)), "distance": _beside}
 	if heading.normalized().dot(Vector2(here.forward.x, here.forward.z)) < WRONG_WAY:
 		return {"kind": RouteGuide.Kind.WRONG_WAY, "angle": -PI, "distance": NAN}
-	var turn := guide.next(route_m, _next_stop_m())
+	var turn := guide.next(route_m, _next_stop_m() + BEYOND_STOP)
 	if turn.is_empty():
 		return {"kind": RouteGuide.Kind.STRAIGHT, "angle": 0.0, "distance": NAN}
 	return {"kind": turn.kind, "angle": turn.angle, "distance": maxf(turn.m - route_m, 0.0)}

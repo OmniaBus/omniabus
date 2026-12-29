@@ -69,6 +69,27 @@ func test_a_growing_route_gives_the_same_turns() -> void:
 	assert_eq(g.turns, whole.turns)
 
 
+## Tiles may end anywhere, also just before or after a corner.
+func test_every_end_of_a_growing_route_gives_the_same_turns() -> void:
+	var points := []
+	var whole := _track([[100.0, 90.0], [50.0, -90.0], [60.0, 50.0, 6.0], [4.0, -100.0, 15.0], [4.0, 50.0, 6.0], [100.0]], 0.0, 5.0)
+	for m in range(0, int(whole.length), 3):
+		var p: Vector3 = whole.at(m).position
+		points.append([p.x, p.y, p.z])
+	var full := RouteTrack.new()
+	full.set_route({"points": points, "end": "end"})
+	var want := RouteGuide.new()
+	want.update(full)
+	assert_eq(want.turns.size(), 3)
+	for step in [1, 2, 5]:
+		var g := RouteGuide.new()
+		for n in range(3, points.size() + step, step):
+			var part := RouteTrack.new()
+			part.set_route({"points": points.slice(0, n), "end": "open"})
+			g.update(part)
+		assert_eq(g.turns, want.turns, "%d points at a time" % step)
+
+
 func test_next_turn() -> void:
 	var g := RouteGuide.new()
 	g.update(_track([[200.0, 90.0], [300.0, -90.0], [100.0]]))

@@ -63,7 +63,7 @@ func _shown(view: SubViewport) -> Dictionary:
 
 
 func test_nothing_overlaps_and_the_attribution_stays_free() -> void:
-	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]:
+	for size: Vector2i in [Vector2i(1152, 648), Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]:
 		for texts in [TEXTS, TEXTS + ["A third source, CC BY 4.0"]]:
 			var view := _screen(size, texts)
 			var hud := view.get_node("HUD")
@@ -83,7 +83,7 @@ func test_nothing_overlaps_and_the_attribution_stays_free() -> void:
 				hud._map_t = 100.0  # the map texts as during a download at the edge of the map
 				hud._map_status.text = "Karte ↓ 12 Kacheln · 45,2 MB"
 				hud._map_status.visible = true
-				hud._map_warning.text = "Kartendaten voraus fehlen (~300 m)"
+				hud._map_warning.text = "Hier gibt es keine Kartendaten – bitte umkehren"
 				hud._map_warning.visible = true
 				for i in 2:
 					await tree.process_frame

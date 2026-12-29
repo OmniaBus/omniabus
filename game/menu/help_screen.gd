@@ -3,6 +3,7 @@ extends MenuScreen
 ## keyboard, the gamepad and what they do. The switches of the bus's package are read from the bus.
 
 const NONE := "–"
+const SCROLL_STEP := 60  # px per press of up/down
 ## Cards by column: [title, rows [keyboard, gamepad, action]]; the switches' rows come from the bus.
 const SWITCHES := "Türen und Haltestelle"
 const COLUMNS := [
@@ -22,6 +23,7 @@ const COLUMNS := [
 const SWITCH_LABELS := {"doors": "Türen", "door_front": "Vordertür", "door_rear": "Hintere Türen", "stop_request": "Haltewunsch",
 	"kneel": "Absenken", "destination": "Zielanzeige"}
 
+var scroll: ScrollContainer
 var bus: Node
 ## Opened with F1: back drives on instead of showing the pause menu.
 var drive_on: Callable
@@ -36,7 +38,7 @@ func _build() -> void:
 	if drive_on.is_valid():
 		back_text = "Weiterfahren"
 	set_status("F1 oder Esc: schließen")
-	var scroll := ScrollContainer.new()
+	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	content.add_child(scroll)
@@ -51,6 +53,20 @@ func _build() -> void:
 		columns.add_child(box)
 		for card: Array in column:
 			box.add_child(_card(card[0], switch_rows(bus) if card[0] == SWITCHES else card[1]))
+
+
+## In a small window the cards don't fit: up and down (arrows, d-pad, stick) scroll them, whatever has the focus.
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	var step := int(event.is_action_pressed("ui_down", true)) - int(event.is_action_pressed("ui_up", true))
+	if step != 0:
+		scroll.scroll_vertical += step * SCROLL_STEP
+		get_viewport().set_input_as_handled()
+
+
+func default_focus() -> Control:
+	return back_button
 
 
 func go_back() -> void:

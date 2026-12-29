@@ -13,7 +13,8 @@ const START := 5.0  # m ahead of the bus's front where the line begins to show
 const SHIFT := 24.0  # m driven before the mesh moves on
 const RAYS := 12  # per physics step
 const RAY_UP := 3.0  # m above the route: below the next deck or the tunnel's ceiling
-const RAY_DOWN := 8.0
+const RAY_DOWN := 3.0  # a road further below is another one: the deck's collision is still to come
+const NEAR := 40.0  # m ahead of the bus where all collision is there: looked up again every time
 const RAY_TRIES := 4  # bodies skipped per ray
 const RETRY := 1.0  # s between look-ups (new places ahead, and those without collision so far)
 const UNSETTLED := 30.0  # m at an open end where the route may still bend a little when it grows
@@ -65,7 +66,12 @@ func route_changed() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not visible or not _follow():
+	if not visible:
+		return
+	if not _follow():
+		if not is_nan(_from):  # the run is over
+			_from = NAN
+			(mesh as ArrayMesh).clear_surfaces()
 		return
 	(material_override as ShaderMaterial).set_shader_parameter("start_m", front + START)
 	_wait -= delta
@@ -108,14 +114,15 @@ func _sample() -> void:
 			_spots[i] = Vector3.INF
 	var last := mini(int((front + VISIBLE + SHIFT) / STEP) + SMOOTH + 1, n - 1)
 	_cursor = maxi(_cursor, maxi(int(front / STEP) - SMOOTH, 0))
+	var near := int((front + NEAR) / STEP)
 	var rays := 0
 	while _cursor <= last:
-		if is_nan(_ground[_cursor]):
+		if _cursor <= near or is_nan(_ground[_cursor]):
 			if rays == RAYS:
 				return  # goes on in the next step
 			rays += 1
 			var y := _road_height(_spot(_cursor))
-			if not is_nan(y):
+			if not is_nan(y) and y != _ground[_cursor]:
 				_ground[_cursor] = y
 				_new = true
 		_cursor += 1
