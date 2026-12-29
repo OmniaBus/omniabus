@@ -18,6 +18,7 @@ const INDEX_FILE := "index.json"
 const MAX_RAW_SIZE := 256 * 1024 * 1024  # bytes of one decompressed country file
 const MAX_E6 := {"lat": 90000000, "lon": 180000000}
 const MAX_REGION_DEPTH := 8  # state → municipality needs 1; the browser builds the tree recursively
+const MAX_WEIGHT := 1e6  # of a stop_weight
 const GRID := 1 << 14  # tiles per axis at z14
 ## Issue that marks a route as incomplete in OpenStreetMap (gaps or missing members).
 const INCOMPLETE_ISSUE := "gap"
@@ -436,12 +437,12 @@ static func _rising_ints(list: Variant, count: int) -> PackedInt32Array:
 	return out
 
 
-## `list` as `count` finite numbers >= 0, else empty.
+## `list` as `count` numbers from 0 to MAX_WEIGHT, else empty.
 static func _weights(list: Variant, count: int) -> PackedFloat32Array:
 	if not list is Array or list.size() != count:
 		return PackedFloat32Array()
 	for x: Variant in list:
-		if not (x is float or x is int) or not is_finite(x) or x < 0.0:
+		if not (x is float or x is int) or not (x >= 0.0 and x <= MAX_WEIGHT):
 			return PackedFloat32Array()
 	return PackedFloat32Array(list)
 

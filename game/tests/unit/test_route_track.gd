@@ -32,6 +32,14 @@ func test_projection_on_the_lane() -> void:
 	assert_near(t.project(_p(2.0, -150.0), 0.0, 100.0).m, 100.0, 1e-3, "limited to a window")
 
 
+func test_lane_keeps_its_offset_through_a_bend() -> void:
+	var t := _track([[0, 0], [0, -100], [100, -100]], 2.0)
+	assert_near(t.project(_p(2.0, -95.0)).distance, 0.0, 1e-3)
+	assert_near(t.project(_p(50.0, -98.0)).distance, 0.0, 1e-3)
+	var u := _track([[0, 0], [0, -100], [0, 0]], 2.0)  # turning back on the spot
+	assert_near(u.project(_p(2.0, -10.0)).distance, 0.0, 1.0)
+
+
 func test_empty_route() -> void:
 	var t := RouteTrack.new()
 	t.set_route({})
@@ -77,6 +85,28 @@ func test_stops_in_order_on_a_street_driven_twice() -> void:
 	m = t.project_stops(stops, PackedInt32Array([0, 310, 820, 1010]))
 	assert_near(m[1], 300.0, 0.1)
 	assert_near(m[2], 806.0, 0.1)
+	# Or the poles: people wait on the right.
+	m = t.project_stops(stops, PackedInt32Array(), [null, _p(3, -300), _p(-9, -200), null])
+	assert_near(m[1], 300.0, 0.1)
+	assert_near(m[2], 806.0, 0.1)
+
+
+func test_open_route_does_not_bind_the_way_back_to_the_way_out() -> void:
+	var t := _track([[0, 0], [0, -1500]], 0.0, "open")
+	var m := t.project_stops([_p(0, -5), _p(0, -500), null, _p(-3, -700)])
+	assert_near(m[1], 500.0, 0.1)
+	assert_true(is_nan(m[2]) and is_nan(m[3]), "the tile in between is not loaded")
+	m = t.project_stops([_p(0, -5), _p(0, -500), _p(-3, -700)], PackedInt32Array([5, 500, 5300]))
+	assert_true(is_nan(m[2]), "far short of the catalogue's distance")
+	m = t.project_stops([_p(0, -5), false, _p(0, -700)])
+	assert_near(m[2], 700.0, 0.1, "a stop the loaded tile lacks blocks nothing")
+
+
+func test_loop_line_starts_at_its_start() -> void:
+	var t := _track([[0, 0], [0, -300], [300, -300], [300, 100], [0, 100], [0, 1]])
+	t.start_at(0.0)
+	assert_near(t.track(_p(0.0, 2.0), Vector3.FORWARD).m, 0.0, 1e-3, "not the end of the loop")
+	assert_near(t.track(_p(0.0, -10.0), Vector3.FORWARD).m, 10.0, 1e-3)
 
 
 func test_loop_line_first_stop_is_last_stop() -> void:
@@ -128,6 +158,8 @@ func test_serving_a_stop() -> void:
 	assert_eq(s.states[0], S.SERVED)
 	s.update(1.0, 0.2, 0.0, ["right"], RIGHT)
 	assert_eq(s.at_stop, 0)
+	s.update(1.5, 0.2, 1.0, ["right"], RIGHT)
+	assert_eq(s.at_stop, 0, "rolling with an open door: not left yet")
 	s.update(2.0, 0.2, 1.0, [], RIGHT)
 	assert_eq(log, [["served", 0], ["departed", 0], ["next", 1]])
 	s.update(100.0, 0.0, 10.0, [], RIGHT)
@@ -195,6 +227,18 @@ func test_unbound_stops() -> void:
 	s.bind(PackedFloat32Array([0.0, NAN, 800.0, NAN]), true)
 	assert_eq(s.states[3], S.UNAVAILABLE)
 	assert_true(s.is_last(2), "the run ends at the last stop there is")
+	var lost := _service([0.0, 100.0, 400.0])
+	lost.update(0.0, 0.0, 0.0, RIGHT, RIGHT)
+	lost.bind(PackedFloat32Array([NAN, 100.0, 400.0]), true)
+	assert_eq([lost.next, lost.states[0]], [0, S.SERVED], "standing at a stop: nothing is skipped")
+	lost.update(1.0, 0.0, 1.0, [], RIGHT)
+	lost.update(20.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(lost.states[1], S.APPROACH)
+	lost.bind(PackedFloat32Array([0.0, NAN, 400.0]), true)
+	assert_eq([lost.next, lost.states[1]], [2, S.UNAVAILABLE], "lost its place on the approach")
+	var none := StopService.new(2)
+	none.bind(PackedFloat32Array([NAN, NAN]), true)
+	assert_true(none.finished(), "a complete route without any stop")
 
 
 func test_in_any_zone() -> void:
@@ -204,3 +248,8 @@ func test_in_any_zone() -> void:
 	assert_true(s.in_any_zone(), "once more at the stop just served")
 	s.update(50.0, 0.0, 1.0, [], RIGHT)
 	assert_false(s.in_any_zone())
+	s = _service([0.0, NAN, 400.0])
+	s.update(0.0, 0.0, 0.0, RIGHT, RIGHT)
+	s.update(1.0, 0.0, 1.0, [], RIGHT)
+	assert_eq(s.next, 2)
+	assert_true(s.in_any_zone(), "the stop in between is not in the data")

@@ -7,6 +7,8 @@ extends RefCounted
 ## A batch starts with `alighting` and `boarding` for its door in the same step. `duration_s` counts
 ## from that moment: passenger k of n is through the door at duration_s − (n − k) × seconds per
 ## passenger. The boarding time includes the walk to the door and waiting for those getting off.
+## When a door closes, or another one opens later, whoever is not through yet is shared out anew: a
+## new signal for a door replaces the batch announced for it before.
 
 signal boarding(i: int, door: int, n: int, duration_s: float)
 signal alighting(i: int, door: int, n: int, duration_s: float)
@@ -25,6 +27,8 @@ var board_s := 1.5
 var _flow: PassengerFlow
 var _batches := {}  # door -> {t, off, off_s, on, on_from, on_s}: people still to go
 var _settle := 0.0
+var _known := {}  # doors that got their share
+var _walked := 0.0  # s since the first door opened: people are on their way
 
 
 func _init(flow: PassengerFlow) -> void:
@@ -37,6 +41,8 @@ func begin(i: int) -> void:
 	alighted = 0
 	finished = false
 	_batches.clear()
+	_known.clear()
+	_walked = 0.0
 	_settle = SETTLE
 
 
@@ -51,7 +57,14 @@ func update(dt: float, doors: Dictionary) -> void:
 			_batches.erase(door)  # it closed: whoever was not through yet queues again
 	if doors.is_empty():
 		_settle = SETTLE
+		_walked = 0.0
+		_known.clear()
 		return
+	_walked += dt
+	if not _known.is_empty() and not _known.has_all(doors.keys()):  # one more door
+		_batches.clear()
+		_known.clear()
+		_settle = SETTLE
 	_settle -= dt
 	if _settle > 0.0:
 		return
@@ -82,18 +95,25 @@ func _open_counts() -> Vector2i:
 
 
 func _plan(doors: Dictionary) -> void:
+	_known = doors.duplicate()
 	var idle: Array = doors.keys().filter(func(d: int) -> bool: return not _batches.has(d))
 	idle.sort()
 	var entries: Array = idle.filter(func(d: int) -> bool: return doors[d].boards)
 	var open := _open_counts()
+	var seats := _flow.capacity - _flow.total
+	for b: Dictionary in _batches.values():
+		seats -= b.on
 	for k in idle.size():
 		var door: int = idle[k]
 		var off := _share(open.x, k, idle.size())
 		var e := entries.find(door)
 		var on := _share(open.y, e, entries.size()) if e >= 0 else 0
+		if on > maxi(seats, 0) + off:  # full: the seats others are still leaving are not free yet
+			on = maxi(seats, 0) + off if off > 0 else 0
+		seats -= maxi(on - off, 0)
 		if off + on == 0:
 			continue
-		var on_from := maxf(off * alight_s, float(doors[door].walk) / WALK_SPEED)
+		var on_from := maxf(off * alight_s, float(doors[door].walk) / WALK_SPEED - _walked)
 		_batches[door] = {"t": 0.0, "off": off, "off_s": alight_s, "off_at": alight_s,
 			"on": on, "on_s": board_s, "on_at": on_from + board_s}
 		if off > 0:

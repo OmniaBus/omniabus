@@ -23,6 +23,7 @@ var sides: Array[String] = []  # platform side per stop
 var states: Array[int] = []
 var next := 0
 var at_stop := -1  # served and not left yet
+var last_served := -1
 var start_zone_end := 0.0  # m past the first stop point its zone reaches at least (see StoreStart)
 var demanded := Callable()  # (i) -> bool: someone wants to get on or off
 var data_issues := {}  # stop index -> text: served although the data looks wrong
@@ -47,7 +48,8 @@ func finished() -> bool:
 
 
 ## New distances after the route grew. `complete`: the route reaches its end, so stops that still
-## have no place are missing in the data; before that only the ones between two bound stops are.
+## have no place are missing in the data; before that only the ones before a bound stop are
+## (RouteTrack binds nothing after a stop whose tile is still to come).
 func bind(m: PackedFloat32Array, complete: bool) -> void:
 	stop_m = m
 	var last_bound := -1
@@ -55,8 +57,8 @@ func bind(m: PackedFloat32Array, complete: bool) -> void:
 		if not is_nan(m[i]):
 			last_bound = i
 	for i in m.size():
-		var gap := is_nan(m[i]) and (i < last_bound or (complete and last_bound >= 0))
-		if gap and states[i] == State.AHEAD:
+		var gap := is_nan(m[i]) and (i < last_bound or complete)
+		if gap and i >= next and i != at_stop:
 			states[i] = State.UNAVAILABLE
 		elif not is_nan(m[i]) and states[i] == State.UNAVAILABLE and i >= next:
 			states[i] = State.AHEAD
@@ -89,6 +91,7 @@ func update(front_m: float, lateral: float, speed: float, open_sides: Array, bus
 		data_issues[i] = "platform on the %s, the bus has no door there" % sides[i]
 	states[i] = State.SERVED
 	at_stop = i
+	last_served = i
 	served.emit(i)
 
 
@@ -106,7 +109,7 @@ func in_zone(i: int) -> bool:
 
 ## Whether doors may open here: in the zone of the next stop or of the one just served.
 func in_any_zone() -> bool:
-	return in_zone(next) or in_zone(next - 1) or at_stop >= 0
+	return in_zone(next) or in_zone(last_served) or at_stop >= 0
 
 
 ## Metres from the front door to the next stop point (NAN if unknown, negative once past it).

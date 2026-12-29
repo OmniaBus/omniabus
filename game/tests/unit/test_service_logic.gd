@@ -26,7 +26,7 @@ func test_catalogue_timetable_fields() -> void:
 
 func test_malformed_timetable_fields_only_lose_themselves() -> void:
 	for bad: Array in [["run_s", [0, 170]], ["run_s", [0, 170, 160]], ["run_s", [0, 1.5, 3]], ["run_s", "x"],
-			["stop_m", [-1, 2, 3]], ["stop_m", [0, null, 3]], ["stop_weight", [1, -1, 1]], ["stop_weight", [1, "a", 1]]]:
+			["stop_m", [-1, 2, 3]], ["stop_m", [0, null, 3]], ["stop_weight", [1, -1, 1]], ["stop_weight", [1, "a", 1]], ["stop_weight", [1e39, 1, 1]]]:
 		var data := Fixture.testland()
 		data.lines[1].variants[1][bad[0]] = bad[1]
 		var parsed := Fixture.parsed_testland(data)
@@ -109,6 +109,8 @@ func test_same_run_same_passengers() -> void:
 		assert_eq(a._waiting[i], b._waiting[i], "stop %d" % i)
 		other += 1 if a._waiting[i] != _flow(16)._waiting[i] else 0
 	assert_true(other > 0, "another hour, other people")
+	var tomorrow := PassengerFlow.new(38, [11, 12, 13, 14, 15], PackedFloat32Array(), "2026-12-30", 17)
+	assert_true(range(5).any(func(i: int) -> bool: return a._waiting[i] != tomorrow._waiting[i]), "another day")
 	assert_eq(a.waiting(4), 0, "nobody gets on at the last stop")
 
 
@@ -178,7 +180,7 @@ func test_exchange_splits_over_the_doors() -> void:
 	var walk := 2.6  # m = 2 s
 	var doors := {0: {"walk": walk, "boards": true}, 1: {"walk": walk, "boards": true}}
 	var t := _run(x, 60.0, doors)
-	assert_eq(events, [["off", 1, 0, 2, 3.0], ["on", 1, 0, 2, 6.0], ["off", 1, 1, 1, 1.5], ["on", 1, 1, 2, 5.0], ["done", 1]])
+	assert_eq(events, [["off", 1, 0, 2, 3.0], ["on", 1, 0, 2, 6.0], ["off", 1, 1, 1, 1.5], ["on", 1, 1, 2, 4.65], ["done", 1]], "the walk starts when the doors open")
 	assert_near(t, 0.3 + 6.0, 0.15, "settling + the slower door")
 	assert_eq([x.boarded, x.alighted, f.total, f.waiting(1)], [4, 3, 4, 0])
 
@@ -231,6 +233,60 @@ func test_exchange_ends_when_the_bus_leaves_or_is_full() -> void:
 	x.begin(3)
 	_run(x, 5.0, {0: {"walk": 0.0, "boards": true}})
 	assert_eq(events.slice(3), [["done", 3]], "nobody there: done at once")
+
+
+func test_exchange_door_opening_late_takes_its_share() -> void:
+	var f := _flow()
+	f._waiting[1] = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+	f._aboard[1] = 10
+	f.total = 10
+	var x := PassengerExchange.new(f)
+	var events := _log(x)
+	x.begin(1)
+	var one := {0: {"walk": 0.0, "boards": true}}
+	for k in 20:
+		x.update(0.05, one)
+	var t := 1.0 + _run(x, 60.0, {0: {"walk": 0.0, "boards": true}, 1: {"walk": 0.0, "boards": true}})
+	assert_eq(events.map(func(e: Array) -> Array: return e.slice(0, 4)), [["off", 1, 0, 10], ["on", 1, 0, 10],
+		["off", 1, 0, 5], ["on", 1, 0, 5], ["off", 1, 1, 5], ["on", 1, 1, 5], ["done", 1]])
+	assert_near(t, 1.0 + 0.3 + 15.0, 0.2)
+	assert_eq([x.alighted, x.boarded], [10, 10])
+
+
+func test_exchange_does_not_promise_taken_seats() -> void:
+	var f := _flow()
+	f._waiting[1] = [2, 2, 2, 2]
+	f._aboard[1] = 4
+	f._aboard[3] = 2
+	f.total = 6
+	f.capacity = 6
+	var x := PassengerExchange.new(f)
+	var events := _log(x)
+	x.begin(1)
+	_run(x, 60.0, {0: {"walk": 0.0, "boards": true}, 1: {"walk": 0.0, "boards": false}, 2: {"walk": 0.0, "boards": false}})
+	assert_eq([x.alighted, x.boarded, f.total], [4, 4, 6])
+	var announced := 0
+	for e: Array in events:
+		announced += e[3] if e[0] == "on" else 0
+	assert_eq(announced, 4, "everyone announced got on: %s" % [events])
+
+
+func test_exchange_settles_again_after_all_doors_closed() -> void:
+	var f := _flow()
+	f._waiting[1] = [2, 2]
+	var x := PassengerExchange.new(f)
+	var events := _log(x)
+	var doors := {0: {"walk": 0.0, "boards": true}, 1: {"walk": 0.0, "boards": true}}
+	x.begin(1)
+	for k in 8:
+		x.update(0.05, doors)
+	x.update(0.05, {})
+	events.clear()
+	x.update(0.05, {0: doors[0]})
+	assert_eq(events, [], "waits for the other door")
+	for k in 8:
+		x.update(0.05, doors)
+	assert_eq(events, [["on", 1, 0, 1, 1.5], ["on", 1, 1, 1, 1.5]])
 
 
 # --- Stop request, comfort ---------------------------------------------------------------------
@@ -292,6 +348,7 @@ func _report(level := "normal", deviations := [0.0, 60.0, 240.0, 300.0]) -> RunR
 	for k in deviations.size():
 		r.add_stop("Stop %d" % k, k * 100.0)
 		r.stops[k].deviation = deviations[k]
+		r.stops[k].departure = k * 100.0 + deviations[k]
 		r.stops[k].state = S.SERVED
 		r.stops[k].boarded = 2
 	return r
@@ -312,6 +369,9 @@ func test_score() -> void:
 	assert_eq(r.score(), 0, "never below 0")
 	assert_eq(_report("normal", [-90.0, -90.0]).score(), 92, "a minute early twice")
 	assert_eq(_report("realistic", [-90.0, -90.0]).score(), 84)
+	var last := _report("normal", [0.0, -150.0])
+	last.stops[1].departure = NAN
+	assert_eq(last.score(), 100, "early at the terminus costs nothing")
 
 
 func test_unscored_runs() -> void:
@@ -329,4 +389,12 @@ func test_runs_are_saved() -> void:
 	r.save(2000)
 	var runs := RunReport.load_runs()
 	assert_eq(runs.size(), 2)
+	for k in RunReport.KEEP:
+		runs.append({"when": k})
+	var cfg := ConfigFile.new()
+	cfg.set_value("runs", "list", runs)
+	cfg.save(RunReport.PATH)
+	r.save(3000)
+	assert_eq(RunReport.load_runs().size(), RunReport.KEEP, "the oldest are dropped")
+	assert_eq(RunReport.load_runs().back().when, 3000)
 	assert_eq([runs[1].when, runs[1].ref, runs[1].passengers, runs[1].score], [2000, "38", 8, 96])

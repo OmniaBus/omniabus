@@ -57,7 +57,8 @@ func penalties() -> Dictionary:
 	for s in stops:
 		var beyond := Timetable.beyond_band(s.deviation) / 60.0
 		late = maxf(late, beyond)
-		early += maxf(-beyond, 0.0)
+		if not is_nan(s.departure):  # early at the last stop is no fault: nobody leaves from there
+			early += maxf(-beyond, 0.0)
 	return {"late": late * LATE_POINTS, "early": early * EARLY_POINTS * rules.early_factor,
 		"missed": count(StopService.State.MISSED) * MISSED_POINTS * rules.missed_factor,
 		"doors": doors_outside * OUTSIDE_POINTS * rules.outside_factor, "comfort": comfort_events * COMFORT_POINTS}
