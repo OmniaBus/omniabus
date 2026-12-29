@@ -90,7 +90,7 @@ func _start(n := 3, run_s := PackedInt32Array([0, 60, 120]), loaded := -1, start
 	_load(n if loaded < 0 else loaded, n)
 	if lacks >= 0:
 		world.region.found[lacks] = -1
-		world.joined.append("14/8192/8191")  # its tile (lon 0, lat 0) is there
+		world.joined.append(NeededSet.id(StoreStart.lonlat_tile(0.0, 0.0)))  # its tile is there
 	world.add_child(bus)
 	service = PassengerService.new()
 	service.setup(world, bus, start)
