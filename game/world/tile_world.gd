@@ -2610,6 +2610,9 @@ func _start_streaming() -> void:
 			var service := PassengerService.new()
 			service.setup(self, bus, _start_pose)
 			add_child(service)
+			var crowd := PassengerCrowd.new()
+			crowd.setup(self, bus, service)
+			add_child(crowd)
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
 	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}

@@ -63,6 +63,16 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   / `set_at_stop(bool)` (inputs `route.*`), `door_portal(name)`, `request_stop()`, signal `driver_notice(text)` (HUD). Door interlock
   `BusVehicle.door_hold` while any door is not closed; never for good: a door whose script failed (`is_output_orphaned`) is
   closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
+  Passengers, visuals (ADR 0020 §2): `service/passenger_crowd.gd` (`PassengerCrowd`, next to `Service` under TileWorld) only
+  listens to the Service signals (a new signal for a door replaces its batch; `waiting_changed` is the truth) and moves people
+  spot → queue → `door_portal` → model nodes `Seat_<n>`/`Stand_<n>` (`make_bus.py` `passenger_places()`); no nodes = nobody inside, people getting off appear at the door.
+  `service/passenger_renderer.gd`: one MultiMesh per body and level (near figure: the 10 closest within 8 m), a blob per person
+  in one more draw call, dissolving people in a shader of their own. Figures = vertex animation textures
+  (`shaders/passenger.gdshaderinc`), baked by `tools/models/make_passengers.py` (sources, licences, how to bake again:
+  `assets/passengers/CREDITS.md`; never edit the `.res`). The clips' rig has other rest poses and narrower hips: `Rig.play` takes
+  bone directions, leans the legs in and gives waiting people poses. Elbows are hinges (`hinge`), `clear_hands` moves hands out of
+  body and thighs; the `.res` carries `marks` for the unit test that guards both. Figures are lit per vertex (budget). Measure with `tools/crowd_probe.sh` (budget 1 ms GPU),
+  look with `tools/passenger_views.sh <dir>`. SceneTree scripts must `load()` `passenger_crowd.gd` at run time (autoload `Game`).
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - Sound (all synthesized unless a package brings recordings; format 0.3 `[sound]` places/weights/shapes it): `src/audio/` (pure C++:
