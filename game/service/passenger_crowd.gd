@@ -211,6 +211,14 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 	for p: Person in _exits.get(door, []).duplicate():
 		_sit_down_again(p)
 	_exits[door] = []
+	# Shared out anew, a door may get nobody and then no signal either: its people must not get off as well.
+	var others := 0
+	for other: int in _exits:
+		others += _exits[other].filter(func(p: Person) -> bool: return p.due > _clock + GRACE).size()
+	if others + n > _service.alighting_at(i):
+		for other: int in _exits:
+			for p: Person in _exits[other].duplicate():
+				_sit_down_again(p)
 	var portal := _portal(door)
 	if portal.is_empty():
 		return

@@ -14,6 +14,7 @@ class FakeService:
 	signal exchange_done(i: int)
 	var counts := [8, 3]
 	var areas := {0: {"position": Vector3(4.0, 0.0, 0.0), "heading": PI / 2}, 1: {"position": Vector3(4.0, 0.0, -400.0), "heading": PI / 2}}
+	var flow: PassengerFlow  # of the real exchange, see _exchange
 	var next_stop := 0
 	var at_stop := 0
 
@@ -25,6 +26,9 @@ class FakeService:
 
 	func waiting(i: int) -> int:
 		return counts[i]
+
+	func alighting_at(_i: int) -> int:
+		return flow.alighting(0) if flow else 1000
 
 	func waiting_area(i: int) -> Dictionary:
 		return areas.get(i, {})
@@ -114,6 +118,7 @@ func _exchange(aboard: int) -> PassengerExchange:
 	flow._waiting[0] = range(service.counts[0]).map(func(_k: int) -> int: return 1)
 	flow._aboard[0] = aboard
 	flow.total = aboard
+	service.flow = flow
 	var x := PassengerExchange.new(flow)
 	x.boarding.connect(func(i: int, d: int, n: int, s: float) -> void: service.boarding.emit(i, d, n, s))
 	x.alighting.connect(func(i: int, d: int, n: int, s: float) -> void: service.alighting.emit(i, d, n, s))
@@ -544,3 +549,19 @@ func test_who_had_got_up_gets_off_before_people_near_the_door() -> void:
 	bus.open.front = true
 	service.alighting.emit(0, 0, 1, 8.0)
 	assert_true(crowd._exits[0].size() == 1 and crowd._exits[0][0] == up, "they go first")
+
+
+func test_another_door_opening_lets_nobody_else_off() -> void:
+	for gap: float in [0.6, 1.2]:
+		_start()
+		_seat([0, 1, 2, 3])
+		service.counts[0] = 0
+		service.waiting_changed.emit(0, 0)
+		var x := _exchange(1)
+		x._flow.total = 4
+		bus.open.front = false
+		_serve(x, gap)
+		bus.open.front = true
+		_serve(x, 20.0)
+		assert_eq(x.alighted, 1)
+		assert_eq(crowd.inside_shown(), 3, "front door %.1f s later: only one gets off" % gap)
