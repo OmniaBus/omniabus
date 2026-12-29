@@ -112,7 +112,7 @@ func test_bus_without_ground_is_held_released_and_put_back() -> void:
 	await tree.physics_frame
 	await tree.physics_frame
 	assert_true(world.ground_hold_s > 0.0 and bus.freeze, "held")
-	assert_true(world.stream_status().get("holding", false) or not world.streaming, "reported")
+	assert_true(world.stream_status().holding, "reported")
 	# Nothing will come there (a tile that cannot be had, TileWorld.missing): after HOLD_BACK_S
 	# back to the last place with ground.
 	var here: Vector2i = world.scene_tile(world.to_local(bus.global_position))
@@ -123,6 +123,22 @@ func test_bus_without_ground_is_held_released_and_put_back() -> void:
 	await tree.physics_frame
 	assert_false(bus.freeze, "released")
 	assert_eq(world.ground_hold_s, 0.0)
-	assert_true(world.no_data_back, "the HUD says there is no map data here")
+	assert_true(world.no_data_back and world.stream_status().no_data, "the HUD says there is no map data here")
 	assert_true(bus.global_position.distance_to(on_ground) < 2.0, "back on the ground it came from: %s" % bus.global_position)
 	assert_true(bus.linear_velocity.length() < 1.0, "standing")
+
+
+func test_put_back_goes_back_along_the_trail_upright() -> void:
+	# Poses every 2 m heading east (-z forward turned to +x), the last one at the edge: the bus goes
+	# back 15 m, so its front axle (3.3 m ahead) is on ground too, and stands upright.
+	var trail: Array[Transform3D] = []
+	var east := Basis(Vector3.UP, -PI / 2.0)
+	for i in 20:
+		trail.append(Transform3D(east.rotated(Vector3.FORWARD, 0.3 if i == 19 else 0.0), Vector3(i * 2.0, 5, 0)))
+	var xf := TILE_WORLD.put_back_pose(trail, 15.0)
+	assert_near(xf.origin.x, 22.0, 0.01, "the first pose at least 15 m behind the edge at 38 m")
+	assert_near(xf.origin.y, 5.3, 0.01, "lifted 0.3 m")
+	assert_vec_near(xf.basis.y, Vector3.UP, 1e-5, "upright")
+	assert_vec_near(-xf.basis.z, Vector3.RIGHT, 1e-5, "same heading")
+	var short: Array[Transform3D] = [Transform3D(east, Vector3(0, 0, 0)), Transform3D(east, Vector3(4, 0, 0))]
+	assert_near(TILE_WORLD.put_back_pose(short, 15.0).origin.x, 0.0, 0.01, "a short trail: its oldest pose")

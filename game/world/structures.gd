@@ -257,7 +257,7 @@ func _update_cover(centre: Vector2, async := false) -> void:
 	var x0 := floorf(centre.x - half)
 	var z0 := floorf(centre.y - half)
 	if async:
-		var quads := _cover
+		var quads := _cover.duplicate()  # register_tile appends to _cover in place meanwhile
 		_cover_task = WorkerThreadPool.add_task(func() -> void:
 			_cover_drawn = [StructureBuilder.rasterize_cover(quads, x0, z0, COVER_CELL, COVER_CELLS, NO_COVER),
 				Vector2(x0, z0)], false, "cover map")

@@ -1618,8 +1618,12 @@ func _physics_process(_delta: float) -> void:
 var ground_hold_s := 0.0
 var ground_guard := false  ## _ground_guard on (a store start; tests set it)
 var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until the next tile change)
-var _last_ground_xf: Variant = null  # the bus's last pose with ground below it
+var _ground_trail: Array[Transform3D] = []  # recent bus poses with ground below, one per GROUND_TRAIL_STEP m
+var _no_data_tile := Vector2i(-1, -1)  # the tile the bus was put back on (no_data_back until it leaves it)
 const HOLD_BACK_S := 2.0  # s held over a tile that cannot be had before the bus is put back
+const GROUND_TRAIL_STEP := 2.0  # m between trail poses
+const GROUND_TRAIL_LEN := 20  # poses kept
+const PUT_BACK_M := 15.0  # m back along the trail from the last pose with ground (the whole bus on ground)
 var _hold_velocity := [Vector3.ZERO, Vector3.ZERO]  # linear, angular velocity when the hold began
 const GUARD_RAY_UP := 1.5  # m above the bus origin the guard ray starts (inside the bus: excluded)
 const GUARD_RAY_DOWN := 300.0  # m below it: an airborne bus still finds ground
@@ -1641,15 +1645,16 @@ func _ground_guard() -> void:
 	q.exclude = [bus.get_rid()]
 	var ground := not bus.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 	if ground and ground_hold_s <= 0.0:
-		_last_ground_xf = bus.global_transform
+		_remember_ground_pose(bus.global_transform)
 		return
-	if not ground and ground_hold_s > HOLD_BACK_S and _last_ground_xf != null and _bus_tile_missing(bus):
+	if not ground and ground_hold_s > HOLD_BACK_S and not _ground_trail.is_empty() and _bus_tile_missing(bus):
 		# Nothing will come here (edge of the built map, offline, a failed download): back to where
-		# there was ground, standing, so the driver can turn away.
-		push_warning("streaming: no map data where the bus is, put back to its last place with ground")
-		bus.global_transform = _last_ground_xf
+		# there was ground under the whole bus, upright and standing, so the driver can turn away.
+		push_warning("streaming: no map data where the bus is, put back %.0f m to ground" % PUT_BACK_M)
+		bus.global_transform = put_back_pose(_ground_trail, PUT_BACK_M)
 		_hold_velocity = [Vector3.ZERO, Vector3.ZERO]
 		no_data_back = true
+		_no_data_tile = scene_tile(to_local(bus.global_position))
 		ground = true
 	if not ground and ground_hold_s <= 0.0:
 		_hold_velocity = [bus.linear_velocity, bus.angular_velocity]
@@ -1662,12 +1667,33 @@ func _ground_guard() -> void:
 		ground_hold_s += get_physics_process_delta_time()
 	elif ground_hold_s > 0.0:
 		print("streaming: ground below the bus again after %.1f s, released" % ground_hold_s)
-		_last_ground_xf = bus.global_transform
 		ground_hold_s = 0.0
 		bus.freeze = false
 		bus.linear_velocity = _hold_velocity[0]
 		bus.angular_velocity = _hold_velocity[1]
 		stream_changed.emit()
+
+
+func _remember_ground_pose(xf: Transform3D) -> void:
+	if _ground_trail.is_empty() or _ground_trail[-1].origin.distance_to(xf.origin) >= GROUND_TRAIL_STEP:
+		_ground_trail.append(xf)
+		if _ground_trail.size() > GROUND_TRAIL_LEN:
+			_ground_trail.pop_front()
+
+
+## The pose `back_m` back along `trail` (oldest first) from its newest pose (the oldest if the trail
+## is shorter), upright (yaw only) and 0.3 m up: the whole bus stands on ground there, not only
+## its origin (the front axle is 3.3 m ahead of it).
+static func put_back_pose(trail: Array[Transform3D], back_m: float) -> Transform3D:
+	var newest: Vector3 = trail[-1].origin
+	var pick: Transform3D = trail[0]
+	for i in range(trail.size() - 1, -1, -1):
+		if trail[i].origin.distance_to(newest) >= back_m:
+			pick = trail[i]
+			break
+	var fwd := -pick.basis.z
+	var yaw := atan2(-fwd.x, -fwd.z)
+	return Transform3D(Basis(Vector3.UP, yaw), pick.origin + Vector3.UP * 0.3)
 
 
 ## Whether the tile under the bus is one that cannot be had now (TileWorld.missing) or has no
@@ -2621,7 +2647,7 @@ func _stream_check(dt: float) -> void:
 		if _unload_pending:
 			_unload_far()
 		return
-	if bus_tile != _bus_tile and no_data_back:
+	if no_data_back and bus_tile != _no_data_tile:  # left the tile it was put back on
 		no_data_back = false
 		stream_changed.emit()
 	if bus_tile != _bus_tile:
