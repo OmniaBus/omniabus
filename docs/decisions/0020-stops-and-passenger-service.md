@@ -2,7 +2,9 @@
 
 - **Status:** Proposed (draft for the maintainer; nothing here is decided yet)
 - **Date:** 2026-12-29
-- **Builds on:** ADR 0002 (GDScript + C++), 0013 (bus packages, Lua API 0), 0014 (placed
+- **Amends:** ADR 0002 until phase 3 — the phase-1 passenger simulation is GDScript, not C++
+  (§2); ADR 0002's README status gets "amended by 0020" on acceptance.
+- **Builds on:** 0013 (bus packages, Lua API 0), 0014 (placed
   objects: `bus_stop.pole`, `bus_stop.shelter`), 0017 §1 (line catalogue), 0019 (the game
   decides nothing about the world; per-tile routes and stops, §4.8; start at a variant's
   first stop).
@@ -30,13 +32,16 @@ owners: the catalogue's `stop_m`/`run_s` (§3) drive the schedule and whole-line
 **stop zone** is the tile `stop` entry (OSM `stop_position`; the platform if there is none)
 projected onto the stitched route, monotonically in stop order — a local measurement on loaded
 geometry, not a world decision. Waiting area and door side come per (relation, stop) from the
-tile route (WP-S1); without them: the linked pole, else 3 m to the right of the stop point
-(right-hand traffic).
+tile route (WP-S1); without them: the linked pole if it stands on the right of the travel
+direction, else 3 m to the right of the stop point (right-hand traffic).
 
 **Served** = standstill (|v| < 0.3 m/s) **and** front-door centre −8…+3 m from the stop point
 along the route (Einfach −15…+6 m) **and** ≤ 1.2 m from the lane centre **and** ≥ 1 door on the
-platform side opened. A stop with demand (request or waiting people) passed without that is
-**missed**; without demand it may be driven through (Bedarfshalt).
+platform side opened — if the bus has no door on that side (e.g. a `left` stop with a
+right-door bus), any open door counts and the case is logged as a data issue. What is
+**missed** and what it costs depends on the level (§4): Einfach and Normal demand a stop only with
+a request or waiting people (Bedarfshalt; −10 per missed demanded stop, Einfach does not score);
+Realistisch counts a missed demanded stop double.
 
 **Holding:** a door interlock ("Türbremse") holds the bus and cuts throttle while any door is
 not fully closed. The game applies it in `BusVehicle` from the door positions, for every package,
@@ -66,16 +71,20 @@ only; voice in phase 2.
 **Schedule:** scheduled departure per stop (§3), deviation of the actual departure, "on time"
 −0:30…+3:00; early is worse than late (passengers miss the bus).
 
-**End of line:** at the last stop with doors open, a summary screen (menu framework): per stop
+**End of run:** the run finishes when the last stop is served (its scheduled time = arrival,
+there is no departure), when the bus passes the last stop zone without serving it (last stop
+missed), or "incomplete" when the player leaves via the pause menu. Then a summary screen (menu
+framework): per stop
 arrival/departure/deviation, served/missed, boarded/alighted; totals: passengers, comfort events,
 doors opened outside a stop zone, score. First formula (WP-S2 tunes it): 100 − 2 per minute late
-beyond the band − 4 per minute early − 10 per missed stop − 5 per door opened outside a zone −
+beyond the band − 4 per minute early − 10 per missed demanded stop (×2 Realistisch) − 5 per door opened outside a zone −
 1 per comfort event (|a_long| > 1.5 m/s² or |a_lat| > 2.0 m/s², Realistisch 1.2/1.6), floor 0.
 `LineHistory.record_drive` keeps its rule; one line per run in `user://profile/runs.cfg`.
 
 ### 2. Passengers: look, movement, numbers
 
-**Numbers:** waiting count per stop (grows since the previous bus by stop weight × hour),
+**Numbers:** waiting count per stop (stop weight × hour factor × an assumed headway of 10 min,
+a gameplay constant until GTFS brings real headways),
 destination per passenger (by downstream weights), bus load; RNG seeded by (variant, stop
 osm_id, game date + hour) so replays match; equal weights if the variant has no `stop_weight`. ≤ ~100 people per bus = a few hundred integers →
 **GDScript, no C++**. C++ (ADR 0002) when many buses/lines share a passenger network (phase 3).
@@ -162,7 +171,7 @@ they make sense.
 | Doors | opened/closed by the game on standstill in the zone (§1 door request) | key (O/P) | key |
 | Stop tolerance | −15…+6 m | −8…+3 m | −8…+3 m, kneeling expected |
 | Doors outside a zone | allowed | counted | counted ×2 |
-| Bedarfshalt | stop at every stop | demand only | demand only, a missed stop counts |
+| Bedarfshalt | demand only, missing one is not scored | demand only, −10 per missed | demand only, −20 per missed |
 | Schedule | shown, not scored | scored | scored, early departure penalised ×2 |
 | Boarding speed | ×2 | ×1 | ×1, ticket check at the front door |
 | Comfort score | off | on | on, stricter |
@@ -188,7 +197,11 @@ in this ADR first, so the three packages only meet there.
   buildings/POIs) comes later — the game uses equal weights until then;
 - tile `routes` pieces gain optional `stops: [[stop osm_id, platform osm_id | 0, side]]`
   (per relation, because one stop node serves both directions, e.g. on line 38; `side` =
-  `"right"|"left"` of the travel direction; platform from the existing 40 m name pairing);
+  `"right"|"left"` of the travel direction). The pairing must be done **inside each relation**:
+today's `furniture.py` pairing is keyed by stop node (first relation wins), so a node shared by
+both directions gets one platform. New rule: the platform member that follows the stop in the
+relation's member order (as the catalogue's stop list does), fallback name within 40 m on the
+right of the travel direction;
 - spec in `line-catalogue-v0.md` and `tile-v0.md` (additive keys, no format bump), golden
   fixture for line 38.
 
@@ -202,19 +215,25 @@ catalogue fixture (`game/tests/unit/fixtures/catalogue_fixture.gd`) with the new
 - `passenger_flow.gd`: counts, destinations, seeded RNG;
 - `run_report.gd`.
 
-Node `Service` under `TileWorld`, with signals `next_stop_changed(i)`, `stop_served(i, dev_s)`,
-`stop_missed(i)`, `boarding(door, n)`, `alighting(door, n)` and `run_finished(report)`; the HUD
-panel and the summary screen. The autopilot in `route_drive_test.gd` learns to stop and send
-`service.doors_open` at every demanded stop (the CI end-to-end test).
+Node `Service` under `TileWorld`, with signals `next_stop_changed(i)`, `waiting_changed(i, n)`,
+`stop_served(i, dev_s)`, `stop_missed(i)`, `boarding(door, n)`, `alighting(door, n)`,
+`exchange_done(i)` and `run_finished(report)`; the HUD panel and the summary screen. **S2 owns
+all timing:** dwell = walk distance (waiting area → door portal) / 1.3 m/s + per-passenger door
+time, so delay does not depend on the visuals; S3 only animates within that time and never
+reports back. The autopilot in `route_drive_test.gd` learns to stop and send
+`service.doors_open` at every demanded stop; this end-to-end test lands after S3's first PR.
 
-**WP-S3, bus side + passenger visuals (game + bus-linz-ag; mocks the S2 signals):**
+**WP-S3, bus side + passenger visuals (game + bus-linz-ag; mocks the S2 signals).** First PR =
+the small bus-side part, so S2's end-to-end test can use it:
 - door interlock in `BusVehicle`; script inputs `route.next_stop`, `route.next_stop_index`,
   `route.at_stop`; events `service.doors_open/close`; handlers in the default package
-  (+ `passenger.stop_request` chime) and a bus-linz-ag release; `bus-package-v0.md` updated;
+  (+ `passenger.stop_request` chime — `[[sounds]]` needs package format 0.2, the default package
+  is 0.1, so it moves to 0.2) and a bus-linz-ag release; `bus-package-v0.md` updated;
+  `core/package_check.gd` `GAME_EVENTS` gains `service.doors_open/close`;
 - `Bus.door_portal(name) -> {outside, inside, open}`;
 - the asset pipeline: CC0 bodies + UAL clips (retargeted) → VAT bake in `tools/`, LFS, credits;
-- `service/passenger_crowd.gd`: `show_waiting(stop, n)`, `board(door, n)`,
-  `alight(door, n)`, interior slots;
+- `service/passenger_crowd.gd` listens to `waiting_changed`, `boarding`, `alighting`,
+  `exchange_done`; interior slots;
 - the reserved model nodes `Seat_<n>` and `Stand_<n>`, and `make_bus.py` emitting them.
 
 **First, a measurement gate:** a full bus (~100 inside) plus ~40 waiting at Linz Hbf
@@ -237,7 +256,7 @@ comes down.
 
 1. **Default level and Bedarfshalt.** Should "Normal" be the default, with demand stops
    (Bedarfshalt) and the schedule scored?
-   *Recommendation: yes. Einfach stops everywhere and doesn't score.*
+   *Recommendation: yes. Einfach keeps demand stops but scores nothing.*
 2. **Phase-1 timetable.** Should the importer generate run times (from maxspeed, curves and
    dwell) into the catalogue, and should a variant without them run "ohne Fahrplan"?
    *Recommendation: yes. The alternative, the game's 5.5 m/s estimate, breaks ADR 0019.*
