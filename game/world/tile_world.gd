@@ -2751,8 +2751,7 @@ func _stream_build_step() -> void:
 		_cleanup.clear()
 		# A new version that arrived (into pending/) while the damaged one was joining: promote it now
 		# and try it, instead of waiting until some other tile is unloaded.
-		for id: String in get_node("/root/WorldSync").store().promote_pending(_scene_tiles.keys()):
-			_on_tile_ready(id)
+		_promote_pending()
 		return
 	# The view of the scene set after a join or leave, on a worker: nothing joins or leaves meanwhile.
 	if _view_task >= 0:
@@ -2823,8 +2822,7 @@ func _unload_far() -> void:
 	if _hitch_log or FrameSteps.enabled:
 		_hitch("unload " + far[0], t)
 	_unload_pending = far.size() > 1
-	var store: TileStore = get_node("/root/WorldSync").store()
-	store.promote_pending(_scene_tiles.keys())
+	_promote_pending()
 	if not _unload_pending:  # stops and route line once the backlog is gone, not per tile
 		_request_view(false)
 
@@ -2987,6 +2985,13 @@ func _update_missing() -> void:
 	if out != missing:
 		missing = out
 		stream_changed.emit()
+
+
+## Promotes the waiting versions of tiles outside the scene set and tries each one (a failed
+## join of the old version is forgotten; a load-set tile is queued to join).
+func _promote_pending() -> void:
+	for id: String in get_node("/root/WorldSync").store().promote_pending(_scene_tiles.keys()):
+		_on_tile_ready(id)
 
 
 ## Whether tile `id` is installed (`store.is_local`) and did not fail to join (`failed_joins`).
