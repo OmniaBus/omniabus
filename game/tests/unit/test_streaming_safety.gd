@@ -124,6 +124,10 @@ func test_bus_without_ground_is_held_released_and_put_back() -> void:
 	assert_false(bus.freeze, "released")
 	assert_eq(world.ground_hold_s, 0.0)
 	assert_true(world.no_data_back and world.stream_status().no_data, "the HUD says there is no map data here")
+	# What the put-back stored keeps the text: the bus stands where it was put, the tile is still missing.
+	assert_eq(world._no_data_from, NeededSet.id(here) if here != Vector2i(-1, -1) else "", "the tile it was held over")
+	world._check_no_data(world.to_local(bus.global_position))
+	assert_true(world.no_data_back, "kept right after the put-back")
 	assert_true(bus.global_position.distance_to(on_ground) < 2.0, "back on the ground it came from: %s" % bus.global_position)
 	assert_true(bus.linear_velocity.length() < 1.0, "standing")
 
@@ -160,3 +164,22 @@ func test_no_data_text_ends_with_its_reason() -> void:
 	reset.call()
 	world._check_no_data(Vector3(0, 0, TILE_WORLD.NO_DATA_CLEAR_M + 1.0))
 	assert_false(world.no_data_back, "the driver turned away")
+
+
+func test_a_tile_that_failed_to_join_counts_as_missing() -> void:
+	# Installed but unusable (a damaged part): not "local" for the early warning, so the guard's
+	# put-back applies there too.
+	var installed := GDScript.new()
+	installed.source_code = "extends RefCounted\nfunc is_local(_id: String) -> bool:\n\treturn true\n"
+	installed.reload()
+	var store: RefCounted = installed.new()
+	assert_true(TILE_WORLD.usable_local("14/1/1", store, {}), "installed and joined")
+	assert_false(TILE_WORLD.usable_local("14/1/1", store, {"14/1/1": true}), "installed but failed to join")
+	var world := _world()
+	world.store_start = {"kind": "tile"}  # what a streaming tile start has (_update_missing reads it)
+	world._failed_joins["14/1/1"] = true
+	world._on_tile_ready("14/1/1")
+	assert_false(world._failed_joins.has("14/1/1"), "a new version may join again")
+	world._failed_joins["14/1/1"] = true
+	world._tile_joined("14/1/1")
+	assert_false(world._failed_joins.has("14/1/1"), "joined after all")

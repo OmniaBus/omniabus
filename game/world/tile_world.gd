@@ -1617,7 +1617,7 @@ func _physics_process(_delta: float) -> void:
 ## Seconds the bus has been held because nothing collides below it (0 = not held).
 var ground_hold_s := 0.0
 var ground_guard := false  ## _ground_guard on (a store start; tests set it)
-var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until the next tile change)
+var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until _check_no_data ends it)
 var _ground_trail: Array[Transform3D] = []  # recent bus poses with ground below, one per GROUND_TRAIL_STEP m
 var _no_data_from := ""  # id of the tile the bus was held over when it was put back ("" = none)
 var _no_data_at := Vector3.ZERO  # where it was put back (this node's frame)
@@ -2562,6 +2562,7 @@ var _progress: DriveProgress  # line starts: counts the drive for LineHistory (A
 var _unload_pending := false
 var _join_failed := false  # the tile being built had a failing job
 var _cleanup: Array[String] = []  # failed joins to take out again once no worker runs
+var _failed_joins := {}  # tile id -> true: installed but failed to join (in `missing` until a new version arrives)
 var _view_task := -1  # worker computing the view after a join or leave (_compute_view)
 var _view_result := {}
 var _view_wanted := 0  # 0 = no, 1 = after tiles left, 2 = after a join (extend the route)
@@ -2689,6 +2690,7 @@ func _queue_build(id: String) -> void:
 
 func _on_tile_ready(id: String) -> void:
 	_failed.erase(id)
+	_failed_joins.erase(id)  # a new version: may join now
 	if id in _needed.load:
 		_queue_build(id)
 	_update_missing()
@@ -2730,6 +2732,8 @@ func _stream_build_step() -> void:
 		if _join_failed or not _scene_tiles.has(joined):
 			_join_failed = false
 			_cleanup.append(joined)  # taken out once no worker reads the region
+			_failed_joins[joined] = true  # installed but unusable: counts as missing until a new version
+			_update_missing()
 		else:
 			var tj := Time.get_ticks_usec()
 			_tile_joined(joined)
@@ -2776,6 +2780,8 @@ func _stream_build_step() -> void:
 		var store: TileStore = sync.store()
 		var ta := Time.get_ticks_usec()
 		if region.add_tiles(store, [id]).is_empty():
+			_failed_joins[id] = true
+			_update_missing()
 			return
 		if _hitch_log or FrameSteps.enabled:
 			ta = _hitch("region add tile " + id, ta)
@@ -2786,7 +2792,8 @@ func _stream_build_step() -> void:
 		_start_prepare(id)
 
 
-func _tile_joined(_id: String) -> void:
+func _tile_joined(id: String) -> void:
+	_failed_joins.erase(id)
 	_request_view(true)  # route and stops on a worker (_stream_build_step)
 	_update_missing()
 
@@ -2965,7 +2972,10 @@ func _update_missing() -> void:
 			check.append(NeededSet.id(t))
 	var out := []
 	for id: String in check:
-		if id in out or store.is_local(id):
+		if id in out or usable_local(id, store, _failed_joins):
+			continue
+		if _failed_joins.has(id):  # installed, but it failed to join (damaged part, refused by the region)
+			out.append(id)
 			continue
 		var st := store.status(id)
 		if st in [TileStore.Status.UNAVAILABLE, TileStore.Status.TOO_NEW] \
@@ -2974,6 +2984,11 @@ func _update_missing() -> void:
 	if out != missing:
 		missing = out
 		stream_changed.emit()
+
+
+## Whether tile `id` is installed (`store.is_local`) and did not fail to join (`failed_joins`).
+static func usable_local(id: String, store: Object, failed_joins: Dictionary) -> bool:
+	return not failed_joins.has(id) and store.is_local(id)
 
 
 ## True while streamed tiles are being built, joined or taken out (tools wait for it to settle).
