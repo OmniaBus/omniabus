@@ -1,5 +1,6 @@
 extends CanvasLayer
-## Live performance overlay (top right). F2 toggles it, F4 cycles anti-aliasing modes (saved as
+## Live performance overlay (top right), off by default. F2 toggles it (setting `perf_overlay`; tools:
+## OMNIABUS_SETTINGS="perf_overlay=1"), F4 cycles anti-aliasing modes (saved as
 ## the settings msaa + aa_post, like the settings screen).
 ## Shows FPS, frame times over the last second, CPU/GPU render time and draw calls.
 
@@ -27,8 +28,14 @@ func _ready() -> void:
 	_label.offset_right = -16
 	_label.offset_top = 12
 	add_child(_label)
-	# GPU/CPU render timings are only collected when requested.
-	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	Game.settings_changed.connect(_apply_setting)
+	_apply_setting()
+
+
+func _apply_setting() -> void:
+	visible = Game.settings.perf_overlay
+	if visible:  # render times are only collected when requested (never switched off: Game measures too)
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -36,7 +43,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match event.physical_keycode:
 		KEY_F2:
-			visible = not visible
+			Game.set_setting("perf_overlay", not visible)
 		KEY_F4:
 			var game := get_node("/root/Game")
 			# FSR 2 brings its own temporal AA: a TAA step would change nothing on screen.
@@ -76,6 +83,10 @@ static func aa_label(vp: Viewport) -> String:
 
 
 func _process(delta: float) -> void:
+	if not visible:
+		_frame_times.clear()
+		_last_ticks = 0
+		return
 	# Measure with the wall clock: Godot smooths `delta` by default, which
 	# would hide stutter in the max value.
 	var now := Time.get_ticks_usec()
@@ -91,7 +102,7 @@ func _process(delta: float) -> void:
 		total -= _frame_times.pop_front()
 
 	_since_update += delta
-	if not visible or _since_update < UPDATE_INTERVAL:
+	if _since_update < UPDATE_INTERVAL:
 		return
 	_since_update = 0.0
 

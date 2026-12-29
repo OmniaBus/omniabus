@@ -17,10 +17,14 @@ func _ready() -> void:
 	label.anchor_right = 1.0
 	label.anchor_top = 1.0
 	label.anchor_bottom = 1.0
-	label.offset_left = -700
+	# As large as its text, growing up and to the left: the HUD keeps clear of it (hud.gd).
+	label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	label.offset_left = -12
 	label.offset_right = -12
-	label.offset_top = -40
+	label.offset_top = -8
 	label.offset_bottom = -8
+	label.add_to_group("attribution")
 	add_child(label)
 	# A background load (store start) has no tiles yet at _ready: show the texts once it is done.
 	if world.has_signal("load_finished") and world.get("loading"):

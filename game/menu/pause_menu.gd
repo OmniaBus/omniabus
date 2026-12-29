@@ -1,11 +1,12 @@
 extends CanvasLayer
 ## Pause menu in the world: Esc (or gamepad Start) pauses; a MenuStack with the pause screen
-## (continue / settings / main menu / quit) at its root. Back on the root — the "Weiterfahren"
+## (continue / settings / help / main menu / quit) at its root. F1 opens and closes the help directly. Back on the root — the "Weiterfahren"
 ## button top left, Esc, gamepad B or Start — resumes.
 
 const SUMMARY_WAIT := 5.0  # s: the summary comes at the latest this long after the run's end
 
 const RunSummaryScreen := preload("res://menu/run_summary_screen.gd")
+const HelpScreen := preload("res://menu/help_screen.gd")
 const SettingsScreen := preload("res://menu/settings_screen.gd")
 
 var stack: MenuStack
@@ -52,6 +53,7 @@ func _ready() -> void:
 	stack.push(pause_screen)
 	pause_screen.add_entry("Weiterfahren", resume)
 	pause_screen.add_entry("Einstellungen", open_settings)
+	pause_screen.add_entry("Hilfe", func() -> void: open_help())
 	pause_screen.add_entry("Hauptmenü", leave.bind("Hauptmenü", Game.to_menu))
 	pause_screen.add_entry("Beenden", leave.bind("Beenden", func() -> void: get_tree().quit()))
 	stack.root_back.connect(resume)
@@ -63,16 +65,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var esc: bool = event is InputEventKey and event.physical_keycode == KEY_ESCAPE
 	var start: bool = event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START
-	if not visible and (esc or start):
+	var help := _is_help_key(event)
+	if not visible and (esc or start or help):
 		if Game.loading_screen_shown():  # the world is not complete yet (or failed to load)
 			get_viewport().set_input_as_handled()
 			return
 		open()
+		if help:
+			open_help(resume)
 		get_viewport().set_input_as_handled()
+
+
+static func _is_help_key(event: InputEvent) -> bool:
+	return event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1
 
 
 ## Start toggles: MenuStack only handles ui_cancel, so close on Start here (before _unhandled_input).
 func _input(event: InputEvent) -> void:
+	if visible and _is_help_key(event):
+		if stack.top_screen() is HelpScreen:
+			stack.go_back()
+		elif stack.depth() == 1:
+			open_help()
+		get_viewport().set_input_as_handled()
 	if visible and event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		resume()
 		get_viewport().set_input_as_handled()
@@ -94,6 +109,13 @@ func resume() -> void:
 func open_settings() -> MenuScreen:
 	var s := SettingsScreen.new()
 	s.show_mods = false
+	return stack.push(s)
+
+
+func open_help(drive_on := Callable()) -> MenuScreen:
+	var s := HelpScreen.new()
+	s.drive_on = drive_on
+	s.bus = get_tree().get_first_node_in_group("bus")
 	return stack.push(s)
 
 

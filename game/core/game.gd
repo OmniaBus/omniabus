@@ -64,6 +64,7 @@ const CHOICES := {
 	"renderer": ["forward_plus", "mobile"], "window_mode": ["windowed", "fullscreen", "borderless"],
 	"time_mode": ["real", "fixed"],
 	"service_realism": ServiceLevel.NAMES,
+	"route_guidance": ["off", "arrow", "line"],
 	"world_cache_gb": [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 0.0],
 }
 
@@ -92,6 +93,8 @@ var settings := {
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
 	"service_realism": ServiceLevel.DEFAULT,  # rules of the passenger service (ServiceLevel.NAMES, ADR 0020 §4)
+	"route_guidance": "line",  # to the next stop: off | arrow (and stop marker) | line (arrow, marker and route line)
+	"perf_overlay": false,  # frame rate and render times (F2)
 	"master_volume": 0.8,
 	"vehicle": "",  # package id of the bus (VehicleCatalog), "" = automatic
 	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages

@@ -301,3 +301,13 @@ func test_level_in_the_settings() -> void:
 	level.item_selected.emit(0)
 	assert_eq(game().settings.service_realism, "easy")
 	assert_true(screen._rows.service_hint.text.contains("keine Punkte"))
+
+
+func test_arrow_directions() -> void:
+	var K := RouteGuide.Kind
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(97.0)), PI / 2.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(-58.0)), -PI / 4.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(20.0)), PI / 4.0, 0.001, "a turn never looks like straight on")
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(175.0)), -PI, 0.001, "right around: to the left")
+	assert_near(TurnArrow.shown_angle(K.ROUNDABOUT, 0.0), 0.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.OFF_ROUTE, deg_to_rad(33.0)), deg_to_rad(30.0), 0.001)

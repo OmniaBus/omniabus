@@ -80,3 +80,20 @@ func test_the_settings_reach_the_viewport_and_f4_saves() -> void:
 	overlay._unhandled_input(f4)
 	assert_eq([game().settings.msaa, game().settings.aa_post], [2, "off"], "with FSR 2 the TAA step is skipped")
 	game().renderer_override = ""
+
+
+func test_off_by_default_and_f2_is_remembered() -> void:
+	assert_eq(game()._defaults.perf_overlay, false)
+	game().settings.perf_overlay = false
+	var overlay: CanvasLayer = add_to_tree(OVERLAY.new())
+	assert_false(overlay.visible)
+	var e := InputEventKey.new()
+	e.physical_keycode = KEY_F2
+	e.pressed = true
+	overlay._unhandled_input(e)
+	assert_true(overlay.visible)
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	assert_eq(cfg.get_value("settings", "perf_overlay"), true)
+	game().set_setting("perf_overlay", false)
+	assert_false(overlay.visible, "switched off in the settings")

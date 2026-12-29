@@ -15,7 +15,8 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 - **Back is always the same thing**: the back button (top left), **Esc** and **gamepad B** pop
   the top screen. An open dropdown closes first. On the root screen back emits `root_back`
   (pause menu: continue driving; main menu: nothing — quit is an explicit entry).
-  One exception: the summary after the last stop ("Fahrt beendet", `run_summary_screen.gd`) opens by itself over the
+  Two exceptions. The help opened with F1 while driving goes straight back to the drive ("Weiterfahren"), and F1
+  closes it too. And the summary after the last stop ("Fahrt beendet", `run_summary_screen.gd`) opens by itself over the
   drive, so its back button says "Weiterfahren" and resumes instead of showing the pause menu.
   Space does nothing there: it is the parking brake, and the driver may be pressing it.
 - A screen that must not be left (an install is running) returns `false` from `can_go_back()`
@@ -35,9 +36,9 @@ Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
 ├─ Fahren (line_picker.gd, kept)            ├─ Einstellungen (settings_screen.gd, no "Mods",
 │  └─ Linie (line_page.gd)                  │  no "Diagnose")
 │     └─ Bus wählen (bus_page.gd)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
-│        └─ Mods (mod_browser.gd)           ├─ Hauptmenü ┐ line drive under way: first
-├─ Karte (map_screen.gd: tiles, "Hier       └─ Beenden   ┘ "Fahrt beenden?" (run_summary_screen.gd)
-│  umsehen" = fly mode)
+│        └─ Mods (mod_browser.gd)           ├─ Hilfe (help_screen.gd; F1 opens it directly)
+├─ Karte (map_screen.gd: tiles, "Hier       ├─ Hauptmenü ┐ line drive under way: first
+│  umsehen" = fly mode)                     └─ Beenden   ┘ "Fahrt beenden?" (run_summary_screen.gd)
 ├─ Mods (mod_browser.gd)
 ├─ Einstellungen (settings_screen.gd)
 │  ├─ Datum und Uhrzeit (date_time_screen.gd)
@@ -127,6 +128,25 @@ regenerate: `godot --headless --path game --script res://menu/ui/make_menu_theme
   B to `ui_accept` / `ui_cancel`; Godot doesn't map them by default.)
 - Every interactive control keeps the default `FOCUS_ALL`; the focus ring (amber outline) must
   always be visible.
+
+## HUD (the driving screen)
+
+`game/ui/hud.gd`, tests `test_hud_layout.gd`. The road is what matters: few, calm panels at the left edge.
+
+- **Panels** use the menu theme on `UiStyle.hud_panel()` (asphalt at 82 %, amber bar on the left), all as wide as
+  `ServicePanel.WIDTH`, one below the other from the top left: the bus (`driver_panel.gd`: speed, gear, clock, a row of
+  lamps that are dim until lit, a thin pedal line), then the line drive (`service_panel.gd`). In fly mode one panel
+  replaces both. A panel's parts keep their places while values change.
+- **Notices** for a few seconds: middle top, amber, at most `NOTICE_WIDTH` wide. Map warnings above them.
+- **Bottom right** belongs to the attribution of the map data. It must be readable at every window size (licence):
+  nothing may cover it; what else stands there goes above it.
+- **No key hints** on the screen, except "F1 Hilfe" for the first seconds. Every new key gets a row in
+  `menu/help_screen.gd` (the package's switches appear by themselves) and into `Bus.RESERVED_KEYS`.
+- **Debug information is off** until the player asks for it: F2 frame rate and render times (setting `perf_overlay`), F3
+  engine and wheel table. Tools switch them on themselves (`OMNIABUS_SETTINGS="perf_overlay=1"`).
+- **Route guidance** (setting `route_guidance`): amber = the way (arrow, marker over the stop, line over the road),
+  orange `WARN` = off the route or the wrong way.
+- Texts and drawings change only when their value does; panels refresh 5–10 times a second, not every frame.
 
 ## Texts
 

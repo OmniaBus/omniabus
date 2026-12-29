@@ -41,7 +41,7 @@ signal ground_masks_done
 var tile: Dictionary
 var region: WorldRegion
 var anchor := ""  # id of the tile whose frame is the scene frame
-var _route_line: MeshInstance3D
+var _route_line: RouteLine
 var _materials: Dictionary  # name prefix -> material, shared by all tiles
 var _surface_look: Dictionary  # shader parameters of the hard ground looks (surface_map.gd)
 var _mask_tiles: Array = []  # [tile node, world x/z rect, its ground materials with a mask or null]
@@ -2449,23 +2449,14 @@ func _stop_pole(stop: Dictionary, p: Vector3) -> Array:
 	return [pole, sign_label, name_label]
 
 
+## The route line (setting `route_guidance`), once there is a route and a bus to start it at.
 func _build_route_line() -> void:
-	# Debug aid: the bus route as a yellow line slightly above the road.
-	if is_instance_valid(_route_line):
-		_route_line.queue_free()
-	var im := ImmediateMesh.new()
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.85, 0.1)
-	for route in tile.routes:
-		im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, mat)
-		for p in route.points:
-			im.surface_add_vertex(Vector3(p[0], p[1] + 0.15, p[2]))
-		im.surface_end()
-	_route_line = MeshInstance3D.new()
-	_route_line.mesh = im
-	_route_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_route_line)
+	if _route_line:
+		_route_line.route_changed()
+	elif not tile.routes.is_empty() and not bus_path.is_empty() and has_node(bus_path):
+		_route_line = RouteLine.new()
+		_route_line.setup(self, get_node(bus_path))
+		add_child(_route_line)
 
 
 func _place_bus() -> void:
@@ -2610,6 +2601,9 @@ func _start_streaming() -> void:
 			var service := PassengerService.new()
 			service.setup(self, bus, _start_pose)
 			add_child(service)
+			var marker := StopMarker.new()
+			marker.service = service
+			add_child(marker)
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
 	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}

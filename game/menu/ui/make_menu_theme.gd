@@ -145,6 +145,8 @@ static func build() -> Theme:
 	t.set_font_size("font_size", "HeadingLabel", S.FONT_HEADING)
 	t.set_type_variation("MutedLabel", "Label")
 	t.set_color("font_color", "MutedLabel", S.MUTED)
+	t.set_type_variation("HudSpeedLabel", "Label")
+	t.set_font_size("font_size", "HudSpeedLabel", S.FONT_DISPLAY)
 	t.set_type_variation("SmallLabel", "Label")
 	t.set_font_size("font_size", "SmallLabel", S.FONT_SMALL)
 	t.set_color("font_color", "SmallLabel", S.MUTED)

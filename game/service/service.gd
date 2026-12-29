@@ -26,6 +26,8 @@ const FALLBACK_SIDE := 3.0  # m beside the lane: waiting area without platform o
 const AREA_REACH := 25.0  # m along the route: a pole or platform further from the stop point is not its place
 const AREA_WIDTH := 15.0  # m beside the lane, likewise
 const HOLD_SETTLE := 2.0  # s without comfort events after TileWorld's ground guard held the bus: put back, its wheels still spin
+const OFF_ROUTE := Vector2(12.0, 20.0)  # m beside the lane: back on the route below x, off it above y
+const WRONG_WAY := -0.5  # cosine between the bus and the route
 const DOOR_RETRY := 3.0  # s: Einfach asks for the doors again
 const DOOR_TRIES := 2  # requests before the driver is told to use the key (doors take a while to close)
 
@@ -41,7 +43,10 @@ var stops: StopService
 var flow: PassengerFlow
 var timetable: Timetable
 var track := RouteTrack.new()
+var guide := RouteGuide.new()
 var comfort := ComfortMeter.new()
+## Metres of the front door along the route, NAN before the first step.
+var route_m := NAN
 ## Einfach: "open" / "close" while the bus ignores the game's door request and the driver has to
 ## press the key, else "".
 var door_hint := ""
@@ -79,6 +84,8 @@ var _clock_offset := 0.0
 var _pending := 0.0  # s since the last step
 var _held := false  # by TileWorld's ground guard: the whole run waits, its clock too
 var _route_grew := false
+var _beside := 0.0  # m from the lane centre
+var _off_route := false
 
 
 ## Prepares the run; call before the node enters the tree. `world`: TileWorld with a resolved line
@@ -181,6 +188,34 @@ func display_time(t: float) -> float:
 	return t + _clock_offset
 
 
+## What the driver has to do next to stay on the route up to the next stop: {kind (RouteGuide.Kind), angle
+## (rad, right positive; where the arrow points), distance (m, NAN: none to show)}, {} before and after the run.
+func guidance() -> Dictionary:
+	if finished or is_nan(route_m) or track.is_empty():
+		return {}
+	var here := track.at(route_m)
+	var ahead := _world.global_basis.inverse() * -_bus.global_basis.z
+	var heading := Vector2(ahead.x, ahead.z)
+	if _off_route:
+		var front := _world.to_local(_bus.global_transform * Vector3(0.0, 0.0, _front_z))
+		var back: Vector3 = here.position - front
+		return {"kind": RouteGuide.Kind.OFF_ROUTE, "angle": heading.angle_to(Vector2(back.x, back.z)), "distance": _beside}
+	if heading.normalized().dot(Vector2(here.forward.x, here.forward.z)) < WRONG_WAY:
+		return {"kind": RouteGuide.Kind.WRONG_WAY, "angle": -PI, "distance": NAN}
+	var turn := guide.next(route_m, _next_stop_m())
+	if turn.is_empty():
+		return {"kind": RouteGuide.Kind.STRAIGHT, "angle": 0.0, "distance": NAN}
+	return {"kind": turn.kind, "angle": turn.angle, "distance": maxf(turn.m - route_m, 0.0)}
+
+
+## Where the stop lies the bus drives to from here (at a stop: the one after it), INF if unknown.
+func _next_stop_m() -> float:
+	for i in range(at_stop + 1 if at_stop >= 0 else next_stop, stop_count()):
+		if not is_nan(_bound[i]):
+			return maxf(_bound[i], stops.pole_m[i]) if not is_nan(stops.pole_m[i]) else _bound[i]
+	return INF
+
+
 ## Ends the run early (the player leaves); the report counts as incomplete.
 func abort() -> void:
 	_finish(false)
@@ -228,6 +263,9 @@ func _step(delta: float) -> void:
 	comfort.update(delta, speed, spin.y)
 	var front := _bus.global_transform * Vector3(0.0, 0.0, _front_z)
 	var q := track.track(_world.to_local(front), _world.global_basis.inverse() * -_bus.global_basis.z)
+	route_m = q.m
+	_beside = q.distance
+	_off_route = _beside > (OFF_ROUTE.x if _off_route else OFF_ROUTE.y)
 	var open := _open_doors(OPEN)
 	if q.distance <= RouteTrack.LOST:
 		stops.update(q.m, q.lateral, speed, open.map(func(d: int) -> String: return _doors[d].side), _bus_sides)
@@ -480,6 +518,10 @@ func _open_doors(from: float) -> Array:
 	return range(_doors.size()).filter(func(d: int) -> bool: return _bus.door_position(_doors[d].name) >= from)
 
 
+func standing() -> bool:
+	return absf(_bus.get_speed()) < StopService.STANDSTILL if _bus.has_method("get_speed") else false
+
+
 ## No door is open or moving.
 func doors_shut() -> bool:
 	return _open_doors(0.01).is_empty()
@@ -511,6 +553,7 @@ func _bind_stops() -> void:
 		return
 	_bound_to = ends
 	track.set_route(route)
+	guide.update(track)
 	var links: Dictionary = route.get("stop_links", {})
 	var found: Array = _world.region.variant_stop_indices(_world.anchor, _world.tile.stops)
 	if first:

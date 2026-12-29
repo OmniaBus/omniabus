@@ -115,6 +115,7 @@ func _build_display(box: VBoxContainer) -> void:
 	_check(box, "vsync", "VSync")
 	_option(box, "fps_limit", "Bildrate begrenzen", [[0, "Unbegrenzt"], [30, "30 fps"], [60, "60 fps"], [90, "90 fps"], [120, "120 fps"], [144, "144 fps"], [240, "240 fps"]])
 	_option(box, "renderer", "Renderer", [["forward_plus", "Forward+ (Standard)"], ["mobile", "Mobile (schneller)"]])
+	_check(box, "perf_overlay", "Leistungsanzeige (F2)")
 
 
 func _build_graphics(box: VBoxContainer) -> void:
@@ -164,6 +165,12 @@ func _build_service(box: VBoxContainer) -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(hint)
 	_rows["service_hint"] = hint
+	_option(box, "route_guidance", "Routenhilfe", [["off", "Aus"], ["arrow", "Pfeil"], ["line", "Pfeil und Linie"]])
+	var guidance := Label.new()
+	guidance.theme_type_variation = "MutedLabel"
+	guidance.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	guidance.text = "Der Pfeil zeigt das nächste Abbiegen bis zur Haltestelle, die Linie schwebt über der Fahrbahn. Eine nahe Haltestelle ist markiert."
+	box.add_child(guidance)
 
 
 ## Map data: the tile cache limit (with the offline-pins warning), the catalogue countries and,
