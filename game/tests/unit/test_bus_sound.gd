@@ -35,6 +35,31 @@ func _bus_in_tree(dir := ProjectSettings.globalize_path(DEFAULT_DIR)) -> BusVehi
 	return bus
 
 
+## A copy of the default package in PKG with `extra` in its definition. `silent` = as written for
+## format 0.1: without [[sounds]]. `script` replaces its door script. Returns the absolute path.
+func _package(extra := "", silent := false, script := "") -> String:
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
+	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
+	var versioned := manifest.replace('format_version = "0.2"', 'format_version = "%s"' % ("0.1" if silent else "0.3"))
+	assert_true(versioned != manifest, "the default package still says format 0.2")
+	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
+	var lua := script if not script.is_empty() else FileAccess.get_file_as_string(DEFAULT_DIR.path_join("scripts/doors.lua"))
+	if silent:
+		for sound in [["door_warning", "buzzer"], ["stop_chime", "chime"]]:
+			var entry := '[[sounds]]\nname = "%s"\nkind = "%s"\n' % sound
+			assert_true(vehicle.contains(entry), "the default package has the sound " + sound[0])
+			vehicle = vehicle.replace(entry, "")
+			lua = lua.replace('vehicle.set("sound.%s", on)' % sound[0], "")
+	const ANCHOR := "# Lua scripts, each in its own sandbox"
+	assert_true(vehicle.contains(ANCHOR), "anchor for the extra definition")
+	vehicle = vehicle.replace(ANCHOR, extra + "\n" + ANCHOR)
+	for f in [["package.toml", versioned], ["vehicle.toml", vehicle], ["scripts/doors.lua", lua]]:
+		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
+		file.store_string(f[1])
+		file.close()
+	return ProjectSettings.globalize_path(PKG)
+
+
 func _frames(n: int) -> void:
 	for i in n:
 		await tree.physics_frame
@@ -112,12 +137,26 @@ func test_compressor_and_air_dryer() -> void:
 	assert_eq(bus.sound.last_effect("AirDryer"), "air_purge", "the air dryer purges")
 
 
-func test_doors_and_builtin_warning_sounds() -> void:
+func test_default_bus_warns_before_its_doors_close() -> void:
 	var bus := _bus_in_tree()
+	await _frames(30)
+	assert_true(bus.sound.get_node_or_null("DoorWarning") == null, "its own [[sounds]]: no built-in ones on top")
+	bus.press_switch("doors")
+	await _frames(400)
+	assert_false(bus.sounds.is_playing("door_warning"), "quiet while the doors stand open")
+	bus.press_switch("doors")
+	await _frames(3)
+	assert_true(bus.sounds.is_playing("door_warning"), "beeps before closing")
+	await _frames(200)
+	assert_false(bus.sounds.is_playing("door_warning"), "and stops once they move")
+
+
+func test_doors_and_builtin_warning_sounds() -> void:
+	var bus := _bus_in_tree(_package("", true))
 	await _frames(30)
 	var s: Node = bus.sound
 	assert_true(s.get_node_or_null("DoorWarning") != null and s.get_node_or_null("StopChime") != null,
-			"no [[sounds]] in the default package: built-in buzzer and chime from its lamps")
+			"a package without [[sounds]]: built-in buzzer and chime from its lamps")
 	bus.press_switch("stop_request")
 	await _frames(2)
 	assert_true(s.is_playing("StopChime"), "stop request chimes")
@@ -171,18 +210,7 @@ func test_listener_in_the_cab_muffles_the_outside() -> void:
 
 
 func test_sound_table_of_format_0_3() -> void:
-	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
-	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
-	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
-	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
-	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
-			"[sound.engine]\nposition = [0.5, 1.0, 5.0]\ncylinders = 4\n[sound.air]\nposition = [0.0, 0.3, 1.0]\n\n" +
-			"# Lua scripts, each in its own sandbox")
-	for f in [["package.toml", manifest], ["vehicle.toml", vehicle],
-			["scripts/doors.lua", FileAccess.get_file_as_string(DEFAULT_DIR.path_join("scripts/doors.lua"))]]:
-		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
-		file.store_string(f[1])
-		file.close()
+	_package("[sound.engine]\nposition = [0.5, 1.0, 5.0]\ncylinders = 4\n[sound.air]\nposition = [0.0, 0.3, 1.0]\n")
 	var pkg := BusPackage.new()
 	assert_eq(pkg.load(ProjectSettings.globalize_path(PKG)), OK, "format 0.3 package loads: %s" % [pkg.get_errors()])
 	var cfg := pkg.get_sound_config()
@@ -256,19 +284,9 @@ func test_rain_and_thunder_from_the_weather() -> void:
 
 
 func test_indicator_relay_and_shift_volume() -> void:
-	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
-	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
-	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
-	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
-	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
-			"[[lights]]\nname = \"blinker\"\nkind = \"indicator_left\"\n\n[[switches]]\nname = \"blink\"\nkind = \"toggle\"\n\n" +
-			"[sound.drivetrain]\nvolume = 0.5\n\n# Lua scripts, each in its own sandbox")
-	vehicle = vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/blink.lua"]')
-	var script := "function on_event(name, value)\n\tif name == 'switch.blink' then vehicle.set('lamp.blinker', value and 1 or 0) end\nend\n"
-	for f in [["package.toml", manifest], ["vehicle.toml", vehicle], ["scripts/blink.lua", script]]:
-		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
-		file.store_string(f[1])
-		file.close()
+	_package("[[lights]]\nname = \"blinker\"\nkind = \"indicator_left\"\n\n[[switches]]\nname = \"blink\"\nkind = \"toggle\"\n\n" +
+			"[sound.drivetrain]\nvolume = 0.5\n", false,
+			"function on_event(name, value)\n\tif name == 'switch.blink' then vehicle.set('lamp.blinker', value and 1 or 0) end\nend\n")
 	var bus := _bus_in_tree(ProjectSettings.globalize_path(PKG))
 	assert_true(bus.package != null, "test package loads")
 	await _frames(3)
@@ -282,17 +300,7 @@ func test_indicator_relay_and_shift_volume() -> void:
 
 
 func test_check_package_warns_about_a_far_sound_position() -> void:
-	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
-	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
-	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
-	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
-	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
-			"[sound.air]\nposition = [0.0, 0.3, 30.0]\n\n# Lua scripts, each in its own sandbox")
-	for f in [["package.toml", manifest], ["vehicle.toml", vehicle],
-			["scripts/doors.lua", FileAccess.get_file_as_string(DEFAULT_DIR.path_join("scripts/doors.lua"))]]:
-		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
-		file.store_string(f[1])
-		file.close()
+	_package("[sound.air]\nposition = [0.0, 0.3, 30.0]\n")
 	var check := PackageCheck.run(ProjectSettings.globalize_path(PKG))
 	assert_eq(check.code, PackageCheck.EXIT_OK, "a warning only")
 	assert_true(" ".join(check.warnings).contains("sound.air"), "warns: %s" % [check.warnings])

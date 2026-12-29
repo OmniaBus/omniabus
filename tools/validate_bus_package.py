@@ -536,7 +536,7 @@ SELF_TEST_CASES = [
 			'nominal_length = 0.1\n[suspension.kneeling]\nside = "right"\nlowering = 0.15\nlower_time = 1.0\nraise_time = 1.0',
 			"must be less than suspension.nominal_length"),
 	("sound kind", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "b"\nkind = "siren"\n[scripts]', "kind"),
-	("format 0.3", "package.toml", 'format_version = "0.1"', 'format_version = "0.3"', None),
+	("format 0.3", "package.toml", 'format_version = "0.2"', 'format_version = "0.3"', None),
 	("sound needs 0.3", "vehicle.toml", "[scripts]", '[sound.engine]\ncylinders = 8\n[scripts]',
 			'needs format_version "0.3"'),
 	("sound cylinders", "vehicle.toml", "[scripts]", '[sound.engine]\ncylinders = 20\n[scripts]', "cylinders"),

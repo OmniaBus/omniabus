@@ -37,6 +37,7 @@ func _package(script: String, old := false) -> String:
 	if old:
 		manifest = manifest.replace('format_version = "0.2"', 'format_version = "0.1"')
 		vehicle = vehicle.replace('[[sounds]]\nname = "stop_chime"\nkind = "chime"\n', "")
+		vehicle = vehicle.replace('[[sounds]]\nname = "door_warning"\nkind = "buzzer"\n', "")
 	_write("package.toml", manifest)
 	_write("vehicle.toml", vehicle)
 	_write("scripts/doors.lua", script)
