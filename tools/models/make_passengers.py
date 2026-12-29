@@ -38,33 +38,36 @@ BUDGET = {"head": (760, 100), "hands": (170, 24), "eyes": (24, 0), "suit": (720,
 # clip name -> (source clip, rows per second, pose). The library's idle stands ready to fight, so
 # waiting people get a pose: calm = how much legs and back go to the upright stance; L, R = directions of
 # upper arm and forearm (x outwards, y up, z ahead), blended in by arm_share; legs = the same for thigh
-# and shin; legs_in, arms_in = what is left of the clip's sideways spread; bow = head down, look = head turned (rad).
+# and shin; legs_in, arms_in = what is left of the clip's sideways spread; stride = the same for the legs'
+# way ahead and back, swing = for the arms'; upright = how much back, neck and head go to the upright stance; bow = head down,
+# look = head turned (rad); palm = right hand turned palm up (rad); clear = where a hand moves if it touches
+# the body: "side" (rests there), "front", "up" (see clear_hands()).
 HANG = ((0.07, -1.0, 0.02), (0.0, -1.0, 0.20))
 STAND = {"L": ((-0.025, -1.0, 0.01), (-0.01, -1.0, -0.05)), "R": ((-0.025, -1.0, 0.01), (-0.01, -1.0, -0.05))}
 # The weight on the left leg, the other one relaxed a little ahead.
 LEAN = {"L": ((-0.07, -1.0, 0.0), (-0.05, -1.0, -0.05)), "R": ((0.03, -1.0, 0.16), (0.02, -1.0, -0.10))}
 LEAN_R = {"L": LEAN["R"], "R": LEAN["L"]}
 CLIPS = {
-    "idle": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.9, "L": HANG, "R": HANG, "legs": STAND}),
-    "wait": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.96, "legs": LEAN, "look": 0.35,  # hands together
+    "idle": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.96, "L": HANG, "R": HANG, "legs": STAND, "clear": {"L": "side", "R": "side"}}),
+    "wait": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.96, "legs": LEAN, "look": 0.35, "clear": {"L": "front", "R": "front"},  # hands together
                               "L": ((0.10, -1.0, 0.16), (-0.52, -0.62, 0.55)), "R": ((0.10, -1.0, 0.20), (-0.50, -0.66, 0.60))}),
-    "phone": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.95, "L": HANG, "bow": 0.38, "legs": LEAN_R,
-                               "R": ((0.06, -1.0, 0.42), (-0.34, 0.42, 0.85))}),
-    "hold": ("Idle_Loop", 5, {"calm": 0.9, "arm_share": 0.95, "L": HANG, "legs": STAND,
+    "phone": ("Idle_Loop", 5, {"calm": 0.96, "arm_share": 0.96, "L": HANG, "bow": 0.38, "legs": LEAN_R, "palm": 0.9, "clear": {"L": "side", "R": "front"},
+                               "R": ((0.10, -1.0, 0.36), (-0.34, 0.42, 0.85))}),
+    "hold": ("Idle_Loop", 5, {"calm": 0.9, "arm_share": 0.96, "L": HANG, "legs": STAND, "clear": {"L": "side"},
                               "R": ((0.45, 0.05, 0.75), (0.02, 0.95, 0.35))}),
-    "talk": ("Idle_Talking_Loop", 10, {"calm": 0.96, "legs": LEAN, "arms_in": 0.5}),
-    "walk": ("Walk_Loop", 18, {"legs_in": 0.55, "arms_in": 0.45}),
-    "sit": ("Sitting_Idle_Loop", 6, {"legs_in": 0.3, "arms_in": 0.6}),
-    "sit_talk": ("Sitting_Talking_Loop", 8, {"legs_in": 0.3, "arms_in": 0.5}),
+    "talk": ("Idle_Talking_Loop", 10, {"calm": 0.96, "legs": LEAN, "arms_in": 0.5, "clear": {"L": "front", "R": "front"}}),
+    "walk": ("Walk_Loop", 18, {"legs_in": 0.55, "arms_in": 0.45, "stride": 0.9, "swing": 0.65, "upright": 0.6, "clear": {"L": "side", "R": "side"}}),
+    "sit": ("Sitting_Idle_Loop", 6, {"legs_in": 0.3, "arms_in": 0.6, "upright": 0.5, "clear": {"L": "up", "R": "up"}}),
+    "sit_talk": ("Sitting_Talking_Loop", 8, {"legs_in": 0.3, "arms_in": 0.5, "upright": 0.5, "clear": {"L": "up", "R": "up"}}),
 }
 
 # Who rides the bus. targets: MakeHuman macro targets with weights; dye: what the instance colour
-# tints ("top" = upper garment, "all" = the whole suit, None); arms: how much further out they hang.
+# tints ("top" = upper garment, "all" = the whole suit, None); skirt: sits with the knees together.
 PEOPLE = {
     "jacket_man": {
         "sex": "male", "race": "caucasian", "age": 0.15, "muscle": "average", "weight": "average", "height": 1.79,
         "suit": "male_casualsuit05", "shoes": "shoes05", "hair": "short02", "skin": "young_caucasian_male",
-        "brows": "eyebrow001", "dye": "outer", "arms": 0.05},
+        "brows": "eyebrow001", "dye": "outer"},
     "jeans_woman": {
         "sex": "female", "race": "caucasian", "age": 0.0, "muscle": "average", "weight": "average", "height": 1.68,
         "suit": "female_casualsuit01", "shoes": "shoes06", "hair": "ponytail01", "skin": "young_caucasian_female",
@@ -72,11 +75,11 @@ PEOPLE = {
     "suit_man": {
         "sex": "male", "race": "caucasian", "age": 0.45, "muscle": "average", "weight": "max", "height": 1.82,
         "suit": "male_elegantsuit01", "shoes": "shoes04", "hair": "short04", "skin": "middleage_caucasian_male",
-        "brows": "eyebrow001", "dye": "suit", "arms": 0.03},
+        "brows": "eyebrow001", "dye": "suit"},
     "old_woman": {
         "sex": "female", "race": "caucasian", "age": 0.85, "muscle": "average", "weight": "max", "height": 1.60,
         "suit": "female_elegantsuit01", "shoes": "shoes04", "hair": "short01", "grey": True, "skin": "old_caucasian_female",
-        "brows": "eyebrow003", "dye": "all"},
+        "brows": "eyebrow003", "dye": "all", "skirt": True},
     "sweater_man": {
         "sex": "male", "race": "african", "age": 0.05, "muscle": "average", "weight": "average", "height": 1.84,
         "suit": "male_casualsuit02", "shoes": "shoes02", "hair": "afro01", "skin": "young_african_male",
@@ -286,6 +289,21 @@ def turn_between(a, b):
     return np.eye(3) + k + k @ k / (1 + c)
 
 
+def about(axis, angle):
+    """The rotation around an axis (unit vector)."""
+    k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * k @ k
+
+
+def hinge(upper, fore, sign):
+    """Turns of upper arm and forearm from the T-pose (palms down) to these directions. The elbow only
+    bends: turned each on its own way, the two would be twisted against each other and the sleeve pinched."""
+    u, f = upper / np.linalg.norm(upper), fore / np.linalg.norm(fore)
+    n = np.cross(u, f) / np.linalg.norm(np.cross(u, f))
+    rest = np.array([[sign, 0, 0], [0, 0, 1.0], np.cross([sign, 0, 0], [0, 0, 1.0])])  # along, where it bends to, axis
+    return tuple(np.stack([d, np.cross(n, d), n], 1) @ rest for d in (u, f))
+
+
 def blend(turn, other, share):
     """Rotations [t,3,3] on the way to another one."""
     m = turn * (1.0 - share) + other * share
@@ -351,18 +369,19 @@ class Rig:
             else:
                 self.align[name] = turn_between(tail - pivot, self.rest[to][1][0] - self.rest[name][1][0])
 
-    def spread(self, name, turn, share, lean, sign):
-        """The turn with the bone's sideways part scaled by share, then tilted inwards by lean."""
+    def spread(self, name, turn, share, lean, sign, ahead=1.0):
+        """The turn with the bone's sideways part scaled by share (its way ahead by ahead), then tilted inwards by lean."""
         now = turn @ self.align[name] @ (self.bones[name][2] - self.bones[name][1])
         now /= np.linalg.norm(now)
-        return turn_between(now, now * [share, 1.0, 1.0] - [lean * sign, 0.0, 0.0]) @ turn
+        return turn_between(now, now * [share, 1.0, ahead] - [lean * sign, 0.0, 0.0]) @ turn
 
-    def play(self, clip, times, calm=0.0, arm_share=0.0, bow=0.0, look=0.0, legs=None, out=0.0, legs_in=1.0, arms_in=1.0, **arms):
+    def play(self, clip, times, calm=0.0, arm_share=0.0, bow=0.0, look=0.0, legs=None, legs_in=1.0, arms_in=1.0,
+             stride=1.0, swing=1.0, upright=0.0, palm=0.0, knees=None, clear=None, **arms):
         """-> rotations [t, bone, 3, 3], offsets [t, bone, 3]: posed = R v + offset
 
         The bones take the clip's directions, not its turns: the rest poses differ (T-pose there, A-pose
         with spread legs here). Our hips are wider than the clip rig's; the legs lean in by that much,
-        else every step and stance comes out wide.
+        else every step and stance comes out wide. knees = their distance from the middle (m) when sitting.
         """
         pose = self.lib.pose(clip, times)
         size = self.bones["DEF-thigh.L"][1][1] / self.rest["DEF-thigh.L"][1][0][1]
@@ -376,20 +395,29 @@ class Rig:
             if calm and legs and kind in ("thigh", "shin"):
                 now = self.align[name] @ (self.bones[name][2] - pivot)
                 turn = blend(turn, turn_between(now, np.array(legs[side][kind == "shin"]) * mirror), calm)
-            elif calm and kind in ("hips", "thigh", "shin", "foot", "toe", "spine", "neck", "head"):
-                turn = blend(turn, np.eye(3), calm * (0.85 if kind in ("spine", "neck", "head") else 1.0))
+            elif calm and kind in ("hips", "thigh", "shin", "foot", "toe"):
+                turn = blend(turn, np.eye(3), calm)
+            elif kind in ("spine", "neck", "head", "shoulder") and (calm or upright):
+                # The library's idle holds one shoulder far back: both go to where the body has them.
+                turn = blend(turn, self.align[name].T, calm if kind == "shoulder" else max(calm * 0.85, upright))
             if kind == "head" and (bow or look):
                 aside = np.array([[math.cos(look), 0, math.sin(look)], [0, 1.0, 0], [-math.sin(look), 0, math.cos(look)]])
                 turn = aside @ turn_between(np.array([0, 1.0, 0]), np.array([0, math.cos(bow), math.sin(bow)])) @ turn
             if side in arms and kind in ("upper_arm", "forearm"):
-                to = (np.array(arms[side][kind == "forearm"]) + [out if kind == "upper_arm" else 0.0, 0.0, 0.0]) * mirror
-                turn = blend(turn, turn_between(np.array([mirror[0], 0, 0]), to), arm_share)
+                turn = blend(turn, hinge(*(np.array(d) * mirror for d in arms[side]), mirror[0])[kind == "forearm"], arm_share)
             elif side in arms and (kind == "hand" or kind in FINGERS):  # as they are on the forearm
                 fore = f"DEF-forearm.{side}"
                 turn = turns[fore] @ self.align[fore].T @ np.swapaxes(free[fore], 1, 2) @ turn
-            leg = kind in ("thigh", "shin")
-            if (leg and not legs) or (kind in ("upper_arm", "forearm") and side not in arms):
-                turn = np.array([self.spread(name, m, legs_in if leg else arms_in, lean if leg else -out, mirror[0]) for m in turn])
+                if palm and side == "R":
+                    turn = np.array([about(m @ [mirror[0], 0, 0], palm) @ t for m, t in zip(turns[fore] @ self.align[fore].T, turn)])
+            if kind in ("thigh", "shin") and not legs:
+                turn = np.array([self.spread(name, m, legs_in, lean, mirror[0], stride) for m in turn])
+                if knees is not None:
+                    now = turn @ self.align[name] @ (self.bones[name][2] - pivot)
+                    aside = (knees - abs(pivot[0])) * mirror[0] if kind == "thigh" else 0.0
+                    turn = np.array([turn_between(d, np.array([aside, d[1], d[2]])) @ m for d, m in zip(now, turn)])
+            elif kind in ("upper_arm", "forearm") and side not in arms:
+                turn = np.array([self.spread(name, m, arms_in, 0.0, mirror[0], swing) for m in turn])
             turns[name] = turn @ self.align[name]
             if parent is None:
                 places[name] = pivot + (pose[name][1] - self.rest[name][1][0]) * size * (1.0 - calm)
@@ -398,6 +426,29 @@ class Rig:
         r = np.stack([turns[n] for n in self.order], 1)
         o = np.stack([places[n] - turns[n] @ self.bones[n][1] for n in self.order], 1)
         return r, o
+
+    def move_hand(self, r, o, side, way):
+        """Shifts the hand in place; shoulder and elbow follow (the elbow stays in its plane)."""
+        upper, fore, hand = (self.order.index(f"DEF-{b}.{side}") for b in ("upper_arm", "forearm", "hand"))
+        joint = lambda k, i: r[k, i] @ self.bones[self.order[i]][1] + o[k, i]
+        for k in range(len(r)):
+            a, b, c = (joint(k, i) for i in (upper, fore, hand))
+            la, lb = np.linalg.norm(b - a), np.linalg.norm(c - b)
+            to = c + way
+            along = to - a
+            far = min(np.linalg.norm(along), (la + lb) * 0.999)
+            along /= np.linalg.norm(along)
+            to = a + along * far
+            pole = b - a - along * ((b - a) @ along)
+            pole /= np.linalg.norm(pole)
+            s = (la * la - lb * lb + far * far) / (2 * far)
+            elbow = a + along * s + pole * math.sqrt(max(la * la - s * s, 0.0))
+            for i, turn, pivot in ((upper, turn_between(b - a, elbow - a), a), (fore, turn_between(c - b, to - elbow), elbow)):
+                r[k, i] = turn @ r[k, i]
+                o[k, i] = pivot - r[k, i] @ self.bones[self.order[i]][1]
+            for i, name in enumerate(self.order):
+                if name.endswith(side) and name[4:].split(".")[0] in ("hand", *FINGERS):
+                    o[k, i] += to - c
 
 
 # --- meshes ----------------------------------------------------------------------------------------
@@ -860,6 +911,11 @@ def build(p, args, lib, base):
     skin.care = np.where(~under & (skin.w[:, head[0]] > 0.5) & (skin.n[:, 2] > 0.0), 6.0, 1.0)  # the face
     lids = np.linalg.norm(skin.v[:, None] - np.array([parts[1].v[parts[1].v[:, 0] * side > 0].mean(0) for side in (-1, 1)]), axis=2).min(1)
     skin.care[lids < 0.025] = 25.0
+    for part, joints in ((skin, (("upper_arm", "forearm"), ("forearm", "hand"))), (parts[2], (("upper_arm", "forearm"),))):
+        for side in "LR":  # enough vertices to bend at
+            for a, b in joints:
+                both = np.minimum(*(part.w[:, rig.order.index(f"DEF-{x}.{side}")] for x in (a, b)))
+                part.care[both > 0.15] = 10.0
     for part in parts:
         fill_unused(part)
     paint_scalp(skin, scalp, parts[3])
@@ -870,10 +926,11 @@ def build(p, args, lib, base):
     offsets = np.cumsum([0] + [len(q.v) for q in parts])
     tris = np.concatenate([q.tris + o for q, o in zip(parts, offsets)])
     visible, share = np.zeros(len(tris)), np.zeros(len(tris))
-    for clip, t in (("A_TPose", 0.0), ("Walk_Loop", 0.3), ("Sitting_Idle_Loop", 0.0)):
-        r, o = rig.play(clip, np.array([t]))
+    poses = [("A_TPose", 0.0, {})] + [(CLIPS[c][0], t, CLIPS[c][2]) for c, t in (("idle", 0.0), ("phone", 0.0), ("walk", 0.0), ("walk", 0.5), ("sit", 0.0))]
+    for clip, t, pose in poses:
+        r, o = rig.play(clip, np.array([t]), **pose)
         hits, part_of = seen(np.concatenate([skinned(q, r[0], o[0])[0] for q in parts]), tris)
-        visible, share = visible + hits, share + part_of / 3
+        visible, share = visible + hits, share + part_of / len(poses)
     # Inside the mouth and the nose a few glances get in: the face needs more than that.
     inner = np.zeros(len(tris), bool)
     face = parts[0].v[parts[0].tris].mean(1) - rig.lips
@@ -897,6 +954,40 @@ def skinned(part, r, o):
     pos = np.einsum("vij,vj->vi", m, part.v) + part.w @ o
     n = np.einsum("vij,vj->vi", m, part.n)
     return pos, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+
+
+REACH = {"side": (0, 0.006), "front": (2, 0.015), "up": (1, 0.002)}  # axis a hand moves along, gap to the body (m)
+
+
+def clear_hands(parts, rig, r, o, clear):
+    """Moves the hands (the same way in all frames) out of the body: these people are wider than the clips' rig."""
+    group = lambda *kinds: [i for i, b in enumerate(rig.order) if b[4:].split(".")[0] in kinds]
+    arm = group("upper_arm", "forearm", "hand", *FINGERS)
+    solid = [q for q in parts if q.name in ("skin", "suit")]
+    for side, way in clear.items():
+        axis, gap = REACH[way]
+        sign = -1.0 if way == "side" and side == "R" else 1.0
+        flat = [k for k in range(3) if k != axis]
+        body = group("hips", "thigh", "shin") if way == "up" else [i for i in range(len(rig.order)) if i not in arm]
+        mine = [i for i in group("hand", "forearm", *FINGERS) if rig.order[i].endswith(side) and not (way == "up" and "forearm" in rig.order[i])]
+        need = []
+        for k in range(0, len(r), max(1, len(r) // 12)):
+            wall, hand = np.full((400, 400), -np.inf), []
+            for q in solid:
+                v = skinned(q, r[k], o[k])[0]
+                tris = q.tris[q.w[q.tris[:, 0]][:, body].sum(1) > 0.6]
+                if len(tris):
+                    t, b = surface_points(v, tris, 0.008)
+                    at = (v[tris[t]] * b[:, :, None]).sum(1)
+                    np.maximum.at(wall, tuple((at[:, flat] * 100 + 200).astype(int).clip(0, 399).T), at[:, axis] * sign)
+                hand.append(v[q.w[:, mine].sum(1) > 0.6])
+            hand = np.concatenate(hand)
+            need.append((wall[tuple((hand[:, flat] * 100 + 200).astype(int).clip(0, 399).T)] - hand[:, axis] * sign).max() + gap)
+        move = max(need)
+        if way != "side":  # only as far as it touches; at the side it rests
+            move = max(move, 0.0)
+        if np.isfinite(move):
+            rig.move_hand(r, o, side, np.eye(3)[axis] * sign * max(move, -0.08))
 
 
 def close_mouth(skin, rig):
@@ -1104,6 +1195,16 @@ def dye_suit(part, what, rig):
     dyeable(part.texture, mask)
 
 
+def motion(name, parts, rig, lib, clip, frames):
+    """-> rotations, offsets of a clip as this person does it"""
+    source, _, pose = CLIPS[clip]
+    if PEOPLE[name].get("skirt") and clip.startswith("sit"):
+        pose = {**pose, "knees": 0.06}
+    r, o = rig.play(source, np.arange(frames) * lib.length(source) / frames, **pose)
+    clear_hands(parts, rig, r, o, pose["clear"])
+    return r, o
+
+
 def finish(name, parts, rig, lib, out):
     """Simplify, pack, bake, write. -> dict for the preview"""
     # The skin's loose pieces: the head with neck and chest, the rest are arms, hands and legs. (Cut
@@ -1148,10 +1249,10 @@ def finish(name, parts, rig, lib, out):
     join = lambda key: np.concatenate([getattr(q, key)[s] for q, s in zip(parts, sub)])[order]
     uv, dye = join("uv"), join("dye")
     pos_rows, nrm_rows, clips = [], [], {}
-    for clip, (source, rate, pose) in CLIPS.items():
+    for clip, (source, rate, _) in CLIPS.items():
         length = lib.length(source)
         frames = max(2, round(length * rate))
-        r, o = rig.play(source, np.arange(frames) * length / frames, out=PEOPLE[name].get("arms", 0.0), **pose)
+        r, o = motion(name, parts, rig, lib, clip, frames)
         pos, nrm = [], []
         for k in range(frames):
             a = [hold_phone(q, rig, r[k], o[k], clip == "phone") if q.name == "phone" else skinned(q, r[k], o[k]) for q in parts]
@@ -1172,7 +1273,7 @@ def finish(name, parts, rig, lib, out):
         nrm_rows.append(np.concatenate([nrm, nrm[:1]]) * turn)
     pos, nrm = np.concatenate(pos_rows), np.concatenate(nrm_rows)
     meta = {"name": name, "vertices": count, "far_vertices": len(first), "near": len(near_all) * 3, "far": len(far_all) * 3,
-            "rows": len(pos), "clips": clips, "height": round(float(pos[0, :, 1].max()), 3)}
+            "rows": len(pos), "clips": clips, "marks": marks(parts, sub, order, near_all, rig), "height": round(float(pos[0, :, 1].max()), 3)}
     head = json.dumps(meta, sort_keys=True).encode()
     with open(out / f"{name}.bin", "wb") as f:
         f.write(struct.pack("<I", len(head)) + head)
@@ -1181,8 +1282,31 @@ def finish(name, parts, rig, lib, out):
         f.write(np.concatenate([pos, np.ones(pos.shape[:2] + (1,))], 2).astype("<f2").tobytes())
         f.write(np.concatenate([np.round(nrm * 127.5 + 127.5), np.full(nrm.shape[:2] + (1,), 255)], 2).astype("u1").tobytes())
     Image.fromarray((np.clip(atlas, 0, 1) * 255).round().astype("u1")).save(out / f"{name}.png", optimize=True)
-    print(json.dumps(meta))
+    print(json.dumps({k: x for k, x in meta.items() if k != "marks"}))
     return {"meta": meta, "uv": uv, "dye": dye, "near": near_all, "far": far_all, "pos": pos, "nrm": nrm, "atlas": atlas}
+
+
+def marks(parts, sub, order, tris, rig):
+    """What the unit test measures the baked people by: vertices of the hands and around elbows and wrists
+    (with their mean distance from the middle in the bind pose, m), near triangles of trunk and legs."""
+    w = np.concatenate([q.w[s] * (q.name in ("skin", "suit")) for q, s in zip(parts, sub)])[order]
+    v = np.concatenate([q.v[s] for q, s in zip(parts, sub)])[order]
+    kinds = [b[4:].split(".")[0] for b in rig.order]
+    share = lambda names, side="": w[:, [i for i, k in enumerate(kinds) if k in names and rig.order[i].endswith(side)]].sum(1)
+    near = np.isin(np.arange(len(v)), tris)
+    out = {}
+    for side in "LR":
+        upper, fore, hand = share(("upper_arm",), side), share(("forearm",), side), share(("hand", *FINGERS), side)
+        for joint, a, b in (("elbow", upper, fore), ("wrist", fore, hand)):
+            ring = np.nonzero(near & (a > 0.2) & (b > 0.2))[0]
+            out[f"{joint}_{side}"] = ring.tolist()
+            out[f"{joint}_{side}_size"] = round(float(np.linalg.norm(v[ring] - v[ring].mean(0), axis=1).mean()), 5)
+        out[f"hand_{side}"] = np.nonzero(near & (hand > 0.9))[0].tolist()
+    arms = share(("upper_arm", "forearm", "hand", *FINGERS))
+    solid, legs = near & (arms < 0.4) & (w.sum(1) > 0.5), share(("hips", "thigh", "shin")) > 0.6
+    out["trunk"] = np.nonzero(solid[tris].all(1))[0].tolist()
+    out["legs"] = np.nonzero((solid & legs)[tris].all(1))[0].tolist()
+    return out
 
 
 def seat_height(parts, sub, order, pos):

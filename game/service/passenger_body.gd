@@ -17,6 +17,9 @@ const DYES: Array[Color] = [Color("3a4658"), Color("55606b"), Color("7a2f33"), C
 ## Clip name -> [first row, frames, seconds, walking speed in m/s at which the feet do not slide].
 @export var clips: Dictionary
 @export var height: float
+## For the unit test: vertices of the hands and around elbows and wrists, triangles (numbers in `near`) of
+## trunk and legs, and `<joint>_size` = mean distance of the joint's vertices from their middle as modelled (m).
+@export var marks: Dictionary
 
 
 ## All bodies in the form PassengerRenderer.setup() takes.

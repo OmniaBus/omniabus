@@ -13,6 +13,8 @@ const BLOB_RANGE := 40.0
 ## Near figures: at most this many (the closest ones) and only within this distance (m).
 var near_max := 10
 var near_range := 8.0
+## Blobs under people who stand; off where it is too dark for a shadow anyway (they cost fill rate).
+var blobs := true
 ## People further away than this are not drawn (m).
 var draw_range := 150.0
 
@@ -101,7 +103,7 @@ func refresh(camera: Camera3D) -> void:
 		planes[i] = to_here * planes[i]
 	var close: Array = []  # [distance², id]
 	var picked := []
-	var blobs := PackedInt32Array()
+	var dark := PackedInt32Array()
 	for b in _bodies.size():
 		picked.append([PackedInt32Array(), PackedInt32Array(), PackedInt32Array()])
 	for id: int in _people:
@@ -110,8 +112,8 @@ func refresh(camera: Camera3D) -> void:
 		var d := eye.distance_squared_to(middle)
 		if d > draw_range * draw_range or not _in_picture(planes, middle):
 			continue
-		if p.blob and d < BLOB_RANGE * BLOB_RANGE:
-			blobs.append(id)
+		if blobs and p.blob and d < BLOB_RANGE * BLOB_RANGE:
+			dark.append(id)
 		if p.color.a < 1.0:
 			picked[p.body][2].append(id)
 		elif d < near_range * near_range:
@@ -126,10 +128,10 @@ func refresh(camera: Camera3D) -> void:
 		for l in 3:
 			if (_dirty and not (picked[b][l].is_empty() and _picked[b][l].is_empty())) or picked[b][l] != _picked[b][l]:
 				_write(_bodies[b][["near", "far", "fading"][l]], picked[b][l])
-	if _dirty or blobs != _blob_ids:
-		_write(_blobs, blobs)
+	if _dirty or dark != _blob_ids:
+		_write(_blobs, dark)
 	_picked = picked
-	_blob_ids = blobs
+	_blob_ids = dark
 	_dirty = false
 
 

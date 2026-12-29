@@ -32,6 +32,8 @@ func _read(data: PackedByteArray) -> PassengerBody:
 	assert(at[0] == data.size())
 	var body := PassengerBody.new()
 	body.height = meta.height
+	for m: String in meta.marks:
+		body.marks[m] = PackedInt32Array(meta.marks[m]) if meta.marks[m] is Array else float(meta.marks[m])
 	for c: String in meta.clips:
 		var clip: Dictionary = meta.clips[c]
 		body.clips[c] = [int(clip.row), int(clip.frames), float(clip.length), float(clip.speed)]

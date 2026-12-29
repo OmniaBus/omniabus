@@ -71,7 +71,13 @@ func _people() -> void:
 	var inside := PassengerRenderer.new()
 	bus.add_child(inside)
 	inside.setup(PassengerBody.load_all())
+	var taken: Array[Array] = []
 	for place: RefCounted in load("res://service/passenger_crowd.gd").places_of(bus).slice(0, int(OS.get_environment("INSIDE"))):
-		inside.add(i * 5 % 6, place.at, PassengerBody.DYES[i * 5 % PassengerBody.DYES.size()],
+		var body := i * 5 % 6
+		for other: Array in taken:  # as PassengerCrowd does it: nobody next to their double
+			if other[1] == body and other[0].distance_to(place.at.origin) < 1.8:
+				body = (body + 1) % 6
+		taken.append([place.at.origin, body])
+		inside.add(body, place.at, PassengerBody.DYES[i * 5 % PassengerBody.DYES.size()],
 				("sit_talk" if i % 6 == 0 else "sit") if place.sit else ["idle", "wait", "phone"][i % 3], 0.35, fmod(i * 0.37, 1.0))
 		i += 1

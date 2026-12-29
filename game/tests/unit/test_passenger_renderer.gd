@@ -108,3 +108,77 @@ func test_baked_people_stand_with_their_feet_together() -> void:
 					low = minf(low, p.r)
 					high = maxf(high, p.r)
 			assert_true(high - low < 0.42, "%s %s: outer edges of the shoes %.2f m apart" % [n, clip, high - low])
+
+
+# Which way a hand would have to leave the body: a surface out there = the hand is inside.
+const OUT := {"idle": ["side", "side"], "wait": ["front", "front"], "phone": ["side", "front"], "hold": ["side", ""],
+	"talk": ["front", "front"], "walk": ["side", "side"], "sit": ["up", "up"], "sit_talk": ["up", "up"]}
+
+
+func test_baked_people_keep_their_arms_in_shape() -> void:
+	# A forearm twisted against the upper arm pinches the sleeve to a stub (LBS): the joint loses its girth.
+	for n in PassengerBody.NAMES:
+		var body: PassengerBody = load("%s/%s.res" % [PassengerBody.DIR, n])
+		var image := body.positions.get_image()
+		for joint: String in ["elbow_L", "elbow_R", "wrist_L", "wrist_R"]:
+			var ring: PackedInt32Array = body.marks[joint]
+			assert_true(ring.size() >= 6, "%s: vertices at %s" % [n, joint])
+			for clip: String in CLIPS:
+				for row in _rows(body, clip, 6):
+					var middle := Vector3.ZERO
+					for i in ring:
+						middle += _at_row(image, i, row) / ring.size()
+					var size := 0.0
+					for i in ring:
+						size += _at_row(image, i, row).distance_to(middle) / ring.size()
+					var share: float = size / body.marks[joint + "_size"]
+					assert_between(share, 0.88 if joint.begins_with("elbow") else 0.7, 1.15, "%s %s row %d: girth of %s" % [n, clip, row, joint])
+
+
+func test_baked_people_have_their_hands_outside_the_body() -> void:
+	for n in PassengerBody.NAMES:
+		var body: PassengerBody = load("%s/%s.res" % [PassengerBody.DIR, n])
+		var image := body.positions.get_image()
+		var index: PackedInt32Array = body.near.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+		for clip: String in CLIPS:
+			for side in 2:
+				var way: String = OUT[clip][side]
+				if way == "":
+					continue
+				# People face -z: their left is -x.
+				var out: Vector3 = {"side": Vector3.LEFT if side == 0 else Vector3.RIGHT, "front": Vector3.FORWARD, "up": Vector3.UP}[way]
+				for row in _rows(body, clip, 3):
+					var deep := _depth(image, row, body.marks["hand_" + "LR"[side]], index, body.marks["legs" if way == "up" else "trunk"], out)
+					assert_true(deep < 0.012, "%s %s row %d: hand %s %.3f m inside" % [n, clip, row, "LR"[side], deep])
+
+
+func _rows(body: PassengerBody, clip: String, count: int) -> Array:
+	var c: Array = body.clips[clip]
+	return range(count).map(func(k: int) -> int: return int(c[0]) + int(c[1]) * k / count)
+
+
+func _at_row(image: Image, x: int, row: int) -> Vector3:
+	var p := image.get_pixel(x, row)
+	return Vector3(p.r, p.g, p.b)
+
+
+# How far (m) the deepest of these vertices lies below a surface, seen along `out`.
+func _depth(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt32Array, triangles: PackedInt32Array, out: Vector3) -> float:
+	var hand: Array[Vector3] = []
+	var box := AABB()
+	for k in range(0, vertices.size(), 4):
+		hand.append(_at_row(image, vertices[k], row))
+		box = AABB(hand[0], Vector3.ZERO) if k == 0 else box.expand(hand[-1])
+	box = box.expand(box.end + out).expand(box.position + out)
+	var deep := 0.0
+	for t in triangles:
+		var a := _at_row(image, index[3 * t], row)
+		var b := _at_row(image, index[3 * t + 1], row)
+		var c := _at_row(image, index[3 * t + 2], row)
+		if not box.intersects(AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.001)):
+			continue
+		for p in hand:
+			var hit: Variant = Geometry3D.ray_intersects_triangle(p, out, a, b, c)
+			if hit != null:
+				deep = maxf(deep, (hit as Vector3 - p).dot(out))
+	return deep

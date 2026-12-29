@@ -12,6 +12,7 @@ const SHOW_WITHIN := 150.0  # m from the camera or the bus: stops with people
 const WALK := 1.3  # m/s, as in PassengerExchange
 const HURRY := 3.2  # m/s at most, for whoever would be late at the door
 const INSIDE_WALK := 1.1  # m/s
+const TWINS_APART := 1.8  # m, between people with the same body inside
 const QUEUE_GAP := 0.65  # m
 const WALK_OFF := 15.0  # m
 const FADE := 2.5  # m: the last bit of the walk
@@ -89,6 +90,7 @@ func setup(world: Node3D, bus: Node3D, service: Node, bodies := []) -> void:
 	_outside.setup(bodies)
 	_inside = PassengerRenderer.new()
 	_inside.name = "Passengers"
+	_inside.blobs = false
 	_inside.draw_range = 40.0  # as far as the interior itself is drawn
 	_inside.setup(bodies)
 	bus.add_child(_inside)
@@ -314,7 +316,7 @@ func _enter(p: Person) -> void:
 		_stops[i].erase(p)
 	_outside.remove(p.id)
 	var from := _bus.to_local(_world.to_global(p.at))
-	var seat := _free_place(from.z)
+	var seat := _free_place(from.z, p.body)
 	if seat == null:
 		_movers.erase(p)
 		return
@@ -622,12 +624,16 @@ func _person(number: int) -> Person:
 	return p
 
 
-func _free_place(z: float) -> Place:
+## A place near the door, rather a seat, and rather not next to or opposite somebody with the same body.
+func _free_place(z: float, body: int) -> Place:
 	var best: Place
 	var least := INF
 	for s: Place in _seats:
 		if s.who == null:
 			var cost: float = absf(s.at.origin.z - z) + (0.0 if s.sit else 5.0) + _rng.randf() * 4.0
+			for other: Place in _seats:
+				if other.who != null and other.who.body == body and other.at.origin.distance_to(s.at.origin) < TWINS_APART:
+					cost += 6.0
 			if cost < least:
 				least = cost
 				best = s

@@ -174,6 +174,24 @@ func test_a_full_bus_shows_as_many_as_there_are_places() -> void:
 	assert_eq(crowd.moving(), 0)
 
 
+func test_nobody_sits_down_next_to_their_double() -> void:
+	_start()
+	crowd._seats.clear()
+	for k in 3:  # two seats side by side, one further back
+		var place := PassengerCrowd.Place.new()
+		place.at.origin = Vector3(0.45 * (k % 2), 0.0, [0.0, 0.0, 3.0][k])
+		place.sit = true
+		crowd._seats.append(place)
+	var there := PassengerCrowd.Person.new()
+	there.body = 1
+	crowd._seats[0].who = there
+	for k in 20:
+		assert_eq(crowd._free_place(-1.0, 1), crowd._seats[2], "the same body goes further back")
+	crowd._seats[2].who = there
+	assert_eq(crowd._free_place(-1.0, 1), crowd._seats[1], "better than no seat")
+	crowd._seats.clear()
+
+
 func test_a_new_signal_replaces_the_batch() -> void:
 	_start()
 	_board(0, 6, 12.0, 5.0)  # one is through at 4.5 s

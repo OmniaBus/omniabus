@@ -1,9 +1,11 @@
 # GPU cost of a full bus plus waiting people (ADR 0020, measurement gate: <= 1 ms on the UHD 630).
 # Run via tools/crowd_probe.sh. In each view the crowd is switched off and on in turn, so load and
 # clock drifts of the machine hit both sides; prints the median GPU time of each and their difference.
-#   CROWD_INSIDE=100 CROWD_WAITING=40  numbers of people
+#   CROWD_INSIDE=<n> CROWD_WAITING=40  numbers of people (default inside: every place, as in the game;
+#   more are squeezed into the aisle, partly into each other)
 #   CROWD_TRIS=<sides>x<rings>,<sides>x<rings>  placeholders of this size instead of the real people
 #   CROWD_NEAR=<m> CROWD_NEAR_MAX=<n>  who gets the near figure (default: PassengerRenderer's)
+#   CROWD_BLOBS_INSIDE=1  CROWD_VIEWS=chase,driver,…  (default all)
 #   CROWD_PRESETS=low,medium   CROWD_ROUNDS=4   CROWD_SHOTS=<dir>
 extends SceneTree
 
@@ -12,7 +14,7 @@ const SETTLE := 8
 const MEASURE := 30
 # View name -> [camera position, look-at] in the bus frame; [] = the game's own chase camera.
 const VIEWS := { "chase": [], "driver": [Vector3(-0.75, 1.95, -4.65), Vector3(1.6, 1.3, -9.0)],
-	"stop": [Vector3(6.5, 2.0, -11.0), Vector3(2.6, 1.2, -2.0)], "saloon": [Vector3(0.0, 1.9, -4.0), Vector3(0.0, 1.3, 3.0)] }
+	"stop": [Vector3(6.5, 2.0, -11.0), Vector3(2.6, 1.2, -2.0)], "saloon": [Vector3(0.55, 1.9, -4.75), Vector3(0.0, 1.3, 3.0)] }
 
 var _scene: Node
 var _world: Node
@@ -47,7 +49,7 @@ func _process(_d: float) -> bool:
 		_bus.brake = 1.0
 		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 		for p in _env("CROWD_PRESETS", "low,medium").split(","):
-			for v in VIEWS:
+			for v in _env("CROWD_VIEWS", ",".join(VIEWS.keys())).split(","):
 				_jobs.append([p, v])
 		return false
 	_frame += 1
@@ -145,9 +147,10 @@ func _build_crowd() -> void:
 	rng.seed = 7
 	var inside := _renderer(bodies)
 	inside.global_transform = _bus.global_transform
+	inside.blobs = OS.has_environment("CROWD_BLOBS_INSIDE")
 	for place: RefCounted in load("res://service/passenger_crowd.gd").places_of(_bus):
 		_person(inside, place.at, "sit" if place.sit else "idle", rng)
-	while inside.count() < int(_env("CROWD_INSIDE", "100")):
+	while inside.count() < int(_env("CROWD_INSIDE", "0")):
 		_person(inside, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(rng.randf_range(-0.25, 0.25)
 				+ (rng.randf_range(0, 0.8) if rng.randf() < 0.4 else 0.0), 0.37, rng.randf_range(-3.8, 4.0))), "idle", rng)
 	var waiting := _renderer(bodies)
