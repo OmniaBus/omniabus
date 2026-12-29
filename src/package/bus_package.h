@@ -87,6 +87,9 @@ struct SoundConfig {
 	Vec3 engine_position, air_position, signals_position; // vehicle frame
 	int cylinders = 6;
 	double engine_volume = 1.0, turbo = 1.0, drivetrain_volume = 1.0;
+	// Character of the engine: 1 = the default bus, 0 = none (omnia::audio::EngineTraits).
+	double hum = 1.0, growl = 1.0, clatter = 1.0, roughness = 1.0, muffling = 1.0, fan = 1.0, whine = 1.0;
+	double cab_damping = 1.0; // how much of the engine the closed cab keeps out
 	double tyres = 1.0, wind = 1.0, air_volume = 1.0, signals_volume = 1.0;
 };
 

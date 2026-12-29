@@ -65,11 +65,11 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
-- Sound (all synthesized, no recordings; format 0.3 `[sound]` only places/weights it): `src/audio/` (pure C++:
+- Sound (all synthesized, no recordings; format 0.3 `[sound]` places/weights/shapes it): `src/audio/` (pure C++:
   `dsp.h`; `engine_voice.*` = `EngineVoice`, derived from Peter Buchegger's diesel_synth (CREDITS.md): hum of engine
   orders in soft noise, silencer, turbo with lag, compressor, gearbox/final-drive whine, converter churn, rpm glide over
   the lock-up step; all tuning in `EngineCharacter`, picked by ear by the maintainer: do not retune without a listening
-  comparison; `vehicle_synth.*` = `RoadVoice` tyres/wet/squeal/wind, `render_effect` one-shots + seamless loops;
+  comparison; packages shape it with `EngineTraits` (`[sound.engine] hum, growl, …`, 1 = default, `BusSound.voice_config`); `vehicle_synth.*` = `RoadVoice` tyres/wet/squeal/wind, `render_effect` one-shots + seamless loops;
   tests `tests/sim/test_audio.cpp`: clipping, clicks, loop seams, hum against noise) behind `VehicleSoundStream`
   (AudioStream synthesized on the audio thread, parameters as atomics: main-thread stalls never starve it).
   `bus/bus_sound.gd` (`BusSound`, node `Sound` of the bus, `tick()` from the physics step, no allocation): players,

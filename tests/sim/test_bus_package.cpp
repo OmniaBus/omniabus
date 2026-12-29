@@ -283,7 +283,8 @@ void test_validation() {
 		const std::string anchor = "[scripts]";
 		const std::string with_sound =
 				"[sound.engine]\nposition = [0.0, 0.9, 5.4]\ncylinders = 8\nvolume = 1.5\nturbo = 0.5\n"
-				"[sound.drivetrain]\nvolume = 0.0\n[sound.road]\ntyres = 2.0\nwind = 0.5\n"
+				"hum = 0.5\ngrowl = 1.6\nclatter = 0.65\nroughness = 2.0\nmuffling = 1.5\nfan = 0.0\ncab_damping = 0.6\n"
+				"[sound.drivetrain]\nvolume = 0.0\nwhine = 3.0\n[sound.road]\ntyres = 2.0\nwind = 0.5\n"
 				"[sound.air]\nvolume = 0.8\n[sound.signals]\nposition = [-0.6, 1.4, -5.0]\n[scripts]";
 		std::string text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
 		VehicleDefinition plain;
@@ -300,6 +301,12 @@ void test_validation() {
 						s.drivetrain_volume == 0.0 && s.tyres == 2.0 && s.wind == 0.5 && !s.has_air_position &&
 						s.air_volume == 0.8 && s.has_signals_position && s.signals_volume == 1.0,
 				"format 0.3: [sound] subtables read");
+		check(s.hum == 0.5 && s.growl == 1.6 && s.clatter == 0.65 && s.roughness == 2.0 && s.muffling == 1.5 && s.fan == 0.0 &&
+						s.cab_damping == 0.6 && s.whine == 3.0 && plain.sound.hum == 1.0 && plain.sound.cab_damping == 1.0,
+				"[sound] character keys read, 1 without them");
+		check(has_error(errors_with("[scripts]", "[sound.engine]\nmuffling = 3.5\n[scripts]"), "muffling") &&
+						has_error(errors_with("[scripts]", "[sound.engine]\ncab_damping = -1.0\n[scripts]"), "cab_damping"),
+				"[sound] character ranges");
 		VehicleDefinition d2;
 		std::vector<std::string> e2;
 		check(!parse_vehicle(text, "vehicle.toml", d2, e2, 2) && has_error(e2, "needs format_version \"0.3\""),

@@ -304,12 +304,92 @@ void test_effects() {
 	check(render_effect("door_closed", RATE, 5) == render_effect("door_closed", RATE, 5), "effect: deterministic");
 }
 
+double band_energy(const std::vector<float> &x, double from_hz, double to_hz) {
+	double e = 0.0;
+	for (double hz = from_hz; hz < to_hz; hz += 4.0) {
+		e += std::pow(tone(x, hz, 96000, 24000), 2.0);
+	}
+	return e;
+}
+
+// [sound.engine] hum, growl, ...: 1 is the default bus sample by sample, and every key does what
+// its name says by an amount one can hear.
+void test_engine_traits() {
+	auto with = [](void (*change)(EngineTraits &), float rpm = 1500.0f, float pedal = 1.0f, float fuel = 1.0f) {
+		EngineTraits t;
+		change(t);
+		EngineConfig c;
+		c.character = EngineCharacter().shaped(t);
+		return engine_steady(rpm, pedal, fuel, 4.0f, c);
+	};
+	const auto normal = engine_steady(1500.0f, 1.0f, 1.0f, 4.0f);
+	check(with([](EngineTraits &) {}) == normal, "traits: all 1 = the default engine, bit for bit");
+	const auto idle = [](EngineTraits &) {};
+	const double tone_idle = tone_over_noise(with(idle, 600.0f, 0.0f, 0.3f), 30.0);
+	check(tone_over_noise(with([](EngineTraits &t) { t.hum = 0.0f; }, 600.0f, 0.0f, 0.3f), 30.0) < tone_idle - 6.0, "traits: hum 0 leaves no tone at idle");
+	check(rms(with([](EngineTraits &t) { t.hum = 2.0f; }, 600.0f, 0.0f, 0.3f), 48000) >
+			1.4 * rms(with(idle, 600.0f, 0.0f, 0.3f), 48000), "traits: hum 2 is a fuller idle");
+	const double half_order = band_energy(normal, 108.0, 116.0); // order 4.5 at 1500 rpm = 112.5 Hz
+	check(half_order > 2.0 * band_energy(with([](EngineTraits &t) { t.growl = 0.0f; }), 108.0, 116.0), "traits: growl brings the half orders");
+	const auto rough = with([](EngineTraits &t) { t.growl = 3.0f; });
+	check(band_energy(rough, 108.0, 116.0) > 2.5 * half_order && band_energy(rough, 71.0, 79.0) > 0.7 * band_energy(normal, 71.0, 79.0),
+			"traits: growl 3 adds to the half orders and leaves the firing note alone");
+	const double noise = band_energy(normal, 400.0, 700.0);
+	check(band_energy(with([](EngineTraits &t) { t.clatter = 2.0f; }), 400.0, 700.0) > 2.5 * noise, "traits: clatter 2");
+	const double top = band_energy(normal, 1500.0, 2000.0);
+	check(band_energy(with([](EngineTraits &t) { t.muffling = 2.0f; }), 1500.0, 2000.0) < 0.7 * top &&
+			band_energy(with([](EngineTraits &t) { t.muffling = 0.0f; }), 1500.0, 2000.0) > 3.0 * top, "traits: muffling both ways");
+	check(rms(with([](EngineTraits &t) { t.fan = 3.0f; }, 1500.0f, 0.0f, 0.0f), 48000) >
+			1.2 * rms(with(idle, 1500.0f, 0.0f, 0.0f), 48000), "traits: fan is heard while coasting");
+	check(tone_over_noise(with([](EngineTraits &t) { t.roughness = 0.0f; }, 600.0f, 0.0f, 0.3f), 30.0) > tone_idle + 3.0,
+			"traits: roughness 0 fires like a machine");
+	for (int cylinders : { 1, 6, 16 }) { // the loudest a package can ask for, and nothing at all
+		for (const bool most : { false, true }) {
+			EngineTraits t;
+			t.hum = t.growl = t.clatter = t.roughness = t.fan = most ? 3.0f : 0.0f;
+			t.whine = most ? 4.0f : 0.0f;
+			t.muffling = most ? 0.0f : 3.0f;
+			EngineConfig c;
+			c.cylinders = cylinders;
+			c.character = EngineCharacter().shaped(t);
+			c.engine_gain = c.turbo_gain = c.drivetrain_gain = 4.0f;
+			EngineVoice v;
+			v.configure(c, RATE);
+			EngineParams p;
+			p.rpm = p.turbine_rpm = 2300.0f;
+			p.axle_rpm = 400.0f;
+			p.pedal = p.fuel = p.drive_torque = p.converter_slip = p.compressor = 1.0f;
+			p.gear = 3;
+			std::vector<float> x(96000);
+			v.render(p, x.data(), 96000);
+			check(finite(x) && peak(x) <= 1.0f, "traits: " + std::string(most ? "everything" : "nothing") + " with " +
+					std::to_string(cylinders) + " cylinders stays in range");
+		}
+	}
+	EngineVoice loud, plain; // gearbox whine at 1500 turbine rpm: 725 Hz
+	EngineTraits t;
+	t.whine = 4.0f;
+	EngineConfig c;
+	plain.configure(c, RATE);
+	c.character = c.character.shaped(t);
+	loud.configure(c, RATE);
+	EngineParams p;
+	p.rpm = p.turbine_rpm = 1500.0f;
+	p.drive_torque = 0.5f;
+	p.gear = 3;
+	std::vector<float> a(192000), b(192000);
+	loud.render(p, a.data(), 192000);
+	plain.render(p, b.data(), 192000);
+	check(tone(a, 725.0, 96000, 48000) > 6.0 * tone(b, 725.0, 96000, 48000), "traits: whine 4 is clearly there");
+}
+
 } // namespace
 
 void run_audio_tests() {
 	test_engine_levels();
 	test_engine_hum();
 	test_engine_config();
+	test_engine_traits();
 	test_engine_no_clicks();
 	test_engine_deterministic();
 	test_smoothing_arrives();

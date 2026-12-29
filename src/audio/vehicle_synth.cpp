@@ -71,7 +71,7 @@ void RoadVoice::render(const RoadParams &p, float *out, int frames) {
 		const float a = std::min(air / 22.0f, 1.6f);
 		const float gust = 1.0f + 0.6f * gust_lp_.run(n5_.next() * 6.0f);
 		x += c_.wind_gain * 0.32f * a * a * std::sqrt(a) * gust * wind_lp_.run(wind_bp_.run(n4_.next()) * 1.6f);
-		out[i] = soft_clip(x);
+		out[i] = to_output(x);
 	}
 }
 

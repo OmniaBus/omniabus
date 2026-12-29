@@ -734,6 +734,48 @@
               "description": "Turbocharger whistle (1 = barely audible, 2 and more = clearly). Linear gain on top of the player's volume setting, 0..4 (default 1).",
               "minimum": 0.0,
               "maximum": 4.0
+            },
+            "hum": {
+              "type": "number",
+              "description": "The low, even engine note. 1 = the default bus, 0 = none, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "growl": {
+              "type": "number",
+              "description": "Rough edge of the engine note while pulling. 1 = the default bus, 0 = none, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "clatter": {
+              "type": "number",
+              "description": "Combustion and valve-train noise. 1 = the default bus, 0 = none, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "roughness": {
+              "type": "number",
+              "description": "How unevenly the engine fires: 0 = machine-like, 2 and more = old and worn. 1 = the default bus, 0 = none, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "muffling": {
+              "type": "number",
+              "description": "Silencer and engine bay cladding, how dull the engine noise is: 0 = open pipe, 2 and more = well silenced. 1 = the default bus, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "fan": {
+              "type": "number",
+              "description": "Cooling fan and intake noise. 1 = the default bus, 0 = none, up to 3.",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "cab_damping": {
+              "type": "number",
+              "description": "How much of the engine the closed cab keeps out: 0 = hardly anything (engine beside the driver), 2 = nearly everything. 1 = the default bus.",
+              "minimum": 0.0,
+              "maximum": 2.0
             }
           }
         },
@@ -745,6 +787,12 @@
             "volume": {
               "type": "number",
               "description": "Drivetrain level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "whine": {
+              "type": "number",
+              "description": "Gearbox and final-drive whine alone. 1 = the default bus (barely audible), 3 = clearly, 0 = none, up to 4.",
               "minimum": 0.0,
               "maximum": 4.0
             }

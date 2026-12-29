@@ -25,6 +25,9 @@ const DOOR_MUFFLE := 0.55  # open doors take this much of the cab muffling away 
 ## Lamp kinds whose switching clicks the indicator relay.
 const RELAY_KINDS := ["indicator_left", "indicator_right", "hazard"]
 
+## Character keys of [sound.engine] and [sound.drivetrain], 1 = the default bus.
+const ENGINE_TRAITS := ["hum", "growl", "clatter", "roughness", "muffling", "fan", "whine"]
+
 static var _effects := {}
 
 var engine_stream: VehicleSoundStream
@@ -88,12 +91,9 @@ func setup(bus: Node3D) -> void:
 	var air_pos: Vector3 = cfg.get("air_position", Vector3(0.0, 0.4, rear_axle))
 	var signals_pos: Vector3 = cfg.get("signals_position", bus.driver_eye + Vector3(0.35, -0.45, -0.45))
 
-	var sim: Dictionary = bus.get_sim_params()
+	AudioMix.set_cab_damping(cfg.get("cab_damping", 1.0))
 	engine_stream = VehicleSoundStream.new()
-	engine_stream.configure("engine", { "cylinders": cfg.get("cylinders", 6),
-		"idle_rpm": sim.get("idle_rpm", 600.0), "max_rpm": sim.get("governor_rpm", 2300.0),
-		"engine_gain": cfg.get("engine_volume", 1.0), "turbo_gain": cfg.get("turbo", 1.0),
-		"drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "seed": 1 })
+	engine_stream.configure("engine", voice_config(cfg, bus.get_sim_params()))
 	_engine = _player("Engine", engine_pos, AudioMix.ENGINE, 14.0, 6.0)
 	_engine.stream = engine_stream
 	road_stream = VehicleSoundStream.new()
@@ -158,6 +158,17 @@ func setup(bus: Node3D) -> void:
 		bus.reversing_changed.connect(_on_reversing)
 	_engine.play()
 	_road.play()
+
+
+## VehicleSoundStream.configure() values of the engine: the package's [sound] (`cfg` =
+## BusPackage.get_sound_config(), {} = defaults) and the rpm range of `sim` (idle_rpm, governor_rpm).
+static func voice_config(cfg: Dictionary, sim: Dictionary) -> Dictionary:
+	var out := { "cylinders": cfg.get("cylinders", 6), "idle_rpm": sim.get("idle_rpm", 600.0),
+		"max_rpm": sim.get("governor_rpm", 2300.0), "engine_gain": cfg.get("engine_volume", 1.0),
+		"turbo_gain": cfg.get("turbo", 1.0), "drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "seed": 1 }
+	for key in ENGINE_TRAITS:
+		out[key] = cfg.get(key, 1.0)
+	return out
 
 
 ## Effect `name` (VehicleSoundStream.render_effect), rendered once per run and shared.
