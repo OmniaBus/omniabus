@@ -197,6 +197,46 @@ func test_traffic_signals_stay_right_when_tiles_join_and_leave() -> void:
 	sig.free()
 
 
+func test_groups_switching_in_step_are_spread_over_frames() -> void:
+	# 200 junctions with the same program: all flash and switch at the same moment. No update after
+	# the first may do them all, and none may lag more than SPREAD_S (plus slot and frame).
+	var list := []
+	for i in 200:
+		list.append({"id": "j%d" % i, "position": [0, 0, 0], "offset_s": 0, "groups": {
+			"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}})
+	for fps: float in [60.0, 24.0]:
+		var sig := TrafficSignals.new()
+		sig.add_controllers("t", list, Transform3D())
+		var per_update := [0]
+		sig.group_changed.connect(func(_k: String, _s: SignalController.State) -> void: per_update[0] += 1)
+		var sc: SignalController = sig.controllers["t:j0"]
+		var day := 1000.0
+		sig.update(day)
+		assert_eq(per_update[0], 400, "the first update computes everything")
+		var most := 0
+		var changes := 0
+		var late := {}  # group -> s the last junctions have shown an old state
+		var worst := 0.0
+		for f in int(60.0 * fps):
+			day += 1.0 / fps
+			per_update[0] = 0
+			sig.update(day)
+			most = maxi(most, per_update[0])
+			changes += per_update[0]
+			for g: String in ["e", "n"]:
+				var now := sc.state(g, day)
+				var behind := false
+				for i in [0, 100, 199]:
+					behind = behind or sig.state_of("t:j%d.%s" % [i, g]) != now
+				late[g] = late.get(g, 0.0) + 1.0 / fps if behind else 0.0
+				worst = maxf(worst, late[g])
+		assert_true(changes >= 400 * 4, "every group switched several times (%d)" % changes)
+		assert_true(most <= maxi(TrafficSignals.MIN_PER_UPDATE, ceili(400.0 / fps / TrafficSignals.SPREAD_S)),
+			"%d changes in one update at %d fps" % [most, fps])
+		assert_true(worst <= TrafficSignals.SPREAD_S + 0.1 + 2.0 / fps, "%.2f s late at %d fps" % [worst, fps])
+		sig.free()
+
+
 func test_next_change_is_bounded_for_groups_that_never_change() -> void:
 	var c := SignalController.from_json({"id": "x", "position": [0, 0, 0], "groups": {
 		"g1": {"kind": "vehicle", "heading": 0.0}, "g2": {"kind": "vehicle", "heading": 0.3}},
