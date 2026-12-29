@@ -202,6 +202,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   No stop picker, no all-stops list. Catalogue format `docs/formats/line-catalogue-v0.md`, parser
   `catalogue/line_catalogue.gd` (strict; optional variant `climb_m`). Test `tests/unit/test_line_picker.gd`
   (Testland catalogue `tests/unit/fixtures/catalogue_fixture.gd`).
+- Passenger service (ADR 0020, `game/service/`, pure logic so far, tests `test_service_logic.gd`, `test_route_track.gd`):
+  stops are indices of the catalogue variant. `RouteTrack` = metres on the stitched route's lane + stops bound in order
+  (`stop_m` of the catalogue only tells two passes of a street apart), `StopService` = state per stop (`passed` = nobody
+  wanted it, `unavailable` = not in the map data), `Timetable` (`run_s`; without it "ohne Fahrplan"), `PassengerFlow`
+  (seeded counts), `PassengerExchange` (ALL boarding times, per door), `BoardingRules` (by `region_keys`), `StopRequest`,
+  `ComfortMeter`, `RunReport` (score, `user://profile/runs.cfg`), `ServiceLevel` (rules per level).
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps

@@ -66,6 +66,10 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   Optional `climb_m` (ADR 0019 §2, additive in 0.1): metres climbed along the route (sum of the
   positive height differences, sampled every 100 m); a missing or malformed value means unknown
   (the line page shows "—").
+  Optional per-stop arrays (ADR 0020 §3, additive in 0.1), each as long as `stops`: `stop_m`
+  (metres along the route) and `run_s` (scheduled departure, seconds after the first stop's), whole
+  numbers >= 0 that never decrease; `stop_weight` (relative demand, numbers >= 0). A missing or malformed array means
+  unknown: without `run_s` the run has no timetable, without `stop_weight` all stops weigh the same.
 - Unknown keys are ignored (additions within 0.x need no version bump if old games may ignore
   them); a changed meaning bumps `format_version`.
 

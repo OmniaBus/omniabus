@@ -1,0 +1,206 @@
+extends "res://tests/framework/test_case.gd"
+## RouteTrack and StopService (ADR 0020 §1): distances on the stitched route, stops bound in order
+## on streets driven twice, and the state of every stop from ahead to served or missed.
+
+const S := StopService.State
+
+
+## A route along the given [x, z] corners, driven `lane` m right of the points.
+func _track(corners: Array, lane := 0.0, end := "end") -> RouteTrack:
+	var t := RouteTrack.new()
+	t.set_route({"points": corners.map(func(c: Array) -> Array: return [float(c[0]), 0.0, float(c[1])]),
+		"lane_offsets": corners.map(func(_c: Array) -> float: return lane), "end": end})
+	return t
+
+
+func _p(x: float, z: float) -> Vector3:
+	return Vector3(x, 0.0, z)
+
+
+func test_projection_on_the_lane() -> void:
+	var t := _track([[0, 0], [0, -100], [0, -200]], 2.0)  # north, lane 2 m to the right (east)
+	assert_near(t.length, 200.0, 1e-3)
+	var q := t.project(_p(3.0, -150.0))
+	assert_near(q.m, 150.0, 1e-3)
+	assert_near(q.lateral, 1.0, 1e-3, "right of the lane centre")
+	assert_near(t.project(_p(0.0, -20.0)).lateral, -2.0, 1e-3, "left of it")
+	assert_near(t.project(_p(0.0, 30.0)).m, 0.0, 1e-3, "before the start")
+	var a := t.at(50.0)
+	assert_vec_near(a.position, _p(2.0, -50.0), 1e-3)
+	assert_vec_near(a.forward, Vector3.FORWARD, 1e-5)
+	assert_vec_near(a.right, Vector3.RIGHT, 1e-5)
+	assert_near(t.project(_p(2.0, -150.0), 0.0, 100.0).m, 100.0, 1e-3, "limited to a window")
+
+
+func test_empty_route() -> void:
+	var t := RouteTrack.new()
+	t.set_route({})
+	assert_true(t.is_empty())
+	assert_true(is_nan(t.project_stops([_p(0, 0)])[0]))
+	assert_eq(t.track(_p(0, 0)).distance, INF)
+	t.at(5.0)
+
+
+func test_tracking_keeps_the_pass() -> void:
+	# Out and back on the same street, 3 m apart.
+	var t := _track([[0, 0], [0, -500], [-3, -500], [-3, 0]])
+	for z in range(0, 501, 10):
+		assert_near(t.track(_p(-2.0, -z), Vector3.FORWARD).m, float(z), 5.0, "outbound, though nearer to the way back")
+	for z in range(490, -1, -10):
+		assert_near(t.track(_p(-1.4, -z), Vector3.BACK).m, 1003.0 - z, 5.0, "inbound")
+	var jump := _track([[0, 0], [0, -500], [300, -500]])
+	jump.track(_p(0, 0))
+	assert_near(jump.track(_p(200.0, -501.0)).m, 700.0, 1e-3, "teleported: found again")
+	assert_near(jump.track(_p(200.0, -400.0)).m, 780.0, 90.0)
+	assert_near(jump.track(_p(190.0, -500.0)).m, 690.0, 1e-3, "beside the route for a while")
+
+
+func test_growing_route_keeps_distances() -> void:
+	var t := _track([[0, 0], [0, -100]], 0.0, "open")
+	t.track(_p(0, -90))
+	t.set_route({"points": [[0, 0, 0], [0, 0, -100], [0, 0, -300]], "lane_offsets": [0.0, 0.0, 0.0], "end": "end"})
+	assert_near(t.track(_p(0, -110)).m, 110.0, 1e-3)
+	assert_false(t.open_end)
+
+
+func test_stops_in_order_on_a_street_driven_twice() -> void:
+	var t := _track([[0, 0], [0, -500], [-6, -500], [-6, 0]])
+	# Stop 1 lies nearer to the way back, stop 2 nearer to the way out; only this order fits both.
+	var m := t.project_stops([_p(2, -5), _p(-3.5, -200), _p(-2.5, -300), _p(-7, -5)])
+	assert_near(m[0], 5.0, 0.1)
+	assert_near(m[1], 200.0, 0.1)
+	assert_near(m[2], 300.0, 0.1)
+	assert_near(m[3], 1001.0, 0.1)
+	# Two orders fit: the catalogue's distances decide.
+	var stops := [_p(2, -5), _p(-3.5, -300), _p(-2.5, -200), _p(-7, -5)]
+	assert_near(t.project_stops(stops)[1], 706.0, 0.1, "nearest without them")
+	m = t.project_stops(stops, PackedInt32Array([0, 310, 820, 1010]))
+	assert_near(m[1], 300.0, 0.1)
+	assert_near(m[2], 806.0, 0.1)
+
+
+func test_loop_line_first_stop_is_last_stop() -> void:
+	var corners := [[0, 0], [0, -300], [300, -300], [300, 0], [1, 0]]
+	var m := _track(corners).project_stops([_p(0, 0), _p(0, -290), _p(300, -100), _p(0, 0)])
+	assert_near(m[0], 0.0, 0.1)
+	assert_near(m[3], 1199.0, 0.1)
+	var part := _track(corners.slice(0, 2), 0.0, "open").project_stops([_p(0, 0), _p(0, -290), null, _p(0, 0)])
+	assert_near(part[1], 290.0, 0.1)
+	assert_true(is_nan(part[2]) and is_nan(part[3]), "the way back is not loaded yet")
+
+
+func test_stops_off_the_route() -> void:
+	var t := _track([[0, 0], [0, -500]], 0.0, "open")
+	var m := t.project_stops([_p(0, 80), _p(100, -200), _p(5, -400), _p(5, -540)])
+	assert_near(m[0], 0.0, 1e-3, "the first stop may lie before the route")
+	assert_true(is_nan(m[1]), "100 m beside it")
+	assert_near(m[2], 400.0, 1e-3)
+	assert_true(is_nan(m[3]), "beyond an open end: its road is not loaded yet")
+
+
+# --- StopService -------------------------------------------------------------------------------
+
+func _service(m: Array, wanted := [true, true, true, true]) -> StopService:
+	var s := StopService.new(m.size())
+	s.demanded = func(i: int) -> bool: return wanted[i]
+	s.bind(PackedFloat32Array(m), true)
+	return s
+
+
+func _log(s: StopService) -> Array:
+	var out := []
+	s.next_changed.connect(func(i: int) -> void: out.append(["next", i]))
+	s.served.connect(func(i: int) -> void: out.append(["served", i]))
+	s.missed.connect(func(i: int) -> void: out.append(["missed", i]))
+	s.departed.connect(func(i: int) -> void: out.append(["departed", i]))
+	return out
+
+
+const RIGHT := ["right", "right", "right"]
+
+
+func test_serving_a_stop() -> void:
+	var s := _service([0.0, 400.0])
+	var log := _log(s)
+	s.update(1.0, 0.2, 0.0, [], RIGHT)
+	assert_eq(s.states[0], S.IN_ZONE)
+	s.update(1.0, 0.2, 0.0, ["right"], RIGHT)
+	assert_eq(s.states[0], S.SERVED)
+	s.update(1.0, 0.2, 0.0, ["right"], RIGHT)
+	assert_eq(s.at_stop, 0)
+	s.update(2.0, 0.2, 1.0, [], RIGHT)
+	assert_eq(log, [["served", 0], ["departed", 0], ["next", 1]])
+	s.update(100.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(s.states[1], S.AHEAD)
+	assert_near(s.distance_to_next(), 300.0, 1e-3)
+	s.update(260.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(s.states[1], S.APPROACH)
+	s.update(395.0, 0.0, 0.0, ["right"], RIGHT)
+	assert_eq(s.states[1], S.SERVED)
+	assert_true(s.is_last(1))
+
+
+func test_zone_limits() -> void:
+	for c: Array in [[-7.9, 0.0, true], [-8.1, 0.0, false], [2.9, 0.0, true], [3.1, 0.0, false], [0.0, 1.1, true],
+			[0.0, -1.3, false]]:
+		var s := _service([100.0, 400.0])
+		s.update(100.0 + c[0], c[1], 0.0, RIGHT, RIGHT)
+		assert_eq(s.at_stop == 0, c[2], str(c))
+	var easy := _service([100.0])
+	easy.zone = ServiceLevel.rules("easy").zone
+	easy.update(86.0, 0.0, 0.0, RIGHT, RIGHT)
+	assert_eq(easy.at_stop, 0, "Einfach: from 15 m before")
+	var start := _service([0.0, 400.0])
+	start.start_zone_end = 12.0
+	start.update(11.0, 0.0, 0.0, RIGHT, RIGHT)
+	assert_eq(start.at_stop, 0, "no route behind the first stop: its zone reaches the bus")
+
+
+func test_moving_or_wrong_side_is_not_served() -> void:
+	var s := _service([100.0])
+	s.update(100.0, 0.0, 0.5, RIGHT, RIGHT)
+	assert_eq(s.states[0], S.IN_ZONE, "still rolling")
+	s.sides[0] = "left"
+	s.update(100.0, 0.0, 0.0, ["right"], ["right", "left"])
+	assert_eq(s.states[0], S.IN_ZONE, "doors on the wrong side")
+	s.update(100.0, 0.0, 0.0, ["right"], RIGHT)
+	assert_eq(s.states[0], S.SERVED, "the bus has no door on the left: any door counts")
+	assert_true(s.data_issues.has(0))
+
+
+func test_missed_and_passed() -> void:
+	var s := _service([0.0, 100.0, 200.0, 300.0], [false, true, false, true])
+	var log := _log(s)
+	s.update(12.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(s.next, 0, "just past the zone: could still stop")
+	s.update(14.0, 0.0, 10.0, [], RIGHT)
+	s.update(114.0, 0.0, 10.0, [], RIGHT)
+	s.update(400.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(s.states, [S.PASSED, S.MISSED, S.PASSED, S.MISSED] as Array[int])
+	assert_eq(log, [["next", 1], ["missed", 1], ["next", 2], ["next", 3], ["missed", 3], ["next", 4]])
+	assert_true(s.finished())
+	assert_true(is_nan(s.distance_to_next()))
+	s.update(410.0, 0.0, 10.0, [], RIGHT)
+
+
+func test_unbound_stops() -> void:
+	var s := StopService.new(4)
+	s.bind(PackedFloat32Array([0.0, NAN, NAN, NAN]), false)
+	assert_eq(s.states[1], S.AHEAD, "its tile is not loaded yet")
+	s.update(500.0, 0.0, 10.0, [], RIGHT)
+	assert_eq(s.next, 1)
+	assert_true(is_nan(s.distance_to_next()))
+	s.bind(PackedFloat32Array([0.0, NAN, 800.0, NAN]), false)
+	assert_eq([s.states[1], s.next], [S.UNAVAILABLE, 2], "a later stop is there: this one is not in the data")
+	s.bind(PackedFloat32Array([0.0, NAN, 800.0, NAN]), true)
+	assert_eq(s.states[3], S.UNAVAILABLE)
+	assert_true(s.is_last(2), "the run ends at the last stop there is")
+
+
+func test_in_any_zone() -> void:
+	var s := _service([0.0, 100.0])
+	s.update(0.0, 0.0, 0.0, RIGHT, RIGHT)
+	s.update(1.0, 0.0, 1.0, [], RIGHT)
+	assert_true(s.in_any_zone(), "once more at the stop just served")
+	s.update(50.0, 0.0, 1.0, [], RIGHT)
+	assert_false(s.in_any_zone())
