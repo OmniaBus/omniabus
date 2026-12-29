@@ -70,7 +70,7 @@ func _process(_delta: float) -> void:
 	if want != lights_on:
 		_apply(want)
 	# Brake lights: tail lamps brighten while braking, even with the lights off.
-	var braking := _bus.brake > 0.05
+	var braking := _bus.brake > 0.05 or _bus.door_hold
 	var tail := (2.5 if braking else 0.0) + (1.0 if lights_on else 0.0)
 	if tail != _tail_mat.emission_energy_multiplier:
 		_tail_mat.emission_energy_multiplier = tail

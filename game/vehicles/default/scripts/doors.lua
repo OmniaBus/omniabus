@@ -1,8 +1,10 @@
--- Door control for the default bus (script API 0, docs/formats/bus-package-v0.md).
+-- Door control and stop request of the default bus (script API 0, docs/formats/bus-package-v0.md).
 --
 -- O (switch "doors") opens all doors at a standstill; pressing it again flashes the door
--- warning lamp for a second, then closes them (a beep follows once the game has sound).
--- B (switch "stop_request") lights the stop request lamp until the doors open.
+-- warning lamp for a second, then closes them. The game asks for the same with the events
+-- "service.doors_open" / "service.doors_close" (automatic doors, autopilot).
+-- A stop request (a passenger, or B = switch "stop_request") rings the chime once and lights the
+-- stop request lamp until the doors open.
 
 local DOORS = { "front", "middle", "rear" }
 local MAX_OPEN_SPEED = 0.5 -- m/s
@@ -19,28 +21,51 @@ local function command_doors(open)
 	end
 end
 
-local function start_closing()
-	timer.start("close", WARNING_TIME)
-	timer.start("blink", BLINK, true)
-	warning_on = true
-	vehicle.set("lamp.door_warning", 1)
+local function set_stop_request(on)
+	vehicle.set("lamp.stop_request", on and 1 or 0)
+	vehicle.set("sound.stop_chime", on) -- rings when it turns true
 end
 
-function on_event(name, pressed)
-	if not pressed then
+local function start_closing()
+	if doors_open and not timer.active("close") then
+		timer.start("close", WARNING_TIME)
+		timer.start("blink", BLINK, true)
+		warning_on = true
+		vehicle.set("lamp.door_warning", 1)
+	end
+end
+
+local function stop_warning()
+	timer.stop("close")
+	timer.stop("blink")
+	vehicle.set("lamp.door_warning", 0)
+end
+
+local function open_doors()
+	if doors_open then
+		stop_warning() -- somebody is still boarding
+	elseif math.abs(vehicle.get("speed") or 0) < MAX_OPEN_SPEED then
+		command_doors(true)
+		set_stop_request(false)
+	end
+end
+
+function on_event(name, value)
+	if value ~= true then
 		return
 	end
-	if name == "switch.doors" then
+	if name == "service.doors_open" then
+		open_doors()
+	elseif name == "service.doors_close" then
+		start_closing()
+	elseif name == "switch.doors" then
 		if doors_open then
-			if not timer.active("close") then
-				start_closing()
-			end
-		elseif math.abs(vehicle.get("speed") or 0) < MAX_OPEN_SPEED then
-			command_doors(true)
-			vehicle.set("lamp.stop_request", 0)
+			start_closing()
+		else
+			open_doors()
 		end
-	elseif name == "switch.stop_request" and not doors_open then
-		vehicle.set("lamp.stop_request", 1)
+	elseif (name == "switch.stop_request" or name == "passenger.stop_request") and not doors_open then
+		set_stop_request(true)
 	end
 end
 
@@ -49,8 +74,7 @@ function on_timer(name)
 		warning_on = not warning_on
 		vehicle.set("lamp.door_warning", warning_on and 1 or 0)
 	elseif name == "close" then
-		timer.stop("blink")
-		vehicle.set("lamp.door_warning", 0)
+		stop_warning()
 		command_doors(false)
 	end
 end

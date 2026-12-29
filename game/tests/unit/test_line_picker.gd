@@ -336,7 +336,7 @@ func test_bus_page_names_a_withdrawn_bus() -> void:
 	FileAccess.open(dir.path_join("package.toml"), FileAccess.WRITE).store_string(
 			manifest.replace('id = "omniabus.default-bus"', 'id = "%s"' % id))
 	var cfg := ConfigFile.new()
-	cfg.set_value("%s@0.1.0" % id, "reason", "broken")
+	cfg.set_value("%s@0.2.0" % id, "reason", "broken")
 	DirAccess.make_dir_recursive_absolute(ModInstaller.WITHDRAWN.get_base_dir())
 	cfg.save(ModInstaller.WITHDRAWN)
 	game().set_setting("vehicle", id)

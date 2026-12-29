@@ -133,6 +133,44 @@ void test_parking_brake() {
 	check(creep.wheel(2).omega == 0.0 && creep.wheel(3).omega == 0.0, "parking brake holds against idle creep");
 }
 
+void test_door_hold() {
+	std::printf("door interlock\n");
+	Rig held, open_road;
+	for (Rig *r : { &held, &open_road }) {
+		r->input.selector = Selector::Drive;
+		r->input.throttle = 1.0;
+	}
+	held.input.door_hold = true;
+	for (double t = 0.0; t < 5.0; t += DT) {
+		held.step();
+		open_road.step();
+	}
+	std::printf("    full throttle 5 s: held %.2f m/s, free %.2f m/s\n", held.v, open_road.v);
+	check(std::abs(held.v) < 0.01, "full throttle does not move the held bus");
+	check(open_road.v > 3.0, "the same drive without the hold moves");
+	check(held.sim.powertrain().engine_rpm() < 1.2 * held.sim.params().engine.idle_rpm, "the hold cuts the throttle");
+
+	// Pushed down a slope at 2 cm/s the wheels stay locked, front and rear.
+	DriverInput in;
+	in.door_hold = true;
+	BusSim pushed;
+	run(pushed, in, 0.02, 1.0);
+	check(pushed.wheel(0).omega == 0.0 && pushed.wheel(2).omega == 0.0, "the hold brakes all wheels");
+
+	// A door opened while rolling: a firm stop, not an emergency stop.
+	open_road.input.door_hold = true;
+	const double before = open_road.v;
+	for (double t = 0.0; t < 1.0; t += DT) {
+		open_road.step();
+	}
+	check(before - open_road.v > 1.0 && before - open_road.v < 4.0, "rolling with an open door brakes at 1..4 m/s^2");
+	open_road.input.door_hold = false;
+	for (double t = 0.0; t < 3.0; t += DT) {
+		open_road.step();
+	}
+	check(open_road.v > before, "released, the bus drives on");
+}
+
 void test_drive_split() {
 	std::printf("rear-wheel drive\n");
 	Rig r;
@@ -242,6 +280,7 @@ void run_bus_sim_tests() {
 	test_airborne();
 	test_brake_hold();
 	test_parking_brake();
+	test_door_hold();
 	test_drive_split();
 	test_lateral();
 	test_determinism();

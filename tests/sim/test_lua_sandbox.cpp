@@ -500,6 +500,32 @@ void test_error_isolation() {
 	check(!big.load("-- this comment is longer than ten bytes") && big.error_contains("too large"), "source size limit");
 }
 
+// An output whose last writer is disabled is frozen: the game must not obey it any more (doors).
+void test_orphaned_outputs() {
+	std::printf("orphaned outputs\n");
+	ScriptIO io;
+	io.declare_output("door.front", false);
+	io.declare_output("lamp.x", 0.0);
+	LuaScript doors("doors.lua", &io), other("other.lua", &io);
+	check(doors.load("function on_event(n) if n == 'open' then vehicle.set('door.front', true) else error('boom') end end") &&
+					other.load("function on_event(n) if n == 'close' then vehicle.set('door.front', false) end end"),
+			"scripts load");
+	check(!io.orphaned("door.front") && !io.orphaned("unknown"), "never written or unknown: not orphaned");
+	doors.event("open", Value());
+	check(!io.orphaned("door.front"), "the writer is alive");
+	doors.event("fail", Value());
+	check(!doors.enabled() && io.orphaned("door.front"), "the writer failed: orphaned");
+	check(!io.orphaned("lamp.x"), "other outputs are not affected");
+	other.event("close", Value());
+	check(!io.orphaned("door.front"), "a living script took the output over");
+	{
+		LuaScript gone("gone.lua", &io);
+		gone.load("vehicle.set('lamp.x', 1)");
+		check(!io.orphaned("lamp.x"), "written while loading");
+	}
+	check(io.orphaned("lamp.x"), "a destroyed writer counts as gone");
+}
+
 void test_log_flood() {
 	std::printf("log limit\n");
 	Fixture f;
@@ -523,6 +549,7 @@ void test_example_script_cost() {
 		io.declare_output(std::string("door.") + door, false);
 		io.set_input(std::string("door.") + door + ".position", 0.0);
 	}
+	io.declare_output("sound.stop_chime", false);
 	for (const char *lamp : { "lamp.stop_request", "lamp.door_warning", "lamp.door_open" }) {
 		io.declare_output(lamp, 0.0);
 	}
@@ -559,6 +586,7 @@ void run_lua_sandbox_tests() {
 	test_format_and_log_hardening();
 	test_vehicle_cpu_budget();
 	test_error_isolation();
+	test_orphaned_outputs();
 	test_log_flood();
 	test_example_script_cost();
 }

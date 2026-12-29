@@ -67,6 +67,7 @@ void VehicleScriptHost::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("send_event", "name", "value"), &VehicleScriptHost::send_event);
 	ClassDB::bind_method(D_METHOD("tick", "dt"), &VehicleScriptHost::tick);
 	ClassDB::bind_method(D_METHOD("get_output", "name"), &VehicleScriptHost::get_output);
+	ClassDB::bind_method(D_METHOD("is_output_orphaned", "name"), &VehicleScriptHost::is_output_orphaned);
 	ClassDB::bind_method(D_METHOD("get_outputs"), &VehicleScriptHost::get_outputs);
 	ClassDB::bind_method(D_METHOD("get_script_count"), &VehicleScriptHost::get_script_count);
 	ClassDB::bind_method(D_METHOD("get_script_name", "index"), &VehicleScriptHost::get_script_name);
@@ -185,6 +186,10 @@ void VehicleScriptHost::run_all(F fn) {
 Variant VehicleScriptHost::get_output(const String &p_name) const {
 	const Value *v = io_.output(utf8(p_name));
 	return v ? to_variant(*v) : Variant();
+}
+
+bool VehicleScriptHost::is_output_orphaned(const String &p_name) const {
+	return io_.orphaned(utf8(p_name));
 }
 
 Dictionary VehicleScriptHost::get_outputs() const {

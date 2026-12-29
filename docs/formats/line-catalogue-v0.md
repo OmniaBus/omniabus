@@ -67,15 +67,17 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   Optional `climb_m` (ADR 0019 §2, additive in 0.1): metres climbed along the route (sum of the
   positive height differences, sampled every 100 m); a missing or malformed value means unknown
   (the line page shows "—").
-  Optional `stop_m` and `run_s` (ADR 0020 §3, additive in 0.1): always both or neither, one integer
-  per entry of `stops`, never decreasing. `stop_m[i]` = metres along the route (the variant's OSM ways
-  chained in order) at stop i; the first stop need not be at 0 nor the last at `length_m`. `run_s[i]` =
-  scheduled **departure** at stop i, in seconds after the departure at the first stop
-  (`run_s[0]` = 0), dwell included; for the last stop it is the **arrival**. The importer generates
-  them from speed limits, curves, traffic lights and a 20 s dwell (importer
-  `docs/line-catalogue.md`). Missing or malformed (wrong length, not both) means unknown: the run is
-  "ohne Fahrplan". They are missing where the route has a gap, has fewer than two stops, or has a
-  stop that is over 150 m away or out of order.
+  Optional per-stop arrays (ADR 0020 §3, additive in 0.1), each as long as `stops`: `stop_m` and
+  `run_s`, whole numbers >= 0 that never decrease; `stop_weight` (relative demand, numbers from 0 to
+  1e6). A missing or malformed array means unknown: without `run_s` the run has no timetable,
+  without `stop_weight` all stops weigh the same.
+  `stop_m[i]` = metres along the route (the variant's OSM ways chained in order) at stop i; the
+  first stop need not be at 0 nor the last at `length_m`. `run_s[i]` = scheduled **departure** at
+  stop i, in seconds after the departure at the first stop (`run_s[0]` = 0), dwell included; for the
+  last stop it is the **arrival**. The importer generates `run_s` from speed limits, curves, traffic
+  lights and a 20 s dwell (importer `docs/line-catalogue.md`). It writes `stop_m` and `run_s`
+  together or not at all: not where the route has a gap, has fewer than two stops, or has a stop
+  that is over 150 m away or out of order. It does not write `stop_weight` yet.
 - Unknown keys are ignored (additions within 0.x need no version bump if old games may ignore
   them); a changed meaning bumps `format_version`.
 

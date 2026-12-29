@@ -437,6 +437,7 @@ int l_vehicle_set(lua_State *L) {
 		}
 		std::get<std::string>(out).assign(str, vlen);
 	}
+	s->io()->written(it->first, s);
 	return 0;
 }
 
@@ -548,6 +549,29 @@ void ScriptIO::declare_output(std::string_view name, Value default_value) {
 	} else {
 		it->second = std::move(default_value);
 	}
+	writers_[std::string(name)] = Writer();
+}
+
+void ScriptIO::written(std::string_view name, const LuaScript *by) {
+	const auto it = writers_.find(name);
+	if (it != writers_.end()) {
+		it->second.script = by;
+		it->second.orphaned = false;
+	}
+}
+
+void ScriptIO::release(const LuaScript *by) {
+	for (auto &[name, w] : writers_) {
+		if (w.script == by) {
+			w.script = nullptr;
+			w.orphaned = true;
+		}
+	}
+}
+
+bool ScriptIO::orphaned(std::string_view name) const {
+	const auto it = writers_.find(name);
+	return it != writers_.end() && it->second.orphaned;
 }
 
 const Value *ScriptIO::output(std::string_view name) const {
@@ -574,6 +598,7 @@ LuaScript::LuaScript(std::string name, ScriptIO *io, const Limits &limits) :
 		name_(printable(std::move(name))), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second) {}
 
 LuaScript::~LuaScript() {
+	io_->release(this);
 	if (L_ != nullptr) {
 		lua_close(L_);
 	}
@@ -692,6 +717,7 @@ void LuaScript::begin_budget(bool loading) {
 
 void LuaScript::fail(std::string message) {
 	enabled_ = false;
+	io_->release(this);
 	error_ = printable(std::move(message));
 	if (error_.size() > 300) {
 		error_.resize(300);

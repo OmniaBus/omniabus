@@ -18,6 +18,7 @@ const INDEX_FILE := "index.json"
 const MAX_RAW_SIZE := 256 * 1024 * 1024  # bytes of one decompressed country file
 const MAX_E6 := {"lat": 90000000, "lon": 180000000}
 const MAX_REGION_DEPTH := 8  # state → municipality needs 1; the browser builds the tree recursively
+const MAX_WEIGHT := 1e6  # of a stop_weight
 const GRID := 1 << 14  # tiles per axis at z14
 ## Issue that marks a route as incomplete in OpenStreetMap (gaps or missing members).
 const INCOMPLETE_ISSUE := "gap"
@@ -176,7 +177,8 @@ static func parse_index(bytes: PackedByteArray) -> Dictionary:
 ##    lines: [{id, mode, ref, name, network, operator, colour, region, also_in, length_m,
 ##             stop_count, regions (Dictionary: every region it is listed under, with ancestors),
 ##             search (folded text), variants: [{relation, name, from, to, length_m,
-##             stops (PackedInt32Array), tiles (PackedInt32Array x, y, … absolute; tiles_of()),
+##             stops (PackedInt32Array), stop_m, run_s (PackedInt32Array, empty = unknown),
+##             stop_weight (PackedFloat32Array, empty = unknown), tiles (PackedInt32Array x, y, … absolute; tiles_of()),
 ##             issues, incomplete}]}]}
 static func decode_country(stored: PackedByteArray, entry: Dictionary, snapshot: String) -> Dictionary:
 	if stored.size() != entry.size:
@@ -337,6 +339,10 @@ static func _parse_variant(v: Variant, stops: Array) -> Dictionary:
 	var climb: Variant = v.get("climb_m", -1)
 	if not _is_int(climb) or climb < 0:
 		climb = -1
+	# Optional, additive in 0.1 (ADR 0020 §3), one value per stop; malformed = missing, like climb_m.
+	var stop_m := _rising_ints(v.get("stop_m"), stop_list.size())
+	var run_s := _rising_ints(v.get("run_s"), stop_list.size())
+	var weights := _weights(v.get("stop_weight"), stop_list.size())
 	var issues: Variant = v.get("issues", [])
 	if not issues is Array:
 		return _err("issues must be strings")
@@ -346,6 +352,7 @@ static func _parse_variant(v: Variant, stops: Array) -> Dictionary:
 	return {"variant": {
 		"relation": int(v.relation), "name": v.get("name", ""), "from": v.get("from", ""), "to": v.get("to", ""),
 		"length_m": int(length), "climb_m": int(climb), "stops": PackedInt32Array(stop_list), "tiles": tiles,
+		"stop_m": stop_m, "run_s": run_s, "stop_weight": weights,
 		"issues": PackedStringArray(issues), "incomplete": INCOMPLETE_ISSUE in issues,
 	}, "error": ""}
 
@@ -417,6 +424,27 @@ static func _ints_in(list: Array, low: int, high: int) -> bool:
 		if not (x is float or x is int) or x < low or x > high or x != floorf(x):
 			return false
 	return true
+
+
+## `list` as `count` whole numbers >= 0 that never decrease, else empty.
+static func _rising_ints(list: Variant, count: int) -> PackedInt32Array:
+	if not list is Array or list.size() != count or not _ints_in(list, 0, 0x7FFFFFFF):
+		return PackedInt32Array()
+	var out := PackedInt32Array(list)
+	for k in range(1, out.size()):
+		if out[k] < out[k - 1]:
+			return PackedInt32Array()
+	return out
+
+
+## `list` as `count` numbers from 0 to MAX_WEIGHT, else empty.
+static func _weights(list: Variant, count: int) -> PackedFloat32Array:
+	if not list is Array or list.size() != count:
+		return PackedFloat32Array()
+	for x: Variant in list:
+		if not (x is float or x is int) or not (x >= 0.0 and x <= MAX_WEIGHT):
+			return PackedFloat32Array()
+	return PackedFloat32Array(list)
 
 
 static func _is_cc(s: String) -> bool:
