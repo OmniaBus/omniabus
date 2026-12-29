@@ -218,7 +218,8 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 	var near := PackedVector2Array()
 	var least := INF
 	var in_reach := false
-	for i in range(_segment(after), _pts.size() - 1):  # hot: thousands of segments per stop
+	var from := _segment(after)
+	for i in range(from, _pts.size() - 1):  # hot: thousands of segments per stop
 		if near.is_empty() or i % BLOCK == 0:
 			in_reach = _blocks[i / BLOCK].has_point(p)
 		if not in_reach:
@@ -236,7 +237,12 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 		return out
 	for i in near.size():
 		var d := near[i].y
-		if is_inf(d) or d > least + SAME_PASS or (i > 0 and near[i - 1].y <= d) or (i + 1 < near.size() and near[i + 1].y < d):
+		if is_inf(d) or d > least + SAME_PASS:
+			continue
+		# Where the route turns back on one point, the pieces before and after are two passes.
+		if i > 0 and near[i - 1].y <= d and not _turns_back(from + i):
+			continue
+		if i + 1 < near.size() and near[i + 1].y < d and not _turns_back(from + i + 1):
 			continue
 		if after >= 0.0 and near[i].x <= after + 0.01:  # behind: only clamped to `after`
 			continue
@@ -244,6 +250,11 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 			continue
 		out.append(near[i])
 	return out
+
+
+## Whether the route reverses at point `i`.
+func _turns_back(i: int) -> bool:
+	return (_plan[i] - _plan[i - 1]).dot(_plan[i + 1] - _plan[i]) < 0.0
 
 
 func _on_segment(i: int, pos: Vector3, from: float, to: float) -> Dictionary:

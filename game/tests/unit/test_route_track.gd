@@ -131,6 +131,16 @@ func test_catalogue_distances_of_a_route_that_starts_later() -> void:
 			or open.project_stops([_p(-5, -280)], PackedInt32Array(), [], after + k / 7.0)[0] > 1000.0, "never at `after` itself")
 
 
+func test_route_that_turns_back_on_one_point() -> void:
+	var t := _track([[0, 0], [0, -400], [0, -500], [0, -400], [0, 0]], 2.0)
+	var m := t.project_stops([_p(2, -5), _p(-0.5, -440)], PackedInt32Array([5, 440]))
+	assert_near(m[1], 440.0, 1.0, "on the way out, though nearer to the way back")
+	m = t.project_stops([_p(2, -5), _p(-0.5, -440), _p(-0.5, -440), _p(-2, -5)], PackedInt32Array([5, 440, 560, 995]))
+	assert_near(m[1], 440.0, 1.0)
+	assert_near(m[2], 560.0, 5.0, "one stop point for both directions")
+	assert_near(m[3], 995.0, 5.0)
+
+
 func test_loop_line_starts_at_its_start() -> void:
 	var t := _track([[0, 0], [0, -300], [300, -300], [300, 100], [0, 100], [0, 1]])
 	t.start_at(0.0)
