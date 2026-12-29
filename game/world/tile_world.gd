@@ -70,7 +70,6 @@ var structures: StructureLayer  # bridges and tunnels of all tiles
 var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part rail.bin)
 ## Traffic-light controllers of all tiles (world/objects/traffic_signals.gd).
 var signals: TrafficSignals
-var _object_stops := {}  # OSM ids of stops whose pole comes from the tiles' placed objects
 var _tile_lamps := {}  # tile id -> its lamp records in the scene frame
 var _tile_lamp_cells := {}  # tile id -> lamp_cells() of them
 var _tree_models: Array = []  # [broadleaf, conifer] x TREE_LODS ArrayMesh, shared by all tiles
@@ -815,8 +814,10 @@ func _link_objects(id: String, node: Node3D, objects: PlacedObjects) -> void:
 		return
 	signals.add_controllers(id, objects.controllers, node.transform)
 	layer.finish(signals, not streaming)  # joining a drive: its labels follow over the next frames
-	_object_stops.merge(layer.linked_stops)
-	_tile_object_stops[id] = layer.linked_stops.keys()
+	var poles := {}
+	for osm: int in layer.linked_stops:
+		poles[osm] = layer.linked_stops[osm].map(func(foot: Vector3) -> Vector3: return node.transform * foot)
+	_tile_object_stops[id] = poles
 
 
 ## Axis-aligned x/z rectangle of the tile's bounds moved by `xf` (the ground mask needs world x/z).
@@ -2400,7 +2401,7 @@ func _build_stops() -> void:
 	var wanted := {}
 	for i in tile.stops.size():
 		var stop: Dictionary = tile.stops[i]
-		if _object_stops.has(int(stop.get("osm_id", -1))):
+		if not stop_poles(int(stop.get("osm_id", -1))).is_empty():
 			continue  # the tile places a real stop pole
 		if str(stop.get("role", "stop")) == "platform":
 			continue  # a platform (way or area) is no pole position
@@ -2498,7 +2499,10 @@ func _place_bus_from_store(bus: Node3D) -> void:
 	if store_start.kind == "line" and not tile.get("routes", []).is_empty() and not tile.routes[0].stops.is_empty():
 		var route: Dictionary = tile.routes[0]
 		var s: Array = tile.stops[route.stops[0]].position
-		var pose := StoreStart.pose_at_stop(route, Vector3(s[0], s[1], s[2]))
+		var size: Variant = bus.get("body_size")
+		var pose := StoreStart.pose_at_stop(route, Vector3(s[0], s[1], s[2]), PassengerService.front_door_z(bus),
+			size.z * 0.5 if size is Vector3 else StoreStart.HALF_LENGTH)
+		_start_pose = pose
 		bus.global_transform = Transform3D(Basis(Vector3.UP, pose.heading), pose.position)
 		_set_destination(bus, store_start.ref, store_start.towards)
 		return
@@ -2544,7 +2548,7 @@ const KEEP_RING := 2  # tiles stay loaded within the 5×5 around the bus and the
 var streaming := false
 var _street_lights: Node3D
 var _scene_tiles := {}  # tile id -> Tile node: the loaded scene set (§4.6)
-var _tile_object_stops := {}  # tile id -> OSM ids of its stop poles from objects.bin
+var _tile_object_stops := {}  # tile id -> {OSM id of a stop: feet of its poles in objects.bin (scene frame)}
 var _stream_t := 0.0
 var _bus_tile := Vector2i(-1, -1)
 var _focus_tile := Vector2i(-1, -1)
@@ -2558,6 +2562,7 @@ var _failed := {}  # tile id -> reason (downloader)
 var missing := []  # ids of the load set or corridor that cannot be had (early warning)
 var _route := {}  # the session's route (line start): extended as tiles join, never re-based
 var _route_stops := {}  # OSM id -> stop dict (scene frame) of every variant stop matched so far
+var _start_pose := {}  # StoreStart.pose_at_stop() of a line start
 var _progress: DriveProgress  # line starts: counts the drive for LineHistory (ADR 0019 §6)
 var _unload_pending := false
 var _join_failed := false  # the tile being built had a failing job
@@ -2565,6 +2570,7 @@ var _cleanup: Array[String] = []  # failed joins to take out again once no worke
 var _failed_joins := {}  # tile id -> true: installed but failed to join (in `missing` until a new version arrives)
 var _view_task := -1  # worker computing the view after a join or leave (_compute_view)
 var _view_result := {}
+var _view_waiting := {}  # ids joined since the last applied view: not in joined_tiles() yet
 var _view_wanted := 0  # 0 = no, 1 = after tiles left, 2 = after a join (extend the route)
 var _free_queue: Array[Node] = []  # nodes of unloaded tiles, freed over several frames
 const FREE_BUDGET_USEC := 1500  # per frame
@@ -2583,6 +2589,12 @@ func scene_set() -> Array:
 	return _scene_tiles.keys()
 
 
+## The tiles whose objects, stops and route pieces are all there: the scene set without the one being
+## built and without those whose stops and route the view worker has not delivered yet.
+func joined_tiles() -> Array:
+	return _scene_tiles.keys().filter(func(id: String) -> bool: return id != _building and not _view_waiting.has(id))
+
+
 func _start_streaming() -> void:
 	streaming = true
 	ground_guard = true
@@ -2593,6 +2605,11 @@ func _start_streaming() -> void:
 	if store_start.kind == "line":  # kept current from the menu afterwards (§4.3)
 		get_node("/root/WorldSync").remember_line_tiles(NeededSet.ids(store_start.corridor))
 		_progress = DriveProgress.new(drive_stop_ids(store_start))
+		var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+		if bus:
+			var service := PassengerService.new()
+			service.setup(self, bus, _start_pose)
+			add_child(service)
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
 	_needed = {"load": store_start.load, "prefetch": store_start.prefetch, "corridor_rest": store_start.corridor_rest}
@@ -2633,6 +2650,14 @@ static func drive_stop_ids(start: Dictionary) -> Array:
 	for i in start.get("variant", {}).get("stops", []):
 		ids.append(int(start.stops[i].get("osm_id", 0)))
 	return ids
+
+
+## Feet of the poles the loaded tiles place for stop `osm_id` (scene frame).
+func stop_poles(osm_id: int) -> Array:
+	var out := []
+	for id: String in _tile_object_stops:
+		out.append_array(_tile_object_stops[id].get(osm_id, []))
+	return out
 
 
 ## Counts the session as driven for the line page ("schon gefahren", ADR 0019 §6) once
@@ -2761,6 +2786,7 @@ func _stream_build_step() -> void:
 		_view_task = -1
 		var r := _view_result
 		_view_result = {}
+		_view_waiting.clear()  # nothing joined while the task ran; before route_changed (Service reads joined_tiles)
 		_apply_view(r)
 		_update_missing()
 		if _hitch_log or FrameSteps.enabled:
@@ -2796,6 +2822,7 @@ func _stream_build_step() -> void:
 
 func _tile_joined(id: String) -> void:
 	_failed_joins.erase(id)
+	_view_waiting[id] = true
 	_request_view(true)  # route and stops on a worker (_stream_build_step)
 	_update_missing()
 
@@ -2831,6 +2858,7 @@ func _unload_tile(id: String) -> void:
 	var t := Time.get_ticks_usec()
 	var node: Node3D = _scene_tiles[id]
 	_scene_tiles.erase(id)
+	_view_waiting.erase(id)
 	if _ground.has(id):
 		var g: Dictionary = _ground[id]
 		if g.get("builder") != null:
@@ -2847,8 +2875,6 @@ func _unload_tile(id: String) -> void:
 	if signals:
 		signals.remove_tile(id)
 	t = _hitch("unload: signals", t)
-	for osm: Variant in _tile_object_stops.get(id, []):
-		_object_stops.erase(osm)
 	_tile_object_stops.erase(id)
 	_drop_tile_lamps(id)
 	t = _hitch("unload: lamps", t)

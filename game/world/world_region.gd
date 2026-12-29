@@ -666,7 +666,7 @@ func stitch_variant(anchor: String, stops: Array) -> Dictionary:
 		push_warning("region: tile %s has no piece of relation %d" % [start_tile, rel])
 		return {}
 	var route := {"osm_relation": rel, "ref": str(best.get("ref", "")), "name": str(best.get("name", "")),
-		"points": [], "lane_offsets": [], "stops": matched, "tiles": [], "end": "end", "end_tile": "", "next_tile": "",
+		"points": [], "lane_offsets": [], "stops": matched, "stop_links": {}, "tiles": [], "end": "end", "end_tile": "", "next_tile": "",
 		"used": {}}
 	_follow(route, anchor, start_tile, best)
 	return route
@@ -742,7 +742,18 @@ func _append_piece(route: Dictionary, piece: Dictionary, xf: Transform3D) -> boo
 	for k in range(from, pts.size()):
 		route.points.append(_arr(xf * _vec(pts[k])))
 		route.lane_offsets.append(float(offs[k]) if not offs.is_empty() else 0.0)
+	_append_stop_links(route, piece.get("stops"))
 	return true
+
+
+## Optional `stops` of a route piece (ADR 0020, WP-S1): [[stop key, platform OSM id or 0, side]] of
+## this relation, collected as route.stop_links {stop key: [platform, side]}. Broken entries are skipped.
+static func _append_stop_links(route: Dictionary, entries: Variant) -> void:
+	if not entries is Array or not route.has("stop_links"):
+		return
+	for e: Variant in entries:
+		if e is Array and e.size() == 3 and _finite(e[0]) and _finite(e[1]) and e[2] in ["right", "left"]:
+			route.stop_links[int(e[0])] = [int(e[1]), str(e[2])]
 
 
 ## {tile, piece}: the unused piece of `rel` in `tile_id` or a neighbour whose first point lies
@@ -797,6 +808,11 @@ func _route_end(tile_id: String, end: Vector3) -> String:
 ## the sign: ways are negative in the catalogue), else by folded name within NAME_MATCH_RADIUS of
 ## the catalogue position. Stops not found (tile not loaded yet) are skipped.
 func _match_variant_stops(anchor: String, stops: Array) -> Array:
+	return variant_stop_indices(anchor, stops).filter(func(i: int) -> bool: return i >= 0)
+
+
+## The same with one entry per stop of the variant, -1 for a stop not found.
+func variant_stop_indices(anchor: String, stops: Array) -> Array:
 	var out := []
 	var anchor_origin := origin_of(anchor)
 	var by_id := {}  # OSM id -> index (the last stop with it, as the matching always took)
@@ -806,6 +822,7 @@ func _match_variant_stops(anchor: String, stops: Array) -> Array:
 		by_abs[absi(int(stops[i].osm_id))] = i
 	for k: int in variant.get("stops", []):
 		if k < 0 or k >= catalogue_stops.size():
+			out.append(-1)
 			continue
 		var c: Dictionary = catalogue_stops[k]
 		var found := -1
@@ -822,7 +839,5 @@ func _match_variant_stops(anchor: String, stops: Array) -> Array:
 				if d <= best_d and not name_folded.is_empty() and LineQuery.fold(str(stops[i].name)) == name_folded:
 					best_d = d
 					found = i
-		if found < 0:
-			continue  # its tile is not loaded yet (or it is not in the tiles: guidance skips it)
-		out.append(found)
+		out.append(found)  # -1: its tile is not loaded yet (or it is not in the tiles: guidance skips it)
 	return out

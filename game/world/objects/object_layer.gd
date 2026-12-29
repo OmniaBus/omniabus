@@ -31,7 +31,8 @@ const ARM_Y := 5.9
 
 ## Objects per model id, for logs and tests.
 var counts := {}
-## OSM ids of stops whose pole comes from the objects (tile_world skips its own pole there).
+## Stops whose pole comes from the objects (tile_world skips its own pole there): OSM id -> the
+## feet of its poles (Vector3, tile frame).
 var linked_stops := {}
 ## [model mesh name, Transform3D, custom Color] of every built instance (transforms in the tile
 ## frame), kept only while `record_instances` is on (tests).
@@ -155,11 +156,11 @@ func _build(o: PlacedObjects, region_keys: Array, tile_id: String) -> void:
 					if not lines.is_empty():
 						_label(lines, foot + Vector3(0.0, 2.05, 0.0) + basis * Vector3(0, 0, -0.09), basis, 40, Color(0.0, 0.25, 0.55))
 				if p.has("stop"):
-					linked_stops[int(p.stop)] = true
+					_link_stop(int(p.stop), foot)
 				# A pole several lines' stops share lists them all (no fallback pole for any).
 				for id in str(p.get("stops", "")).split(";", false):
 					if id.is_valid_int():
-						linked_stops[id.to_int()] = true
+						_link_stop(id.to_int(), foot)
 			"shelter":
 				var length := snappedf(clampf(_num(p, "length", 3.0), 1.5, 12.0), 0.5)
 				var depth := snappedf(clampf(_num(p, "depth", 1.4), 1.0, 4.0), 0.5)
@@ -416,3 +417,9 @@ func _exit_tree() -> void:
 	if _body.is_valid():
 		PhysicsServer3D.free_rid(_body)
 		_body = RID()
+
+
+func _link_stop(osm_id: int, foot: Vector3) -> void:
+	var feet: Array = linked_stops.get_or_add(osm_id, [])
+	if not foot in feet:
+		feet.append(foot)

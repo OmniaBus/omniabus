@@ -159,9 +159,11 @@ func test_start_place_tile_becomes_the_anchor() -> void:
 	assert_vec_near(bus.global_position, places[0].position, 1e-4, "bus at the start place")
 	# The place stands on the stitched route in the scene frame.
 	var nearest := INF
-	for p: Array in world.tile.routes[0].points + world.tile.routes[1].points:
-		nearest = minf(nearest, Vector2(p[0] - bus.global_position.x, p[2] - bus.global_position.z).length())
-	assert_true(nearest < 2.0, "start place on its route (%.2f m)" % nearest)
+	for route: Dictionary in world.tile.routes:
+		var track := RouteTrack.new()
+		track.set_route(route)
+		nearest = minf(nearest, track.project(bus.global_position).distance)
+	assert_true(nearest < 0.1, "start place in the lane of its route (%.2f m)" % nearest)
 
 
 func test_broken_region_does_not_load() -> void:

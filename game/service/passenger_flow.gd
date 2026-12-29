@@ -84,6 +84,14 @@ func carry_over(i: int, to: int) -> void:
 		_aboard[i] = 0
 
 
+## Stop `i` turned out to be the last one the bus can serve: everybody gets off, nobody boards.
+func terminate(i: int) -> void:
+	for k in range(i + 1, _aboard.size()):
+		_aboard[i] += _aboard[k]
+		_aboard[k] = 0
+	_waiting[i].clear()
+
+
 static func _destination(rng: RandomNumberGenerator, w: PackedFloat32Array, i: int, tail: float) -> int:
 	if tail <= 0.0:
 		return w.size() - 1
