@@ -264,8 +264,13 @@ void test_validation() {
 		text.replace(text.find(sounds), sounds.size(), with_sounds);
 		VehicleDefinition d2;
 		std::vector<std::string> e2;
-		check(parse_vehicle(text, "vehicle.toml", d2, e2, 2) && d2.sounds.size() == 3 && d2.sounds[1].kind == "buzzer" &&
-						d2.sounds[2].node == "Cab",
+		// Behind whatever sounds the default bus has itself.
+		VehicleDefinition own;
+		std::vector<std::string> own_errors;
+		parse_vehicle(read_file(std::string(DEFAULT_DIR) + "vehicle.toml"), "vehicle.toml", own, own_errors, 2);
+		const std::size_t n = own.sounds.size();
+		check(parse_vehicle(text, "vehicle.toml", d2, e2, 2) && d2.sounds.size() == n + 2 && d2.sounds[n].kind == "buzzer" &&
+						d2.sounds[n + 1].node == "Cab",
 				"format 0.2: [[sounds]] with name, kind, node");
 		VehicleDefinition d1;
 		std::vector<std::string> e1;

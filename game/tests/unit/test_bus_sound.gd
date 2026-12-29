@@ -88,6 +88,19 @@ func test_bus_runs_engine_and_road() -> void:
 	assert_eq((bus.sound.get_node("Road") as AudioStreamPlayer3D).bus, AudioMix.SURROUNDINGS)
 
 
+func test_offline_rendering_survives_broken_input() -> void:
+	for voice in [["engine", 10], ["road", 4]]:
+		var stream := VehicleSoundStream.new()
+		stream.configure(voice[0], {})
+		var params := PackedFloat32Array()
+		params.resize(voice[1] * 20)
+		params.fill(NAN)
+		params[voice[1]] = INF
+		var out := stream.render_offline(params, 400, 48000)
+		assert_eq(out.size(), 8000)
+		assert_true(Array(out).all(func(x: float) -> bool: return is_finite(x)), "%s: NaN and INF count as 0" % voice[0])
+
+
 func test_no_sound_with_env_off() -> void:
 	set_env("OMNIABUS_SOUND", "0")
 	var bus := _bus_in_tree()

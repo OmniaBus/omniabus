@@ -130,8 +130,9 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 	}
 	const float target_load = clamp01(p.pedal) * (p.gear != 0 ? 1.0f : 0.25f);
 	const float span = c_.max_rpm - c_.idle_rpm;
+	const float rpm_limit = 1.3f * c_.max_rpm; // over-revving stays audible, nonsense does not
 	for (int i = 0; i < frames; ++i) {
-		const float rpm = rpm2_.step(rpm1_.step(std::clamp(p.rpm, 0.0f, 4000.0f)));
+		const float rpm = rpm2_.step(rpm1_.step(std::clamp(p.rpm, 0.0f, rpm_limit)));
 		const float load = load_.step(target_load);
 		const float fuel = fuel_.step(clamp01(p.fuel));
 		const float running = running_.step(p.running > 0.5f ? 1.0f : 0.0f);

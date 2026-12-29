@@ -151,6 +151,10 @@ void test_engine_config() {
 		const auto y = engine_steady(2000.0f, 1.0f, 1.0f, 2.0f, c);
 		check(finite(y) && peak(y) < 1.0f && rms(y, 48000) > 0.02, "engine: " + std::to_string(n) + " cylinders render");
 	}
+	EngineConfig fast; // a small engine: the pitch follows beyond truck speeds
+	fast.cylinders = 4;
+	fast.max_rpm = 6000.0f;
+	check(tone_over_noise(engine_steady(5400.0f, 0.35f, 0.35f, 4.0f, fast), 180.0) > 8.0, "engine: 5400 rpm fires at 180 Hz");
 	const auto normal = engine_steady(1500.0f, 1.0f, 1.0f, 3.0f);
 	EngineConfig half, quiet, loud;
 	half.engine_gain = 0.5f;

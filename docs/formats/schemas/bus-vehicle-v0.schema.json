@@ -800,7 +800,7 @@
           "properties": {
             "position": {
               "type": "array",
-              "description": "Where they sound from (default: the driver's position). [x, y, z] in the vehicle frame. Unit: m.",
+              "description": "Where they sound from (default: the dashboard, in front of the driver). [x, y, z] in the vehicle frame. Unit: m.",
               "minItems": 3,
               "maxItems": 3,
               "items": {

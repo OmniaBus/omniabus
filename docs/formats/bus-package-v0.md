@@ -70,7 +70,7 @@ describes it. Details and alternatives: ADR 0013.
 | `definition` | string | yes | Path of the vehicle definition (`*.toml`). |
 | `model` | string | no | Path of the glTF model (`*.glb`). |
 | `repository`, `homepage` | string | no | https URLs. |
-| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.2.0**) does not meet. |
+| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.3.0**) does not meet. |
 | `[dependencies]` | table | no | `"<package id>" = "<version requirement>"`, e.g. `"someone.citaro-sounds" = ">=1.2"`. Checked for syntax, not resolved yet. |
 
 **Version requirements** (Cargo syntax, ADR 0015): comma-separated comparators that all must

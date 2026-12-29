@@ -25,9 +25,19 @@ float num(const Dictionary &d, const char *key, float fallback) {
 	return fallback;
 }
 
-// Engine inputs from the 10 floats in the order of VehicleSoundShared::params.
+float finite(double v) {
+	return std::isfinite(v) ? static_cast<float>(v) : 0.0f;
+}
+
+// Voice inputs from floats in the order of VehicleSoundShared::params. Not finite = 0: a NaN would
+// end up as an index into the wavetable.
 omnia::audio::EngineParams engine_params(const float *q) {
-	return { q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], static_cast<int>(std::lround(q[8])), q[9] };
+	return { finite(q[0]), finite(q[1]), finite(q[2]), finite(q[3]), finite(q[4]), finite(q[5]), finite(q[6]),
+		finite(q[7]), static_cast<int>(std::lround(finite(q[8]))), finite(q[9]) };
+}
+
+omnia::audio::RoadParams road_params(const float *q) {
+	return { finite(q[0]), finite(q[1]), finite(q[2]), finite(q[3]) };
 }
 
 float mix_rate() {
@@ -88,14 +98,14 @@ void VehicleSoundStream::set_engine(double p_rpm, double p_fuel, double p_runnin
 	const double v[VehicleSoundShared::ENGINE_PARAMS] = { p_rpm, p_fuel, p_running, p_turbine_rpm, p_axle_rpm,
 		p_drive_torque, p_converter_slip, p_compressor, static_cast<double>(std::clamp<int64_t>(p_gear, -1, 32)), p_pedal };
 	for (int i = 0; i < VehicleSoundShared::ENGINE_PARAMS; ++i) {
-		shared_->params[i].store(std::isfinite(v[i]) ? static_cast<float>(v[i]) : 0.0f, std::memory_order_relaxed);
+		shared_->params[i].store(finite(v[i]), std::memory_order_relaxed);
 	}
 }
 
 void VehicleSoundStream::set_road(double p_speed, double p_wet, double p_slip, double p_wind) {
 	const double v[4] = { p_speed, p_wet, p_slip, p_wind };
 	for (int i = 0; i < 4; ++i) {
-		shared_->params[i].store(std::isfinite(v[i]) ? static_cast<float>(v[i]) : 0.0f, std::memory_order_relaxed);
+		shared_->params[i].store(finite(v[i]), std::memory_order_relaxed);
 	}
 }
 
@@ -167,7 +177,7 @@ PackedFloat32Array VehicleSoundStream::render_offline(const PackedFloat32Array &
 		v.configure(shared_->road, rate);
 		for (int64_t b = 0; b < blocks; ++b) {
 			const float *q = in + b * stride;
-			const omnia::audio::RoadParams p{ q[0], q[1], q[2], q[3] };
+			const omnia::audio::RoadParams p = road_params(q);
 			v.render(p, w + b * block, block);
 		}
 	} else {
