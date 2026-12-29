@@ -65,7 +65,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
   Passengers, visuals (ADR 0020 §2): `service/passenger_crowd.gd` (`PassengerCrowd`, next to `Service` under TileWorld) only
   listens to the Service signals (a new signal for a door replaces its batch; `waiting_changed` is the truth) and moves people
-  spot → queue → `door_portal` → model nodes `Seat_<n>`/`Stand_<n>` (`make_bus.py` `passenger_places()`); no nodes = nobody inside.
+  spot → queue → `door_portal` → model nodes `Seat_<n>`/`Stand_<n>` (`make_bus.py` `passenger_places()`); no nodes = nobody inside, people getting off appear at the door.
   `service/passenger_renderer.gd`: one MultiMesh per body and level (near figure: the 10 closest within 8 m), a blob per person
   in one more draw call, dissolving people in a shader of their own. Figures = vertex animation textures
   (`shaders/passenger.gdshaderinc`), baked by `tools/models/make_passengers.py` (sources, licences, how to bake again:

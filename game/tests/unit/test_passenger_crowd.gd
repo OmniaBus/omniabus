@@ -466,3 +466,81 @@ func test_the_aisle_rises_to_a_platform_only() -> void:
 func test_a_model_cannot_bring_endless_places() -> void:
 	_start(260, 5)
 	assert_eq(crowd._seats.size(), PassengerCrowd.MAX_PLACES)
+
+
+func test_doors_opening_again_at_once_while_people_get_off() -> void:
+	_start()
+	_seat([0, 1, 2, 3, 4])
+	service.counts[0] = 0
+	service.waiting_changed.emit(0, 0)
+	var x := _exchange(5)
+	bus.open.rear = false
+	_serve(x, 4.4)
+	bus.open.front = false
+	_serve(x, 0.1)
+	var up := {}  # who stands in the aisle already
+	for s: PassengerCrowd.Place in crowd._seats:
+		if s.who != null and s.who.leaves:
+			up[s.who] = true
+	assert_false(up.is_empty(), "somebody had got up")
+	bus.open.front = true
+	_serve(x, 0.35)  # the exchange settles, then shares out anew
+	var order: Array = crowd._exits[0].duplicate()
+	order.sort_custom(func(a: PassengerCrowd.Person, b: PassengerCrowd.Person) -> bool: return a.due < b.due)
+	assert_eq(order.size(), 5 - x.alighted, "everybody still on board, also those who walked back")
+	for k in up.size():
+		assert_true(up.has(order[k]), "who stood in the aisle goes first")
+	_serve(x, 15.0)
+	assert_eq(x.alighted, 5)
+	assert_eq(crowd.inside_shown(), 0, "nobody is left behind")
+
+
+func test_back_in_the_seat_nobody_is_first_any_more() -> void:
+	_start()
+	_seat([0, 1, 2])
+	service.alighting.emit(0, 0, 3, 4.5)
+	_run(1.5)
+	bus.open.front = false
+	_run(0.1)
+	assert_true(crowd._seats.any(func(s: PassengerCrowd.Place) -> bool: return s.who != null and s.who.leaves), "on the way back")
+	_run(25.0)  # whoever got off in time has walked away as well
+	assert_eq(crowd.moving(), 0)
+	assert_false(crowd._seats.any(func(s: PassengerCrowd.Place) -> bool: return s.who != null and s.who.leaves))
+
+
+func test_counted_but_not_through_when_the_door_closes() -> void:
+	_start()
+	service.boarding.emit(0, 0, 4, 9.0)
+	_run(3.0)
+	service.board(0)
+	bus.open.front = false
+	service.exchange_done.emit(0)
+	_run(30.0)
+	assert_eq(crowd._outside.count(), 7)
+	assert_eq(crowd.inside_shown(), 1, "the service has them on board")
+	assert_eq(crowd.moving(), 0)
+
+
+func test_a_bus_without_places_shows_people_getting_off() -> void:
+	_start(0, 0)
+	service.alighting.emit(0, 0, 3, 4.5)
+	_run(5.0)
+	assert_eq(crowd._outside.count(), 8 + 3)
+	assert_eq(crowd.inside_shown(), 0)
+	_run(20.0)
+	assert_eq(crowd._outside.count(), 8)
+
+
+func test_who_had_got_up_gets_off_before_people_near_the_door() -> void:
+	_start(10, 0)
+	_seat([9])  # far back
+	service.alighting.emit(0, 0, 1, 10.0)
+	_run(4.0)
+	bus.open.front = false
+	_run(0.1)
+	var up := crowd._seats[9].who
+	assert_true(up.leaves, "on the way back")
+	_seat([0])  # right at the door
+	bus.open.front = true
+	service.alighting.emit(0, 0, 1, 8.0)
+	assert_true(crowd._exits[0].size() == 1 and crowd._exits[0][0] == up, "they go first")

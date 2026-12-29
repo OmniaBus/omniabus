@@ -77,6 +77,7 @@ var _movers: Array[Person] = []
 var _rng := RandomNumberGenerator.new()
 var _clock := 0.0
 var _tick := 0.0
+var _portals := {}  # door -> its portal in this frame: finding the ground below a door costs a ray cast
 
 
 ## `bodies`: tests pass placeholder figures; default = the baked people.
@@ -279,6 +280,7 @@ func _process(delta: float) -> void:
 		_tick = TICK
 		_choose_stops()
 		_look_at_bus()
+	_portals.clear()
 	for p: Person in _movers.duplicate():
 		if held and p.state in [TO_DOOR, TO_EXIT]:
 			_halt(p)
@@ -297,7 +299,7 @@ func _process(delta: float) -> void:
 
 
 func _walk_to_door(p: Person, delta: float) -> void:
-	var portal := _portal(p.door)
+	var portal := _portal_now(p.door)
 	if portal.is_empty():
 		return
 	if not portal.open:
@@ -329,8 +331,6 @@ func _walk_to_door(p: Person, delta: float) -> void:
 	if not there:
 		_go(_outside, p, target, speed, delta, _yaw(-out))
 	elif not _waits(p) or left < -GRACE:  # not before the service has counted them
-		_enter(p, portal)
-	elif left < -1.5:
 		_enter(p, portal)
 
 
@@ -424,7 +424,7 @@ func _way_out(p: Person, portal: Dictionary) -> Array[Vector3]:
 
 
 func _walk_out(p: Person, delta: float) -> void:
-	var portal := _portal(p.door)
+	var portal := _portal_now(p.door)
 	if portal.is_empty() or (p.due <= _clock and not portal.open):
 		_leave_unseen(p)
 		return
@@ -600,16 +600,17 @@ func _show_stop(i: int) -> void:
 			_outside.remove(p.id)
 			_movers.erase(p)
 	_stops[i] = []
+	var cells := _cells(i)
 	for k in _service.waiting(i):
-		_add_waiting(i)
+		_add_waiting(i, cells)
 
 
-func _add_waiting(i: int) -> void:
+func _add_waiting(i: int, cells := []) -> void:
 	var area: Dictionary = _service.waiting_area(i)
 	var here: Array = _stops[i]
 	var p := _person(hash("%s/%d/%d" % [_service.stop_name(i), i, here.size()]))
 	p.area = area.position
-	p.home = _spot(i, area, here)
+	p.home = _spot(area, here, cells if not cells.is_empty() else _cells(i))
 	p.at = p.home.origin
 	p.yaw = p.home.basis.get_euler().y
 	p.clip = _pick(WAITING_CLIPS, p.mood)
@@ -618,9 +619,8 @@ func _add_waiting(i: int) -> void:
 	here.append(p)
 
 
-## A free spot of the ring: rows behind the kerb line of the pole, nearest to it first, on open ground.
-func _spot(i: int, area: Dictionary, here: Array) -> Transform3D:
-	var face := Basis(Vector3.UP, area.heading)
+## The spots of a stop: rows behind the kerb line of the pole, nearest to it first. [rank, place, turn]
+func _cells(i: int) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("spots/%s/%d" % [_service.stop_name(i), i])
 	var cells := []
@@ -629,6 +629,12 @@ func _spot(i: int, area: Dictionary, here: Array) -> Transform3D:
 			var at := Vector3(column * 0.8 + 0.4 * (row % 2) + rng.randf_range(-0.16, 0.16), 0.0, 0.25 + row * 0.85 + rng.randf_range(-0.16, 0.16))
 			cells.append([Vector2(at.x, at.z).length() + rng.randf() * 2.2, at, rng.randf_range(-0.5, 0.5)])
 	cells.sort()
+	return cells
+
+
+## The first free one of the spots on open ground.
+func _spot(area: Dictionary, here: Array, cells: Array) -> Transform3D:
+	var face := Basis(Vector3.UP, area.heading)
 	for cell: Array in cells:
 		var at: Vector3 = area.position + face * (cell[1] as Vector3)
 		if Vector2(cell[1].x, cell[1].z).length() < 0.4 or here.any(func(p: Person) -> bool: return p.home.origin.distance_to(at) < 0.55 + absf(p.home.origin.y - at.y)):
@@ -760,6 +766,13 @@ static func _pose(p: Person) -> Transform3D:
 
 static func _yaw(dir: Vector3) -> float:
 	return atan2(-dir.x, -dir.z)
+
+
+## The same, looked up once per frame for everybody on their way.
+func _portal_now(door: int) -> Dictionary:
+	if not _portals.has(door):
+		_portals[door] = _portal(door)
+	return _portals[door]
 
 
 ## Portal of a door in the world frame: {outside, inside, open}, {} without one.

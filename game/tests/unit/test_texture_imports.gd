@@ -3,7 +3,7 @@ extends "res://tests/framework/test_case.gd"
 ## as normal maps). A headless import writes uncompressed textures without mipmaps by default:
 ## gravel and soil were committed that way and cost ~8 ms on the UHD 630 in a sand and gravel view.
 
-const ROOTS := ["res://assets/textures", "res://assets/passengers"]
+const LEAST := {"res://assets/textures": 20, "res://assets/passengers": 6}  # root -> images there at least
 
 
 func _images(dir: String) -> PackedStringArray:
@@ -17,8 +17,11 @@ func _images(dir: String) -> PackedStringArray:
 
 
 func test_textures_are_compressed_with_mipmaps() -> void:
-	var images := _images(ROOTS[0]) + _images(ROOTS[1])
-	assert_true(images.size() > 20, "found the textures (%d)" % images.size())
+	var images := PackedStringArray()
+	for root: String in LEAST:
+		var found := _images(root)
+		assert_true(found.size() >= LEAST[root], "found the textures in %s (%d)" % [root, found.size()])
+		images.append_array(found)
 	for path in images:
 		var cfg := ConfigFile.new()
 		if cfg.load(path + ".import") != OK:

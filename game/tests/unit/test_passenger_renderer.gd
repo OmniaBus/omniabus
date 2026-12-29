@@ -107,6 +107,7 @@ func test_baked_people_stand_with_their_feet_together() -> void:
 				if p.g < 0.05:
 					low = minf(low, p.r)
 					high = maxf(high, p.r)
+			assert_true(high > low, "%s %s: shoes on the ground" % [n, clip])
 			assert_true(high - low < 0.42, "%s %s: outer edges of the shoes %.2f m apart" % [n, clip, high - low])
 
 
@@ -142,6 +143,8 @@ func test_baked_people_have_their_hands_outside_the_body() -> void:
 		var body: PassengerBody = load("%s/%s.res" % [PassengerBody.DIR, n])
 		var image := body.positions.get_image()
 		var index: PackedInt32Array = body.near.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+		for part: String in ["hand_L", "hand_R", "trunk", "legs"]:
+			assert_true(body.marks[part].size() >= 20, "%s: marks of %s" % [n, part])
 		for clip: String in CLIPS:
 			for side in 2:
 				var way: String = OUT[clip][side]
