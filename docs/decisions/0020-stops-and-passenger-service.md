@@ -13,8 +13,9 @@ Players pick a line + direction and start at the first stop; nothing happens aft
 Existing pieces: tile `stops {osm_id, name, position, role: stop|platform}` (fmt 0.9) put in
 variant order by `WorldRegion.stitch_variant` (no side, no stop/platform pairing, no route
 distance); objects `bus_stop.pole[.linz_ag]` + `bus_stop.shelter`; three Lua-driven doors
-(`door.<n>`, `door_position()`), kneeling ≤ 5 km/h, the `passenger.stop_request` event (packages
-already light HALT + chime), `set_destination`, parking brake — no holding brake, no door
+(`door.<n>`, `door_position()`), kneeling ≤ 5 km/h, the `passenger.stop_request` event (only
+the bus-linz-ag package lights HALT + chime on it; the bundled default bus handles only the B
+key), `set_destination`, parking brake — no holding brake, no door
 interlock; a HUD without stop/schedule info; `drive_progress.gd` (stop "reached" within 30 m).
 No timetable/passenger/GTFS code; speed limits reach the game only as signs. Budget: UHD 630
 class, Medium ≈ 22 ms GPU, governor steps down above 20 ms → passengers ≤ ~1 ms GPU.
@@ -23,27 +24,40 @@ class, Medium ≈ 22 ms GPU, governor steps down above 20 ms → passengers ≤ 
 
 ### 1. Phase 1 = "Linienfahrt": line 38 from the first to the last stop
 
-**Stop point** = the variant stop's tile `stop` entry (OSM `stop_position`; platform if
-there is none) projected onto the stitched route → `stop_m`. Route distance is a measurement on
-the stitched geometry, not a world decision, so the game computes it. Waiting area = the platform,
-else the linked pole, on the door side.
+**Stops are keyed by the catalogue variant's stop index** (the full list, also for stops in
+tiles not loaded yet); each binds to its tile stop entry when the tile loads. Two distances, two
+owners: the catalogue's `stop_m`/`run_s` (§3) drive the schedule and whole-line progress; the
+**stop zone** is the tile `stop` entry (OSM `stop_position`; the platform if there is none)
+projected onto the stitched route, monotonically in stop order — a local measurement on loaded
+geometry, not a world decision. Waiting area and door side come per (relation, stop) from the
+tile route (WP-S1); without them: the linked pole, else 3 m to the right of the stop point
+(right-hand traffic).
 
 **Served** = standstill (|v| < 0.3 m/s) **and** front-door centre −8…+3 m from the stop point
 along the route (Einfach −15…+6 m) **and** ≤ 1.2 m from the lane centre **and** ≥ 1 door on the
 platform side opened. A stop with demand (request or waiting people) passed without that is
 **missed**; without demand it may be driven through (Bedarfshalt).
 
-**Holding:** a door interlock ("Türbremse") holds the bus and cuts throttle while a door is not
-closed — a vehicle feature via two additive Lua API 0 outputs `brake.hold` (0..1) and
-`throttle.inhibit` (bool), implemented in the default package's `doors.lua`.
+**Holding:** a door interlock ("Türbremse") holds the bus and cuts throttle while any door is
+not fully closed. The game applies it in `BusVehicle` from the door positions, for every package,
+with no new package key or Lua output in phase 1 (older games reject unknown `vehicle.toml` keys;
+an opt-out key for vintage buses can come later with a `game_version` requirement).
+
+**Door request from the game** (Einfach auto doors, autopilot): new events `service.doors_open`
+/ `service.doors_close` sent to the package scripts on standstill inside the stop zone. The
+default package and bus-linz-ag (new release) handle them; a package without a handler ignores
+them, and Einfach then shows the door key as a hint.
 
 **Boarding/alighting** only through open (`door_position` ≥ 0.9) platform-side doors, ~1.5 s per
 passenger and door (2.5 s at a front door with ticket check); boarding doors = regional rule
 (Q5); kneeling −10 %.
 
 **Stop request from inside:** if someone on board alights at the next stop,
-`passenger.stop_request` fires 5–40 s after departure (packages already light HALT). Waiting
-people make a stop demanded without an event — you have to look.
+`passenger.stop_request` fires at a random moment 5–40 s after departure, but no later than when
+the remaining distance is braking distance at 1.0 m/s² + 3 s reaction + 20 m (line 38 stops are
+~400 m apart, ~30 s at 50 km/h); if even that is impossible it fires at departure. The default
+package gets a handler (HALT lamp + chime). Waiting people make a stop demanded without an
+event — you have to look.
 
 **Announcement:** HUD panel "Nächste Haltestelle: <name>" + scheduled time + deviation; new script
 inputs `route.next_stop`, `route.next_stop_index`, `route.at_stop` for interior displays. Chime
@@ -53,27 +67,31 @@ only; voice in phase 2.
 −0:30…+3:00; early is worse than late (passengers miss the bus).
 
 **End of line:** at the last stop with doors open, a summary screen (menu framework): per stop
-arrival/departure/deviation, served/missed, boarded/alighted; totals: passengers, comfort (jerk,
-lateral acceleration), door violations, score 0–100. `LineHistory.record_drive` keeps its rule;
-one line per run in `user://profile/runs.cfg`.
+arrival/departure/deviation, served/missed, boarded/alighted; totals: passengers, comfort events,
+doors opened outside a stop zone, score. First formula (WP-S2 tunes it): 100 − 2 per minute late
+beyond the band − 4 per minute early − 10 per missed stop − 5 per door opened outside a zone −
+1 per comfort event (|a_long| > 1.5 m/s² or |a_lat| > 2.0 m/s², Realistisch 1.2/1.6), floor 0.
+`LineHistory.record_drive` keeps its rule; one line per run in `user://profile/runs.cfg`.
 
 ### 2. Passengers: look, movement, numbers
 
 **Numbers:** waiting count per stop (grows since the previous bus by stop weight × hour),
 destination per passenger (by downstream weights), bus load; RNG seeded by (variant, stop
-osm_id, game date + hour) so replays match. ≤ ~100 people per bus = a few hundred integers →
+osm_id, game date + hour) so replays match; equal weights if the variant has no `stop_weight`. ≤ ~100 people per bus = a few hundred integers →
 **GDScript, no C++**. C++ (ADR 0002) when many buses/lines share a passenger network (phase 3).
 
 **Visible:** only waiting people at stops within ~150 m, people boarding/alighting, and people
 inside (interior range 0–40 m). Rendering = vertex animation textures (VAT) on
 `MultiMeshInstance3D`: one draw call per body mesh and LOD, clip/phase/tint in `INSTANCE_CUSTOM`
-(Godot's "Animating thousands of fish" method), 4–6 bodies of ~1.5k / 400 triangles, no
+(per-instance data as in Godot's "Animating thousands of fish" page, which animates procedurally,
+not with VAT), 4–6 bodies of ~1.5k / 400 triangles, no
 skeletons, no shadows (a blob per group). Baker: MIT `godot_vertex_animation_textures_plugin` or a
 small own script in `tools/`.
 
 **Assets, all CC0:**
-- Clips: idle, walk, sit and stand-hold from the **Quaternius Universal Animation Library**
-  (free tier, about 45 clips, humanoid glTF rig).
+- Clips from the **Quaternius Universal Animation Library** (CC0, free tier about 45 clips,
+  humanoid rig; locomotion and sitting are listed — the exact free-tier clip list is to be
+  checked; standing passengers fall back to idle). Retargeting to the body rig is part of WP-S3.
 - Bodies: **MakeHuman** exports (CC0 from an official unmodified build) or Quaternius
   characters (each pack's licence to be checked when it is added).
 - Credits go in the assets' `CREDITS.md`.
@@ -128,7 +146,9 @@ associations) from **Mobilitätsverbünde Österreich (MVO)**, data.mobilitaetsv
 
 The plan, following ADR 0012's GTFS layer: the importer, holding a CI secret, matches GTFS
 stops to OSM stop ids and writes a **timetable part per feed on the CDN** (a new head
-entry, sha256 and immutable like the catalogue). The game never talks to MVO. The game
+entry, sha256 and immutable like the catalogue). Open point before phase 2: the licence of
+that part — MVO times (MVO licence, use bans) and the OSM-id mapping (ODbL, share-alike) should
+stay separate files so neither licence is forced on the other. The game never talks to MVO. The game
 owns only the player's state: chosen trip, runs, score. **Not in tiles:** timetables change
 on their own schedule, and tiles must not be rebuilt for them.
 
@@ -139,9 +159,9 @@ they make sense.
 
 | Rule | Einfach | Normal (default) | Realistisch |
 |---|---|---|---|
-| Doors | open/close automatically when served | key (O/P) | key; moving off with a door open counts |
-| Door interlock | always | always | lifts only with doors fully closed |
+| Doors | opened/closed by the game on standstill in the zone (§1 door request) | key (O/P) | key |
 | Stop tolerance | −15…+6 m | −8…+3 m | −8…+3 m, kneeling expected |
+| Doors outside a zone | allowed | counted | counted ×2 |
 | Bedarfshalt | stop at every stop | demand only | demand only, a missed stop counts |
 | Schedule | shown, not scored | scored | scored, early departure penalised ×2 |
 | Boarding speed | ×2 | ×1 | ×1, ticket check at the front door |
@@ -159,15 +179,22 @@ they make sense.
 
 ## Work packages for phase 1 (2–3 parallel sessions)
 
-**WP-S1, importer (repo `importer`, independent):**
-- catalogue `stop_m`, `run_s`, `stop_weight`;
-- tile `stops` gain optional `pair` (the matching stop/platform osm_id, the 40 m name
-  pairing it already does) and `side` (`right`/`left` of the route);
-- spec in `line-catalogue-v0.md` and `tile-v0.md` (additive keys, no format bump), plus a
-  golden fixture for line 38. A Testland catalogue fixture with the new fields comes first,
-  so S2 can start on day 1.
+Interfaces (signal names, script inputs/events, `door_portal`, catalogue/tile fields) are fixed
+in this ADR first, so the three packages only meet there.
 
-**WP-S2, game service logic (pure GDScript, unit-tested, no visuals):** in `game/service/`:
+**WP-S1, importer (repo `importer`, independent):**
+- the catalogue scan learns way `maxspeed`/`highway` and `traffic_signals` nodes on route ways
+  (today it keeps no way tags), then emits `stop_m` and `run_s`; `stop_weight` (needs
+  buildings/POIs) comes later — the game uses equal weights until then;
+- tile `routes` pieces gain optional `stops: [[stop osm_id, platform osm_id | 0, side]]`
+  (per relation, because one stop node serves both directions, e.g. on line 38; `side` =
+  `"right"|"left"` of the travel direction; platform from the existing 40 m name pairing);
+- spec in `line-catalogue-v0.md` and `tile-v0.md` (additive keys, no format bump), golden
+  fixture for line 38.
+
+**WP-S2, game service logic + HUD + summary (GDScript, unit-tested):** first extends the Testland
+catalogue fixture (`game/tests/unit/fixtures/catalogue_fixture.gd`) with the new fields; in
+`game/service/`:
 - `route_track.gd`: `route_m(pos)`, `stop_m[]` on the stitched route, and re-matching when
   `route_changed` fires;
 - `stop_service.gd`: state per stop `ahead → approach → in_zone → served|missed`;
@@ -176,25 +203,23 @@ they make sense.
 - `run_report.gd`.
 
 Node `Service` under `TileWorld`, with signals `next_stop_changed(i)`, `stop_served(i, dev_s)`,
-`stop_missed(i)`, `boarding(door, n)`, `alighting(door, n)` and `run_finished(report)`. The
-bus side:
-- script inputs `route.next_stop*` and `route.at_stop`;
-- outputs `brake.hold` and `throttle.inhibit` (`src/script/`, sandbox tests);
-- `Bus.door_portal()`;
-- the HUD panel and the summary screen.
+`stop_missed(i)`, `boarding(door, n)`, `alighting(door, n)` and `run_finished(report)`; the HUD
+panel and the summary screen. The autopilot in `route_drive_test.gd` learns to stop and send
+`service.doors_open` at every demanded stop (the CI end-to-end test).
 
-The autopilot in `route_drive_test.gd` learns to stop and open the doors at every demanded
-stop (the CI end-to-end test).
-
-**WP-S3, passenger visuals (game, independent apart from the S2 signal API, which it can
-mock):**
-- the asset pipeline: CC0 bodies + UAL clips → VAT bake in `tools/`, LFS, credits;
+**WP-S3, bus side + passenger visuals (game + bus-linz-ag; mocks the S2 signals):**
+- door interlock in `BusVehicle`; script inputs `route.next_stop`, `route.next_stop_index`,
+  `route.at_stop`; events `service.doors_open/close`; handlers in the default package
+  (+ `passenger.stop_request` chime) and a bus-linz-ag release; `bus-package-v0.md` updated;
+- `Bus.door_portal(name) -> {outside, inside, open}`;
+- the asset pipeline: CC0 bodies + UAL clips (retargeted) → VAT bake in `tools/`, LFS, credits;
 - `service/passenger_crowd.gd`: `show_waiting(stop, n)`, `board(door, n)`,
   `alight(door, n)`, interior slots;
 - the reserved model nodes `Seat_<n>` and `Stand_<n>`, and `make_bus.py` emitting them.
 
-**First, a measurement gate:** 60 animated instances at Linz Hbf (`spot_probe.sh`) must cost
-≤ 1 ms GPU on Medium on the UHD 630. If they don't, the triangle count or the visible count
+**First, a measurement gate:** a full bus (~100 inside) plus ~40 waiting at Linz Hbf
+(`spot_probe.sh`) must cost ≤ 1 ms GPU on the UHD 630, measured on Low and Medium (the governor
+leaves Medium for Low there). If they don't, the triangle count or the visible count
 comes down.
 
 ## Risks
@@ -219,8 +244,8 @@ comes down.
 3. **GTFS.** Will you create an MVO account and accept the "Datenlizenz Mobilitätsverbünde
    Österreich" (CC BY-like, with extra use bans) for phase 2, with the token as an importer
    CI secret?
-   *Recommendation: yes. It is the only Linz AG timetable source and allows
-   redistribution.*
+   *Recommendation: yes. It is the only openly licensed Linz AG timetable source we found, and
+   it allows redistribution.*
 4. **Passenger look.** Somewhat realistic low-poly people (MakeHuman CC0 bodies + Quaternius
    CC0 clips, VAT), or a stylised look?
    *Recommendation: MakeHuman + Quaternius. It matches the realistic city, and the cost is
