@@ -553,6 +553,28 @@ func test_counted_but_not_through_when_the_door_closes() -> void:
 	assert_eq(crowd.moving(), 0)
 
 
+func test_who_waits_in_the_door_for_the_count_stands_still() -> void:
+	_start()
+	service.boarding.emit(0, 0, 1, 4.0)
+	var on: PassengerCrowd.Person = crowd._batches[0][0]
+	_run(12.0)
+	assert_true(on.state == PassengerCrowd.TO_DOOR and not on.walking, "not counted: stands in the door")
+	service.board(0)
+	_run(0.1)
+	assert_true(on.state == PassengerCrowd.TO_PLACE and on.walking, "counted: goes in")
+
+	_start()
+	_seat([0])
+	var off := crowd._seats[0].who
+	service.alighting.emit(0, 0, 1, 4.0)
+	service._leave_at.clear()
+	_run(12.0)
+	assert_true(off.state == PassengerCrowd.TO_EXIT and not off.walking, "not counted: stands in the door")
+	service.leaving = 0
+	_run(0.1)
+	assert_true(off.state == PassengerCrowd.LEAVING and off.walking, "counted: gets off")
+
+
 func test_a_bus_without_places_shows_people_getting_off() -> void:
 	_start(0, 0)
 	service.alighting.emit(0, 0, 3, 4.5)

@@ -371,6 +371,8 @@ func _walk_to_door(p: Person, delta: float) -> void:
 		_go(_outside, p, target, speed, delta, _yaw(-out))
 	elif not _waits(p):  # not before the service has counted them, however long that takes
 		_enter(p, portal)
+	else:
+		_halt(p)
 
 
 ## Through the door: from here on they belong to the bus.
@@ -387,6 +389,7 @@ func _enter(p: Person, portal: Dictionary) -> void:
 	seat.who = p
 	p.seat = seat
 	p.state = TO_PLACE
+	p.walking = true
 	p.at = from
 	p.yaw = PI / 2 if from.x > 0.0 else -PI / 2
 	p.id = _inside.add(p.body, _pose(p), p.dye, "walk", _cadence(_inside, p.body, INSIDE_WALK), _rng.randf())
@@ -486,6 +489,7 @@ func _walk_out(p: Person, delta: float) -> void:
 		_inside.fade(p.id, 1.0)
 	var early := p.path.size() == 1 and not counted  # not before the service has counted them off
 	if early and p.at.distance_to(p.path[0]) < 0.08:
+		_halt(p)
 		return
 	if p.seat != null and p.at == p.seat.at.origin:
 		p.at.y = p.path[0].y
