@@ -325,6 +325,7 @@ void test_validation() {
 		const auto refuses = [&](const std::string &toml, const char *why) {
 			check(has_error(errors_with("[scripts]", toml + "[scripts]"), why), std::string("recordings refused: ") + why);
 		};
+		check(errors_with("[scripts]", "[sound.files]\nshift = \"sounds/IDLE.WAV\"\n[scripts]").empty(), "recordings: capital .WAV accepted");
 		refuses("[sound.files]\nshift = \"../a.wav\"\n", "sounds/ folder");
 		refuses("[sound.files]\nshift = \"sounds/../../a.wav\"\n", "sounds/ folder");
 		refuses("[sound.files]\nshift = \"scripts/a.wav\"\n", "sounds/ folder");

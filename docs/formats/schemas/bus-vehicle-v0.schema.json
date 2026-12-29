@@ -1476,7 +1476,7 @@
           "errorMessage": "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\""
         },
         {
-          "pattern": "^[\\s\\S]+\\.wav$",
+          "pattern": "^[\\s\\S]+\\.[wW][aA][vV]$",
           "errorMessage": "must end in .wav: only WAV is supported, export as WAV"
         }
       ],

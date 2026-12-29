@@ -370,6 +370,8 @@ view = "inside"
   whine, converter and compressor stay synthesized; switch off what your recordings contain
   (`engine.turbo`, `engine.compressor`, `drivetrain.whine`, or `drivetrain.volume` for all of
   the drivetrain).
+- A loop for every load beside one without load at the same rpm plays only with the accelerator
+  down, and gets louder with it.
 - Loops of one load only still react to the accelerator: recorded without load, they get
   louder and brighter under load; recorded under load, softer and duller off the pedal. Loops
   for both loads sound better.
@@ -394,7 +396,8 @@ decodes the files and warns about
 
 - a stretch between `idle_rpm` and `governor_rpm` where the next loop is stretched more than
   twice; it names the rpm worth recording;
-- a loop whose end does not meet its start (the game crossfades it, which can blur the sound).
+- a loop whose end does not meet its start (the game crossfades it, which can blur the sound);
+- an engine loop so loud (its `volume` times `engine.volume`) that it clips.
 
 #### How to record an engine
 

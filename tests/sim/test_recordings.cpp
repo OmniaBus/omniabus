@@ -262,6 +262,39 @@ void test_loop_voice() {
 	}
 	check(rises && last > 2.0 * rms(steady(mixed, 600.0f, 0.0f), 48000), "the loop for every load still follows the accelerator");
 
+	// The same with a loop without load at that rpm: the other one is then the loop for the accelerator.
+	const auto pair = std::make_shared<const LoopSet>(std::vector<EngineLoop>{ loop(600.0f, 0.0f, 0.1f), loop(600.0f, -1.0f, 0.1f) });
+	last = 0.0;
+	rises = true;
+	for (float load : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+		const double level = rms(steady(pair, 600.0f, load), 48000);
+		rises = rises && level > 1.05 * last;
+		last = level;
+	}
+	check(rises && last > 2.0 * rms(steady(pair, 600.0f, 0.0f), 48000), "a loop for every load beside one without load follows the accelerator");
+
+	// Loops of any length stay seamless, also in the octave copies (played at 1, 1.4, 2 and 4 times the pitch).
+	for (std::size_t n : { 48000u, 48001u, 48002u, 48003u }) {
+		EngineLoop l;
+		l.rpm = 600.0f;
+		l.samples.resize(n);
+		for (std::size_t i = 0; i < n; ++i) {
+			l.samples[i] = 0.1f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / static_cast<double>(n)));
+		}
+		const auto set = std::make_shared<const LoopSet>(std::vector<EngineLoop>{ l });
+		for (float pitch : { 1.0f, 1.4f, 2.0f, 4.0f }) {
+			const auto s = steady(set, 600.0f * pitch, 0.0f, 2.5f);
+			// The second difference shows a step in a smooth wave: at most amplitude x (2 pi f / rate)^2.
+			float bend = 0.0f;
+			for (std::size_t i = 2; i < s.size(); ++i) {
+				bend = std::max(bend, std::fabs(s[i] - 2.0f * s[i - 1] + s[i - 2]));
+			}
+			const float w = TWO_PI * 1000.0f * pitch / RATE;
+			check(bend < 1.3f * 0.1f * w * w, "a loop of " + std::to_string(n) + " samples has no seam at pitch " + std::to_string(pitch) +
+					" (" + std::to_string(bend / (0.1f * w * w)) + ")");
+		}
+	}
+
 	// Pitched up 3.75 times, high content must not fold back: 9 kHz would come out as 14.25 kHz.
 	EngineLoop bright = loop(600.0f, -1.0f, 0.1f);
 	for (std::size_t i = 0; i < bright.samples.size(); ++i) {

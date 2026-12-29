@@ -7,6 +7,16 @@ namespace omnia::audio {
 
 namespace {
 
+// Loop `x` at `share` (0..1) of its length, Catmull-Rom.
+float at_share(const std::vector<float> &x, double share) {
+	const std::size_t n = x.size();
+	const double p = share * static_cast<double>(n);
+	const std::size_t i = std::min(static_cast<std::size_t>(p), n - 1);
+	const float t = static_cast<float>(p - static_cast<double>(i));
+	const float a = x[(i + n - 1) % n], b = x[i], c = x[(i + 1) % n], d = x[(i + 2) % n];
+	return b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+}
+
 // Half-band low-pass and decimation of a loop (windowed sinc, circular: the copy loops as well).
 std::vector<float> half(const std::vector<float> &x) {
 	constexpr int REACH = 15;
@@ -34,6 +44,20 @@ std::vector<float> half(const std::vector<float> &x) {
 	return y;
 }
 
+// The loop stretched to the next multiple of 4 samples, for the octave copies: they must cover
+// exactly the same loop, and cutting samples off would open the seam.
+std::vector<float> stretched(const std::vector<float> &x) {
+	const std::size_t n = x.size(), m = (n + 3) / 4 * 4;
+	if (m == n) {
+		return x;
+	}
+	std::vector<float> y(m);
+	for (std::size_t i = 0; i < m; ++i) {
+		y[i] = at_share(x, static_cast<double>(i) / static_cast<double>(m));
+	}
+	return y;
+}
+
 } // namespace
 
 LoopSet::LoopSet(const std::vector<EngineLoop> &loops) {
@@ -48,10 +72,7 @@ LoopSet::LoopSet(const std::vector<EngineLoop> &loops) {
 		p.volume = l.volume;
 		p.load = l.load;
 		p.level[0] = l.samples;
-		if (p.level[0].size() % 4 != 0) { // the octave copies must cover exactly the same loop
-			p.level[0].resize(p.level[0].size() / 4 * 4);
-		}
-		p.level[1] = half(p.level[0]);
+		p.level[1] = half(stretched(l.samples));
 		p.level[2] = half(p.level[1]);
 		loops_.push_back(std::move(p));
 	}
@@ -84,6 +105,10 @@ LoopSet::LoopSet(const std::vector<EngineLoop> &loops) {
 	for (int i : load_) {
 		loops_[static_cast<std::size_t>(i)].both = std::find(idle_.begin(), idle_.end(), i) != idle_.end();
 	}
+	for (int i : load_) { // also a loop for every load that has a no-load neighbour at its rpm
+		Loop &l = loops_[static_cast<std::size_t>(i)];
+		l.follows = l.both || l.load < 0.0f;
+	}
 }
 
 void LoopVoice::configure(std::shared_ptr<const LoopSet> set, float rate) {
@@ -106,16 +131,7 @@ float LoopVoice::play(int loop, float rpm) const {
 	const LoopSet::Loop &l = set_->loops_[static_cast<std::size_t>(loop)];
 	const float step = rpm / l.rpm * l.rate / rate_;
 	const double at = position_[loop];
-	const auto level = [&](int k) {
-		const std::vector<float> &x = l.level[k];
-		const std::size_t n = x.size();
-		const double p = at * static_cast<double>(n);
-		const std::size_t i = std::min(static_cast<std::size_t>(p), n - 1);
-		const float t = static_cast<float>(p - static_cast<double>(i));
-		const float a = x[(i + n - 1) % n], b = x[i], c = x[(i + 1) % n], d = x[(i + 2) % n];
-		// Catmull-Rom.
-		return b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
-	};
+	const auto level = [&](int k) { return at_share(l.level[k], at); };
 	const auto blend = [&](int k, float from, float to) {
 		const float u = clamp01((step - from) / (to - from));
 		return u <= 0.0f ? level(k) : (u >= 1.0f ? level(k + 1) : level(k) + u * (level(k + 1) - level(k)));
@@ -165,11 +181,12 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 	for (int i = 0; i < frames; ++i) {
 		const float rpm = rpm2_.step(rpm1_.step(target_rpm));
 		const float load = load_.step(clamp01(target_load));
-		// `apart` = recordings for this load only, `both` = the same recording with and without load.
-		float apart = 0.0f, both = 0.0f;
+		// `apart` = recorded for this load, `follow` = the accelerator has to be added. A recording that
+		// plays with and without load is one signal: its two shares add up linearly.
+		float apart = 0.0f, follow = 0.0f;
 		const auto add = [&](int l, float share, float power, float linear) {
 			const LoopSet::Loop &q = loop_at(l);
-			(q.both ? both : apart) += share * (q.both ? linear : power) * play(l, rpm);
+			(q.follows ? follow : apart) += share * (q.both ? linear : power) * play(l, rpm);
 		};
 		const auto mix = [&](const Pair &p, float power, float linear) {
 			if (p.low == p.high) {
@@ -189,14 +206,14 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 		}
 		if (set_->load_only_) {
 			// Recorded under load only: softer and duller off the accelerator.
-			both = dull_.run(both) * (0.5f + 0.5f * load);
+			follow = dull_.run(follow) * (0.5f + 0.5f * load);
 		} else {
 			// No recording of its own under load: louder, and saturation adds the bite that is
 			// missing (+8 dB, as the synthesized engine).
 			const float drive = 1.0f + 2.0f * load;
-			both = soft_clip(both * drive) * (1.0f + 0.35f * load) / std::sqrt(drive);
+			follow = soft_clip(follow * drive) * (1.0f + 0.35f * load) / std::sqrt(drive);
 		}
-		const float x = apart + both;
+		const float x = apart + follow;
 		for (int l = 0; l < count; ++l) {
 			const LoopSet::Loop &q = loop_at(l);
 			position_[l] += static_cast<double>(rpm / q.rpm * q.rate * inv_rate) / static_cast<double>(q.level[0].size());

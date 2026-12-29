@@ -34,6 +34,7 @@ private:
 		std::vector<float> level[LEVELS];
 		float rate = 48000.0f, rpm = 600.0f, volume = 1.0f, load = -1.0f;
 		bool both = false; // plays with and without load
+		bool follows = false; // not recorded for the load it plays at: gets louder / softer with the accelerator
 	};
 	std::vector<Loop> loops_;
 	std::vector<int> idle_, load_; // loops used without / with load, by rising rpm
@@ -52,7 +53,7 @@ private:
 
 	std::shared_ptr<const LoopSet> set_;
 	float rate_ = 48000.0f;
-	double position_[MAX_LOOPS] = {}; // share of the loop, 0..1
+	double position_[MAX_LOOPS] = {}; // share of the loop, 0..1 (the same place in every octave copy)
 	Smoothed rpm1_, rpm2_, load_, running_;
 	OnePole dull_;
 	bool started_ = false;

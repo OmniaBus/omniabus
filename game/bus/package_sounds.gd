@@ -9,6 +9,7 @@ extends RefCounted
 const MAX_FILE_BYTES := 8 << 20
 ## All sounds of a package together, decoded to 32-bit floats.
 const MAX_DECODED_BYTES := 64 << 20
+const TOO_LONG := "all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)"
 const MAX_LOOP_SEAM := 1.5  # as sample_file.h
 ## A loop should not be stretched further than this from its rpm.
 const MAX_PITCH := 2.0
@@ -24,8 +25,8 @@ var warnings := {}
 var problems := PackedStringArray()
 var seams := PackedStringArray()
 
-var _decoded := 0
-var _cache := {}  # [path, loop] -> decode_sound() result
+var _decoded := 0  # bytes of all uses so far
+var _cache := {}  # [path, loop] -> decode_sound() result + "bytes"
 
 
 ## Loads every recording `package` names (null = the built-in bus: none).
@@ -137,9 +138,10 @@ func _load(package: BusPackage, path: String, loop: bool, where: String) -> Dict
 		_cache[key] = _decode(package, path, loop)
 	var d: Dictionary = _cache[key]
 	if not d.has("error"):
-		_decoded += d.samples.size() * 4  # every use counts: the engine keeps a copy per loop
-		if _decoded > MAX_DECODED_BYTES:
-			d = { "error": "all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)" }
+		if _decoded + d.bytes > MAX_DECODED_BYTES:
+			d = { "error": TOO_LONG }
+		else:
+			_decoded += d.bytes  # every use counts: the engine keeps a copy per loop
 	if d.has("error"):
 		problems.append("%s: %s: %s" % [where, path, d.error])
 		return {}
@@ -152,4 +154,9 @@ func _decode(package: BusPackage, path: String, loop: bool) -> Dictionary:
 	var file := BusPackage.read_file(package.get_directory(), path, MAX_FILE_BYTES)
 	if file.has("error"):
 		return { "error": "cannot be read (a regular file inside the package, at most 8 MiB)" }
-	return VehicleSoundStream.decode_sound(file.data, loop)
+	var bytes := VehicleSoundStream.sound_frames(file.data, loop) * 4
+	if _decoded + bytes > MAX_DECODED_BYTES:  # known from the header: nothing is decoded in vain
+		return { "error": TOO_LONG }
+	var d := VehicleSoundStream.decode_sound(file.data, loop)
+	d.bytes = bytes
+	return d

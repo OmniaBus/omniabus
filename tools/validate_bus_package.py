@@ -432,15 +432,15 @@ def _sound_files(root: Path, d: dict, out: list):
 	used += [(["sounds", i, "file"], t.get("file"), t.get("kind") == "buzzer") for i, t in _tables(d, "sounds")]
 	decoded = 0
 	for path, rel, loop in used:
-		if not (isinstance(rel, str) and is_safe_relative_path(rel) and rel.startswith("sounds/") and rel.endswith(".wav")):
+		if not (isinstance(rel, str) and is_safe_relative_path(rel) and rel.startswith("sounds/") and rel.lower().endswith(".wav")):
 			continue  # the schema says so
 		problem = package_file_problem(root, rel)
 		if problem is None:
 			try:
 				frames = sound_frames((root / rel).read_bytes(), loop)
-				decoded += frames * 4  # every use counts: the game keeps a copy per loop
-				if decoded > MAX_DECODED_BYTES:
+				if decoded + frames * 4 > MAX_DECODED_BYTES:
 					raise SoundError("all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)")
+				decoded += frames * 4  # every use counts: the game keeps a copy per loop
 			except (SoundError, OSError) as e:
 				problem = f"{rel}: {e}"
 		if problem:
@@ -460,7 +460,7 @@ def package_file_problem(root: Path, rel: str) -> str | None:
 		return f'"{rel}" does not exist in the package'
 	if not real.is_relative_to(root.resolve()) or not real.is_file():
 		return f'"{rel}" is not a regular file inside the package'
-	limit = MAX_BYTES.get(Path(rel).suffix)
+	limit = MAX_BYTES.get(Path(rel).suffix.lower())
 	if limit is not None and real.stat().st_size > limit:
 		return f'"{rel}" is larger than {limit} bytes'
 	return None
@@ -682,6 +682,7 @@ def _self_test_sounds(pkg: Path, result) -> int:
 		("missing sound file", shot.replace("a.wav", "b.wav"), _wav(), "does not exist"),
 		("sound outside sounds/", shot.replace("sounds/a.wav", "scripts/a.wav"), _wav(), "sounds/ folder"),
 		("sound path leaves the package", shot.replace("sounds/a.wav", "sounds/../../a.wav"), _wav(), "files.door_open"),
+		("capital suffix", shot.replace("a.wav", "A.WAV"), _wav(), None),
 		("sound suffix", shot.replace("a.wav", "a.mp3"), _wav(), "must end in .wav"),
 		("unknown sound name", shot.replace("door_open", "horn"), _wav(), "unknown key"),
 		("short loop", loop, _wav(0.3), "0.30 s long"),
@@ -704,7 +705,7 @@ def _self_test_sounds(pkg: Path, result) -> int:
 		shutil.rmtree(pkg, ignore_errors=True)
 		shutil.copytree(DEFAULT_PACKAGE, pkg)
 		(pkg / "sounds").mkdir()
-		(pkg / "sounds" / "a.wav").write_bytes(data)
+		(pkg / "sounds" / ("A.WAV" if "A.WAV" in extra else "a.wav")).write_bytes(data)
 		for file, old, new in (("package.toml", 'format_version = "0.2"', 'format_version = "0.3"'), ("vehicle.toml", "[scripts]", extra + "[scripts]")):
 			text = (pkg / file).read_text(encoding="utf-8")
 			(pkg / file).write_text(text.replace(old, new, 1), encoding="utf-8")

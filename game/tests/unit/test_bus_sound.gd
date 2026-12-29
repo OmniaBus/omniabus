@@ -515,6 +515,41 @@ func test_broken_files_cost_only_their_own_sound() -> void:
 	assert_true(errors.contains("sound.engine.loops[1]") and errors.contains("sound.files.selector"), errors)
 
 
+func test_check_package_measures_the_loops_not_the_synthesized_engine() -> void:
+	# A synthesized engine this rough clips, but with recordings it is never heard.
+	var loud := "[sound.engine]\nvolume = %s\nclatter = 3.0\ngrowl = 3.0\nhum = 3.0\n"
+	var clips := func(extra: String, level: float) -> String:
+		var dir := _package(extra)
+		_record("low.wav", 200.0, 1.0, level)
+		return " ".join(Array(PackageCheck.run(dir).warnings).filter(func(w): return w.contains("clips")))
+	var loops := _loops([["low.wav", "rpm = 1200"]])
+	assert_true(clips.call(loud % "4.0", 0.1).contains("the engine clips"), "synthesized")
+	assert_eq(clips.call(loud % "1.0" + loops, 0.1), "", "quiet recording")
+	assert_true(clips.call(loud % "4.0" + loops, 0.9).contains("the loop at 1200 rpm clips"), "loud recording")
+	assert_true(clips.call(loops + _loops([["low.wav", 'rpm = 1200\nview = "inside"\nvolume = 4.0']]), 0.9).contains("1200 rpm in the cab clips"), "cab recording")
+
+
+func test_too_much_sound_is_refused_before_decoding() -> void:
+	var entries := []
+	for i in 24:
+		entries.append(["long.wav", "rpm = %d" % (600 + i)])
+	var dir := _package(_loops(entries) + '[sound.files]\nshift = "sounds/ok.wav"\n')
+	_record("long.wav", 200.0, 20.0)
+	_record("ok.wav", 300.0, 0.2)
+	var bytes := FileAccess.get_file_as_bytes(PKG.path_join("sounds/long.wav"))
+	assert_eq(VehicleSoundStream.sound_frames(bytes, true), RATE * 20)
+	assert_eq(VehicleSoundStream.sound_frames(bytes, false), 0, "too long for a single sound")
+	var pkg := BusPackage.new()
+	assert_eq(pkg.load(dir), OK)
+	var few := PackageSounds.load_all(pkg)
+	assert_true(few.has_engine() and few.problems.is_empty(), "46 MB fit: %s" % [few.problems])
+	var full := PackageSounds.new()
+	full._decoded = PackageSounds.MAX_DECODED_BYTES - RATE * 20 * 4 + 1
+	assert_true(full._load(pkg, "sounds/long.wav", true, "x").is_empty() and full.problems[0].contains("too long"), "one byte too much")
+	assert_true(not full._cache.values()[0].has("samples"), "refused from the header")
+	assert_true(not full._load(pkg, "sounds/ok.wav", false, "y").is_empty(), "a sound that fits still plays")
+
+
 func test_check_package_names_the_missing_rpm() -> void:
 	var dir := _package(_loops([["low.wav", "rpm = 600"]]))
 	_record("low.wav", 200.0)

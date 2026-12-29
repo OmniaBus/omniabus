@@ -110,6 +110,8 @@ void VehicleSoundStream::_bind_methods() {
 	ClassDB::bind_static_method("VehicleSoundStream", D_METHOD("is_loop_effect", "name"), &VehicleSoundStream::is_loop_effect);
 	ClassDB::bind_static_method("VehicleSoundStream", D_METHOD("decode_sound", "data", "loop"),
 			&VehicleSoundStream::decode_sound);
+	ClassDB::bind_static_method("VehicleSoundStream", D_METHOD("sound_frames", "data", "loop"),
+			&VehicleSoundStream::sound_frames);
 	ClassDB::bind_static_method("VehicleSoundStream", D_METHOD("to_wav", "samples", "mix_rate", "loop"),
 			&VehicleSoundStream::to_wav);
 }
@@ -211,6 +213,13 @@ bool VehicleSoundStream::is_loop_effect(const String &p_name) {
 Ref<AudioStreamWAV> VehicleSoundStream::to_wav(const PackedFloat32Array &p_samples, int64_t p_mix_rate, bool p_loop) {
 	return wav_stream(p_samples.ptr(), static_cast<std::size_t>(p_samples.size()),
 			static_cast<int>(std::clamp<int64_t>(p_mix_rate, 8000, 192000)), p_loop);
+}
+
+int64_t VehicleSoundStream::sound_frames(const PackedByteArray &p_data, bool p_loop) {
+	omnia::audio::SoundInfo info;
+	std::string error;
+	const bool ok = omnia::audio::probe_sound(p_data.ptr(), static_cast<std::size_t>(p_data.size()), p_loop, info, error);
+	return ok ? static_cast<int64_t>(info.frames) : 0;
 }
 
 Dictionary VehicleSoundStream::decode_sound(const PackedByteArray &p_data, bool p_loop) {

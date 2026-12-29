@@ -489,7 +489,10 @@ std::string sound_file(Section &s, const std::string &key, bool required) {
 		return path;
 	}
 	const toml::node *n = s.table()->get(key);
-	const std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : "";
+	std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : "";
+	for (char &c : ext) { // ".WAV" is as good, as in the archive rules
+		c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+	}
 	if (!is_safe_relative_path(path) || path.rfind("sounds/", 0) != 0) {
 		s.error(n, key, "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\"");
 	} else if (ext != ".wav") {

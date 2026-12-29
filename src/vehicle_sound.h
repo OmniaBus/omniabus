@@ -80,6 +80,8 @@ public:
 	// {"samples": PackedFloat32Array, "rate": Hz, "seam": step across the loop point (> 1.5 clicks; such a loop
 	// comes back crossfaded)} or {"error": String}. `loop` picks the length limits.
 	static Dictionary decode_sound(const PackedByteArray &p_data, bool p_loop);
+	// Length of a sound file from its header, without decoding it; 0 if decode_sound() refuses it.
+	static int64_t sound_frames(const PackedByteArray &p_data, bool p_loop);
 	// Samples as a 16-bit mono AudioStreamWAV, looping over the whole buffer if `loop`.
 	static Ref<AudioStreamWAV> to_wav(const PackedFloat32Array &p_samples, int64_t p_mix_rate, bool p_loop);
 

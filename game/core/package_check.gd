@@ -12,6 +12,8 @@ const EXIT_INVALID := 1
 const EXIT_USAGE := 2
 ## Nodes bus.gd needs in every model (wheels without axles.wheel_nodes).
 const REQUIRED_NODES: Array[String] = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]
+## Loudest sample x volume of an engine loop: from here the limiter (dsp.h soft_clip) flattens the peaks.
+const MAX_LOOP_LEVEL := 2.5
 const TICK := 1.0 / 120.0
 const GAME_EVENTS := [["route.changed", "38"], ["passenger.stop_request", true],
 	["service.doors_open", true], ["service.doors_close", true]]
@@ -172,8 +174,20 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 	for g in PackageSounds.rpm_gaps(cfg.loops, cfg.idle_rpm, cfg.governor_rpm):
 		r.warnings.append("vehicle.toml: sound.engine.loops: record the engine at about %d rpm too%s%s: the next loop is stretched more than %d times there"
 				% [g[0], " " + g[1] if g[1] else "", " in the cab" if g[2] == "inside" else "", int(PackageSounds.MAX_PITCH)])
+	for view in [[recordings.outside, ""], [recordings.inside, " in the cab"]]:
+		for l in view[0]:
+			# Before the voice's limiter, whose output never shows how far it is driven.
+			var level := 0.0
+			for x: float in l.samples:
+				level = maxf(level, absf(x))
+			if level * l.volume > MAX_LOOP_LEVEL:
+				r.warnings.append("vehicle.toml: sound.engine.loops: the loop at %d rpm%s clips: lower its volume or engine.volume (%.2f)"
+						% [l.rpm, view[1], cfg.engine_volume])
+	# With recorded loops only turbo, compressor and drivetrain are left of the synthesized voice.
+	var voice := BusSound.voice_config(cfg, cfg)
+	voice.recorded = recordings.has_engine()
 	var stream := VehicleSoundStream.new()
-	stream.configure("engine", BusSound.voice_config(cfg, cfg))
+	stream.configure("engine", voice)
 	var params := PackedFloat32Array()
 	for state in [[cfg.idle_rpm, 0.3], [cfg.governor_rpm, 1.0], [cfg.governor_rpm, 0.0]]:
 		for i in 60:  # 0.5 s per state at 120 Hz
@@ -186,7 +200,8 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 			return
 		peak = maxf(peak, absf(x))
 	if peak >= 0.999:
-		r.warnings.append("sound: the engine clips at full load: lower engine.volume (%.2f), clatter, growl, hum, drivetrain.volume or whine" % cfg.engine_volume)
+		r.warnings.append("sound: the engine clips at full load: lower " + ("engine.turbo, engine.compressor, drivetrain.volume or whine"
+				if voice.recorded else "engine.volume (%.2f), clatter, growl, hum, drivetrain.volume or whine" % cfg.engine_volume))
 
 
 static func _inputs(host: VehicleScriptHost, pkg: BusPackage, speed: float) -> void:
