@@ -6,7 +6,7 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-engine-godot-4-with-jolt.md) | Engine: Godot 4 with Jolt | Accepted |
-| [0002](0002-languages-gdscript-cpp-no-csharp.md) | Languages: GDScript + C++ (GDExtension), no C# | Accepted |
+| [0002](0002-languages-gdscript-cpp-no-csharp.md) | Languages: GDScript + C++ (GDExtension), no C# | Accepted, amended by 0020 |
 | [0003](0003-sandboxed-lua-for-vehicle-scripts.md) | Sandboxed Lua for vehicle scripts | Accepted |
 | [0004](0004-single-world-map-with-overlay.md) | Single world map with base layer + overlay | Accepted |
 | [0005](0005-decentralised-mod-index.md) | Decentralised mods with a central mod index | Accepted |
@@ -24,4 +24,4 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0017](0017-on-demand-tiles-and-line-catalogue.md) | On-demand tiles (Worker + build jobs) and a worldwide line catalogue | Accepted, §2/§4/§5 superseded by 0019 |
 | [0018](0018-unified-ground-surface.md) | One ground surface: a constrained ground mesh, built on smooth road profiles | Accepted |
 | [0019](0019-dumb-client-all-world-data-from-the-cdn.md) | Dumb client: all world data from the CDN (one global tile index, build areas) | Accepted |
-| [0020](0020-stops-and-passenger-service.md) | Stops and passenger service (phase 1: serve one line) | Proposed |
+| [0020](0020-stops-and-passenger-service.md) | Stops and passenger service (phase 1: serve one line) | Accepted |

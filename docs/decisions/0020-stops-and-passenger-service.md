@@ -1,9 +1,9 @@
 # ADR 0020: Stops and passenger service (phase 1: serve one line)
 
-- **Status:** Proposed (draft for the maintainer; nothing here is decided yet)
-- **Date:** 2026-12-29
+- **Status:** Accepted (2026-12-29, by the maintainer, with the decisions at the end)
+- **Date:** 2026-12-29 (proposed and accepted)
 - **Amends:** ADR 0002 until phase 3 — the phase-1 passenger simulation is GDScript, not C++
-  (§2); ADR 0002's README status gets "amended by 0020" on acceptance.
+  (§2).
 - **Builds on:** 0013 (bus packages, Lua API 0), 0014 (placed
   objects: `bus_stop.pole`, `bus_stop.shelter`), 0017 §1 (line catalogue), 0019 (the game
   decides nothing about the world; per-tile routes and stops, §4.8; start at a variant's
@@ -64,8 +64,11 @@ default package and bus-linz-ag (new release) handle them; a package without a h
 them, and Einfach then shows the door key as a hint.
 
 **Boarding/alighting** only through open (`door_position` ≥ 0.9) platform-side doors, ~1.5 s per
-passenger and door (2.5 s at a front door with ticket check); boarding doors = regional rule
-(Q5); kneeling −10 %.
+passenger and door; kneeling −10 %. **Boarding doors are a regional rule** (decision 5), kept
+with the regional styles (`region_keys` of the tile, most specific first; built into the game
+like `object_styles.gd` until the `world` repo exists): `at.ooe.linz` = **all doors** for boarding
+and alighting; the builtin default is also all doors. A region with front-door boarding gets a
+ticket check there (2.5 s per passenger at that door) — not Linz.
 
 **Stop request from inside:** if someone on board alights at the next stop,
 `passenger.stop_request` fires at a random moment 5–40 s after departure, but no later than when
@@ -136,13 +139,16 @@ delay, which is the natural feedback for a poor stop.
 
 ### 3. Timetable data: where it comes from (ADR 0019)
 
-Run times depend on the world (speed limits, curves, junctions), so **the importer
-computes them**. The game only reads them.
+Run times depend on the world (speed limits, curves, junctions), so the importer computes them
+— **in the line catalogue job** (`publish-catalogue`, weekly, which already computes `climb_m`
+from OSM + DEM), **not in the tile build** (decision 2). The game only reads them. Timetables,
+run times and stop weights never go into tiles; the tile build only carries stop geometry
+(stop/platform/side per relation, WP-S1), which belongs to the road geometry (ADR 0019 §4.8).
 
 **Phase 1.** Additive optional fields on each catalogue variant (format stays 0.1, like
 `climb_m`):
 - `stop_m: [int]`: distance along the route per stop;
-- `run_s: [int]`: scheduled cumulative departure offset per stop. The importer computes it
+- `run_s: [int]`: scheduled cumulative departure offset per stop. The catalogue job computes it
   from OSM `maxspeed`, or from `AT:urban`-style defaults, capped at 50 km/h in town. It
   applies a curve limit of 1.6 m/s², a time per signalised junction and a dwell of 20 s.
 - `stop_weight: [float]`: a demand weight per variant stop, for example from building floor
@@ -152,7 +158,8 @@ The first departure is the game time at start, rounded up to the next full minut
 variant has no `run_s`, the run is "ohne Fahrplan": nothing is scored and no deviation is
 shown. The game does not invent times.
 
-**Later: GTFS.** There is an open static GTFS for Linz AG Linien (and OÖVV and the other
+**Later: GTFS** (phase 2, decision 3: only after the full licence text has been checked; the
+account does not exist yet, and nothing in phase 1 depends on it). There is an open static GTFS for Linz AG Linien (and OÖVV and the other
 associations) from **Mobilitätsverbünde Österreich (MVO)**, data.mobilitaetsverbuende.at:
 - **Registration is required:** an account, the licence accepted by hand, an OIDC token for
   the API, one file per timetable year, updated at irregular intervals.
@@ -184,12 +191,14 @@ they make sense.
 | Doors outside a zone | allowed | counted | counted ×2 |
 | Bedarfshalt | demand only, missing one is not scored | demand only, −10 per missed | demand only, −20 per missed |
 | Schedule | shown, not scored | scored | scored, early departure penalised ×2 |
-| Boarding speed | ×2 | ×1 | ×1, ticket check at the front door |
+| Boarding speed | ×2 | ×1 | ×1, ticket check at the front door where the region boards at the front only (not Linz) |
 | Comfort score | off | on | on, stricter |
 
 ### 5. Later phases
 
-- **2:** GTFS times (§3), tickets and fares at the front door (selling, checking), voice
+- **2:** GTFS times (§3), tickets and fares following the regional boarding rule (front-door
+  selling/checking only in front-boarding regions; in all-door regions such as Linz, tickets are
+  not tied to the front door — e.g. validation and spot checks), voice
   announcements, passenger mood (comfort, crowding, delay feeds complaints and score),
   line 33.
 - **3:** duties and blocks (Umläufe, several trips, layover and turning at the terminus,
@@ -203,10 +212,11 @@ Interfaces (signal names, script inputs/events, `door_portal`, catalogue/tile fi
 in this ADR first, so the three packages only meet there.
 
 **WP-S1, importer (repo `importer`, independent):**
-- the catalogue scan learns way `maxspeed`/`highway` and `traffic_signals` nodes on route ways
+- in the **line catalogue job** (`catalogue` code + `publish-catalogue.yml`, not the tile build):
+  the catalogue scan learns way `maxspeed`/`highway` and `traffic_signals` nodes on route ways
   (today it keeps no way tags), then emits `stop_m` and `run_s`; `stop_weight` (needs
   buildings/POIs) comes later — the game uses equal weights until then;
-- tile `routes` pieces gain optional `stops: [[stop key, platform osm_id | 0, side]]`, per
+- in the **tile build** (stop geometry only, no times): tile `routes` pieces gain optional `stops: [[stop key, platform osm_id | 0, side]]`, per
   relation, because one stop node serves both directions (e.g. on line 38). `stop key` = the
   catalogue's key (stop position, else the platform — negative for ways — for platform-only
   stops); `side` = `"right"|"left"` of the travel direction, always given. The pairing is done
@@ -266,24 +276,16 @@ comes down.
 - Generated times may feel unfair → tune by driving line 38; Einfach does not score.
 - Foot sliding / clipping at the door; licence check for every asset pack; MVO licence is not CC.
 
-## Questions for the maintainer
+## Decisions of the maintainer (2026-12-29)
 
-1. **Default level and Bedarfshalt.** Should "Normal" be the default, with demand stops
-   (Bedarfshalt) and the schedule scored?
-   *Recommendation: yes. Einfach keeps demand stops but scores nothing.*
-2. **Phase-1 timetable.** Should the importer generate run times (from maxspeed, curves and
-   dwell) into the catalogue, and should a variant without them run "ohne Fahrplan"?
-   *Recommendation: yes. The alternative, the game's 5.5 m/s estimate, breaks ADR 0019.*
-3. **GTFS.** Will you create an MVO account and accept the "Datenlizenz Mobilitätsverbünde
-   Österreich" (CC BY-like, with extra use bans) for phase 2, with the token as an importer
-   CI secret?
-   *Recommendation: yes. It is the only openly licensed Linz AG timetable source we found, and
-   it allows redistribution.*
-4. **Passenger look.** Somewhat realistic low-poly people (MakeHuman CC0 bodies + Quaternius
-   CC0 clips, VAT), or a stylised look?
-   *Recommendation: MakeHuman + Quaternius. It matches the realistic city, and the cost is
-   the same.*
-5. **Boarding in Linz.** Do Linz AG buses board at all doors, or at the front only (ticket
-   check)?
-   *Recommendation: make it a regional rule (`at.ooe.linz` style). Default "all doors, any
-   door to alight" until you confirm.*
+1. **Default level:** "Normal" is the default, with demand stops (Bedarfshalt) and the schedule
+   scored; Einfach keeps demand stops but scores nothing. (As recommended.)
+2. **Phase-1 run times:** yes, generated by the importer — by the job that builds the **line
+   catalogue** (`publish-catalogue`, weekly), **not** by the tile build. A variant without
+   `run_s` runs "ohne Fahrplan".
+3. **GTFS via MVO:** yes, later (phase 2), and only after the full licence text has been checked.
+   The account does not exist yet; nothing in phase 1 depends on it.
+4. **Passenger look:** realistic, simple figures — MakeHuman CC0 bodies + Quaternius CC0 clips,
+   VAT. (As recommended.)
+5. **Boarding in Linz:** at **all doors**. Kept as a regional rule; `at.ooe.linz` = all doors.
+   Front-door ticket checks (Realistisch, phase-2 fares) apply only in front-boarding regions.
