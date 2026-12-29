@@ -60,7 +60,6 @@ var structures: StructureLayer  # bridges and tunnels of all tiles
 var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part rail.bin)
 ## Traffic-light controllers of all tiles (world/objects/traffic_signals.gd).
 var signals: TrafficSignals
-var _object_stops := {}  # OSM id of a stop -> feet of its poles (scene frame) from the tiles' placed objects
 var _lamps := PackedFloat32Array()  # lamp records of all tiles in the scene frame
 var _lamp_tiles := 0  # tiles with lamps
 var _tile_lamps := {}  # tile id -> its lamp records in the scene frame
@@ -736,9 +735,10 @@ func _load_objects(id: String, meta: Dictionary, node: Node3D) -> void:
 	var keys: Variant = meta.get("region_keys", [])
 	var layer := ObjectLayer.create(objects, keys if keys is Array else [], id, signals)
 	node.add_child(layer)
+	var poles := {}
 	for osm: int in layer.linked_stops:
-		_object_stops[osm] = layer.linked_stops[osm].map(func(foot: Vector3) -> Vector3: return node.transform * foot)
-	_tile_object_stops[id] = layer.linked_stops.keys()
+		poles[osm] = layer.linked_stops[osm].map(func(foot: Vector3) -> Vector3: return node.transform * foot)
+	_tile_object_stops[id] = poles
 
 
 ## Axis-aligned x/z rectangle of the tile's bounds moved by `xf` (the ground mask needs world x/z).
@@ -1998,7 +1998,7 @@ func _build_stops() -> void:
 	var poles := _stop_pole_positions()
 	for i in tile.stops.size():
 		var stop: Dictionary = tile.stops[i]
-		if _object_stops.has(int(stop.get("osm_id", -1))):
+		if not stop_poles(int(stop.get("osm_id", -1))).is_empty():
 			continue  # the tile places a real stop pole
 		if str(stop.get("role", "stop")) == "platform":
 			continue  # a platform (way or area) is no pole position
@@ -2131,7 +2131,7 @@ const KEEP_RING := 2  # tiles stay loaded within the 5×5 around the bus and the
 var streaming := false
 var _street_lights: Node3D
 var _scene_tiles := {}  # tile id -> Tile node: the loaded scene set (§4.6)
-var _tile_object_stops := {}  # tile id -> OSM ids of its stop poles from objects.bin
+var _tile_object_stops := {}  # tile id -> {OSM id of a stop: feet of its poles in objects.bin (scene frame)}
 var _stream_t := 0.0
 var _bus_tile := Vector2i(-1, -1)
 var _focus_tile := Vector2i(-1, -1)
@@ -2219,7 +2219,10 @@ static func drive_stop_ids(start: Dictionary) -> Array:
 
 ## Feet of the poles the loaded tiles place for stop `osm_id` (scene frame).
 func stop_poles(osm_id: int) -> Array:
-	return _object_stops.get(osm_id, [])
+	var out := []
+	for id: String in _tile_object_stops:
+		out.append_array(_tile_object_stops[id].get(osm_id, []))
+	return out
 
 
 ## Counts the session as driven for the line page ("schon gefahren", ADR 0019 §6) once
@@ -2409,8 +2412,6 @@ func _unload_tile(id: String) -> void:
 		structures.unregister_tile(node)
 	if signals:
 		signals.remove_tile(id)
-	for osm: Variant in _tile_object_stops.get(id, []):
-		_object_stops.erase(osm)
 	_tile_object_stops.erase(id)
 	_drop_tile_lamps(id)
 	node.queue_free()

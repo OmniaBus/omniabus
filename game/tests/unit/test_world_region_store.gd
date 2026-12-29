@@ -90,6 +90,27 @@ func test_variants_stitch_across_tiles() -> void:
 		assert_true(d0 < 80.0, "first stop near the route (%.1f m)" % d0)
 
 
+func test_stop_links_of_all_pieces() -> void:
+	var route := {"stop_links": {}}
+	WorldRegion._append_stop_links(route, [[-101, 7, "right"], [102, 0, "left"], [103, 0, "up"], [104, 0], "x", [NAN, 0, "left"]])
+	WorldRegion._append_stop_links(route, null)
+	WorldRegion._append_stop_links(route, [[105, 9.0, "right"]])
+	assert_eq(route.stop_links, {-101: [7, "right"], 102: [0, "left"], 105: [9, "right"]})
+	if info.is_empty():
+		return
+	var v := _variant(info.line.variants[0])
+	var r := WorldRegion.from_store(sync.store(), info.tiles.ring, v, country.stops)
+	var n := 0
+	for t: String in info.tiles.ring:
+		for rp: Dictionary in r.meta(t).get("routes", []):
+			if int(rp.osm_relation) == int(v.relation):
+				rp["stops"] = [[1000 + n, 0, "left"]]
+				n += 1
+	var links: Dictionary = r.view(_first_stop_tile(v)).routes[0].stop_links
+	assert_true(n >= 2)
+	assert_eq(links.size(), n, "one from every piece")
+
+
 func test_route_stays_open_at_an_unloaded_tile() -> void:
 	if info.is_empty():
 		return

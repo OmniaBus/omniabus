@@ -19,6 +19,7 @@ const WRONG_SIDE := 15.0  # m: a pass with the pole on its left counts as this m
 const SHORT := 150.0  # m (+ share) a place on an open route may fall short of the expected distance
 const SHORT_SHARE := 0.15
 const BLOCK := 16  # segments
+const FIRST_PASS := 10.0  # m: both lanes of the first stop's street are this close: the line starts on the earlier
 const LOST := 40.0  # m beside the route: search all of it again
 
 var length := 0.0
@@ -249,6 +250,10 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 		if open_end and near[i].x > length - 0.5 and d > OPEN_END_REACH:
 			continue
 		out.append(near[i])
+	if first:  # one answer, whatever the other stops say: the bus is placed by it before they are known
+		for c in out:
+			if c.y <= least + FIRST_PASS:
+				return [c]
 	return out
 
 

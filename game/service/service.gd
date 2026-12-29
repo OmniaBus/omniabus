@@ -9,7 +9,7 @@ extends Node
 ## The visuals and the HUD listen to the signals. Durations count from the signal (see
 ## PassengerExchange); nothing that listens may influence the timing.
 
-signal next_stop_changed(i: int)  ## the stop to head for, stop_count() once the run is over
+signal next_stop_changed(i: int)  ## the stop to head for, stop_count() at the end of a complete run
 signal waiting_changed(i: int, n: int)
 signal stop_served(i: int, dev_s: float)  ## doors open at the stop; deviation now (NAN: no timetable)
 signal stop_missed(i: int)
@@ -56,6 +56,8 @@ var _stop_table: Array = []
 var _areas := {}  # stop index -> {position, heading}
 var _boarding := {}  # stop index -> BoardingRules rule of its region
 var _bound := PackedFloat32Array()
+var _bound_to := []  # [route points, end] the stops were last placed on
+var _seen_tiles := {}  # tile id -> true: loaded at some binding so far
 var _exchange: PassengerExchange
 var _request := StopRequest.new()
 var _rng := RandomNumberGenerator.new()
@@ -267,6 +269,8 @@ func _on_served(i: int) -> void:
 	e.demanded = flow.demanded(i)
 	if stops.is_last(i):
 		e.deviation = timetable.deviation(i, now)
+		flow.terminate(i)
+		waiting_changed.emit(i, flow.waiting(i))
 	if stops.data_issues.has(i):
 		push_warning("service: stop %d %s: %s" % [i, stop_name(i), stops.data_issues[i]])
 	_exchange.begin(i)
@@ -308,7 +312,9 @@ func _run_exchange(delta: float, open: Array) -> void:
 	_exchange.update(delta, usable)
 	if _exchange.finished and stops.is_last(i):
 		_close_stop(i)
-		_finish(true)
+		if _rules.auto_doors and _bus.has_method("request_doors"):
+			_bus.request_doors(false)
+		stops.end_run()  # → _on_next → _finish
 
 
 func _count_openings() -> void:
@@ -402,6 +408,14 @@ func _bind_stops() -> void:
 		return
 	var route: Dictionary = routes[0]
 	var first := track.is_empty()
+	# Tiles that left, or came without a longer route, change nothing: skip the search (long lines: ms).
+	var tiles: Array = _world.region.manifest.tiles.keys()
+	var ends := [route.points.size(), str(route.get("end", "end"))]
+	if not first and ends == _bound_to and tiles.all(func(id: String) -> bool: return _seen_tiles.has(id)):
+		return
+	_bound_to = ends
+	for id: String in tiles:
+		_seen_tiles[id] = true
 	track.set_route(route)
 	var links: Dictionary = route.get("stop_links", {})
 	var found: Array = _world.region.variant_stop_indices(_world.anchor, _world.tile.stops)
@@ -434,8 +448,9 @@ func _bind_stops() -> void:
 		_bound[i] = m[k]
 		if not is_nan(m[k]):
 			after = m[k]
-	for i: int in moved:  # once the neighbours have their places too
-		_locate(i, _world.tile.stops[found[i]], links)
+	for i in range(from, found.size()):  # once the neighbours have their places too
+		if found[i] >= 0 and not is_nan(_bound[i]):
+			_locate(i, _world.tile.stops[found[i]], links, i in moved)
 	if first and not is_nan(_bound[0]):
 		track.start_at(_bound[0])
 	stops.bind(_bound, str(route.get("end", "end")) == "end")
@@ -468,23 +483,31 @@ func _platform(i: int, stop: Dictionary, links: Dictionary) -> Array:
 
 
 ## Side, boarding rule and waiting area of stop `i`, just placed. The poles come with the tile's
-## objects, which are in the scene before the route grows into the tile.
-func _locate(i: int, stop: Dictionary, links: Dictionary) -> void:
-	stops.sides[i] = _side(i, stop, links)
+## objects, which are in the scene before the route grows into the tile. The pole or platform may
+## stand in a later tile than the stop, so this runs again; without `moved` it only ever improves
+## the place (that tile may have left again).
+func _locate(i: int, stop: Dictionary, links: Dictionary, moved: bool) -> void:
+	var side := _side(i, stop, links)
+	moved = moved or side != stops.sides[i]
+	stops.sides[i] = side
 	var keys: Variant = _world.region.meta(stop.tile).get("region_keys", [])
 	_boarding[i] = BoardingRules.rule(keys if keys is Array else [])
 	var lane := track.at(_bound[i])
 	var out: Vector3 = lane.right if stops.sides[i] == "right" else -lane.right
 	var area: Vector3 = lane.position + out * FALLBACK_SIDE
-	stops.pole_m[i] = NAN
 	var pole := _nearest_beside(i, _world.stop_poles(int(stop.osm_id)))
 	if not pole.is_empty():
 		stops.pole_m[i] = pole.m
 		area = pole.position
+	elif not moved and not is_nan(stops.pole_m[i]):
+		return
 	else:
+		stops.pole_m[i] = NAN
 		var platform := _nearest_beside(i, _platform(i, stop, links))
 		if not platform.is_empty():
 			area = platform.position
+		elif not moved:
+			return
 	lane = track.at(stops.pole_m[i]) if not pole.is_empty() else lane
 	var to_road: Vector3 = lane.position - area
 	_areas[i] = {"position": area, "heading": atan2(-to_road.x, -to_road.z)}

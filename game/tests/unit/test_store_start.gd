@@ -79,6 +79,17 @@ func test_front_door_at_the_first_stop() -> void:
 	assert_near(pose.zone_end, 12.2, 0.02, "door at 11.2 m + 1 m")
 
 
+func test_start_on_a_street_the_line_uses_both_ways() -> void:
+	for deg in range(0, 360, 9):
+		var d := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(deg))
+		var pts := [d * 0.0, d * 1000.0].map(func(p: Vector3) -> Array: return [p.x, p.y, p.z])
+		var route := {"points": pts + [[pts[1][0] + 1.0, 0.0, pts[1][2] + 1.0], pts[0]], "lane_offsets": [1.6, 1.6, 1.6, 1.6]}
+		for beside: float in [-3.0, 0.0, 3.0]:
+			var stop := d * 20.0 + d.cross(Vector3.UP) * beside
+			var pose := StoreStart.pose_at_stop(route, stop, -5.2, 6.0)
+			assert_true((Vector3.FORWARD.rotated(Vector3.UP, pose.heading)).dot(d) > 0.9, "%d deg, %.0f m beside: outbound" % [deg, beside])
+
+
 func test_line_start_downloads_and_places_the_bus() -> void:
 	if info.is_empty():
 		print("  (OMNIABUS_CDN_FIXTURE not set: skipped)")

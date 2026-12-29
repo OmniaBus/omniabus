@@ -104,6 +104,12 @@ func _load(loaded: int, n: int) -> void:
 	world.region.found = range(n).map(func(i: int) -> int: return i if i < loaded else -1)
 
 
+## Another tile joined (poles, links and routes changed by the test came with it).
+func _tile_joins() -> void:
+	world.region.manifest.tiles["t%d" % world.region.manifest.tiles.size()] = {}
+	world.route_changed.emit()
+
+
 ## The front door at stop `i` plus `past` metres.
 func _place(i: int, past := 0.0) -> void:
 	bus.position = Vector3(LANE, 0.0, -20.0 - 300.0 * i - past + 5.2)
@@ -146,7 +152,8 @@ func test_a_whole_run() -> void:
 	bus.open = true
 	_wait(20.0)
 	assert_eq(events, [["served", 0], ["done", 0], ["next", 1], ["served", 1], ["done", 1], ["next", 2], ["served", 2],
-		["done", 2], ["finished"]])
+		["done", 2], ["next", 3], ["finished"]])
+	assert_eq([service.at_stop, service.next_stop], [-1, 3])
 	var r := service.report
 	assert_true(r.complete and r.timetable)
 	assert_eq(r.stops.map(func(s: Dictionary) -> Array: return [s.boarded, s.alighted]), [[3, 0], [1, 1], [0, 3]])
@@ -181,6 +188,20 @@ func test_passing_the_last_stop_ends_the_run() -> void:
 	assert_true(service.finished)
 	service.abort()
 	assert_eq(events.count(["finished"]), 1)
+
+
+func test_last_stop_missing_in_the_map_data() -> void:
+	_start(3, PackedInt32Array())
+	world.region.found[2] = -1
+	service.stops.states[2] = StopService.State.UNAVAILABLE
+	service.flow._aboard[1] = 1
+	service.flow._aboard[2] = 3
+	service.flow.total = 4
+	service.flow._waiting[1] = [2]
+	_drive(1)
+	bus.open = true
+	_wait(20.0)
+	assert_eq([service.aboard(), service.finished, service.waiting(1)], [0, true, 0], "everybody gets off, nobody boards")
 
 
 func test_abort() -> void:
@@ -246,6 +267,11 @@ func test_automatic_doors_on_easy() -> void:
 	_drive(1)
 	_wait(2.0)
 	assert_false(["doors", true] in bus.log, "nobody wants this stop")
+	_drive(2)
+	_wait(15.0)
+	assert_true(service.finished)
+	assert_eq(bus.log.filter(func(e: Array) -> bool: return e[0] == "doors"), [["doors", true], ["doors", false]],
+		"closed again at the last stop")
 
 
 func test_level_changed_on_the_way() -> void:
@@ -301,7 +327,8 @@ func test_waiting_area() -> void:
 	assert_eq(service._boarding[0], BoardingRules.ALL)
 	world.poles = {101: [Vector3(-6.0, 0.0, -320.0), Vector3(6.5, 0.0, -322.0)]}
 	service._bound.fill(NAN)
-	service._bind_stops()
+	_tile_joins()
+	_wait(0.05)
 	assert_vec_near(service.waiting_area(1).position, Vector3(6.5, 0.0, -322.0), 1e-3, "the pole on the right side")
 	assert_near(service.stops.pole_m[1], 322.0, 1e-3)
 	assert_true(is_nan(service.stops.pole_m[0]), "no pole")
@@ -309,9 +336,32 @@ func test_waiting_area() -> void:
 	world.tile.stops.append({"osm_id": 555, "name": "", "tile": "a", "position": [-4.0, 0.0, -621.0]})
 	world.tile.routes[0].stop_links = {102: [-555, "left"]}
 	service._bound.fill(NAN)
-	service._bind_stops()
+	_tile_joins()
+	_wait(0.05)
 	assert_eq(service.stops.sides[2], "left")
 	assert_vec_near(service.waiting_area(2).position, Vector3(-4.0, 0.0, -621.0), 1e-3)
+
+
+func test_pole_and_side_from_a_later_tile() -> void:
+	_start(3, PackedInt32Array())
+	assert_true(is_nan(service.stops.pole_m[1]))
+	world.poles[101] = [Vector3(LANE + 3.0, 0.0, -310.0)]
+	_tile_joins()
+	_wait(0.05)
+	assert_near(service.stops.pole_m[1], 310.0, 0.1)
+	assert_near(service.waiting_area(1).position.z, -310.0, 0.1)
+	world.poles.clear()
+	world.tile.routes[0].stop_links = {102: [0, "left"]}
+	_tile_joins()
+	_wait(0.05)
+	assert_near(service.stops.pole_m[1], 310.0, 0.1, "its tile left: the stop keeps the place")
+	assert_eq(service.stops.sides[2], "left")
+	assert_near(service.waiting_area(2).position.x, LANE - 3.0, 0.1)
+	world.tile.routes[0].stop_links = {102: [0, "right"]}
+	world.region.manifest.tiles.erase("t0")
+	world.route_changed.emit()
+	_wait(0.05)
+	assert_eq(service.stops.sides[2], "left", "nothing new was loaded: not even looked at")
 
 
 func test_only_the_stops_own_pole_counts() -> void:
@@ -320,14 +370,16 @@ func test_only_the_stops_own_pole_counts() -> void:
 		101: [Vector3(-3.0, 0.0, -318.0)],  # the opposite direction's
 		102: [Vector3(6.5, 0.0, -605.0)]}
 	service._bound.fill(NAN)
-	service._bind_stops()
+	_tile_joins()
+	_wait(0.05)
 	assert_true(is_nan(service.stops.pole_m[0]) and is_nan(service.stops.pole_m[1]))
 	assert_near(service.stops.pole_m[2], 605.0, 1e-3)
 	# A pole nearer to the stop before is not this stop's.
 	world.tile.stops[2].position = [0.0, 0.0, -340.0]
 	world.poles = {102: [Vector3(6.5, 0.0, -325.0)]}
 	service._bound.fill(NAN)
-	service._bind_stops()
+	_tile_joins()
+	_wait(0.05)
 	assert_true(is_nan(service.stops.pole_m[2]))
 
 
@@ -335,7 +387,8 @@ func test_serving_at_a_pole_before_the_stop_point() -> void:
 	_start()
 	world.poles = {101: [Vector3(6.5, 0.0, -304.5)]}
 	service._bound.fill(NAN)
-	service._bind_stops()
+	_tile_joins()
+	_wait(0.05)
 	_drive(1, -15.5)
 	bus.open = true
 	_wait(1.0)

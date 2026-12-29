@@ -174,6 +174,13 @@ func is_last(i: int) -> bool:
 	return true
 
 
+## The run ends at the stop just served: everyone is through at the last one.
+func end_run() -> void:
+	at_stop = -1
+	next = count()
+	next_changed.emit(next)
+
+
 func _given_up_at(i: int) -> float:
 	var end := zone_of(i).y + MISS_MARGIN
 	var after := _neighbour(i, 1)
