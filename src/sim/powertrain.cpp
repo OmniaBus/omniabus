@@ -43,7 +43,7 @@ double Powertrain::full_load_torque(double rpm) const {
 	return 0.0;
 }
 
-double Powertrain::engine_torque_at(double throttle, double omega) const {
+double Powertrain::fuel_at(double throttle, double omega) const {
 	const EngineParams &e = p_.engine;
 	const double rpm = omega / RPM_TO_RAD;
 	const double full = full_load_torque(rpm);
@@ -57,6 +57,26 @@ double Powertrain::engine_torque_at(double throttle, double omega) const {
 	if (rpm > e.governor_rpm) {
 		fuel = 0.0;
 	}
+	return fuel;
+}
+
+double Powertrain::turbine_rpm(double axle_omega) const {
+	return axle_omega * total_ratio() / RPM_TO_RAD;
+}
+
+double Powertrain::peak_torque() const {
+	double m = 0.0;
+	for (const auto &pt : p_.engine.full_load) {
+		m = std::max(m, pt.second);
+	}
+	return m;
+}
+
+double Powertrain::engine_torque_at(double throttle, double omega) const {
+	const EngineParams &e = p_.engine;
+	const double rpm = omega / RPM_TO_RAD;
+	const double full = full_load_torque(rpm);
+	const double fuel = fuel_at(throttle, omega);
 	const double drag = e.drag_torque_base + e.drag_torque_per_rpm * std::max(rpm, 0.0);
 	return fuel * full - (1.0 - fuel) * drag;
 }
@@ -73,17 +93,21 @@ double Powertrain::axle_torque(double throttle, double axle_omega) {
 
 	const double ratio = total_ratio();
 	engine_torque_ = engine_torque_at(throttle_, engine_omega_);
+	fuel_ = fuel_at(throttle_, engine_omega_);
+	pedal_ = engine_omega_ / RPM_TO_RAD > p_.engine.governor_rpm ? 0.0 : throttle_;
 
 	if (gear_ == 0) {
 		pump_torque_ = 0.0;
 		speed_ratio_ = 0.0;
+		axle_torque_ = 0.0;
 		return 0.0;
 	}
 
 	if (lockup_) {
 		pump_torque_ = engine_torque_;
 		speed_ratio_ = 1.0;
-		return engine_torque_ * ratio * g.efficiency;
+		axle_torque_ = engine_torque_ * ratio * g.efficiency;
+		return axle_torque_;
 	}
 
 	const double we = engine_omega_;
@@ -97,7 +121,8 @@ double Powertrain::axle_torque(double throttle, double axle_omega) {
 		torque_ratio = c.stall_torque_ratio -
 				(c.stall_torque_ratio - 1.0) * sr / c.coupling_speed_ratio;
 	}
-	return pump_torque_ * torque_ratio * ratio * g.efficiency;
+	axle_torque_ = pump_torque_ * torque_ratio * ratio * g.efficiency;
+	return axle_torque_;
 }
 
 double Powertrain::axle_inertia() const {

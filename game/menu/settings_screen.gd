@@ -79,7 +79,11 @@ func _build() -> void:
 	_build_time(_pages.time)
 	_build_service(_pages.service)
 	_build_world(_pages.world)
-	_slider(_pages.audio, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
+	var percent := func(v): return "%d %%" % roundi(v * 100)
+	_slider(_pages.audio, "master_volume", "Gesamtlautstärke", 0.0, 1.0, 0.05, percent)
+	_slider(_pages.audio, "engine_volume", "Motor", 0.0, 1.0, 0.05, percent)
+	_slider(_pages.audio, "surroundings_volume", "Umgebung", 0.0, 1.0, 0.05, percent)
+	_slider(_pages.audio, "signals_volume", "Signale", 0.0, 1.0, 0.05, percent)
 	if _pages.has("mods"):
 		_build_mods(_pages.mods)
 

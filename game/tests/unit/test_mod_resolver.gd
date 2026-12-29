@@ -124,7 +124,8 @@ func test_explicit_choice_of_a_withdrawn_or_incompatible_version() -> void:
 func test_compatible() -> void:
 	assert_true(ModResolver.compatible(v(), GAME))
 	assert_true(ModResolver.compatible(v({}, { "format_version": "0.2" }), GAME))
-	assert_false(ModResolver.compatible(v({}, { "format_version": "0.3" }), GAME))
+	assert_true(ModResolver.compatible(v({}, { "format_version": "0.3" }), GAME))
+	assert_false(ModResolver.compatible(v({}, { "format_version": "0.4" }), GAME))
 	assert_false(ModResolver.compatible(v({}, { "kind": "tram" }), GAME))
 	assert_false(ModResolver.compatible(v({}, { "game_version": "<0.1" }), GAME))
 

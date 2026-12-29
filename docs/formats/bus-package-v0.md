@@ -1,4 +1,4 @@
-# Bus package format v0 (`format_version` "0.1", "0.2")
+# Bus package format v0 (`format_version` "0.1", "0.2", "0.3")
 
 > **Status: accepted** (ADR 0013, 2026-12-03). v0 is experimental:
 > breaking changes are allowed until the MVP; every change bumps `format_version`.
@@ -10,6 +10,10 @@
 > New in game 0.2.0, for both versions (ADR 0020): the door interlock, the inputs
 > `route.next_stop`, `route.next_stop_index`, `route.at_stop` and the events
 > `service.doors_open`, `service.doors_close`.
+>
+> **0.3** (game 0.3.0) = 0.2 + the optional table `[sound]`. The game loads 0.1 to 0.3; older
+> packages keep working unchanged and get the default sound (every bus sounds, `[sound]` only
+> places and weights it). Packages that use `[sound]` should say `game_version = ">=0.3"`.
 
 A bus package is a directory (later also a zip archive) that the game loads **at runtime**,
 without recompiling anything (ADR 0003). It holds:
@@ -21,7 +25,7 @@ without recompiling anything (ADR 0003). It holds:
 | `model.glb` | no | glTF 2.0 binary; moving parts are separate named nodes (see *Model node names*). Loaded at runtime (no import step). Without a model the game shows its built-in Linz city bus model. |
 | `scripts/*.lua` | no | Vehicle scripts, sandboxed (see *Scripts*). |
 | `textures/` | no | Extra textures referenced by the glTF file. |
-| `sounds/` | no | Reserved for a later version. |
+| `sounds/` | no | Reserved for sound files in a later version (format 0.3 sounds are synthesized by the game). |
 | `LICENSE`, `README.md` | recommended | License text and description. |
 
 All paths inside the package are **relative, with forward slashes**, never absolute, never
@@ -66,7 +70,7 @@ describes it. Details and alternatives: ADR 0013.
 | `definition` | string | yes | Path of the vehicle definition (`*.toml`). |
 | `model` | string | no | Path of the glTF model (`*.glb`). |
 | `repository`, `homepage` | string | no | https URLs. |
-| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.2.0**) does not meet. |
+| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.3.0**) does not meet. |
 | `[dependencies]` | table | no | `"<package id>" = "<version requirement>"`, e.g. `"someone.citaro-sounds" = ">=1.2"`. Checked for syntax, not resolved yet. |
 
 **Version requirements** (Cargo syntax, ADR 0015): comma-separated comparators that all must
@@ -223,7 +227,47 @@ Keys the game reserves (a package switch on one gets the warning "already used")
 `name`, `kind` (`"buzzer"`: sounds while the output is true, e.g. the door warning; `"chime"`:
 rings once each time the output turns true, e.g. the stop request), `node` *opt.* (model node
 the sound comes from; default the driver's position). Output `sound.<name>` (bool). The game
-synthesizes the tones (sound files follow with the sound work). Up to 16.
+synthesizes the tones. Up to 16. A package without `[[sounds]]` still gets a door warning and
+a stop chime when it has lights named `door_warning` (the buzzer sounds while that lamp is lit,
+so a blinking lamp beeps) and `stop_request` (one chime each time it lights).
+
+### `[sound]` — vehicle sound (format 0.3, optional)
+
+The game synthesizes every vehicle sound from the simulation (no recordings): the engine, a
+silenced city-bus diesel, follows rpm and load (idle, pulling, coasting), with turbocharger, air
+compressor, gearbox and final-drive whine and torque-converter churn; tyres and wind follow the
+speed (wet roads hiss, sliding tyres squeal); compressed air sounds for service brake release,
+parking brake, the air dryer purging at governor cut-out, door valves and kneeling; door
+thumps; indicator relay (lights of kind `indicator_left`, `indicator_right`, `hazard`), selector
+clicks and the reversing beeper (in R). `[sound]` only places and weights these. Every key is
+optional; volumes are linear gains 0..4 on top of the player's settings (default 1, 0 = off).
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `engine.position` | [x, y, z] m | centre line, 0.9 m ahead of the rear end of the body, 0.6 m above its underside | where the engine (and drivetrain) sounds from |
+| `engine.cylinders` | integer 1..16 | 6 | even-firing 4-stroke: the firing frequency is rpm / 60 × cylinders / 2 |
+| `engine.volume` | number 0..4 | 1 | engine level |
+| `engine.turbo` | number 0..4 | 1 | turbocharger whistle (1 = barely audible, 2 and more = clearly) |
+| `drivetrain.volume` | number 0..4 | 1 | gearbox/final-drive whine, converter churn |
+| `road.tyres` | number 0..4 | 1 | tyre roar, rumble, wet hiss, squeal |
+| `road.wind` | number 0..4 | 1 | wind noise |
+| `air.position` | [x, y, z] m | rear axle, 0.4 m up | brakes, spring brakes, air dryer (door valves sound at their doors, kneeling at the front axle) |
+| `air.volume` | number 0..4 | 1 | all air sounds and door thumps |
+| `signals.position` | [x, y, z] m | dashboard, in front of the driver | relay and selector clicks, built-in door warning |
+| `signals.volume` | number 0..4 | 1 | relay, selector, reversing beeper, built-in warning and chime |
+
+```toml
+[sound.engine]
+position = [0.0, 0.9, 5.3]
+cylinders = 6
+turbo = 0.8
+
+[sound.road]
+wind = 1.2
+```
+
+Unknown keys and tables are errors, like everywhere in `vehicle.toml`. The rpm range of the
+sound comes from `[engine]` (`idle_rpm`, `governor_rpm`).
 
 ### `[[instruments]]` — cockpit needles
 

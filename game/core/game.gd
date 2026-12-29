@@ -57,7 +57,8 @@ const RANGES := {
 	"view_distance": Vector2(800.0, 5000.0), "fps_limit": Vector2(0, 1000),
 	"tree_quality": Vector2(0, 3), "terrain_quality": Vector2(0, 3), "water_quality": Vector2(0, 2),
 	"shadows": Vector2(0, 2),
-	"master_volume": Vector2(0.0, 1.0),
+	"master_volume": Vector2(0.0, 1.0), "engine_volume": Vector2(0.0, 1.0),
+	"surroundings_volume": Vector2(0.0, 1.0), "signals_volume": Vector2(0.0, 1.0),
 }
 const CHOICES := {
 	"msaa": [0, 2, 4], "aa_post": ["off", "fxaa", "taa"], "upscaler": ["bilinear", "fsr1", "fsr2"],
@@ -96,6 +97,9 @@ var settings := {
 	"route_guidance": "line",  # to the next stop: off | arrow (and stop marker) | line (arrow, marker and route line)
 	"perf_overlay": false,  # frame rate and render times (F2)
 	"master_volume": 0.8,
+	"engine_volume": 1.0,  # audio bus Engine (core/audio_mix.gd): engine + drivetrain
+	"surroundings_volume": 1.0,  # bus Surroundings: tyres, wind, air, doors, reversing beeper, rain, thunder
+	"signals_volume": 1.0,  # bus Signals: door warning, stop chime, indicator relay, selector clicks
 	"vehicle": "",  # package id of the bus (VehicleCatalog), "" = automatic
 	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages
 	"mods_prerelease": false,  # offer pre-release versions of mods (ADR 0015 decision 11)
@@ -158,6 +162,7 @@ func _ready() -> void:
 	_tool_run = get_tree().get_script() != null or DisplayServer.get_name() == "headless"
 	load_settings()
 	apply_display()
+	AudioMix.apply_volumes(settings)
 	get_tree().node_added.connect(_on_node_added)
 
 
@@ -271,6 +276,7 @@ func apply_preset(preset: String, automatic := false) -> void:
 
 func _apply_all(persist := true) -> void:
 	apply_display()
+	AudioMix.apply_volumes(settings)
 	apply_world(get_tree().current_scene)
 	if persist or _save_timer == null:
 		save_settings()

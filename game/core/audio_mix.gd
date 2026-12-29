@@ -1,0 +1,85 @@
+class_name AudioMix
+## The game's audio buses and their volumes. Master carries the setting `master_volume`; below it
+## Engine (engine + drivetrain), Surroundings (tyres, wind, air, doors, reversing beeper, weather) and Signals
+## (buzzers, chimes, relay clicks) carry `engine_volume`, `surroundings_volume` and
+## `signals_volume`. Engine and Surroundings end in a low-pass filter that muffles the outside
+## world while the listener sits in the closed bus (`set_cab`).
+
+const ENGINE := &"Engine"
+const SURROUNDINGS := &"Surroundings"
+const SIGNALS := &"Signals"
+## Bus -> volume setting.
+const SETTINGS := {&"Master": "master_volume", ENGINE: "engine_volume", SURROUNDINGS: "surroundings_volume",
+	SIGNALS: "signals_volume"}
+const MUFFLED := [ENGINE, SURROUNDINGS]
+const OPEN_CUTOFF := 20000.0  # Hz: filter bypassed outside the bus
+## Closed cab (doors and windows shut) per bus: [low-pass Hz, dB]. The engine sits ten metres of
+## saloon and a bulkhead behind the driver, so it loses more than tyres, air and rain.
+const CAB_FILTER := {ENGINE: [480.0, -5.0], SURROUNDINGS: [700.0, -2.0]}
+
+static var _muffle := -1.0
+static var _base_db := {}  # bus -> volume from the settings (dB)
+
+
+## Creates the buses once (idempotent; the project has no bus layout file).
+static func ensure() -> void:
+	for bus_name in [ENGINE, SURROUNDINGS, SIGNALS]:
+		if AudioServer.get_bus_index(bus_name) >= 0:
+			continue
+		AudioServer.add_bus()
+		var index := AudioServer.bus_count - 1
+		AudioServer.set_bus_name(index, bus_name)
+		AudioServer.set_bus_send(index, &"Master")
+		if bus_name in MUFFLED:
+			var lp := AudioEffectLowPassFilter.new()
+			lp.cutoff_hz = OPEN_CUTOFF
+			lp.resonance = 0.5
+			AudioServer.add_bus_effect(index, lp, 0)
+			AudioServer.set_bus_effect_enabled(index, 0, false)
+	var master := AudioServer.get_bus_index(&"Master")
+	var has_limiter := false
+	for i in AudioServer.get_bus_effect_count(master):
+		has_limiter = has_limiter or AudioServer.get_bus_effect(master, i) is AudioEffectHardLimiter
+	if not has_limiter:
+		# Several loud sources at once (pass-by at full load + air) must never clip.
+		var limiter := AudioEffectHardLimiter.new()
+		limiter.ceiling_db = -1.0
+		AudioServer.add_bus_effect(master, limiter)
+	if _muffle < 0.0:
+		set_cab(0.0)
+
+
+## Bus volumes from the settings (linear 0..1; 0 mutes the bus).
+static func apply_volumes(settings: Dictionary) -> void:
+	ensure()
+	for bus_name in SETTINGS:
+		var index := AudioServer.get_bus_index(bus_name)
+		var v := clampf(float(settings.get(SETTINGS[bus_name], 1.0)), 0.0, 1.0)
+		_base_db[bus_name] = linear_to_db(maxf(v, 0.0001))
+		AudioServer.set_bus_mute(index, v <= 0.0)
+		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (float(CAB_FILTER[bus_name][1]) * cab() if bus_name in MUFFLED else 0.0))
+
+
+## How much the bus body muffles the outside world for the listener: 0 = outside (no filter),
+## 1 = in the cab with all doors shut. Changes below 0.01 are ignored (no per-frame churn).
+static func set_cab(muffle: float) -> void:
+	muffle = clampf(muffle, 0.0, 1.0)
+	if absf(muffle - _muffle) < 0.01 and not (muffle == 0.0 and _muffle != 0.0):
+		return
+	_muffle = muffle
+	for bus_name in MUFFLED:
+		var index := AudioServer.get_bus_index(bus_name)
+		if index < 0:
+			continue
+		var lp := AudioServer.get_bus_effect(index, 0) as AudioEffectLowPassFilter
+		if lp:
+			# Log-domain blend: 20 kHz .. the cab cut-off.
+			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(float(CAB_FILTER[bus_name][0])), muffle))
+			AudioServer.set_bus_effect_enabled(index, 0, muffle > 0.0)
+		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + float(CAB_FILTER[bus_name][1]) * muffle)
+
+
+## The current muffle amount (tests).
+static func cab() -> float:
+	return maxf(_muffle, 0.0)
+

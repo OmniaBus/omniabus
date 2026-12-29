@@ -14,7 +14,7 @@ LUA_SOURCES = ["extern/lua/src/" + f + ".c" for f in [
 ]]
 EXTRA_CPPPATH = ["src/", "extern/lua/src/", "extern/tomlplusplus/", "extern/earcut/include/", "extern/CDT/include/"]
 OWN_SOURCES = ["src/sim/*.cpp", "src/script/*.cpp", "src/package/*.cpp", "src/terrain/*.cpp", "src/water/*.cpp",
-               "src/structures/*.cpp", "src/rail/*.cpp"]
+               "src/structures/*.cpp", "src/rail/*.cpp", "src/audio/*.cpp"]
 # The ground mesher (ADR 0018) uses the vendored CDT, which reports bad input by throwing: these
 # sources are built with exceptions (caught inside, nothing crosses into the rest of the
 # extension) and without FMA contraction, so every platform triangulates the same way.

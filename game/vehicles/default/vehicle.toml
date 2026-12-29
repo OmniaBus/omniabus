@@ -156,8 +156,12 @@ name = "front"
 kind = "destination"
 text = ""
 
-# Warning sounds (format 0.2): output "sound.<name>" (bool), the game makes the tone; a chime
-# rings once when it turns true.
+# Warning sounds (format 0.2): output "sound.<name>" (bool), the game makes the tone; a buzzer
+# sounds while it is true, a chime rings once when it turns true.
+[[sounds]]
+name = "door_warning"
+kind = "buzzer"
+
 [[sounds]]
 name = "stop_chime"
 kind = "chime"

@@ -10,8 +10,8 @@ extends RefCounted
 ##   weather.wind  # current wind incl. gusts, m/s in world space (x east, z south)
 ##   weather.snow_changed.connect(...)  # snow cover / depth / road snow moved noticeably
 
-## A lightning flash just started (real time). `delay` = seconds until its thunder would be
-## heard (distance / speed of sound), `strength` 0..1. Hook for the sound system.
+## A strike happened (also with flashes switched off): `delay` = seconds until its
+## thunder is heard (distance / speed of sound), `strength` 0..1. BusSound plays it.
 signal thunder(delay: float, strength: float)
 
 ## The snow on the ground changed noticeably (by SNOW_SIGNAL_STEP, or reached 0 / 1): `cover`
@@ -355,7 +355,7 @@ func _update_lightning(dt_real: float) -> void:
 	_flash_age += dt_real
 	flash = _flash_strength * flash_envelope(_flash_age)
 	var rate: float = conditions.lightning
-	if not lightning_enabled or rate < 0.05:
+	if rate < 0.05:
 		# A storm that (re)starts waits at least the minimum gap before its first flash.
 		_until_flash = maxf(_until_flash, FLASH_MIN_GAP)
 		return
@@ -363,12 +363,14 @@ func _update_lightning(dt_real: float) -> void:
 	if _until_flash > 0.0:
 		return
 	_flash_age = 0.0
-	_flash_strength = _rng.randf_range(0.4, 1.0)
+	var strength := _rng.randf_range(0.4, 1.0)
 	var distance := _rng.randf_range(600.0, 6000.0)
-	_flash_strength *= clampf(2000.0 / distance, 0.5, 1.0)  # far strikes are dimmer
+	strength *= clampf(2000.0 / distance, 0.5, 1.0)  # far strikes are dimmer
+	# Switched off (photosensitivity): strikes still happen and thunder rolls, nothing flashes.
+	_flash_strength = strength if lightning_enabled else 0.0
 	# Exponential gaps for a random feel, never closer than FLASH_MIN_GAP.
 	_until_flash = FLASH_MIN_GAP + -log(1.0 - _rng.randf() * 0.999) * 60.0 / rate
-	thunder.emit(distance / 343.0, _flash_strength)
+	thunder.emit(distance / 343.0, strength)
 
 
 ## Name of the current dominant type (for the HUD/debugging).
