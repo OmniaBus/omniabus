@@ -22,7 +22,7 @@ interlock; a HUD without stop/schedule info; `drive_progress.gd` (stop "reached"
 No timetable/passenger/GTFS code; speed limits reach the game only as signs. Budget: UHD 630
 class, Medium ≈ 22 ms GPU, governor steps down above 20 ms → passengers ≤ ~1 ms GPU.
 
-## Decision (proposed)
+## Decision
 
 ### 1. Phase 1 = "Linienfahrt": line 38 from the first to the last stop
 
@@ -68,7 +68,7 @@ passenger and door; kneeling −10 %. **Boarding doors are a regional rule** (de
 with the regional styles (`region_keys` of the tile, most specific first; built into the game
 like `object_styles.gd` until the `world` repo exists): `at.ooe.linz` = **all doors** for boarding
 and alighting; the builtin default is also all doors. A region with front-door boarding gets a
-ticket check there (2.5 s per passenger at that door) — not Linz.
+ticket check there on Realistisch (2.5 s per passenger at that door) — not Linz.
 
 **Stop request from inside:** if someone on board alights at the next stop,
 `passenger.stop_request` fires at a random moment 5–40 s after departure, but no later than when
@@ -115,8 +115,7 @@ small own script in `tools/`.
 - Clips from the **Quaternius Universal Animation Library** (CC0, free tier about 45 clips,
   humanoid rig; locomotion and sitting are listed — the exact free-tier clip list is to be
   checked; standing passengers fall back to idle). Retargeting to the body rig is part of WP-S3.
-- Bodies: **MakeHuman** exports (CC0 from an official unmodified build) or Quaternius
-  characters (each pack's licence to be checked when it is added).
+- Bodies: **MakeHuman** exports (CC0 from an official unmodified build; decision 4).
 - Credits go in the assets' `CREDITS.md`.
 - Not allowed: **Mixamo** (its terms forbid redistributing the raw files, and it is not
   CC), CMU mocap (custom licence, not CC0/BY/BY-SA) and the 4TU FBX conversion (NC).
@@ -236,6 +235,8 @@ catalogue fixture (`game/tests/unit/fixtures/catalogue_fixture.gd`) with the new
 - `stop_service.gd`: state per stop `ahead → approach → in_zone → served|missed`;
 - `timetable.gd`;
 - `passenger_flow.gd`: counts, destinations, seeded RNG;
+- `boarding_rules.gd`: the regional boarding rule (`region_keys` → all doors / front only;
+  `at.ooe.linz` and builtin = all doors; front-door ticket check only on Realistisch), unit-tested;
 - `run_report.gd`.
 
 Node `Service` under `TileWorld`, with signals `next_stop_changed(i)`, `waiting_changed(i, n)`,
