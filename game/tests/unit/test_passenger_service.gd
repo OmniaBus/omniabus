@@ -27,6 +27,7 @@ class FakeWorld:
 	var poles := {}
 	var joined := []
 	var missing := []
+	var ground_hold_s := 0.0  # TileWorld._ground_guard holds the bus
 
 	func joined_tiles() -> Array:
 		return joined
@@ -419,6 +420,63 @@ func test_door_key_hint_when_the_bus_ignores_the_request() -> void:
 	assert_eq(service.door_hint, "")
 
 
+## The map data below the bus is late: TileWorld holds the bus, the player cannot help it.
+func test_the_run_waits_while_the_ground_guard_holds_the_bus() -> void:
+	_start()
+	_drive(0, 40.0)
+	bus.speed = 10.0
+	_wait(2.0)
+	var now := service.now
+	world.ground_hold_s = 0.05
+	bus.speed = 0.0
+	_wait(30.0)
+	assert_near(service.now, now, 1e-6, "loading time is not lateness")
+	world.ground_hold_s = 0.0
+	bus.speed = 10.0  # released with its old speed
+	_wait(2.0)
+	assert_near(service.now, now + 2.0, 0.06)
+	assert_eq(service.comfort.events, 0)
+
+
+func test_no_comfort_event_from_a_hold() -> void:
+	for level in ["normal", "realistic"]:
+		for speed in [0.4, 0.9, 5.0, 14.0]:
+			for put_back in [false, true]:
+				game().settings.service_realism = level
+				_start()
+				_drive(0, 60.0)
+				_wait(5.0)
+				service.comfort.events = 0
+				bus.speed = speed
+				service.comfort.interrupt()  # the test's own jump to this speed
+				_wait(3.0)
+				world.ground_hold_s = 0.05
+				bus.speed = 0.0
+				_wait(3.0)
+				world.ground_hold_s = 0.0
+				if put_back:  # back on the last ground, standing
+					bus.position.z += 15.0
+				else:
+					bus.speed = speed
+				_wait(5.0)
+				assert_eq(service.comfort.events, 0, "%s, %.1f m/s, put back: %s" % [level, speed, put_back])
+				world.free()
+
+
+func test_hard_braking_after_a_hold_still_counts() -> void:
+	_start()
+	_drive(0, 60.0)
+	world.ground_hold_s = 0.05
+	_wait(1.0)
+	world.ground_hold_s = 0.0
+	bus.speed = 12.0
+	_wait(3.0)
+	while bus.speed > 0.5:
+		bus.speed -= 0.25  # 5 m/s²
+		_wait(0.05)
+	assert_eq(service.comfort.events, 1)
+
+
 func test_level_changed_on_the_way() -> void:
 	_start()
 	game().settings.service_realism = "easy"
@@ -426,7 +484,7 @@ func test_level_changed_on_the_way() -> void:
 	game().settings.service_realism = "realistic"
 	game().settings_changed.emit()
 	assert_eq(service.report.level, "easy", "counts for the easiest level driven")
-	assert_near(service.comfort.limit_long, 1.2, 1e-6, "the rules follow at once")
+	assert_near(service.comfort.limit_long, 2.0, 1e-6, "the rules follow at once")
 
 
 func test_stops_bind_while_tiles_stream_in() -> void:

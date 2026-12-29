@@ -25,6 +25,7 @@ const DEFAULT_DOORS := [{"name": "front", "side": "right", "z": -5.2}]  # a bus 
 const FALLBACK_SIDE := 3.0  # m beside the lane: waiting area without platform or pole
 const AREA_REACH := 25.0  # m along the route: a pole or platform further from the stop point is not its place
 const AREA_WIDTH := 15.0  # m beside the lane, likewise
+const HOLD_SETTLE := 2.0  # s after such a hold without comfort events: a bus put back still has spinning wheels
 const DOOR_RETRY := 3.0  # s: Einfach asks for the doors again
 const DOOR_TRIES := 2  # requests before the driver is told to use the key (doors take a while to close)
 
@@ -76,6 +77,7 @@ var _door_tries := 0
 var _last_deviation := NAN
 var _clock_offset := 0.0
 var _pending := 0.0  # s since the last step
+var _held := false  # by TileWorld's ground guard: the whole run waits, its clock too
 var _route_grew := false
 
 
@@ -194,6 +196,13 @@ func current_report() -> RunReport:
 # --- The run ------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	if _world.ground_hold_s > 0.0:  # map data is late, the bus is held: the driver cannot help it
+		_held = true
+		_pending = 0.0
+		return
+	if _held:
+		_held = false
+		comfort.interrupt(HOLD_SETTLE)
 	_pending += delta
 	if finished or _pending < STEP - 0.0001:
 		return
