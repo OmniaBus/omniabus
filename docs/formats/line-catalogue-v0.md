@@ -74,7 +74,8 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   (`run_s[0]` = 0), dwell included; for the last stop it is the **arrival**. The importer generates
   them from speed limits, curves, traffic lights and a 20 s dwell (importer
   `docs/line-catalogue.md`). Missing or malformed (wrong length, not both) means unknown: the run is
-  "ohne Fahrplan". They are missing where the route has a gap or its stops are out of order.
+  "ohne Fahrplan". They are missing where the route has a gap, has fewer than two stops, or has a
+  stop that is over 150 m away or out of order.
 - Unknown keys are ignored (additions within 0.x need no version bump if old games may ignore
   them); a changed meaning bumps `format_version`.
 
