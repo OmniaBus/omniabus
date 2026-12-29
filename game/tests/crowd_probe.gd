@@ -3,7 +3,7 @@
 # clock drifts of the machine hit both sides; prints the median GPU time of each and their difference.
 #   CROWD_INSIDE=100 CROWD_WAITING=40  numbers of people
 #   CROWD_TRIS=<sides>x<rings>,<sides>x<rings>  near and far figure (default ~1.5k and ~400 triangles)
-#   CROWD_LOD=<m>  camera distance where the near figure gives way to the far one (default 15)
+#   CROWD_NEAR=<m> CROWD_NEAR_MAX=<n>  who gets the near figure (default: PassengerRenderer's)
 #   CROWD_PRESETS=low,medium   CROWD_ROUNDS=4   CROWD_SHOTS=<dir>
 extends SceneTree
 
@@ -126,23 +126,34 @@ static func _env(name: String, fallback: String) -> String:
 
 
 ## Inside: every seat, the rest standing in the aisle and at the doors. Waiting: a ring beside the
-## front door on the ground. One MultiMesh per body and level of detail and place.
+## front door on the ground.
 func _build_crowd() -> void:
 	_crowd = Node3D.new()
 	_crowd.name = "Crowd"
 	_scene.add_child(_crowd)
+	var tris := _env("CROWD_TRIS", "11x7,6x3").split(",")
+	var bodies := []
+	for b in BODIES:
+		var levels := []
+		for l in 2:
+			var size := tris[l].split("x")
+			levels.append(Figures.build(int(size[0]), int(size[1]), 0.92 + 0.04 * b))
+			if b == 0:
+				print("figure LOD %d: %d triangles" % [l, levels[l].triangles])
+		bodies.append({ "near": levels[0].mesh, "near_material": levels[0].material, "far": levels[1].mesh,
+				"far_material": levels[1].material, "clips": levels[0].clips })
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-	var inside: Array = []  # [Transform3D in the bus frame, clip]
+	var inside := _renderer(bodies)
+	inside.global_transform = _bus.global_transform
 	for side in [[[-4.0, -3.2, -2.4, 0.5, 1.3, 2.1, 2.9, 3.7, 4.75], -1.0], [[-3.7, -2.9, -2.1, 0.4, 1.15, 1.9, 2.55, 4.75], 1.0]]:
 		for z in side[0]:
 			for x in [0.52, 0.95]:
-				inside.append([Transform3D(Basis(), Vector3(side[1] * x, 0.37 + (0.35 if z > 4.0 else 0.0), z + 0.25)), "sit"])
-	while inside.size() < int(_env("CROWD_INSIDE", "100")):
-		inside.append([Transform3D(Basis(Vector3.UP, rng.randf() * TAU),
-				Vector3(rng.randf_range(-0.25, 0.25) + (rng.randf_range(0, 0.8) if rng.randf() < 0.4 else 0.0), 0.37, rng.randf_range(-3.8, 4.0))), "idle"])
-	inside.resize(int(_env("CROWD_INSIDE", "100")))
-	var waiting: Array = []
+				_person(inside, Transform3D(Basis(), Vector3(side[1] * x, 0.37 + (0.35 if z > 4.0 else 0.0), z + 0.25)), "sit", rng)
+	while inside.count() < int(_env("CROWD_INSIDE", "100")):
+		_person(inside, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(rng.randf_range(-0.25, 0.25)
+				+ (rng.randf_range(0, 0.8) if rng.randf() < 0.4 else 0.0), 0.37, rng.randf_range(-3.8, 4.0))), "idle", rng)
+	var waiting := _renderer(bodies)
 	var space := (_scene as Node3D).get_world_3d().direct_space_state
 	for i in int(_env("CROWD_WAITING", "40")):
 		var at := _bus.global_transform * Vector3(rng.randf_range(2.4, 5.0), 0.0, rng.randf_range(-7.5, 1.5))
@@ -150,50 +161,19 @@ func _build_crowd() -> void:
 				0xFFFFFFFF, [_bus.get_rid()]))
 		if not hit.is_empty():
 			at = hit.position
-		waiting.append([Transform3D(_bus.global_basis * Basis(Vector3.UP, PI / 2 + rng.randf_range(-0.7, 0.7)), at),
-				"walk" if i % 5 == 0 else "idle"])
-	for i in inside.size():
-		inside[i][0] = _bus.global_transform * inside[i][0]
-	var tris := _env("CROWD_TRIS", "11x7,6x3").split(",")
-	var lod := float(_env("CROWD_LOD", "15"))
-	for b in BODIES:
-		for l in 2:
-			var size := tris[l].split("x")
-			var figure := Figures.build(int(size[0]), int(size[1]), 0.92 + 0.04 * b)
-			if b == 0:
-				print("figure LOD %d: %d triangles" % [l, figure.triangles])
-			for group: Array in [inside, waiting]:
-				_add_group(figure, group, b, l, lod, rng)
+		_person(waiting, Transform3D(_bus.global_basis * Basis(Vector3.UP, PI / 2 + rng.randf_range(-0.7, 0.7)), at),
+				"walk" if i % 5 == 0 else "idle", rng)
 
 
-func _add_group(figure: Dictionary, people: Array, body: int, level: int, lod: float, rng: RandomNumberGenerator) -> void:
-	var mine: Array = []
-	for i in people.size():
-		if i % BODIES == body:
-			mine.append(people[i])
-	if mine.is_empty():
-		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.use_custom_data = true
-	mm.mesh = figure.mesh
-	mm.instance_count = mine.size()
-	var origin: Vector3 = mine[0][0].origin
-	for i in mine.size():
-		var x: Transform3D = mine[i][0]
-		x.origin -= origin
-		mm.set_instance_transform(i, x)
-		mm.set_instance_color(i, Color.from_hsv(rng.randf(), 0.5, rng.randf_range(0.25, 0.9)))
-		var clip: Array = figure.clips[mine[i][1]]
-		mm.set_instance_custom_data(i, Color(clip[0], clip[1], rng.randf(), 1.0 if mine[i][1] == "walk" else 0.3))
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = mm
-	node.material_override = figure.material
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.position = origin
-	if level == 0:
-		node.visibility_range_end = lod
-	else:
-		node.visibility_range_begin = lod
-	_crowd.add_child(node)
+func _renderer(bodies: Array) -> PassengerRenderer:
+	var r := PassengerRenderer.new()
+	r.near_max = int(_env("CROWD_NEAR_MAX", str(r.near_max)))
+	r.near_range = float(_env("CROWD_NEAR", str(r.near_range)))
+	_crowd.add_child(r)
+	r.setup(bodies)
+	return r
+
+
+func _person(r: PassengerRenderer, at: Transform3D, clip: String, rng: RandomNumberGenerator) -> void:
+	r.add(r.count() % BODIES, at, Color.from_hsv(rng.randf(), 0.5, rng.randf_range(0.25, 0.9)), clip,
+			1.0 if clip == "walk" else 0.3, rng.randf())
