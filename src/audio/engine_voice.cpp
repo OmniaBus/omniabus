@@ -194,7 +194,7 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		hum *= fire * wander * burn;
 		const float d = 1.0f + (k.drive - 1.0f) * load;
 		hum = soft_clip(hum * d) / std::sqrt(d);
-		hum += 0.6f / TONE_REF * k.growl_extra * growl * load * (0.5f + 0.5f * r) * fire * burn;
+		hum += 0.6f / TONE_REF * k.growl_extra * growl * load * (0.5f + 0.5f * r) * fire * wander * burn;
 		float x = TONE_REF * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
 
 		// Combustion noise: overlapping swells, level independent of the firing rate.
