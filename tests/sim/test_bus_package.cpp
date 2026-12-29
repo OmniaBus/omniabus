@@ -120,7 +120,7 @@ void test_default_manifest() {
 	std::vector<std::string> errors;
 	const bool ok = parse_manifest(read_file(std::string(DEFAULT_DIR) + "package.toml"), "package.toml", m, errors);
 	check(ok, "parses without errors" + (errors.empty() ? std::string() : ": " + errors[0]));
-	check(m.format_major == 0 && m.format_minor == 1 && m.id == "omniabus.default-bus" && m.type == "vehicle" && m.kind == "bus" &&
+	check(m.format_major == 0 && m.format_minor == 2 && m.id == "omniabus.default-bus" && m.type == "vehicle" && m.kind == "bus" &&
 					m.definition == "vehicle.toml" && m.model.empty() && m.license == "CC0-1.0",
 			"fields");
 }
@@ -258,14 +258,14 @@ void test_validation() {
 	{
 		const std::string sounds = "[scripts]";
 		const std::string with_sounds =
-				"[[sounds]]\nname = \"door_buzzer\"\nkind = \"buzzer\"\n[[sounds]]\nname = \"stop_chime\"\nkind = \"chime\"\n"
+				"[[sounds]]\nname = \"door_buzzer\"\nkind = \"buzzer\"\n[[sounds]]\nname = \"node_chime\"\nkind = \"chime\"\n"
 				"node = \"Cab\"\n[scripts]";
 		std::string text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
 		text.replace(text.find(sounds), sounds.size(), with_sounds);
 		VehicleDefinition d2;
 		std::vector<std::string> e2;
-		check(parse_vehicle(text, "vehicle.toml", d2, e2, 2) && d2.sounds.size() == 2 && d2.sounds[0].kind == "buzzer" &&
-						d2.sounds[1].node == "Cab",
+		check(parse_vehicle(text, "vehicle.toml", d2, e2, 2) && d2.sounds.size() == 3 && d2.sounds[1].kind == "buzzer" &&
+						d2.sounds[2].node == "Cab",
 				"format 0.2: [[sounds]] with name, kind, node");
 		VehicleDefinition d1;
 		std::vector<std::string> e1;
@@ -390,13 +390,13 @@ void test_manifest_validation() {
 		parse_manifest(text, "package.toml", m, errors);
 		return errors;
 	};
-	check(has_error(errors_for("format_version = \"0.1\"", "format_version = \"1.0\""), "not supported"),
+	check(has_error(errors_for("format_version = \"0.2\"", "format_version = \"1.0\""), "not supported"),
 			"other major format versions are refused");
-	check(has_error(errors_for("format_version = \"0.1\"", "format_version = \"0.9\""), "not supported"),
+	check(has_error(errors_for("format_version = \"0.2\"", "format_version = \"0.9\""), "not supported"),
 			"newer minor versions are refused");
-	check(has_error(errors_for("format_version = \"0.1\"", "format_version = \"zero\""), "MAJOR.MINOR"), "version syntax");
+	check(has_error(errors_for("format_version = \"0.2\"", "format_version = \"zero\""), "MAJOR.MINOR"), "version syntax");
 	check(has_error(errors_for("id = \"omniabus.default-bus\"", "id = \"Default Bus\""), "publisher.name"), "package ids");
-	check(has_error(errors_for("version = \"0.1.0\"", "version = \"latest\""), "semantic version"), "semantic versions");
+	check(has_error(errors_for("version = \"0.2.0\"", "version = \"latest\""), "semantic version"), "semantic versions");
 	check(has_error(errors_for("kind = \"bus\"", "# no kind"), "kind: missing") &&
 					has_error(errors_for("kind = \"bus\"", "kind = \"tram\""), "must be one of"),
 			"kind is required (format 0.1: bus)");
@@ -418,8 +418,8 @@ void test_manifest_validation() {
 			"dependency requirements are checked");
 	check(has_error(errors_for("game_version = \">=0.1\"", "game_version = \">= zero\""), "game_version: is not a version"),
 			"game_version requirements are checked");
-	check(errors_for("format_version = \"0.1\"", "format_version = \"0.2\"").empty(), "format 0.2 is supported");
-	check(has_error(errors_for("version = \"0.1.0\"", "version = \"0.1.0+build.5\""), "semantic version"),
+	check(errors_for("format_version = \"0.2\"", "format_version = \"0.1\"").empty(), "format 0.1 is still supported");
+	check(has_error(errors_for("version = \"0.2.0\"", "version = \"0.1.0+build.5\""), "semantic version"),
 			"no +build metadata in package versions (mod index, ADR 0015)");
 }
 

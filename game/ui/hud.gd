@@ -80,6 +80,8 @@ func _ready() -> void:
 	add_child(_notice)
 	if _bus.has_signal("selector_refused"):
 		_bus.selector_refused.connect(_on_selector_refused)
+	if _bus.has_signal("driver_notice"):
+		_bus.driver_notice.connect(show_notice)
 
 	_fly_status = Label.new()
 	_fly_status.position = Vector2(16, 16)

@@ -54,7 +54,9 @@ not fully closed. `bus.gd` (which owns the door positions) passes a hold flag to
 for every package, with no new package key or Lua output in phase 1 (older games reject unknown `vehicle.toml` keys;
 an opt-out key for vintage buses can come later with a `game_version` requirement). If the door
 script fails (the sandbox disables it and its outputs freeze), the game closes the doors itself,
-releases the hold and shows a HUD notice — the bus is never held for good.
+releases the hold and shows a HUD notice — the bus is never held for good. For the same reason 10 s
+of steady full throttle override the hold, with a driver notice, until all doors are closed: a
+working script may simply never close them (added 2026-12-29).
 
 **Door request from the game** (Einfach auto doors, autopilot): new events `service.doors_open`
 (on standstill inside the stop zone) and `service.doors_close` (after `exchange_done(i)` and not

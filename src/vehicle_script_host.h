@@ -38,6 +38,8 @@ public:
 
 	Variant get_output(const String &p_name) const;
 	Dictionary get_outputs() const;
+	// The script that wrote this output last was disabled: the value is frozen.
+	bool is_output_orphaned(const String &p_name) const;
 	int get_script_count() const { return static_cast<int>(scripts_.size()); }
 	String get_script_name(int p_index) const;
 	bool is_script_enabled(int p_index) const;

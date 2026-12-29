@@ -1,4 +1,4 @@
-# Vehicle definition of the OmniaBus default bus (bus package format 0.1,
+# Vehicle definition of the OmniaBus default bus (bus package format 0.2,
 # docs/formats/bus-package-v0.md). It reproduces the parameters that were hard-coded in
 # src/sim/bus_params.h, game/bus/bus.tscn and game/bus/bus.gd; the C++ and GDScript tests
 # compare both.
@@ -156,6 +156,12 @@ name = "front"
 kind = "destination"
 text = ""
 
+# Warning sounds (format 0.2): output "sound.<name>" (bool), the game makes the tone; a chime
+# rings once when it turns true.
+[[sounds]]
+name = "stop_chime"
+kind = "chime"
+
 # Switches: pressing one sends the event "switch.<name>" to the scripts.
 [[switches]]
 name = "doors"
@@ -165,7 +171,7 @@ key = "O"
 [[switches]]
 name = "stop_request"
 kind = "push"
-key = "B"                         # stands in for a passenger until passengers exist
+key = "B"                         # stands in for a passenger's stop button
 
 # Lua scripts, each in its own sandbox (ADR 0003).
 [scripts]
