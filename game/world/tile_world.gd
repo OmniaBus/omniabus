@@ -2165,6 +2165,11 @@ func scene_set() -> Array:
 	return _scene_tiles.keys()
 
 
+## The tiles whose objects, stops and route pieces are all there: the scene set without the one being built.
+func joined_tiles() -> Array:
+	return _scene_tiles.keys().filter(func(id: String) -> bool: return id != _building)
+
+
 func _start_streaming() -> void:
 	streaming = true
 	var d: TileDownloader = get_node("/root/WorldSync").downloader()

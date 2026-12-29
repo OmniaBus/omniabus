@@ -188,3 +188,11 @@ func test_failed_join_and_unload_retry() -> void:
 	assert_false(target in world.scene_set(), "a tile whose part is damaged does not join")
 	assert_false(world.region.tile_ids().has(target))
 	assert_true(world.get_node_or_null("Tile_" + target.replace("/", "_")) == null)
+
+
+func test_the_tile_being_built_has_not_joined() -> void:
+	var world: Node3D = preload("res://world/tile_world.gd").new()
+	world._scene_tiles = {"14/1/1": null, "14/1/2": null}
+	world._building = "14/1/2"
+	assert_eq(world.joined_tiles(), ["14/1/1"])
+	world.free()

@@ -25,6 +25,10 @@ class FakeWorld:
 	var region := FakeRegion.new()
 	var anchor := "a"
 	var poles := {}
+	var joined := []
+
+	func joined_tiles() -> Array:
+		return joined
 
 	func stop_poles(osm: int) -> Array:
 		return poles.get(osm, [])
@@ -48,6 +52,9 @@ class FakeBus:
 
 	func request_stop() -> void:
 		log.append(["stop"])
+
+	func set_at_stop(on: bool) -> void:
+		log.append(["at", on])
 
 	func set_next_stop(name: String, i: int) -> void:
 		log.append(["next", name, i])
@@ -106,7 +113,7 @@ func _load(loaded: int, n: int) -> void:
 
 ## Another tile joined (poles, links and routes changed by the test came with it).
 func _tile_joins() -> void:
-	world.region.manifest.tiles["t%d" % world.region.manifest.tiles.size()] = {}
+	world.joined.append("t%d" % world.joined.size())
 	world.route_changed.emit()
 
 
@@ -198,10 +205,53 @@ func test_last_stop_missing_in_the_map_data() -> void:
 	service.flow._aboard[2] = 3
 	service.flow.total = 4
 	service.flow._waiting[1] = [2]
+	bus.log.clear()
 	_drive(1)
+	assert_true(["stop"] in bus.log, "they press for the last stop there is")
+	assert_eq([service.alighting_at(1), service.waiting(1)], [4, 0])
 	bus.open = true
 	_wait(20.0)
-	assert_eq([service.aboard(), service.finished, service.waiting(1)], [0, true, 0], "everybody gets off, nobody boards")
+	assert_eq([service.aboard(), service.finished], [0, true])
+	assert_true(service.report.stops[1].demanded)
+	assert_eq(service.report.stops[1].alighted, 4)
+
+
+func test_missing_the_last_stop_there_is() -> void:
+	_start(3, PackedInt32Array())
+	service.stops.states[2] = StopService.State.UNAVAILABLE
+	service.flow._aboard[2] = 3
+	service.flow.total = 3
+	_drive(1, 20.0)
+	assert_true(["missed", 1] in events)
+	assert_true(service.finished and service.report.stops[1].demanded)
+
+
+func test_leaving_the_last_stop_early() -> void:
+	_start(2, PackedInt32Array([0, 600]))
+	service.flow._aboard[1] = 60
+	service.flow.total = 60
+	_drive(1)
+	bus.open = true
+	_wait(0.1)
+	var dev: float = service.report.stops[1].deviation
+	_wait(30.0)
+	_drive(1, 30.0)
+	assert_true(service.finished)
+	assert_near(service.report.stops[1].deviation, dev, 1e-6, "by arrival")
+	assert_true(is_nan(service.report.stops[1].departure))
+	game().settings.service_realism = "easy"
+	game().settings_changed.emit()
+	assert_eq(service.report.level, "normal", "a finished report stays as it is")
+
+
+func test_at_stop_for_the_displays() -> void:
+	_start()
+	bus.log.clear()
+	_drive(0, 100.0)
+	assert_eq(bus.log.filter(func(e: Array) -> bool: return e[0] == "at"), [["at", false]])
+	bus.log.clear()
+	_drive(1)
+	assert_eq(bus.log.filter(func(e: Array) -> bool: return e[0] == "at"), [["at", true]], "in the zone, doors still closed")
 
 
 func test_abort() -> void:
@@ -358,7 +408,7 @@ func test_pole_and_side_from_a_later_tile() -> void:
 	assert_eq(service.stops.sides[2], "left")
 	assert_near(service.waiting_area(2).position.x, LANE - 3.0, 0.1)
 	world.tile.routes[0].stop_links = {102: [0, "right"]}
-	world.region.manifest.tiles.erase("t0")
+	world.joined.erase("t0")
 	world.route_changed.emit()
 	_wait(0.05)
 	assert_eq(service.stops.sides[2], "left", "nothing new was loaded: not even looked at")

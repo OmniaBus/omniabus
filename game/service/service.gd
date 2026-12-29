@@ -56,6 +56,7 @@ var _stop_table: Array = []
 var _areas := {}  # stop index -> {position, heading}
 var _boarding := {}  # stop index -> BoardingRules rule of its region
 var _bound := PackedFloat32Array()
+var _in_zone := false
 var _bound_to := []  # [route points, end] the stops were last placed on
 var _seen_tiles := {}  # tile id -> true: loaded at some binding so far
 var _exchange: PassengerExchange
@@ -84,7 +85,7 @@ func setup(world: Node3D, bus: Node3D, zone_end := 0.0) -> void:
 	stops.start_zone_end = zone_end
 	stops.next_changed.connect(_on_next)
 	stops.served.connect(_on_served)
-	stops.missed.connect(func(i: int) -> void: stop_missed.emit(i))
+	stops.missed.connect(_on_missed)
 	stops.departed.connect(_on_departed)
 	_bound.resize(n)
 	_bound.fill(NAN)
@@ -191,6 +192,7 @@ func _step(delta: float) -> void:
 		stops.update(q.m, q.lateral, speed, open.map(func(d: int) -> String: return _doors[d].side), _bus_sides)
 	if finished:
 		return
+	_announce_zone()
 	_count_openings()
 	_run_exchange(delta, open)
 	if finished:
@@ -240,6 +242,8 @@ func _follow_clock() -> void:
 
 
 func _apply_level() -> void:
+	if finished:
+		return
 	var level := str(Game.settings.service_realism)
 	_rules = ServiceLevel.rules(level)
 	stops.zone = _rules.zone
@@ -255,6 +259,7 @@ func _on_next(i: int) -> void:
 	for k in i:  # whoever did not get off where they wanted leaves at the next stop
 		if flow and flow.alighting(k) > 0:
 			flow.carry_over(k, i)
+	_end_at_last_stop()
 	_request.arm(flow != null and i < stop_count() and flow.alighting(i) > 0, _rng.randf())
 	next_stop_changed.emit(i)
 	if flow:
@@ -266,11 +271,10 @@ func _on_next(i: int) -> void:
 func _on_served(i: int) -> void:
 	var e := report.stops[i]
 	e.arrival = now
+	_end_at_last_stop()
 	e.demanded = flow.demanded(i)
 	if stops.is_last(i):
 		e.deviation = timetable.deviation(i, now)
-		flow.terminate(i)
-		waiting_changed.emit(i, flow.waiting(i))
 	if stops.data_issues.has(i):
 		push_warning("service: stop %d %s: %s" % [i, stop_name(i), stops.data_issues[i]])
 	_exchange.begin(i)
@@ -278,8 +282,26 @@ func _on_served(i: int) -> void:
 	stop_served.emit(i, timetable.deviation(i, now))
 
 
+func _on_missed(i: int) -> void:
+	report.stops[i].demanded = true
+	stop_missed.emit(i)
+
+
+## The variant's last stops may be missing in the map data: then the line ends at the last one there is.
+func _end_at_last_stop() -> void:
+	var i := next_stop
+	if flow == null or i >= stop_count() or not stops.is_last(i):
+		return
+	var waited := flow.waiting(i)
+	flow.terminate(i)
+	if waited > 0:
+		waiting_changed.emit(i, 0)
+
+
 func _on_departed(i: int) -> void:
 	_close_stop(i)
+	if stops.is_last(i):  # left before everybody was off: its arrival counts all the same
+		return
 	report.stops[i].departure = now
 	report.stops[i].deviation = timetable.deviation(i, now)
 	_last_deviation = report.stops[i].deviation
@@ -344,8 +366,14 @@ func _auto_doors(delta: float, speed: float) -> void:
 func _announce() -> void:
 	if _bus.has_method("set_next_stop"):
 		_bus.set_next_stop(stop_name(next_stop), next_stop if not stops.finished() else -1)
-	if _bus.has_method("set_at_stop"):
-		_bus.set_at_stop(at_stop >= 0)
+
+
+## Whether the bus is inside a stop's zone, for the same displays; on change only.
+func _announce_zone() -> void:
+	var inside := stops.in_any_zone()
+	if inside != _in_zone and _bus.has_method("set_at_stop"):
+		_bus.set_at_stop(inside)
+	_in_zone = inside
 
 
 func _finish(complete: bool) -> void:
@@ -409,7 +437,7 @@ func _bind_stops() -> void:
 	var route: Dictionary = routes[0]
 	var first := track.is_empty()
 	# Tiles that left, or came without a longer route, change nothing: skip the search (long lines: ms).
-	var tiles: Array = _world.region.manifest.tiles.keys()
+	var tiles: Array = _world.joined_tiles()
 	var ends := [route.points.size(), str(route.get("end", "end"))]
 	if not first and ends == _bound_to and tiles.all(func(id: String) -> bool: return _seen_tiles.has(id)):
 		return
@@ -454,12 +482,13 @@ func _bind_stops() -> void:
 	if first and not is_nan(_bound[0]):
 		track.start_at(_bound[0])
 	stops.bind(_bound, str(route.get("end", "end")) == "end")
+	_end_at_last_stop()
 
 
 ## Whether the tile stop `i` lies in (by the catalogue's position) is loaded.
 func _tile_loaded(i: int) -> bool:
 	var s: Dictionary = _stop_table[_variant.stops[i]]
-	return _world.region.manifest.tiles.has(NeededSet.id(StoreStart.lonlat_tile(s.lon, s.lat)))
+	return NeededSet.id(StoreStart.lonlat_tile(s.lon, s.lat)) in _world.joined_tiles()
 
 
 ## [platform, side] of stop `i` from the tile's route (WP-S1), [] if it has none.
@@ -490,8 +519,9 @@ func _locate(i: int, stop: Dictionary, links: Dictionary, moved: bool) -> void:
 	var side := _side(i, stop, links)
 	moved = moved or side != stops.sides[i]
 	stops.sides[i] = side
-	var keys: Variant = _world.region.meta(stop.tile).get("region_keys", [])
-	_boarding[i] = BoardingRules.rule(keys if keys is Array else [])
+	if not _boarding.has(i) or _world.region.manifest.tiles.has(stop.tile):  # else its tile left again
+		var keys: Variant = _world.region.meta(stop.tile).get("region_keys", [])
+		_boarding[i] = BoardingRules.rule(keys if keys is Array else [])
 	var lane := track.at(_bound[i])
 	var out: Vector3 = lane.right if stops.sides[i] == "right" else -lane.right
 	var area: Vector3 = lane.position + out * FALLBACK_SIDE
