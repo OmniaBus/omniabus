@@ -38,7 +38,7 @@ public:
 	// faces (PackedVector3Array, three vertices per triangle, tile frame).
 	Array get_collision() const { return collision; }
 	// Floats per cover quad: x, z of four corners, cover underside y, tunnel 0/1, lamp light,
-	// tunnel clear height.
+	// tunnel clear height (negative: part of the outer roof or walls is left out there).
 	static constexpr int64_t COVER_FLOATS = 12;
 	// Covered areas after build(): COVER_FLOATS each, tile frame.
 	PackedFloat32Array get_cover() const { return cover; }
@@ -56,7 +56,7 @@ public:
 			const Array &holes);
 	// Rasterises cover quads (COVER_FLOATS each, see get_cover()) into `size` x `size` cells of
 	// `cell` m from (x0, z0): 4 floats per cell (highest cover underside y or `none_y`, tunnel
-	// 0/1, lamp light, tunnel clear height), row 0 at z0 — the data of an RGBAF image.
+	// 0/1, lamp light, tunnel clear height, see get_cover()), row 0 at z0 — the data of an RGBAF image.
 	static PackedFloat32Array rasterize_cover(const PackedFloat32Array &quads, double x0, double z0, double cell,
 			int64_t size, double none_y);
 

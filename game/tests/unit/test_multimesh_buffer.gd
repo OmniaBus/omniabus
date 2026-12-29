@@ -5,6 +5,7 @@ extends "res://tests/framework/test_case.gd"
 
 func _mm(colors: bool, custom: bool) -> MultiMesh:
 	var mm := MultiMesh.new()
+	mm.mesh = BoxMesh.new()  # the real renderer refuses instance data without a mesh
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = colors
 	mm.use_custom_data = custom
