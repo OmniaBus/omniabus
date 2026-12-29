@@ -280,10 +280,19 @@ func door_portal(name: String) -> Dictionary:
 		if door.name == name:
 			var side := -1.0 if door.side == "left" else 1.0
 			var x := body_size.x * 0.5
-			return { "outside": global_transform * Vector3(side * (x + PORTAL_OUTSIDE), 0.0, door.z),
+			return { "outside": _on_ground(global_transform * Vector3(side * (x + PORTAL_OUTSIDE), 0.0, door.z)),
 					"inside": global_transform * Vector3(side * (x - PORTAL_INSIDE), FLOOR_HEIGHT, door.z),
 					"open": door.position >= DOOR_PASSABLE }
 	return {}
+
+
+## `at` moved onto the ground there (kerb, or road below a kneeling bus); unchanged without ground.
+func _on_ground(at: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return at
+	var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP, at + Vector3.DOWN, 0xFFFFFFFF, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.position if not hit.is_empty() else at
 
 
 ## Door opening 0 (closed) .. 1 (open).
@@ -548,19 +557,33 @@ func _build_doors() -> void:
 
 
 func _update_doors(delta: float) -> void:
+	if not _door_fault and _door_control_failed():
+		_door_fault = true
+		var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
+		driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
 	for door in _doors:
 		var output: String = "door." + door.name
 		var open := scripts != null and bool(scripts.get_output(output))
 		if open and scripts.is_output_orphaned(output):
 			# The script failed and left the door open: nobody would ever close it.
 			open = false
-			if not _door_fault:
-				_door_fault = true
-				driver_notice.emit("Türsteuerung ausgefallen – Türen werden geschlossen")
 		var time: float = door.open_time if open else door.close_time
 		door.position = move_toward(door.position, 1.0 if open else 0.0, delta / time)
 		for leaf in door.leaves:
 			leaf[0].basis = leaf[1] * Basis(Vector3.UP, leaf[2] * door.position)
+
+
+## The script that worked a door was disabled by an error, or no script is left to work them.
+func _door_control_failed() -> bool:
+	if scripts == null or _doors.is_empty() or scripts.get_script_count() == 0:
+		return false
+	for door in _doors:
+		if scripts.is_output_orphaned("door." + door.name):
+			return true
+	for i in scripts.get_script_count():
+		if scripts.is_script_enabled(i):
+			return false
+	return true
 
 
 ## The door interlock (ADR 0020 §1): holds the bus while any door is not fully closed, for every

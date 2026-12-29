@@ -91,6 +91,10 @@ func test_open_doors_hold_the_bus() -> void:
 	await _seconds(0.5)
 	assert_near(bus.door_position("rear"), 1.0, 1e-6, "service.doors_open opens the default bus")
 	assert_true(bus.door_hold, "held while a door is open")
+	bus.brake = 0.0
+	await tree.process_frame
+	await tree.process_frame
+	assert_true(bus.get_node("Lights")._tail_mat.emission_energy_multiplier > 2.0, "the hold lights the brake lights")
 	assert_true(await _drive(bus, 1.5) < 0.1, "full throttle does not move it")
 	bus.request_doors(false)
 	await _seconds(1.2)
@@ -150,6 +154,19 @@ func test_a_script_failing_while_loading_leaves_the_bus_drivable() -> void:
 	await _seconds(0.5)
 	assert_eq(bus.door_position("front"), 0.0)
 	assert_true(await _drive(bus, 1.5) > 0.3, "drives off")
+
+
+func test_a_dead_door_script_is_reported_with_closed_doors() -> void:
+	for script in ["function on_event() error('broken') end",  # never set a door
+			"function on_init() vehicle.set('door.front', false) end\nfunction on_event() error('broken') end"]:
+		var bus := _bus(_package(script))
+		var notices := []
+		bus.driver_notice.connect(func(text: String) -> void: notices.append(text))
+		await _seconds(0.1)
+		assert_eq(notices.size(), 0, "healthy: %s" % [notices])
+		bus.press_switch("doors")
+		await _seconds(0.1)
+		assert_eq(notices.size(), 1, "the door key is dead, the driver is told once: %s" % [notices])
 
 
 func test_another_failing_script_does_not_touch_the_doors() -> void:
@@ -272,20 +289,32 @@ func test_door_portal() -> void:
 	var p: Dictionary = bus.door_portal("front")
 	var outside: Vector3 = bus.global_transform.affine_inverse() * p.outside
 	var inside: Vector3 = bus.global_transform.affine_inverse() * p.inside
-	assert_vec_near(outside, Vector3(2.55 / 2.0 + 1.0, 0.0, -5.2), 1e-3, "1 m outside, on the ground")
+	assert_vec_near(outside * Vector3(1, 0, 1), Vector3(2.55 / 2.0 + 1.0, 0.0, -5.2), 0.02, "1 m outside")
+	assert_near(p.outside.y, 0.0, 1e-3, "on the ground")
 	assert_true(inside.x < 2.55 / 2.0 and inside.x > 0.0, "inside the body: %s" % inside)
 	assert_between(inside.y, 0.3, 0.4, "on the low floor")
 	assert_near(inside.z, -5.2, 1e-3)
 	assert_false(p.open)
 	bus.rotate_y(PI / 2.0)
 	var turned: Dictionary = bus.door_portal("front")
-	assert_vec_near(bus.global_transform.affine_inverse() * turned.outside, outside, 1e-3, "world space")
+	assert_vec_near(bus.global_transform.affine_inverse() * turned.outside, outside, 0.02, "world space")
 	bus.request_doors(true)
 	await _seconds(0.25)
 	assert_false(bus.door_portal("front").open, "half open")
 	await _seconds(0.3)
 	assert_true(bus.door_portal("front").open, "open from 0.9")
 	assert_true(bus.door_portal("nope").is_empty(), "unknown door")
+
+
+func test_door_portal_stays_on_the_ground_while_kneeling() -> void:
+	var dir := _package("function on_init() vehicle.set('kneel', true) end")
+	var vehicle := FileAccess.get_file_as_string(dir.path_join("vehicle.toml"))
+	_write("vehicle.toml", vehicle.replace("damping_ratio = 0.3",
+			"damping_ratio = 0.3\n[suspension.kneeling]\nside = \"right\"\nlowering = 0.07\nlower_time = 0.5\nraise_time = 0.5"))
+	var bus := _bus(dir)
+	await _seconds(2.0)
+	assert_near(bus.get_kneel_position(), 1.0, 1e-6, "lowered")
+	assert_near(bus.door_portal("front").outside.y, 0.0, 0.005, "on the ground, not on the tilted bus frame")
 
 
 func test_door_portal_on_the_left() -> void:

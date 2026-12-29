@@ -5,8 +5,8 @@
 
 namespace omnia::sim {
 
-// Service brake share the door interlock applies: holds a loaded bus on a ~20 % grade and stops a
-// rolling one with ~2 m/s^2.
+// Service brake share the door interlock applies: with the default bus
+// it holds 13 t on a ~22 % grade (18 t: ~16 %) and stops the rolling bus with ~2 m/s^2.
 constexpr double DOOR_HOLD_BRAKE = 0.3;
 
 struct DriverInput {
