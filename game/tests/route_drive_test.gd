@@ -372,12 +372,18 @@ func _any_door_open() -> bool:
 	return _service._doors.any(func(door: Dictionary) -> bool: return _bus.door_position(door.name) > 0.01)
 
 
-## The run must be complete, without a missed stop and with nobody left on board, neither counted nor drawn.
+## The run must be complete, every stop somebody wanted served (the start too, although leaving it is no missed
+## stop), people on board from the start if any waited there, and with nobody left on board, neither counted nor drawn.
 func _check_report() -> bool:
 	if _report == null:
 		print("service: the run did not end")
 		return false
 	print("service: %s" % _report.summary())
+	var start: Dictionary = _report.stops[_service.stops.start_stop]
+	if _report.stops.any(func(s: Dictionary) -> bool: return s.demanded and s.state != StopService.State.SERVED) \
+			or (start.demanded and start.boarded == 0):
+		print("service: not every stop was served, or nobody got in at the start (boarded %d)" % start.boarded)
+		return false
 	if _crowd == null or _most_inside == 0 or _crowd.inside_shown() > 0:
 		print("passengers: %s" % ("not drawn" if _crowd == null else "at most %d drawn inside, %d at the end" % [_most_inside, _crowd.inside_shown()]))
 		return false

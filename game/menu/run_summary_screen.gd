@@ -116,7 +116,7 @@ static func stop_cells(r: RunReport, s: Dictionary) -> Array:
 	var served: bool = s.state == StopService.State.SERVED
 	return [s.name, clock.call(s.scheduled), clock.call(s.arrival), clock.call(s.departure),
 		Timetable.deviation_text(s.deviation), str(s.boarded) if served else "", str(s.alighted) if served else "",
-		STATES.get(s.state, "nicht erreicht")]
+		"nicht bedient" if s.state == StopService.State.PASSED and s.demanded else STATES.get(s.state, "nicht erreicht")]
 
 
 func _table() -> Tree:

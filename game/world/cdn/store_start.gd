@@ -153,15 +153,15 @@ static func pose_at_stop(route: Dictionary, stop_position: Vector3, door_z := -5
 	var stop_m := track.project_stops([stop_position])[0]
 	var near_m := 0.0 if is_nan(stop_m) else stop_m
 	var origin_m := maxf(near_m + door_z, half_length)
-	var back := track.at(origin_m - 4.0)
-	var ahead := track.at(origin_m + 4.0)
-	var fwd: Vector3 = ahead.position - back.position  # the chord under the bus
-	fwd.y = 0.0
+	# In a bend the door, not the middle of the bus, belongs into the lane: the stop's zone is measured there.
+	var origin: Vector3 = track.at(origin_m).position
+	var door: Vector3 = track.at(origin_m - door_z).position
+	var fwd := Vector3(door.x - origin.x, 0.0, door.z - origin.z)
 	if fwd.length() < 0.1:
 		fwd = track.at(origin_m).forward
 	fwd = fwd.normalized()
 	var past := origin_m - door_z - near_m
-	return {"position": track.at(origin_m).position + Vector3(0.0, 0.4, 0.0), "heading": atan2(-fwd.x, -fwd.z),
+	return {"position": Vector3(door.x, origin.y + 0.4, door.z) + fwd * door_z, "heading": atan2(-fwd.x, -fwd.z),
 		"zone_end": past + 1.0 if past > 0.01 else 0.0, "stop_m": stop_m}
 
 

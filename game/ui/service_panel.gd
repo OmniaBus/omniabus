@@ -100,13 +100,14 @@ func refresh(s: PassengerService) -> void:
 		return
 	var at := s.at_stop
 	var i := at if at >= 0 else s.next_stop
-	_caption.text = "Haltestelle" if at >= 0 else ("Endstation" if s.stops.is_last(i) else "Nächste Haltestelle")
+	var here := at >= 0 or s.stops.at_start()
+	_caption.text = "Haltestelle" if here else ("Endstation" if s.stops.is_last(i) else "Nächste Haltestelle")
 	_stop.text = s.stop_name(i)
-	var where := "" if at >= 0 else place_text(s.stops.distance_to_next(), s.stops.in_zone(i))
-	_where.text = where_text(where, s.scheduled(i), at >= 0 and not s.stops.is_last(i))
+	var where := "" if here else place_text(s.stops.distance_to_next(), s.stops.in_zone(i))
+	_where.text = where_text(where, s.scheduled(i), here and not s.stops.is_last(i))
 	var dev := s.deviation()
 	_deviation.text = Timetable.deviation_text(dev) if s.timetable.available() else "ohne Fahrplan"
-	_deviation.add_theme_color_override("font_color", shown_color(dev, at >= 0))
+	_deviation.add_theme_color_override("font_color", shown_color(dev, here))
 
 
 ## "350 m · 14:07"; at a stop "Abfahrt 14:07".
@@ -154,7 +155,7 @@ func _hint_text(s: PassengerService) -> String:
 	if not s.door_hint.is_empty():
 		return _door_text(s.door_hint == "open")
 	if s.at_stop < 0:
-		return ""
+		return _door_text(true) if s.stops.at_start() and s.flow.demanded(s.next_stop) and s.doors_shut() else ""
 	if not s.exchange_finished():
 		if s.doors_shut() and not s.auto_doors():  # closed too soon
 			return _door_text(true)

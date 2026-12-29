@@ -242,7 +242,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   node `Service` (`service.gd`, group `service`, created by `TileWorld` for line starts only) steps the pure classes at 30 Hz,
   emits the signals the visuals and the HUD listen to and talks to the bus through optional methods (`request_doors`,
   `request_stop`, `set_next_stop`, `set_at_stop`). The stop zone is widened to cover the pole (`StopService.zone_of`: in Linz
-  the poles stand up to 16 m before the OSM stop point); line starts put the front door at the first stop (`StoreStart.pose_at_stop`).
+  the poles stand up to 16 m before the OSM stop point); line starts put the front door at the first stop, in the lane also in a bend (`StoreStart.pose_at_stop`); that place always counts as
+  the start stop (`StopService.placed`), leaving it unserved is not a missed stop. `tests/line_starts_test.gd` checks every line of `OMNIABUS_WORLD_SOURCE`.
   Level = setting `service_realism` (Einstellungen → "Fahrgastbetrieb"). The whole run, its clock too, waits while the ground guard
   holds the bus (`TileWorld.ground_hold_s`); comfort events start again 2 s after it (`get_speed()` is the wheel speed).
   Stops are indices of the catalogue variant. `RouteTrack` = metres on the stitched route's lane + stops bound in order
