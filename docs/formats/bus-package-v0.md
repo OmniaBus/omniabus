@@ -603,8 +603,7 @@ len lower pack packsize rep reverse sub unpack upper`.
 | `table.*` on tables with `__index`, `__newindex` or `__len` | A stateful metamethod could make the C loop run forever. |
 
 **Limits** (game defaults, not set by the package). The instruction budget per tick is shared by
-all scripts of a **vehicle** (split evenly); memory and the wall-clock nets are per script (a
-divided wall-clock net would let OS preemption disable healthy scripts):
+all scripts of a **vehicle** (split evenly); memory and the per-batch time net are per script:
 
 - **Memory** 512 KiB (custom allocator; allocations beyond it fail).
 - **Instructions** 20 000 per callback batch (the tick with its timers, each event); loading
@@ -613,11 +612,14 @@ divided wall-clock net would let OS preemption disable healthy scripts):
   (copying, case conversion, sorting — by the length of the longest string —, searching) to the
   same budget and refuse before doing it when the budget is gone; every allocated byte is
   charged too (1 instruction per 64 bytes), which covers long-string concatenation.
-- **Wall clock** 50 ms per batch as a safety net for work no instruction count sees (comparing
+- **CPU time** 50 ms per batch as a safety net for work no instruction count sees (comparing
   or copying long strings in one instruction, garbage collection): checked in the hook, in the
   allocator when it is at the memory limit (no endless emergency collections), after every
   callback and while compiling (the source is fed to the compiler in 256-byte pieces; parts
-  of Lua's code generator are quadratic).
+  of Lua's code generator are quadratic). It is the time the script's thread was running, so a
+  stall of the machine does not count. Windows counts it in steps of about 16 ms: one step is
+  added there, but never more than the wall-clock time, so the net is a little stricter
+  (from about 34 ms of CPU time on, if the batch also took over 50 ms).
 - **Sustained CPU** 100 ms per second (decaying average over about one second of game time,
   callbacks including garbage collection), per script **and** for all scripts of a vehicle
   together (then the heaviest script is disabled): stops scripts that stay just under the

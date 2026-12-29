@@ -7,7 +7,9 @@
 #include <sstream>
 #include <memory>
 #include <string>
+#include <thread>
 
+#include "script/cpu_clock.h"
 #include "script/lua_sandbox.h"
 
 #include "check.h"
@@ -22,11 +24,11 @@ struct Fixture {
 	ScriptIO io;
 	std::unique_ptr<LuaScript> script;
 
-	explicit Fixture(const Limits &limits = Limits()) {
+	explicit Fixture(const Limits &limits = Limits(), const CpuClock &clock = CpuClock::thread()) {
 		io.declare_output("lamp.a", 0.0);
 		io.declare_output("flag", false);
 		io.declare_output("text", std::string());
-		script = std::make_unique<LuaScript>("test.lua", &io, limits);
+		script = std::make_unique<LuaScript>("test.lua", &io, limits, clock);
 	}
 	bool load(const std::string &src) { return script->load(src); }
 	double lamp() const { return std::get<double>(*io.output("lamp.a")); }
@@ -174,7 +176,7 @@ void test_infinite_loops() {
 		check(!f.script->enabled(), "error/pcall ping-pong is stopped too");
 	}
 	{
-		// Long-string comparisons are one VM instruction each: the wall-clock check catches them.
+		// Long-string comparisons are one VM instruction each: the time limit catches them.
 		Limits limits;
 		limits.time_per_tick_ms = 5.0;
 		Fixture f(limits);
@@ -452,6 +454,105 @@ void test_vehicle_cpu_budget() {
 	check(std::abs(b.total() - 60.0 * std::exp(-1.0)) < 1e-9, "usage decays over about a second");
 }
 
+// Clocks the tests turn by hand: every look at the wall clock moves both on by a step.
+struct FakeTime {
+	static inline double wall, cpu, wall_step, cpu_step, tick;
+	static void set(double p_wall_step, double p_cpu_step, double p_tick = 0.0) {
+		wall = cpu = 0.0;
+		wall_step = p_wall_step;
+		cpu_step = p_cpu_step;
+		tick = p_tick;
+	}
+	static double wall_ms() {
+		cpu += cpu_step;
+		return wall += wall_step;
+	}
+	static double cpu_ms() { return tick > 0.0 ? std::floor(cpu / tick) * tick : cpu; }
+	static double no_cpu_ms() { return -1.0; }
+};
+const CpuClock FINE{ &FakeTime::wall_ms, &FakeTime::cpu_ms, 0.0 };
+const CpuClock COARSE{ &FakeTime::wall_ms, &FakeTime::cpu_ms, 16.0 };
+const CpuClock NONE{ &FakeTime::wall_ms, &FakeTime::no_cpu_ms, 0.0 };
+
+void test_cpu_stopwatch() {
+	std::printf("CPU stopwatch\n");
+	{
+		const CpuStopwatch watch; // the real clock of this platform
+		std::this_thread::sleep_for(std::chrono::milliseconds(80));
+		check(watch.ms() < 40.0 && !watch.over(40.0), "a sleeping thread uses no CPU time: " + std::to_string(watch.ms()));
+	}
+	{
+		const CpuStopwatch watch;
+		const auto t0 = std::chrono::steady_clock::now();
+		while (!watch.over(20.0) && ms_since(t0) < 5000.0) {
+		}
+		check(watch.over(20.0) && watch.ms() > 20.0 && ms_since(t0) >= 20.0, "a busy thread does");
+	}
+	FakeTime::set(0.0, 0.0, 15.625);
+	const CpuStopwatch coarse(COARSE);
+	FakeTime::wall = FakeTime::cpu = 10.0;
+	check(coarse.ms() == 10.0, "coarse clock: work between two steps counts in full");
+	FakeTime::wall = 1000.0;
+	check(coarse.ms() == 16.0, "a long stall counts as one step at most");
+	FakeTime::wall = FakeTime::cpu = 1000.0;
+	check(coarse.ms() == 1000.0, "never more than the wall clock");
+	bool enough = true;
+	for (int i = 0; i < 1000; ++i) {
+		FakeTime::set(0.0, 0.0, 15.625);
+		FakeTime::cpu = i * 0.1; // start anywhere between two steps
+		const CpuStopwatch w(COARSE);
+		FakeTime::cpu += i * 0.37;
+		FakeTime::wall = i * 0.37 + 100.0;
+		enough = enough && w.ms() >= i * 0.37;
+	}
+	check(enough, "and never less than the CPU time used");
+	FakeTime::set(0.0, 0.0);
+	const CpuStopwatch none(NONE);
+	FakeTime::wall = 60.0;
+	check(none.ms() == 60.0 && none.over(50.0), "without a CPU clock the wall clock counts");
+}
+
+void test_stalls_do_not_count() {
+	std::printf("stalls of the machine\n");
+	const std::string loop = "local n = 0 function on_tick() for i = 1, 4000 do n = n + i end end";
+	const std::pair<const CpuClock *, const char *> clocks[] = { { &FINE, "fine" }, { &COARSE, "coarse" } };
+	for (const auto &[clock, name] : clocks) {
+		const std::string label = std::string(name) + " clock: ";
+		const double tick = clock == &COARSE ? 15.625 : 0.0;
+		FakeTime::set(0.0, 0.0, tick);
+		Fixture f(Limits(), *clock);
+		f.load(loop);
+		FakeTime::wall_step = 80.0; // the thread is off its core before every look at the clock
+		f.script->tick(1.0 / 120.0);
+		check(f.script->enabled(), label + "a stalled thread does not disable a script: " + f.script->error());
+
+		FakeTime::set(0.0, 0.0, tick);
+		Fixture busy(Limits(), *clock);
+		busy.load(loop);
+		FakeTime::wall_step = FakeTime::cpu_step = 5.0; // the same instructions, each one slow
+		busy.script->tick(1.0 / 120.0);
+		check(!busy.script->enabled() && busy.error_contains("CPU budget"), label + "slow work still does: " + busy.script->error());
+
+		FakeTime::set(0.0, 0.0, tick);
+		Fixture endless(Limits(), *clock);
+		endless.load("function on_tick() while true do end end");
+		endless.script->tick(1.0 / 120.0); // time stands still: the instruction limit alone
+		check(!endless.script->enabled() && endless.error_contains("CPU budget"), label + "an endless loop needs no clock to be stopped");
+
+		// Just under the net every tick: the sustained limit.
+		FakeTime::set(0.0, 0.0, tick);
+		Fixture steady(Limits(), *clock);
+		steady.load("local n = 0 function on_tick() for i = 1, 1000 do n = n + i end end");
+		FakeTime::wall_step = FakeTime::cpu_step = 0.5;
+		int ticks = 0;
+		while (steady.script->enabled() && ticks < 600) {
+			steady.script->tick(1.0 / 120.0);
+			++ticks;
+		}
+		check(!steady.script->enabled() && steady.error_contains("CPU time limit"), label + "sustained load is stopped after " + std::to_string(ticks) + " ticks");
+	}
+}
+
 void test_error_isolation() {
 	std::printf("error isolation\n");
 	ScriptIO io;
@@ -586,6 +687,8 @@ void run_lua_sandbox_tests() {
 	test_no_addresses();
 	test_format_and_log_hardening();
 	test_vehicle_cpu_budget();
+	test_cpu_stopwatch();
+	test_stalls_do_not_count();
 	test_error_isolation();
 	test_orphaned_outputs();
 	test_log_flood();

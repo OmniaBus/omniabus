@@ -80,7 +80,8 @@ All points that were open were accepted as recommended:
    counted) for destination displays.
 8. **Default limits** as proposed: 512 KiB memory per script; 20 000 instructions per tick and
    per event shared by the scripts of a vehicle (max 32 events per tick), 200 000 for loading;
-   50 ms wall clock per batch per script; 100 ms per second sustained per script and per
+   50 ms wall clock per batch per script (since 2026-12-29 the script's own CPU time, so that a
+   stall of the machine disables nobody); 100 ms per second sustained per script and per
    vehicle; max 16 scripts; scripts run at the physics rate (120 Hz).
 9. **Named-signal script API** (`vehicle.set("lamp.stop_request", 1)`); outputs must be
    declared by the definition.

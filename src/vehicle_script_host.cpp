@@ -1,7 +1,6 @@
 #include "vehicle_script_host.h"
 
 #include <algorithm>
-#include <chrono>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -167,10 +166,10 @@ void VehicleScriptHost::tick(double p_dt) {
 template <typename F>
 void VehicleScriptHost::run_all(F fn) {
 	for (size_t i = 0; i < scripts_.size(); ++i) {
-		const auto start = std::chrono::steady_clock::now();
+		const omnia::script::CpuStopwatch watch;
 		fn(*scripts_[i]);
 		if (scripts_[i]->enabled()) {
-			cpu_.add(i, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+			cpu_.add(i, watch.ms());
 		} else {
 			cpu_.remove(i); // a dead script's history must not get a healthy one disabled
 		}
