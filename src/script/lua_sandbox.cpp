@@ -594,8 +594,9 @@ std::vector<std::string> ScriptIO::drain_log() {
 
 // --- LuaScript ---
 
-LuaScript::LuaScript(std::string name, ScriptIO *io, const Limits &limits) :
-		name_(printable(std::move(name))), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second) {}
+LuaScript::LuaScript(std::string name, ScriptIO *io, const Limits &limits, const CpuClock &clock) :
+		name_(printable(std::move(name))), io_(io), limits_(limits), log_tokens_(limits.max_log_lines_per_second),
+		clock_(&clock), tick_watch_(clock) {}
 
 LuaScript::~LuaScript() {
 	io_->release(this);
@@ -615,7 +616,7 @@ void *LuaScript::allocate(void *ud, void *ptr, std::size_t osize, std::size_t ns
 	if (nsize > old && s->memory_used_ - old + nsize > s->limits_.memory_bytes) {
 		// Lua runs an emergency full collection and retries, then raises LUA_ERRMEM. Allocating
 		// at the limit over and over would make every allocation a full collection.
-		if (s->L_ != nullptr && s->elapsed_ms() > s->limits_.time_per_tick_ms) {
+		if (s->L_ != nullptr && s->out_of_time()) {
 			s->budget_exceeded_ = true;
 		}
 		return nullptr;
@@ -635,7 +636,7 @@ void *LuaScript::allocate(void *ud, void *ptr, std::size_t osize, std::size_t ns
 void LuaScript::count_hook(lua_State *L, lua_Debug *) {
 	LuaScript *s = script_of(L);
 	s->instructions_left_ -= s->hook_count_;
-	if (s->budget_exceeded_ || s->instructions_left_ <= 0 || s->elapsed_ms() > s->limits_.time_per_tick_ms) {
+	if (s->budget_exceeded_ || s->instructions_left_ <= 0 || s->out_of_time()) {
 		// Keep failing on every instruction so a pcall inside the script cannot swallow it.
 		s->budget_exceeded_ = true;
 		s->hook_count_ = 1;
@@ -710,7 +711,7 @@ void LuaScript::begin_budget(bool loading) {
 	loading_ = loading;
 	instructions_left_ = loading ? std::max(limits_.instructions_per_tick, limits_.instructions_per_load)
 								 : limits_.instructions_per_tick;
-	tick_start_ = std::chrono::steady_clock::now();
+	tick_watch_.start();
 	hook_count_ = HOOK_EVERY;
 	lua_sethook(L_, &LuaScript::count_hook, LUA_MASKCOUNT, HOOK_EVERY);
 }
@@ -813,7 +814,7 @@ int LuaScript::protected_setup(lua_State *L) {
 }
 
 // Feeds the compiler in small pieces and stops it (end of input -> syntax error) once the
-// wall-clock budget is gone: parts of Lua's code generator are quadratic (long and/or chains).
+// time budget is gone: parts of Lua's code generator are quadratic (long and/or chains).
 struct SourceReader {
 	LuaScript *script;
 	std::string_view rest;
@@ -822,7 +823,7 @@ struct SourceReader {
 const char *LuaScript::read_source(lua_State *, void *data, size_t *size) {
 	SourceReader *r = static_cast<SourceReader *>(data);
 	LuaScript *s = r->script;
-	if (s->elapsed_ms() > s->limits_.time_per_tick_ms) {
+	if (s->out_of_time()) {
 		s->budget_exceeded_ = true;
 		r->rest = {};
 	}
@@ -882,11 +883,11 @@ bool LuaScript::run(Call &call, int (*fn)(lua_State *)) {
 	// Light C function and light userdata: pushing them never allocates.
 	lua_pushcfunction(L_, fn);
 	lua_pushlightuserdata(L_, &call);
-	const auto start = std::chrono::steady_clock::now();
+	const CpuStopwatch watch(*clock_);
 	int status = lua_pcall(L_, 1, 0, 0);
-	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	const double ms = watch.ms();
 	// Work the hook cannot see (a long C call or garbage collection at the end of a callback).
-	if (elapsed_ms() > limits_.time_per_tick_ms) {
+	if (out_of_time()) {
 		budget_exceeded_ = true;
 	}
 	if (fn != &LuaScript::protected_setup && fn != &LuaScript::protected_load && call.callback != Callback::Init) {
@@ -907,9 +908,9 @@ bool LuaScript::run(Call &call, int (*fn)(lua_State *)) {
 	if (budget_exceeded_) {
 		message = loading_ ? "CPU budget exceeded while loading (" +
 						std::to_string(std::max(limits_.instructions_per_tick, limits_.instructions_per_load)) +
-						" instructions or " + std::to_string(limits_.time_per_tick_ms) + " ms)"
+						" instructions or " + std::to_string(limits_.time_per_tick_ms) + " ms of CPU time)"
 						   : "CPU budget exceeded (" + std::to_string(limits_.instructions_per_tick) + " instructions or " +
-						std::to_string(limits_.time_per_tick_ms) + " ms per tick)";
+						std::to_string(limits_.time_per_tick_ms) + " ms of CPU time per tick)";
 	} else if (status == LUA_ERRMEM) {
 		message = "memory limit exceeded (" + std::to_string(limits_.memory_bytes) + " bytes)";
 	} else if (lua_type(L_, -1) == LUA_TSTRING) {
