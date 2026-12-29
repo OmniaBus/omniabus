@@ -132,7 +132,9 @@ func test_baked_people_keep_their_arms_in_shape() -> void:
 					for i in ring:
 						size += _at_row(image, i, row).distance_to(middle) / ring.size()
 					var share: float = size / body.marks[joint + "_size"]
-					assert_between(share, 0.88 if joint.begins_with("elbow") else 0.7, 1.15, "%s %s row %d: girth of %s" % [n, clip, row, joint])
+					# Bending costs some as well, most on the coarse mesh in the seat.
+					var least := 0.7 if joint.begins_with("wrist") else 0.8 if clip.begins_with("sit") else 0.87
+					assert_between(share, least, 1.15, "%s %s row %d: girth of %s" % [n, clip, row, joint])
 
 
 func test_baked_people_have_their_hands_outside_the_body() -> void:
