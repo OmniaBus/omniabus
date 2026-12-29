@@ -77,7 +77,9 @@ JSON is UTF-8, keys sorted, compact. zstd: one frame **with the content size** i
   last stop it is the **arrival**. The importer generates `run_s` from speed limits, curves, traffic
   lights and a 20 s dwell (importer `docs/line-catalogue.md`). It writes `stop_m` and `run_s`
   together or not at all: not where the route has a gap, has fewer than two stops, or has a stop
-  that is over 150 m away or out of order. It does not write `stop_weight` yet.
+  that is over 150 m away or out of order. Neighbouring values can be equal: a
+  terminus listed twice at one place gives a last leg of 0 m and 0 s. The importer does not write
+  `stop_weight` yet.
 - Unknown keys are ignored (additions within 0.x need no version bump if old games may ignore
   them); a changed meaning bumps `format_version`.
 
