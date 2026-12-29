@@ -56,6 +56,8 @@ func test_first_sync_enables_fahren_and_reaches_the_line_picker() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	add_to_tree(menu)  # its _ready starts the background sync (main_menu.check_data)
 	var banners := {}  # banner texts seen while the sync runs
+	if ws.state().syncing:  # a local fixture sync can be done before the first frame below
+		banners[menu.home.banner.text] = true
 	var until := Time.get_ticks_msec() + 20000
 	while not synced[0] and Time.get_ticks_msec() < until:
 		if ws.state().syncing:
