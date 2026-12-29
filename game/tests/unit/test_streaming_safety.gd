@@ -142,3 +142,21 @@ func test_put_back_goes_back_along_the_trail_upright() -> void:
 	assert_vec_near(-xf.basis.z, Vector3.RIGHT, 1e-5, "same heading")
 	var short: Array[Transform3D] = [Transform3D(east, Vector3(0, 0, 0)), Transform3D(east, Vector3(4, 0, 0))]
 	assert_near(TILE_WORLD.put_back_pose(short, 15.0).origin.x, 0.0, 0.01, "a short trail: its oldest pose")
+
+
+func test_no_data_text_ends_with_its_reason() -> void:
+	var world := _world()
+	var reset := func() -> void:
+		world.no_data_back = true
+		world._no_data_from = "14/1/1"
+		world._no_data_at = Vector3.ZERO
+		world.missing = ["14/1/1"]
+	reset.call()
+	world._check_no_data(Vector3(40, 0, 0))
+	assert_true(world.no_data_back, "still missing, still near: stays")
+	world.missing = []
+	world._check_no_data(Vector3(40, 0, 0))
+	assert_false(world.no_data_back, "the tile can be had after all")
+	reset.call()
+	world._check_no_data(Vector3(0, 0, TILE_WORLD.NO_DATA_CLEAR_M + 1.0))
+	assert_false(world.no_data_back, "the driver turned away")

@@ -1619,7 +1619,9 @@ var ground_hold_s := 0.0
 var ground_guard := false  ## _ground_guard on (a store start; tests set it)
 var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until the next tile change)
 var _ground_trail: Array[Transform3D] = []  # recent bus poses with ground below, one per GROUND_TRAIL_STEP m
-var _no_data_tile := Vector2i(-1, -1)  # the tile the bus was put back on (no_data_back until it leaves it)
+var _no_data_from := ""  # id of the tile the bus was held over when it was put back ("" = none)
+var _no_data_at := Vector3.ZERO  # where it was put back (this node's frame)
+const NO_DATA_CLEAR_M := 100.0  # m from the put-back pose: the driver has turned away
 const HOLD_BACK_S := 2.0  # s held over a tile that cannot be had before the bus is put back
 const GROUND_TRAIL_STEP := 2.0  # m between trail poses
 const GROUND_TRAIL_LEN := 20  # poses kept
@@ -1651,10 +1653,12 @@ func _ground_guard() -> void:
 		# Nothing will come here (edge of the built map, offline, a failed download): back to where
 		# there was ground under the whole bus, upright and standing, so the driver can turn away.
 		push_warning("streaming: no map data where the bus is, put back %.0f m to ground" % PUT_BACK_M)
+		var held := scene_tile(to_local(bus.global_position))
+		_no_data_from = NeededSet.id(held) if held != Vector2i(-1, -1) else ""
 		bus.global_transform = put_back_pose(_ground_trail, PUT_BACK_M)
 		_hold_velocity = [Vector3.ZERO, Vector3.ZERO]
 		no_data_back = true
-		_no_data_tile = scene_tile(to_local(bus.global_position))
+		_no_data_at = to_local(bus.global_position)
 		ground = true
 	if not ground and ground_hold_s <= 0.0:
 		_hold_velocity = [bus.linear_velocity, bus.angular_velocity]
@@ -1694,6 +1698,17 @@ static func put_back_pose(trail: Array[Transform3D], back_m: float) -> Transform
 	var fwd := -pick.basis.z
 	var yaw := atan2(-fwd.x, -fwd.z)
 	return Transform3D(Basis(Vector3.UP, yaw), pick.origin + Vector3.UP * 0.3)
+
+
+## Ends no_data_back once its reason is gone: the tile the bus was held over can be had after all
+## (not in `missing` any more), or the bus is NO_DATA_CLEAR_M away from where it was put back.
+## `bus` in this node's frame.
+func _check_no_data(bus: Vector3) -> void:
+	if not no_data_back:
+		return
+	if (not _no_data_from.is_empty() and not _no_data_from in missing) or bus.distance_to(_no_data_at) > NO_DATA_CLEAR_M:
+		no_data_back = false
+		stream_changed.emit()
 
 
 ## Whether the tile under the bus is one that cannot be had now (TileWorld.missing) or has no
@@ -2632,6 +2647,7 @@ func _stream_check(dt: float) -> void:
 	if bus == null or f == null:
 		return
 	check_drive(to_local(bus.global_position))
+	_check_no_data(to_local(bus.global_position))  # every check, not only on a tile change
 	var bus_tile := scene_tile(to_local(bus.global_position))
 	var fp := to_local(f.global_position)
 	var focus_tile := scene_tile(fp)
@@ -2647,9 +2663,6 @@ func _stream_check(dt: float) -> void:
 		if _unload_pending:
 			_unload_far()
 		return
-	if no_data_back and bus_tile != _no_data_tile:  # left the tile it was put back on
-		no_data_back = false
-		stream_changed.emit()
 	if bus_tile != _bus_tile:
 		_route_index = NeededSet.advance_route_index(store_start.corridor, _route_index, bus_tile)
 	_bus_tile = bus_tile
