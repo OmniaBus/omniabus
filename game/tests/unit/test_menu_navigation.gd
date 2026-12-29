@@ -105,7 +105,7 @@ func test_settings_categories_and_date_time_screen() -> void:
 	var menu := await _menu()
 	var s: MenuScreen = menu.open_settings()
 	await tree.process_frame
-	assert_eq(s._tabs.keys(), ["display", "graphics", "time", "world", "audio", "mods"])
+	assert_eq(s._tabs.keys(), ["display", "graphics", "time", "service", "world", "audio", "mods"])
 	assert_true(_focus() == s._tabs.display, "first category focused")
 	s._tabs.graphics.grab_focus()  # moving onto a category shows it
 	assert_true(s._pages.graphics.visible and not s._pages.display.visible)
