@@ -59,6 +59,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   withdrawn versions listed in `user://mods/withdrawn.cfg` are skipped by `VehicleCatalog`). Installs go
   to `user://vehicles/<id>/` (one version per id), not ADR 0015's `user://packages/<id>/<version>/`
   (agreed with the mod-index contract). Settings `mods_allow_network`, `mods_prerelease`, `mods_index_url`.
+  Passenger service, bus side (ADR 0020): `Bus.request_doors(open)` (events `service.doors_open/close`), `set_next_stop(name, index)`
+  / `set_at_stop(bool)` (inputs `route.*`), `door_portal(name)`, `request_stop()`, signal `driver_notice(text)` (HUD). Door interlock
+  `BusVehicle.door_hold` while any door is not closed; never for good: a door whose script failed (`is_output_orphaned`) is
+  closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - Mouse look (bus cameras + fly mode): `core/mouse_look.gd` (`MouseLook`) — right button held looks, a click latches it

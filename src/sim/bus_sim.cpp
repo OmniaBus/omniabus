@@ -23,10 +23,11 @@ double BusSim::wheel_speed() const {
 }
 
 void BusSim::step(double dt, const DriverInput &input, const WheelContact contacts[4]) {
+	const double throttle = input.door_hold ? 0.0 : input.throttle;
 	const double axle_omega = 0.5 * (wheels_[2].omega + wheels_[3].omega);
-	const double axle_torque = powertrain_.axle_torque(input.throttle, axle_omega);
+	const double axle_torque = powertrain_.axle_torque(throttle, axle_omega);
 	const double axle_inertia = powertrain_.axle_inertia();
-	const double brake = std::clamp(input.brake, 0.0, 1.0);
+	const double brake = std::max(std::clamp(input.brake, 0.0, 1.0), input.door_hold ? DOOR_HOLD_BRAKE : 0.0);
 
 	for (int i = 0; i < 4; ++i) {
 		const WheelParams &w = p_.wheels[i];
@@ -40,7 +41,7 @@ void BusSim::step(double dt, const DriverInput &input, const WheelContact contac
 	}
 
 	const double axle_omega_after = 0.5 * (wheels_[2].omega + wheels_[3].omega);
-	powertrain_.update(dt, input.throttle, input.selector, axle_omega_after);
+	powertrain_.update(dt, throttle, input.selector, axle_omega_after);
 }
 
 void BusSim::integrate_wheel(int i, double dt, double drive_torque, double brake_torque,

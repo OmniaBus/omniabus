@@ -7,6 +7,9 @@
 > must not use 0.2 keys. Also new in game 0.1.0, for both versions: the package `model` is
 > loaded, kneeling is simulated, `game_version` is checked, the inputs `kneel.position`,
 > `route.line`, `route.destination` and the events `route.changed`, `passenger.stop_request`.
+> New in game 0.2.0, for both versions (ADR 0020): the door interlock, the inputs
+> `route.next_stop`, `route.next_stop_index`, `route.at_stop` and the events
+> `service.doors_open`, `service.doors_close`.
 
 A bus package is a directory (later also a zip archive) that the game loads **at runtime**,
 without recompiling anything (ADR 0003). It holds:
@@ -63,7 +66,7 @@ describes it. Details and alternatives: ADR 0013.
 | `definition` | string | yes | Path of the vehicle definition (`*.toml`). |
 | `model` | string | no | Path of the glTF model (`*.glb`). |
 | `repository`, `homepage` | string | no | https URLs. |
-| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.1.0**) does not meet. |
+| `game_version` | string | no | Requirement on the game version, e.g. `">=0.1"`. The game refuses a package whose requirement its own version (`application/config/version`, SemVer, now **0.2.0**) does not meet. |
 | `[dependencies]` | table | no | `"<package id>" = "<version requirement>"`, e.g. `"someone.citaro-sounds" = ">=1.2"`. Checked for syntax, not resolved yet. |
 
 **Version requirements** (Cargo syntax, ADR 0015): comma-separated comparators that all must
@@ -182,6 +185,13 @@ leaf node's local +Y, same order as `nodes`; default: the model's node extras `o
 Output `door.<name>` (bool, true = open), input `door.<name>.position` (0 closed … 1 open);
 the game animates the leaves from the position.
 
+**Door interlock** (ADR 0020 §1, every package, no key): while any door position is above 0 the
+game cuts the throttle and brakes all wheels (30 % of the service brake). If the script that last
+wrote a door output is disabled by an error while the door is open, the game closes that door
+itself. 10 s of steady full throttle override the interlock until all doors are closed, so a
+script that never closes its doors cannot hold the bus for good — but do not build on it: close
+the doors on the driver's switch, not above some speed.
+
 ### `[[lights]]`
 
 `name`, `kind` (`headlight`, `high_beam`, `tail`, `brake`, `indicator_left`,
@@ -243,6 +253,9 @@ Scripts and instruments see the vehicle through named signals (strings, `a-z0-9_
 | `door.<name>.position` | 0..1 |
 | `kneel.position` | 0 (ride height) … 1 (lowered) |
 | `route.line`, `route.destination` | strings of the current route, `""` = none |
+| `route.next_stop` | name of the next stop, `""` = none |
+| `route.next_stop_index` | its index in the line variant's stop list, from 0; −1 = none |
+| `route.at_stop` | bool: the bus is inside that stop's zone |
 
 Outputs (written by scripts) exist only as declared by the definition: `lamp.<light>`
 (0..1), `door.<door>` (bool), `display.<display>` (string), `sound.<sound>` (bool), `kneel`
@@ -252,8 +265,11 @@ set, at once.
 
 Events (`on_event(name, value)`): `switch.<name>` (see `[[switches]]`), `route.changed` (value:
 the line; `route.*` inputs are already updated), `passenger.stop_request` (value `true`; a
-passenger pressed a stop button — today only from tests, later from the passenger simulation;
-packages keep a `stop_request` switch as a stand-in).
+passenger pressed a stop button; packages keep a `stop_request` switch as a stand-in),
+`service.doors_open` and `service.doors_close` (value `true`; the game asks for the doors:
+automatic doors, autopilot). Open the doors a passenger stop needs as the door switch would; ignore
+a request that is already met, and take an open request during the closing warning as "keep them
+open". A package without a handler keeps working, its doors then only follow its own switches.
 
 Lamps with `nodes` (kinds other than `headlight`, `tail`, `brake`, which the game drives itself)
 glow on those meshes while `lamp.<name>` is above 0.5. The HUD shows the telltales

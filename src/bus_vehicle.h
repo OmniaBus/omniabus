@@ -37,6 +37,9 @@ public:
 	double get_steering() const { return steering_; }
 	void set_parking_brake(bool p_value) { input_.parking_brake = p_value; }
 	bool get_parking_brake() const { return input_.parking_brake; }
+	// Door interlock (ADR 0020 §1): while true the throttle is cut and all wheels are braked.
+	void set_door_hold(bool p_value) { input_.door_hold = p_value; }
+	bool get_door_hold() const { return input_.door_hold; }
 	void set_selector(int p_value); // -1 R, 0 N, 1 D
 	int get_selector() const { return static_cast<int>(input_.selector); }
 	// Kneeling request (package [suspension.kneeling]); ignored above walking speed.

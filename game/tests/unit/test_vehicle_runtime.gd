@@ -95,7 +95,6 @@ func _write_bytes(path: String, data: PackedByteArray) -> void:
 ## change vehicle.toml, `manifest_edit` package.toml.
 func _make_package(dir := PKG, edit := Callable(), manifest_edit := Callable(), script := SCRIPT) -> String:
 	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
-	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.2"')
 	manifest = manifest.replace('id = "omniabus.default-bus"', 'id = "%s"' % ID)
 	manifest = manifest.replace('name = "OmniaBus default bus"', 'name = "Runtime test bus"')
 	manifest = manifest.replace('# model = "model.glb"', 'model = "model.glb"')
@@ -108,6 +107,8 @@ func _make_package(dir := PKG, edit := Callable(), manifest_edit := Callable(), 
 			'name = "front"\nkind = "destination"\nnode = "Display_Front"\ntext = ""')
 	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox", EXTRA_DEFINITION + "\n# Lua scripts, each in its own sandbox")
 	vehicle = vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/runtime.lua"]')
+	# The default bus has a stop_chime of its own; this one sits at a model node.
+	vehicle = vehicle.replace('[[sounds]]\nname = "stop_chime"\nkind = "chime"\n\n# Switches', "# Switches")
 	if edit.is_valid():
 		vehicle = edit.call(vehicle)
 	_write(dir.path_join("package.toml"), manifest)
@@ -176,7 +177,7 @@ func test_check_package_accepts_a_valid_package() -> void:
 	var r := PackageCheck.run(ProjectSettings.globalize_path(_make_package()))
 	assert_eq(r.code, PackageCheck.EXIT_OK, "\n".join(r.errors))
 	assert_eq(r.id, ID)
-	assert_eq(r.version, "0.1.0")
+	assert_eq(r.version, "0.2.0")
 	assert_eq(PackageCheck.run(DEFAULT_DIR).code, PackageCheck.EXIT_OK, "the built-in package")
 
 

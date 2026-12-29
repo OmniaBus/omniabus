@@ -58,7 +58,7 @@ static func package_files(id: String, version: String, deps := {}, game_version 
 
 static func manifest(id: String, version: String, deps := {}, game_version := ">=0.1") -> String:
 	var lines := [
-		'format_version = "0.1"', 'id = "%s"' % id, 'name = "Test bus %s"' % id, 'version = "%s"' % version,
+		'format_version = "0.2"', 'id = "%s"' % id, 'name = "Test bus %s"' % id, 'version = "%s"' % version,
 		'type = "vehicle"', 'kind = "bus"', 'license = "CC0-1.0"', 'authors = ["Test"]',
 		'description = "Fixture package."', 'definition = "vehicle.toml"', 'game_version = "%s"' % game_version,
 		"", "[dependencies]",

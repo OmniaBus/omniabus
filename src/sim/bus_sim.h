@@ -5,10 +5,15 @@
 
 namespace omnia::sim {
 
+// Service brake share the door interlock applies: holds a loaded bus on a ~20 % grade and stops a
+// rolling one with ~2 m/s^2.
+constexpr double DOOR_HOLD_BRAKE = 0.3;
+
 struct DriverInput {
 	double throttle = 0.0; // 0..1
 	double brake = 0.0; // 0..1
 	bool parking_brake = false;
+	bool door_hold = false; // door interlock: throttle cut, all wheels braked (DOOR_HOLD_BRAKE)
 	Selector selector = Selector::Neutral;
 };
 
