@@ -178,6 +178,12 @@ func test_lining_takes_the_plain_shader_while_the_camera_is_in_a_tunnel() -> voi
 		st._process(0.0)
 		assert_eq(st.in_tunnel(cam.global_position), place[2], place[0])
 		assert_eq(lining.shader, StructureLayer.OUTSIDE_SHADER if place[2] else StructureLayer.INSIDE_SHADER, place[0])
+	# A bridge deck 14 m above the road, over the tunnel: below it the camera is still in the tunnel.
+	var at := _at(75.0, 0.0, 1.0)
+	st._cover.append_array([at.x - 4.0, at.z - 4.0, at.x + 4.0, at.z - 4.0, at.x + 4.0, at.z + 4.0, at.x - 4.0, at.z + 4.0,
+		_road_y + 14.0, 0.0, 0.0, 0.0])
+	st._update_cover(Vector2(at.x, at.z))
+	assert_true(st.in_tunnel(at), "in the tunnel, below a bridge over it")
 
 
 func test_cover_raster() -> void:

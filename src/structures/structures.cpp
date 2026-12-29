@@ -1588,11 +1588,16 @@ std::vector<float> rasterize_cover(const std::vector<CoverQuad> &quads, double x
 					continue;
 				}
 				float *t = &out[(size_t(r) * size + c) * 4];
+				// Lowest floor of the tunnels so far: a deck or tube above must not hide the lower tube.
+				float floor_y = q.tunnel ? q.y - q.height : std::numeric_limits<float>::infinity();
+				if (t[1] > 0.0f) {
+					floor_y = std::min(floor_y, t[0] - std::fabs(t[3]));
+				}
 				t[0] = std::max(t[0], q.y);
 				const bool bare = q.tunnel ? !q.buried || (t[1] > 0.0f && t[3] >= 0.0f) : t[3] >= 0.0f;
 				t[1] = std::max(t[1], q.tunnel ? 1.0f : 0.0f);
 				t[2] = std::max(t[2], q.light);
-				t[3] = std::max(std::fabs(t[3]), q.height) * (bare ? 1.0f : -1.0f);
+				t[3] = std::isfinite(floor_y) ? (t[0] - floor_y) * (bare ? 1.0f : -1.0f) : 0.0f;
 			}
 		}
 	}

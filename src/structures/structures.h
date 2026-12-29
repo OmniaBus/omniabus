@@ -195,8 +195,9 @@ bool inside(const std::vector<float> &xz, double x, double z);
 
 // Rasterises cover quads into a `size` x `size` grid of `cell` m cells starting at (x0, z0)
 // (row 0 at z0, the smallest z): 4 floats per cell — the highest cover underside y (or
-// `none_y` if uncovered), 1 if a tunnel covers the cell, the tunnel lamp light there and the
-// tunnel's clear height, negative where every tunnel there is `buried`.
+// `none_y` if uncovered), 1 if a tunnel covers the cell, the tunnel lamp light there and how far
+// the lowest tunnel floor lies below that y (one tunnel alone: its clear height; no tunnel: 0),
+// negative where every tunnel there is `buried`.
 std::vector<float> rasterize_cover(const std::vector<CoverQuad> &quads, double x0, double z0, double cell, int size,
 		float none_y);
 

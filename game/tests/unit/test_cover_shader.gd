@@ -143,3 +143,17 @@ func test_a_slanted_wall_has_no_slivers() -> void:
 	assert_true(above.b > 0.9 and above.r < 0.1, "from above: only the background (%s)" % above)
 	var grazing := await _pixel(Vector3(-3, 3, 30), Vector3(-4.5, 4, 0))
 	assert_true(_is_wall(grazing), "along the wall through the portal: the wall (%s)" % grazing)
+
+
+## A bridge deck above the tunnel (underside at 14 m): the map keeps the deck's height and reaches down
+## to the tunnel's floor.
+func test_a_deck_above_the_tunnel_keeps_the_lining() -> void:
+	if headless():
+		return
+	_open(func(img: Image) -> void: img.fill_rect(Rect2i(24, 28, 16, 8), Color(14.0, 1, 0, -14.0)))
+	_left_wall()
+	for z: float in [1.0, 12.0]:
+		var inside := await _pixel(Vector3(3, 3, z), Vector3(-4.5, 3, 0))
+		assert_true(_is_wall(inside), "from inside, z = %s: the wall below the deck (%s)" % [z, inside])
+	var portal := await _pixel(Vector3(2, 3, 30), Vector3(-4.5, 4, 0))
+	assert_true(_is_wall(portal), "through the portal: the wall below the deck (%s)" % portal)

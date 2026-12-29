@@ -419,6 +419,23 @@ void test_buried_tubes() {
 		check(rasterize_cover(crossing, 0.0, 0.0, 1.0, 4, -1e4f)[3] == 6.0f, "where tubes cross, a drawn outside counts");
 		std::swap(crossing[0], crossing[1]);
 	}
+	// A deck (underside y 12) or a second tube above it: the map reaches down to the lower tube's floor (y 0).
+	std::vector<CoverQuad> stacked(2, crossing[0]);
+	stacked[0].buried = true;
+	stacked[0].y = 6.0f;
+	stacked[0].height = 6.0f;
+	stacked[1].y = 12.0f;
+	for (int k = 0; k < 4; ++k) {
+		stacked[1].tunnel = k >= 2;
+		stacked[1].buried = k >= 2;
+		stacked[1].height = k >= 2 ? 5.0f : 0.0f;
+		const std::vector<float> m = rasterize_cover(stacked, 0.0, 0.0, 1.0, 4, -1e4f);
+		check(m[0] == 12.0f && m[1] == 1.0f && m[3] == -12.0f, "stacked covers: from the highest down to the lowest floor");
+		std::swap(stacked[0], stacked[1]);
+		const std::vector<float> n = rasterize_cover(stacked, 0.0, 0.0, 1.0, 4, -1e4f);
+		check(n[0] == m[0] && n[3] == m[3], "stacked covers: in either order");
+		std::swap(stacked[0], stacked[1]);
+	}
 
 	// Beyond the heightfield nothing is known to be covered.
 	Structures far = s;

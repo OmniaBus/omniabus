@@ -1,8 +1,8 @@
 // Covered places (world/structures.gd): below a bridge deck or inside a tunnel no rain or snow
 // reaches the ground, and tunnels are dark except for their lamps. The cover map is a top-down
 // raster around the camera (1 m cells): r = highest cover underside y (or -1e4), g = 1 in a
-// tunnel, b = tunnel lamp light 0..1, a = the tunnel's clear height, negative where its outer roof
-// or walls are not drawn (buried). cover_rect = world x, z of cell (0, 0), cell size, cells per side
+// tunnel, b = tunnel lamp light 0..1, a = height of r above the (lowest) tunnel's floor, negative
+// where its outer roof or walls are not drawn (buried). cover_rect = world x, z of cell (0, 0), cell size, cells per side
 // (0: no map).
 global uniform sampler2D cover_map;
 global uniform vec4 cover_rect;
