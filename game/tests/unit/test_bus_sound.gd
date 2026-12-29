@@ -392,6 +392,7 @@ func test_decoded_files() -> void:
 	assert_true(VehicleSoundStream.decode_sound(bytes, true).seam > PackageSounds.MAX_LOOP_SEAM, "a jump at the loop point is measured")
 	assert_eq(VehicleSoundStream.decode_sound(bytes, true).samples.size(), RATE - RATE / 20, "and crossfaded")
 	assert_eq(VehicleSoundStream.decode_sound(bytes, false).samples.size(), RATE, "a single sound stays as it is")
+	assert_near(VehicleSoundStream.decode_sound(bytes, false).peak, 1.0, 0.001, "loudest sample")
 	assert_true(VehicleSoundStream.decode_sound(bytes.slice(0, bytes.size() - 1), false).has("error"), "cut-off file")
 
 

@@ -43,7 +43,7 @@ static func load_all(package: BusPackage) -> PackageSounds:
 			broken = true
 			continue
 		var loop := { "samples": d.samples, "rate": d.rate, "rpm": l.rpm, "load": l.load,
-				"volume": l.volume * cfg.engine_volume }
+				"volume": l.volume * cfg.engine_volume, "peak": d.peak }
 		if l.view == "inside":
 			out.inside.append(loop)
 		else:

@@ -177,10 +177,7 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 	for view in [[recordings.outside, ""], [recordings.inside, " in the cab"]]:
 		for l in view[0]:
 			# Before the voice's limiter, whose output never shows how far it is driven.
-			var level := 0.0
-			for x: float in l.samples:
-				level = maxf(level, absf(x))
-			if level * l.volume > MAX_LOOP_LEVEL:
+			if l.peak * l.volume > MAX_LOOP_LEVEL:
 				r.warnings.append("vehicle.toml: sound.engine.loops: the loop at %d rpm%s clips: lower its volume or engine.volume (%.2f)"
 						% [l.rpm, view[1], cfg.engine_volume])
 	# With recorded loops only turbo, compressor and drivetrain are left of the synthesized voice.

@@ -262,6 +262,33 @@ void test_loop_voice() {
 	}
 	check(rises && last > 2.0 * rms(steady(mixed, 600.0f, 0.0f), 48000), "the loop for every load still follows the accelerator");
 
+	// Fast sweeps and the drop at the lock-up: the block size of the caller must not be heard, although
+	// the rpm passes several loops inside a block.
+	const auto three = std::make_shared<const LoopSet>(std::vector<EngineLoop>{ loop(600.0f, -1.0f, 0.2f), loop(1200.0f, -1.0f, 0.2f),
+			loop(2000.0f, -1.0f, 0.2f) });
+	for (bool up : { true, false }) {
+		std::vector<float> by_block[2];
+		for (int b = 0; b < 2; ++b) {
+			LoopVoice v;
+			v.configure(three, RATE);
+			std::vector<float> &out = by_block[b];
+			out.resize(48000);
+			for (std::size_t i = 0; i < out.size(); i += 240) {
+				// The same target within 240 samples, rendered at once or one by one.
+				const float t = static_cast<float>(i) / RATE;
+				const float rpm = up ? 600.0f + 1700.0f * std::min(1.0f, 2.0f * t) : (t < 0.3f ? 1500.0f : 900.0f);
+				for (std::size_t k = 0; k < 240; k += b == 0 ? 240 : 1) {
+					v.render(rpm, 0.5f, 1.0f, out.data() + i + k, b == 0 ? 240 : 1);
+				}
+			}
+		}
+		float apart = 0.0f;
+		for (std::size_t i = 0; i < by_block[0].size(); ++i) {
+			apart = std::max(apart, std::fabs(by_block[0][i] - by_block[1][i]));
+		}
+		check(apart < 1e-5f, std::string(up ? "fast sweep" : "lock-up drop") + ": the same in one block or sample by sample (" + std::to_string(apart) + ")");
+	}
+
 	// The same with a loop without load at that rpm: the other one is then the loop for the accelerator.
 	const auto pair = std::make_shared<const LoopSet>(std::vector<EngineLoop>{ loop(600.0f, 0.0f, 0.1f), loop(600.0f, -1.0f, 0.1f) });
 	last = 0.0;

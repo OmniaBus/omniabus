@@ -244,6 +244,11 @@ Dictionary VehicleSoundStream::decode_sound(const PackedByteArray &p_data, bool 
 	d["samples"] = samples;
 	d["rate"] = info.rate;
 	d["seam"] = seam;
+	float peak = 0.0f;
+	for (float x : s) {
+		peak = std::max(peak, std::fabs(x));
+	}
+	d["peak"] = peak;
 	return d;
 }
 

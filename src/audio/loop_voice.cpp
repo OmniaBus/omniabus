@@ -151,21 +151,23 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 		load_.value = clamp01(target_load);
 		started_ = true;
 	}
-	// Neighbours in rpm, from the smoothed rpm at the start of the block (blocks are ~5 ms).
+	// Neighbours in rpm, chosen again as soon as the smoothed rpm leaves the stretch between them.
 	struct Pair {
 		int low = 0, high = 0;
 		float from = 1.0f, inv_width = 0.0f; // rpm of `low`, 1 / log distance to `high`
+		float begin = 0.0f, end = INFINITY; // valid for begin <= rpm < end
 	};
-	const float centre = rpm2_.value;
 	const auto loop_at = [&](int l) -> const LoopSet::Loop & { return set_->loops_[static_cast<std::size_t>(l)]; };
-	const auto neighbours = [&](const std::vector<int> &layer) {
+	const auto neighbours = [&](const std::vector<int> &layer, float rpm) {
 		Pair p{ layer.front(), layer.front() };
 		for (int l : layer) {
 			p.high = l;
-			if (loop_at(l).rpm > centre) {
+			if (loop_at(l).rpm > rpm) {
+				p.end = loop_at(l).rpm;
 				break;
 			}
 			p.low = l;
+			p.begin = loop_at(l).rpm;
 		}
 		if (p.low != p.high) {
 			p.from = loop_at(p.low).rpm;
@@ -173,7 +175,7 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 		}
 		return p;
 	};
-	const Pair idle = neighbours(set_->idle_), loaded = neighbours(set_->load_);
+	Pair idle = neighbours(set_->idle_, rpm2_.value), loaded = neighbours(set_->load_, rpm2_.value);
 	const bool same = set_->idle_ == set_->load_;
 	const float inv_rate = 1.0f / rate_;
 	const int count = static_cast<int>(set_->loops_.size());
@@ -181,6 +183,12 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 	for (int i = 0; i < frames; ++i) {
 		const float rpm = rpm2_.step(rpm1_.step(target_rpm));
 		const float load = load_.step(clamp01(target_load));
+		if (rpm < idle.begin || rpm >= idle.end) {
+			idle = neighbours(set_->idle_, rpm);
+		}
+		if (rpm < loaded.begin || rpm >= loaded.end) {
+			loaded = neighbours(set_->load_, rpm);
+		}
 		// `apart` = recorded for this load, `follow` = the accelerator has to be added. A recording that
 		// plays with and without load is one signal: its two shares add up linearly.
 		float apart = 0.0f, follow = 0.0f;

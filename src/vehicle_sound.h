@@ -78,7 +78,7 @@ public:
 
 	// Decodes an untrusted WAV file of a package (limits: src/audio/sample_file.h) to mono:
 	// {"samples": PackedFloat32Array, "rate": Hz, "seam": step across the loop point (> 1.5 clicks; such a loop
-	// comes back crossfaded)} or {"error": String}. `loop` picks the length limits.
+	// comes back crossfaded), "peak": loudest sample} or {"error": String}. `loop` picks the length limits.
 	static Dictionary decode_sound(const PackedByteArray &p_data, bool p_loop);
 	// Length of a sound file from its header, without decoding it; 0 if decode_sound() refuses it.
 	static int64_t sound_frames(const PackedByteArray &p_data, bool p_loop);
