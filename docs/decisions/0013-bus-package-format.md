@@ -103,3 +103,13 @@ All points that were open were accepted as recommended:
   repository — `model.glb`, a `vehicle.toml` binding its nodes, scripts for doors, kneeling,
   stop request and destination display; the game then needs the model loader to animate door
   leaves, wheels, steering wheel and lamps from the package instead of `bus.gd`'s placeholder.
+
+## Amendment: vehicle sound (confirmed 2026-12-29)
+
+1. `[sound]` in `vehicle.toml` places, weights and shapes the synthesized sounds. A key is an
+   amount with a musical name, 1 = the default bus, not a DSP constant: the synthesis may change
+   as long as the names keep their meaning.
+2. **Format 0.3 stays open** until the sound work is complete (character keys, then own recordings
+   in `sounds/`): no game release and no published package uses it yet, so one bump covers all of
+   it. Everything in it is optional; packages without it keep the default sound. After the first
+   release or published 0.3 package, new keys need 0.4 as usual.

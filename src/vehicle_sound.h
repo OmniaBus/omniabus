@@ -47,7 +47,8 @@ public:
 	VehicleSoundStream();
 
 	// "engine" or "road" plus the voice's character, before the stream plays. Engine keys:
-	// cylinders, idle_rpm, max_rpm, engine_gain, turbo_gain, drivetrain_gain, seed. Road keys:
+	// cylinders, idle_rpm, max_rpm, engine_gain, turbo_gain, drivetrain_gain, seed and the
+	// traits hum, growl, clatter, roughness, muffling, fan, whine (omnia::audio::EngineTraits). Road keys:
 	// tyre_gain, wind_gain, seed. Unknown keys are ignored.
 	void configure(const String &p_voice, const Dictionary &p_config);
 	String get_voice() const;

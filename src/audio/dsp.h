@@ -157,6 +157,12 @@ inline float soft_clip(float x) {
 	return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
+// Last step of a voice: limited, and never past +-1 (soft_clip() rounds to 1.0000001 just below 3).
+inline float to_output(float x) {
+	const float y = soft_clip(x);
+	return y > 1.0f ? 1.0f : (y < -1.0f ? -1.0f : y);
+}
+
 inline float clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
 
 inline float smoothstep(float e0, float e1, float x) {

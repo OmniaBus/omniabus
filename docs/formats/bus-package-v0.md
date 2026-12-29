@@ -13,7 +13,7 @@
 >
 > **0.3** (game 0.3.0) = 0.2 + the optional table `[sound]`. The game loads 0.1 to 0.3; older
 > packages keep working unchanged and get the default sound (every bus sounds, `[sound]` only
-> places and weights it). Packages that use `[sound]` should say `game_version = ">=0.3"`.
+> places, weights and shapes it). Packages that use `[sound]` should say `game_version = ">=0.3"`.
 
 A bus package is a directory (later also a zip archive) that the game loads **at runtime**,
 without recompiling anything (ADR 0003). It holds:
@@ -239,7 +239,7 @@ compressor, gearbox and final-drive whine and torque-converter churn; tyres and 
 speed (wet roads hiss, sliding tyres squeal); compressed air sounds for service brake release,
 parking brake, the air dryer purging at governor cut-out, door valves and kneeling; door
 thumps; indicator relay (lights of kind `indicator_left`, `indicator_right`, `hazard`), selector
-clicks and the reversing beeper (in R). `[sound]` only places and weights these. Every key is
+clicks and the reversing beeper (in R). `[sound]` places, weights and shapes these. Every key is
 optional; volumes are linear gains 0..4 on top of the player's settings (default 1, 0 = off).
 
 | Key | Type | Default | Meaning |
@@ -248,7 +248,15 @@ optional; volumes are linear gains 0..4 on top of the player's settings (default
 | `engine.cylinders` | integer 1..16 | 6 | even-firing 4-stroke: the firing frequency is rpm / 60 × cylinders / 2 |
 | `engine.volume` | number 0..4 | 1 | engine level |
 | `engine.turbo` | number 0..4 | 1 | turbocharger whistle (1 = barely audible, 2 and more = clearly) |
+| `engine.hum` | number 0..3 | 1 | the low, even engine note |
+| `engine.growl` | number 0..3 | 1 | rough edge of the note while pulling |
+| `engine.clatter` | number 0..3 | 1 | combustion and valve-train noise |
+| `engine.roughness` | number 0..3 | 1 | how unevenly it fires: 0 = machine-like, 2 and more = old and worn |
+| `engine.muffling` | number 0..3 | 1 | silencer and engine bay cladding; how dull the engine noise is: 0 = open pipe, 2 and more = well silenced |
+| `engine.fan` | number 0..3 | 1 | cooling fan and intake |
+| `engine.cab_damping` | number 0..2 | 1 | how much of the engine the closed cab keeps out: 0 = hardly anything (engine beside the driver), 2 = nearly everything |
 | `drivetrain.volume` | number 0..4 | 1 | gearbox/final-drive whine, converter churn |
+| `drivetrain.whine` | number 0..4 | 1 | gearbox and final-drive whine alone (1 = barely audible, 3 = clearly) |
 | `road.tyres` | number 0..4 | 1 | tyre roar, rumble, wet hiss, squeal |
 | `road.wind` | number 0..4 | 1 | wind noise |
 | `air.position` | [x, y, z] m | rear axle, 0.4 m up | brakes, spring brakes, air dryer (door valves sound at their doors, kneeling at the front axle) |
@@ -264,6 +272,39 @@ turbo = 0.8
 
 [sound.road]
 wind = 1.2
+```
+
+The engine keys from `hum` to `cab_damping` and `drivetrain.whine` are amounts: 1 is the default
+bus, 0 is none of it. Change one or two at a time, by 0.3 or more, and listen from the driver's
+seat and from outside. Starting points:
+
+```toml
+# modern and quiet
+[sound.engine]
+growl = 0.4
+clatter = 0.65
+muffling = 1.6
+cab_damping = 1.3
+[sound.drivetrain]
+whine = 0.3
+```
+
+```toml
+# older and loud
+[sound.engine]
+roughness = 2.0
+clatter = 1.8
+growl = 1.6
+muffling = 0.5
+cab_damping = 0.6
+```
+
+```toml
+# you hear turbo and gearbox
+[sound.engine]
+turbo = 3.0
+[sound.drivetrain]
+whine = 3.0
 ```
 
 Unknown keys and tables are errors, like everywhere in `vehicle.toml`. The rpm range of the

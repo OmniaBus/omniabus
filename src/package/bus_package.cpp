@@ -954,11 +954,19 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 				x.cylinders = engine.integer("cylinders", x.cylinders, false, 1, 16);
 				x.engine_volume = engine.number("volume", x.engine_volume, false, 0.0, 4.0);
 				x.turbo = engine.number("turbo", x.turbo, false, 0.0, 4.0);
+				x.hum = engine.number("hum", x.hum, false, 0.0, 3.0);
+				x.growl = engine.number("growl", x.growl, false, 0.0, 3.0);
+				x.clatter = engine.number("clatter", x.clatter, false, 0.0, 3.0);
+				x.roughness = engine.number("roughness", x.roughness, false, 0.0, 3.0);
+				x.muffling = engine.number("muffling", x.muffling, false, 0.0, 3.0);
+				x.fan = engine.number("fan", x.fan, false, 0.0, 3.0);
+				x.cab_damping = engine.number("cab_damping", x.cab_damping, false, 0.0, 2.0);
 				engine.finish();
 			}
 			Section drivetrain = s.sub("drivetrain", false);
 			if (drivetrain.present()) {
 				x.drivetrain_volume = drivetrain.number("volume", x.drivetrain_volume, false, 0.0, 4.0);
+				x.whine = drivetrain.number("whine", x.whine, false, 0.0, 4.0);
 				drivetrain.finish();
 			}
 			Section road = s.sub("road", false);
