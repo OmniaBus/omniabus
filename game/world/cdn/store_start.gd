@@ -145,14 +145,14 @@ const HALF_LENGTH := 6.07  # m, a 12 m bus
 ## route. Without route behind the stop the bus stands with its rear (`half_length` behind the
 ## origin) at the route start and is past the stop point.
 ## {position: Vector3, heading: float (rad about +Y, Godot forward = -Z), zone_end: m past the stop
-## point its zone must reach for the bus to stand in it, 0 = the normal zone does}.
+## point its zone must reach for the bus to stand in it, 0 = the normal zone does, stop_m: the stop
+## point along the route, NAN if it is not near it}.
 static func pose_at_stop(route: Dictionary, stop_position: Vector3, door_z := -5.2, half_length := HALF_LENGTH) -> Dictionary:
 	var track := RouteTrack.new()
 	track.set_route(route)
 	var stop_m := track.project_stops([stop_position])[0]
-	if is_nan(stop_m):
-		stop_m = 0.0
-	var origin_m := maxf(stop_m + door_z, half_length)
+	var near_m := 0.0 if is_nan(stop_m) else stop_m
+	var origin_m := maxf(near_m + door_z, half_length)
 	var back := track.at(origin_m - 4.0)
 	var ahead := track.at(origin_m + 4.0)
 	var fwd: Vector3 = ahead.position - back.position  # the chord under the bus
@@ -160,9 +160,9 @@ static func pose_at_stop(route: Dictionary, stop_position: Vector3, door_z := -5
 	if fwd.length() < 0.1:
 		fwd = track.at(origin_m).forward
 	fwd = fwd.normalized()
-	var past := origin_m - door_z - stop_m
+	var past := origin_m - door_z - near_m
 	return {"position": track.at(origin_m).position + Vector3(0.0, 0.4, 0.0), "heading": atan2(-fwd.x, -fwd.z),
-		"zone_end": past + 1.0 if past > 0.01 else 0.0}
+		"zone_end": past + 1.0 if past > 0.01 else 0.0, "stop_m": stop_m}
 
 
 ## The z14 tile of a WGS84 point.

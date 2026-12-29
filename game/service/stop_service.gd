@@ -26,7 +26,8 @@ var states: Array[int] = []
 var next := 0
 var at_stop := -1  # served and not left yet
 var last_served := -1
-var start_zone_end := 0.0  # m past the first stop point its zone reaches at least (see StoreStart)
+var start_stop := 0  # where the bus was placed: the first stop the map data has
+var start_zone_end := 0.0  # m past its stop point its zone reaches at least (see StoreStart)
 var demanded := Callable()  # (i) -> bool: someone wants to get on or off
 var data_issues := {}  # stop index -> text: served although the data looks wrong
 var _front := NAN
@@ -126,7 +127,7 @@ func zone_of(i: int) -> Vector2:
 
 
 func _wide_zone(i: int) -> Vector2:
-	var z := Vector2(stop_m[i] + zone.x, stop_m[i] + (maxf(zone.y, start_zone_end) if i == 0 else zone.y))
+	var z := Vector2(stop_m[i] + zone.x, stop_m[i] + (maxf(zone.y, start_zone_end) if i == start_stop else zone.y))
 	if is_nan(pole_m[i]):
 		return z
 	return Vector2(minf(z.x, pole_m[i] - pole_margin), maxf(z.y, pole_m[i] + pole_margin))

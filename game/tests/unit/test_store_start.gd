@@ -77,6 +77,8 @@ func test_front_door_at_the_first_stop() -> void:
 	pose = StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, 40.0), -5.2, 6.0)
 	assert_near(pose.position.z, -6.0, 0.02)
 	assert_near(pose.zone_end, 12.2, 0.02, "door at 11.2 m + 1 m")
+	assert_near(pose.stop_m, 0.0, 1e-3)
+	assert_true(is_nan(StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, 400.0)).stop_m), "not near the route")
 
 
 func test_start_on_a_street_the_line_uses_both_ways() -> void:

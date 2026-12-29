@@ -76,7 +76,8 @@ func after_each() -> void:
 
 
 ## A road to the north with stops every 300 m from z = -20; `loaded` of them have their tile.
-func _start(n := 3, run_s := PackedInt32Array([0, 60, 120]), loaded := -1) -> void:
+## `start`: what the start pose says; `lacks`: a stop the map data does not have.
+func _start(n := 3, run_s := PackedInt32Array([0, 60, 120]), loaded := -1, start := {}, lacks := -1) -> void:
 	events = []
 	world = FakeWorld.new()
 	bus = FakeBus.new()
@@ -87,9 +88,12 @@ func _start(n := 3, run_s := PackedInt32Array([0, 60, 120]), loaded := -1) -> vo
 		"variant": {"relation": 9, "stops": PackedInt32Array(range(n)), "run_s": run_s, "stop_m": PackedInt32Array(),
 			"stop_weight": PackedFloat32Array()}}
 	_load(n if loaded < 0 else loaded, n)
+	if lacks >= 0:
+		world.region.found[lacks] = -1
+		world.joined.append("14/8192/8191")  # its tile (lon 0, lat 0) is there
 	world.add_child(bus)
 	service = PassengerService.new()
-	service.setup(world, bus)
+	service.setup(world, bus, start)
 	service.set_physics_process(false)
 	service.next_stop_changed.connect(func(i: int) -> void: events.append(["next", i]))
 	service.stop_served.connect(func(i: int, _d: float) -> void: events.append(["served", i]))
@@ -198,6 +202,22 @@ func test_passing_the_last_stop_ends_the_run() -> void:
 	assert_eq(events.count(["finished"]), 1)
 
 
+func test_first_stop_missing_in_the_map_data() -> void:
+	_start(3, PackedInt32Array(), -1, {"stop_m": 319.0, "zone_end": 12.0}, 0)
+	assert_eq([service.stops.states[0], service.next_stop], [StopService.State.UNAVAILABLE, 1])
+	assert_near(service.stops.stop_m[1], 319.0, 1e-3, "where the bus was placed for it, not projected again")
+	assert_near(service.stops.zone_of(1).y, 331.0, 1e-3, "reaches to the bus")
+	assert_near(service.stops.stop_m[2], 620.0, 1e-3)
+	_tile_joins()
+	_wait(0.05)
+	assert_near(service.stops.stop_m[1], 319.0, 1e-3)
+	_place(1, 10.0)
+	_wait(0.1)
+	bus.open = true
+	_wait(0.1)
+	assert_eq(service.at_stop, 1)
+
+
 func test_last_stop_missing_in_the_map_data() -> void:
 	_start(3, PackedInt32Array())
 	world.region.found[2] = -1
@@ -284,7 +304,9 @@ func test_line_turns_out_to_end_here() -> void:
 	_wait(0.05)
 	assert_eq(service.stops.states[2], StopService.State.AHEAD, "its tile is not there yet")
 	assert_eq(service.alighting_at(1), 0)
-	world.missing.append(service._tile_of(2))
+	world.missing = ["another"]
+	_wait(0.1)
+	world.missing = [service._tile_of(2)]  # as many as before
 	_wait(0.1)
 	assert_eq(service.stops.states[2], StopService.State.UNAVAILABLE, "its tile cannot be had")
 	assert_false(service.exchange_finished() or service.finished, "five more want to get off")
@@ -361,6 +383,18 @@ func test_automatic_doors_on_easy() -> void:
 	assert_true(service.finished)
 	assert_eq(bus.log.filter(func(e: Array) -> bool: return e[0] == "doors"), [["doors", true], ["doors", false]],
 		"closed again at the last stop")
+
+
+func test_easy_opens_again_when_closed_too_soon() -> void:
+	game().settings.service_realism = "easy"
+	_start()
+	service.flow._waiting[0] = [1, 2, 2, 2, 2]
+	_wait(5.0)
+	bus.open = false
+	bus.log.clear()
+	_wait(30.0)
+	assert_eq(service.waiting(0), 0, "all of them got in")
+	assert_eq(bus.log[0], ["doors", true])
 
 
 func test_level_changed_on_the_way() -> void:

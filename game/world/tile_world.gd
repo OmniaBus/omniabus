@@ -2085,7 +2085,7 @@ func _place_bus_from_store(bus: Node3D) -> void:
 		var size: Variant = bus.get("body_size")
 		var pose := StoreStart.pose_at_stop(route, Vector3(s[0], s[1], s[2]), PassengerService.front_door_z(bus),
 			size.z * 0.5 if size is Vector3 else StoreStart.HALF_LENGTH)
-		_start_zone_end = pose.zone_end
+		_start_pose = pose
 		bus.global_transform = Transform3D(Basis(Vector3.UP, pose.heading), pose.position)
 		_set_destination(bus, store_start.ref, store_start.towards)
 		return
@@ -2145,7 +2145,7 @@ var _failed := {}  # tile id -> reason (downloader)
 var missing := []  # ids of the load set or corridor that cannot be had (early warning)
 var _route := {}  # the session's route (line start): extended as tiles join, never re-based
 var _route_stops := {}  # OSM id -> stop dict (scene frame) of every variant stop matched so far
-var _start_zone_end := 0.0  # StoreStart.pose_at_stop: how far past the first stop the bus starts
+var _start_pose := {}  # StoreStart.pose_at_stop() of a line start
 var _progress: DriveProgress  # line starts: counts the drive for LineHistory (ADR 0019 §6)
 var _unload_pending := false
 var _join_failed := false  # the tile being built had a failing job
@@ -2182,7 +2182,7 @@ func _start_streaming() -> void:
 		var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
 		if bus:
 			var service := PassengerService.new()
-			service.setup(self, bus, _start_zone_end)
+			service.setup(self, bus, _start_pose)
 			add_child(service)
 	_bus_tile = NeededSet.tile(store_start.start_tile)
 	_focus_tile = _bus_tile
