@@ -579,6 +579,11 @@ func _loading_failed(screen: CanvasLayer, message: String) -> void:
 	screen.show_error(message)
 
 
+## A SceneTree script (tests, tools) or a headless run drives the game, not a player.
+func tool_run() -> bool:
+	return _tool_run
+
+
 func to_menu() -> void:
 	var sync := get_node_or_null("/root/WorldSync")
 	if sync:  # the menu downloads with 2 parallel requests (ADR 0019 §4.4); nothing is loaded now

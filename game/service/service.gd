@@ -25,7 +25,9 @@ const DEFAULT_DOORS := [{"name": "front", "side": "right", "z": -5.2}]  # a bus 
 const FALLBACK_SIDE := 3.0  # m beside the lane: waiting area without platform or pole
 const AREA_REACH := 25.0  # m along the route: a pole or platform further from the stop point is not its place
 const AREA_WIDTH := 15.0  # m beside the lane, likewise
+const HOLD_SETTLE := 2.0  # s without comfort events after TileWorld's ground guard held the bus: put back, its wheels still spin
 const DOOR_RETRY := 3.0  # s: Einfach asks for the doors again
+const DOOR_TRIES := 2  # requests before the driver is told to use the key (doors take a while to close)
 
 var next_stop: int:
 	get:
@@ -40,6 +42,9 @@ var flow: PassengerFlow
 var timetable: Timetable
 var track := RouteTrack.new()
 var comfort := ComfortMeter.new()
+## Einfach: "open" / "close" while the bus ignores the game's door request and the driver has to
+## press the key, else "".
+var door_hint := ""
 ## Seconds of this run's clock: local game time at the start, then driving time only. The player can
 ## move the game clock (F6–F8) without being late; display_time() converts back.
 var now := NAN
@@ -67,9 +72,12 @@ var _rng := RandomNumberGenerator.new()
 var _rules := {}
 var _was_open := false
 var _door_wait := 0.0
+var _door_want := ""  # what Einfach asks the bus for: "open", "close", "" = nothing
+var _door_tries := 0
 var _last_deviation := NAN
 var _clock_offset := 0.0
 var _pending := 0.0  # s since the last step
+var _held := false  # by TileWorld's ground guard: the whole run waits, its clock too
 var _route_grew := false
 
 
@@ -107,6 +115,15 @@ func _ready() -> void:
 	# In a step of its own: the frame in which a tile joins has enough to do.
 	_world.route_changed.connect(func() -> void: _route_grew = true)
 	_bind_stops()
+
+
+func bus() -> Node3D:
+	return _bus
+
+
+## Einfach: the game asks the bus for the doors.
+func auto_doors() -> bool:
+	return _rules.get("auto_doors", false)
 
 
 func stop_count() -> int:
@@ -169,9 +186,28 @@ func abort() -> void:
 	_finish(false)
 
 
+## The report as it stands now; run_finished delivers the final one.
+func current_report() -> RunReport:
+	if not finished and flow != null:
+		if at_stop >= 0:
+			_count_passengers(at_stop)
+		for i in stop_count():
+			report.stops[i].state = stops.states[i]
+		report.clock_offset = _clock_offset
+		report.comfort_events = comfort.events
+	return report
+
+
 # --- The run ------------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	if _world.ground_hold_s > 0.0:  # map data is late, the bus is held: the driver cannot help it
+		_held = true
+		_pending = 0.0
+		return
+	if _held:
+		_held = false
+		comfort.interrupt(HOLD_SETTLE)
 	_pending += delta
 	if finished or _pending < STEP - 0.0001:
 		return
@@ -204,8 +240,7 @@ func _step(delta: float) -> void:
 		return
 	if at_stop < 0 and _request.update(delta, stops.distance_to_next(), speed) and _bus.has_method("request_stop"):
 		_bus.request_stop()
-	if _rules.auto_doors:
-		_auto_doors(delta, speed)
+	_auto_doors(delta, speed)
 
 
 func _begin() -> void:
@@ -314,6 +349,10 @@ func _on_departed(i: int) -> void:
 
 func _close_stop(i: int) -> void:
 	_exchange.end()
+	_count_passengers(i)
+
+
+func _count_passengers(i: int) -> void:
 	report.stops[i].boarded = _exchange.boarded
 	report.stops[i].alighted = _exchange.alighted
 
@@ -352,23 +391,35 @@ func _count_openings() -> void:
 
 
 ## Einfach: the game opens the doors at a stop someone wants and closes them when everyone is
-## through and it is time to go. A package that ignores the request gets it again (HUD: door key).
+## through and it is time to go. A package that ignores the request gets it again, then the HUD
+## shows the door key.
 func _auto_doors(delta: float, speed: float) -> void:
-	_door_wait -= delta
-	if _door_wait > 0.0 or not _bus.has_method("request_doors"):
-		return
-	var i := next_stop
-	if at_stop >= 0:
+	var want := ""
+	if not _rules.auto_doors:
+		pass
+	elif at_stop >= 0:
 		if not exchange_finished():
 			if not _was_open and absf(speed) < StopService.STANDSTILL:  # closed too soon
-				_bus.request_doors(true)
-				_door_wait = DOOR_RETRY
+				want = "open"
 		elif _was_open and not now < timetable.scheduled(at_stop):
-			_bus.request_doors(false)
-			_door_wait = DOOR_RETRY
-	elif not _was_open and stops.in_zone(i) and absf(speed) < StopService.STANDSTILL and (flow.demanded(i) or stops.is_last(i)):
-		_bus.request_doors(true)
-		_door_wait = DOOR_RETRY
+			want = "close"
+	elif not _was_open and stops.in_zone(next_stop) and absf(speed) < StopService.STANDSTILL \
+			and (flow.demanded(next_stop) or stops.is_last(next_stop)):
+		want = "open"
+	if want != _door_want:
+		_door_want = want
+		_door_wait = 0.0
+		_door_tries = 0
+		door_hint = ""
+	_door_wait -= delta
+	if want.is_empty() or _door_wait > 0.0:
+		return
+	if _door_tries >= DOOR_TRIES or not _bus.has_method("request_doors"):
+		door_hint = want
+	if _bus.has_method("request_doors"):
+		_bus.request_doors(want == "open")
+	_door_tries += 1
+	_door_wait = DOOR_RETRY
 
 
 ## Next stop for the package's displays.
@@ -388,15 +439,13 @@ func _announce_zone() -> void:
 func _finish(complete: bool) -> void:
 	if finished or flow == null:
 		return
-	finished = true
 	if at_stop >= 0 and not complete:
 		_close_stop(at_stop)
-	for i in stop_count():
-		report.stops[i].state = stops.states[i]
+	current_report()
+	finished = true
+	door_hint = ""
 	_announce_zone()
 	report.complete = complete
-	report.clock_offset = _clock_offset
-	report.comfort_events = comfort.events
 	run_finished.emit(report)
 
 
@@ -429,6 +478,11 @@ func _open_doors(from: float) -> Array:
 	if not _bus.has_method("door_position"):
 		return []
 	return range(_doors.size()).filter(func(d: int) -> bool: return _bus.door_position(_doors[d].name) >= from)
+
+
+## No door is open or moving.
+func doors_shut() -> bool:
+	return _open_doors(0.01).is_empty()
 
 
 ## The door centre on the outside of the bus (global).
