@@ -215,3 +215,29 @@ func _above(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt
 		return Vector2(INF, INF)  # not over the thighs at all
 	heights.sort()
 	return Vector2(heights[0], heights[int(heights.size() * 0.9)])
+
+
+func test_people_stand_still_while_the_game_is_paused() -> void:
+	for shader: String in ["passenger.gdshaderinc", "passenger.gdshader", "passenger_fade.gdshader"]:
+		var code := FileAccess.get_file_as_string("res://shaders/" + shader)
+		assert_false(RegEx.create_from_string("\\bTIME\\b").search(code) != null, shader + ": TIME runs on behind the pause menu")
+	var second := PassengerRenderer.new()  # the people inside have a renderer of their own
+	add_to_tree(second)
+	second.setup([])
+	second.set_process(false)
+	var tree := renderer.get_tree()
+	await tree.process_frame
+	var before := PassengerRenderer.clock
+	renderer._process(0.25)
+	second._process(0.25)
+	assert_near(PassengerRenderer.clock - before, 0.25, 1e-6, "once per frame, not once per renderer")
+	renderer.set_process(true)
+	for i in 3:
+		await tree.process_frame
+	assert_true(PassengerRenderer.clock - before > 0.25, "runs with the game")
+	tree.paused = true
+	before = PassengerRenderer.clock
+	for i in 5:
+		await tree.process_frame
+	assert_eq(PassengerRenderer.clock, before, "stands still while paused")
+	tree.paused = false

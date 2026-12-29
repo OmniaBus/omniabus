@@ -51,6 +51,11 @@ night_level={
 "value": 0.0
 }
 
+passenger_clock={
+"type": "float",
+"value": 0.0
+}
+
 season_leaves={
 "type": "float",
 "value": 1.0
