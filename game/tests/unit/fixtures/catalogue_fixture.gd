@@ -2,7 +2,8 @@ extends RefCounted
 ## Builds small line catalogues for tests (format docs/formats/line-catalogue-v0.md).
 ## Country "XT" (Testland) matches the fixture tile tests/fixtures/tiles/mini: line T1 runs on
 ## its relations 3001/3002 between stops 1001/1002; line 7 lies elsewhere (no local tile) and
-## its first variant is incomplete in OSM.
+## its first variant is incomplete in OSM. Variants 3001 and 4002 carry the timetable
+## fields of ADR 0020 (stop_m, run_s; 4002 also stop_weight), the others have none.
 
 const SNAPSHOT := "2026-12-01T00:00:00Z"
 
@@ -31,7 +32,8 @@ static func testland() -> Dictionary:
 				"countries": ["XT"], "length_m": 60, "stop_count": 2,
 				"variants": [
 					{"relation": 3001, "name": "Bus T1: Testhausen Süd => Testhausen Nord", "from": "Testhausen Süd",
-						"to": "Testhausen Nord", "length_m": 60, "stops": [0, 1], "tiles": [8829, 5695, 0, 1], "issues": []},
+						"to": "Testhausen Nord", "length_m": 60, "stops": [0, 1], "tiles": [8829, 5695, 0, 1], "issues": [],
+						"stop_m": [0, 60], "run_s": [0, 40]},
 					{"relation": 3002, "name": "Bus T1: Testhausen Nord => Testhausen Süd", "from": "Testhausen Nord",
 						"to": "Testhausen Süd", "length_m": 60, "stops": [1, 0], "tiles": [8829, 5696, 0, -1], "issues": []},
 				]},
@@ -41,7 +43,8 @@ static func testland() -> Dictionary:
 					{"relation": 4001, "name": "Bus 7: Gründberg => Bahnhof", "from": "Gründberg", "to": "Bahnhof",
 						"length_m": 5200, "stops": [2, 3, 4], "tiles": [], "issues": ["gap", "missing_members", "brand_new_check"]},
 					{"relation": 4002, "name": "Bus 7: Bahnhof => Gründberg", "from": "Bahnhof", "to": "Gründberg",
-						"length_m": 5100, "stops": [4, 3, 2], "tiles": [], "issues": []},
+						"length_m": 5100, "stops": [4, 3, 2], "tiles": [], "issues": [],
+						"stop_m": [0, 1400, 5100], "run_s": [0, 170, 560], "stop_weight": [2.5, 1.0, 0.5]},
 				]},
 			{"id": "r5000", "mode": "trolleybus", "ref": "17", "name": "O-Bus 17", "network": "", "operator": "",
 				"colour": "", "region": 1, "also_in": [],
