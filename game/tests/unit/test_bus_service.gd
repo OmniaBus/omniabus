@@ -185,6 +185,23 @@ func test_one_of_several_scripts_failing_while_loading_is_reported() -> void:
 	assert_true(notices.size() == 1 and String(notices[0]).contains("doors.lua"), "names the script: %s" % [notices])
 
 
+func test_a_door_failure_is_reported_once_and_later_failures_by_name() -> void:
+	var dir := _package("function on_event(n) if n == 'switch.doors' then vehicle.set('door.front', true) error('broken') end end")
+	var vehicle := FileAccess.get_file_as_string(dir.path_join("vehicle.toml"))
+	_write("vehicle.toml", vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/doors.lua", "scripts/b.lua"]'))
+	_write("scripts/b.lua", "function on_event(n) if n == 'switch.stop_request' then error('broken') end end")
+	var bus := _bus(dir)
+	var notices := []
+	bus.driver_notice.connect(func(text: String) -> void: notices.append(text))
+	await _seconds(0.1)
+	bus.press_switch("doors")
+	await _seconds(0.1)
+	bus.press_switch("stop_request")
+	await _seconds(0.1)
+	assert_eq(notices.size(), 2, str(notices))
+	assert_true(notices.size() == 2 and String(notices[0]).contains("Türsteuerung") and String(notices[1]).contains("b.lua"), str(notices))
+
+
 func test_another_failing_script_does_not_touch_the_doors() -> void:
 	var dir := _package(_default_script())
 	var vehicle := FileAccess.get_file_as_string(dir.path_join("vehicle.toml"))

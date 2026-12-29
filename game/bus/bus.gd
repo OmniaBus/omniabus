@@ -101,6 +101,7 @@ var _hold_time := 0.0  # s the driver has pressed the throttle against the door 
 var _override_time := 0.0  # s of that at full throttle
 var _hold_overridden := false
 var _hold_noticed := false
+var _door_fault := false  # the driver knows that the door script failed
 var _failed_scripts := {}  # index of a script the driver was told about -> true
 # Doors: name, side, z, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
 var _doors: Array[Dictionary] = []
@@ -570,20 +571,24 @@ func _update_doors(delta: float) -> void:
 			leaf[0].basis = leaf[1] * Basis(Vector3.UP, leaf[2] * door.position)
 
 
-## Tells the driver once about each script an error has disabled; if it worked the doors, that
-## nobody works them any more.
+## Tells the driver once about each script an error has disabled: that nobody works the doors any
+## more, else the script's name. At most one notice at a time (the HUD shows the last one).
 func _report_failed_scripts() -> void:
 	if scripts == null:
 		return
+	var failed := PackedStringArray()
 	for i in scripts.get_script_count():
-		if scripts.is_script_enabled(i) or _failed_scripts.has(i):
-			continue
-		_failed_scripts[i] = true
-		if _doors.any(func(d: Dictionary) -> bool: return scripts.is_output_orphaned("door." + d.name)):
-			var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
-			driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
-		else:
-			driver_notice.emit("Fahrzeugskript ausgefallen: %s" % scripts.get_script_name(i).get_file())
+		if not scripts.is_script_enabled(i) and not _failed_scripts.has(i):
+			_failed_scripts[i] = true
+			failed.append(scripts.get_script_name(i).get_file())
+	if failed.is_empty():
+		return
+	if not _door_fault and _doors.any(func(d: Dictionary) -> bool: return scripts.is_output_orphaned("door." + d.name)):
+		_door_fault = true
+		var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
+		driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
+	else:
+		driver_notice.emit("Fahrzeugskript ausgefallen: %s" % ", ".join(failed))
 
 
 ## The door interlock (ADR 0020 §1): holds the bus while any door is not fully closed, for every
