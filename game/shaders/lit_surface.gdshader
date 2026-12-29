@@ -66,6 +66,7 @@ uniform float snow_from = 0.0;  // snow_mode 0: snow cover level where this surf
 
 varying vec3 world_pos;
 varying vec2 surface_uv;
+varying flat float camera_outside;  // 1 if the camera is in no tunnel
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -73,6 +74,7 @@ vec3 srgb_to_linear(vec3 c) {
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	camera_outside = 1.0 - step(0.5, tube_at(CAMERA_POSITION_WORLD).g);
 	surface_uv = ((surface_from_world * vec4(world_pos, 1.0)).xz - surface_rect.xy) * surface_rect.zw;
 }
 
@@ -224,7 +226,7 @@ void fragment() {
 	// road mask leaves covered places out, so roads there skip the edge effects.
 	vec4 covered = cover_at(world_pos);
 	float under = under_cover(world_pos, covered);
-	if (under * covered.g > 0.5 && seen_through_skin(world_pos, CAMERA_POSITION_WORLD, covered)) {
+	if (under * covered.g * camera_outside > 0.5 && seen_through_skin(world_pos, CAMERA_POSITION_WORLD)) {
 		under = 0.0;  // coarse ground above a buried tube
 	}
 	// Footprint of the pixel in road-mask levels: the edge bands fade out by level 4.5 (below).

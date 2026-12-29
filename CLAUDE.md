@@ -306,6 +306,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   and in tunnels, tunnel AO/lamp light). A tube's outer roof/walls are left out where the full heightfield buries them
   (`tube_skin`; coarse ground LODs cut below them: white slabs in the meadow), kept in terrain holes; there the cover map's
   clear height is negative and `seen_through_skin()` keeps dipping ground bright and hides lining/lamps from outside
+  (view-ray march; its code alone costs ~4 ms in the lining's shader, so `StructureLayer` swaps in the plain shader while the camera is in a tunnel)
   (pixel test `test_cover_shader.gd`, real renderer only). Terrain holes at portals in the mesher and as NaN
   samples in the Jolt heightfield (NaN = hole; INF breaks it). Precipitation stops at geometry via
   a camera-following `GPUParticlesCollisionHeightField3D`. Fixture `tests/fixtures/tiles/

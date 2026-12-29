@@ -16,10 +16,15 @@ const COVER_FLOATS := 12  # per cover quad, StructureBuilder.COVER_FLOATS
 const LIGHTS := 6  # pooled tunnel lights near the camera
 const LIGHT_REACH := 70.0  # m: tunnel lamps farther from the camera get no real light
 const MATERIAL_NAMES := ["concrete", "steel", "stone", "brick", "wood", "lining", "lamp"]
+const LINING_NAMES := ["lining", "lamp"]  # drawn inside tunnels, by INSIDE_SHADER from outside
 ## View distances (m) by mesh name prefix: whole structures are landmarks, details are small.
 const RANGES := {"structures": 3000.0, "structdetail": 400.0}
 
+const OUTSIDE_SHADER := preload("res://shaders/structure.gdshader")
+const INSIDE_SHADER := preload("res://shaders/structure_inside.gdshader")
+
 var _materials: Array[ShaderMaterial] = []
+var _camera_in_tunnel := false
 var _cover := PackedFloat32Array()  # cover quads of all tiles, COVER_FLOATS each, scene frame
 var _lamps := PackedFloat32Array()  # tunnel lamps of all tiles, x, y, z, scene frame
 var _lamp_cells := {}  # Vector2i cell (LIGHT_REACH wide) -> PackedInt32Array of offsets into _lamps
@@ -242,6 +247,7 @@ func _process(delta: float) -> void:
 			_show_cover(_cover_drawn[0], _cover_drawn[1])
 	elif _cover.size() > 0 and Vector2(at.x, at.z).distance_to(_cover_centre) > COVER_RECENTRE:
 		_update_cover(Vector2(at.x, at.z), _cover_image != null)
+	_set_camera_in_tunnel(in_tunnel(at))
 	_light_tick -= delta
 	if _light_tick <= 0.0 and _lamps.size() > 0:
 		_light_tick = 0.2
@@ -276,6 +282,28 @@ func _show_cover(rgba: PackedFloat32Array, at: Vector2) -> void:
 		_cover_image.set_data(COVER_CELLS, COVER_CELLS, false, Image.FORMAT_RGBAF, rgba.to_byte_array())
 		_cover_texture.update(_cover_image)
 	_publish_rect(Vector4(x0, z0, COVER_CELL, COVER_CELLS))
+
+
+## Whether `at` lies in a tunnel tube, from the cover map (own cell; heights as tube_at() in
+## cover.gdshaderinc).
+func in_tunnel(at: Vector3) -> bool:
+	if _cover_image == null:
+		return false
+	var cell := Vector2i(floori((at.x - published_rect.x) / COVER_CELL), floori((at.z - published_rect.y) / COVER_CELL))
+	if not Rect2i(0, 0, COVER_CELLS, COVER_CELLS).has_point(cell):
+		return false
+	var c := _cover_image.get_pixelv(cell)
+	return c.g > 0.5 and at.y <= c.r + 0.5 and at.y >= c.r - absf(c.a) - 1.0
+
+
+## Seen from inside a tunnel, lining and lamps take the plain shader: the test whether they are
+## seen through missing skin costs ~5 ms there (UHD 630, High) even when it is skipped per pixel.
+func _set_camera_in_tunnel(inside: bool) -> void:
+	if inside == _camera_in_tunnel:
+		return
+	_camera_in_tunnel = inside
+	for key: String in LINING_NAMES:
+		_materials[MATERIAL_NAMES.find(key)].shader = OUTSIDE_SHADER if inside else INSIDE_SHADER
 
 
 ## The cover at a world position: {under: below a deck or tunnel ceiling, tunnel, light}.
@@ -323,8 +351,6 @@ func _update_lights(at: Vector3) -> void:
 
 
 func _make_materials() -> Array[ShaderMaterial]:
-	var outside := preload("res://shaders/structure.gdshader")
-	var inside := preload("res://shaders/structure_inside.gdshader")
 	var plaster: Texture2D = load("res://assets/textures/plaster/color.jpg")
 	var paving: Texture2D = load("res://assets/textures/paving/color.jpg")
 	# name: [colour, texture, tile size, texture mean, roughness, metallic, pattern, emissive]
@@ -341,7 +367,7 @@ func _make_materials() -> Array[ShaderMaterial]:
 	for key: String in MATERIAL_NAMES:
 		var l: Array = looks[key]
 		var m := ShaderMaterial.new()
-		m.shader = inside if key in ["lining", "lamp"] else outside
+		m.shader = INSIDE_SHADER if key in LINING_NAMES else OUTSIDE_SHADER
 		m.set_shader_parameter("albedo_color", l[0])
 		m.set_shader_parameter("use_texture", l[1] != null)
 		if l[1] != null:

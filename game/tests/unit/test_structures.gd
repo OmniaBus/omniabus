@@ -164,6 +164,22 @@ func test_cover_below_the_deck_and_in_the_tunnel() -> void:
 	assert_false(st.cover_at(_at(150.0, 0.0, 1.0)).under, "on the open road: open sky")
 
 
+func test_lining_takes_the_plain_shader_while_the_camera_is_in_a_tunnel() -> void:
+	_load()
+	var st: StructureLayer = _world.structures
+	var cam := Camera3D.new()
+	_world.add_child(cam)
+	cam.make_current()
+	var lining: ShaderMaterial = st._materials[StructureLayer.MATERIAL_NAMES.find("lining")]
+	for place: Array in [["on the open road", _at(20.0, 0.0, 1.0), false], ["in the tunnel", _at(75.0, 0.0, 1.0), true],
+			["on the hill above it", _at(75.0, 0.0, 26.0), false], ["below its floor", _at(75.0, 0.0, -8.0), false]]:
+		cam.global_position = place[1]
+		st._update_cover(Vector2(cam.global_position.x, cam.global_position.z))
+		st._process(0.0)
+		assert_eq(st.in_tunnel(cam.global_position), place[2], place[0])
+		assert_eq(lining.shader, StructureLayer.OUTSIDE_SHADER if place[2] else StructureLayer.INSIDE_SHADER, place[0])
+
+
 func test_cover_raster() -> void:
 	# A deck quad 10 x 10 m at underside y 5 and a 6 m high tunnel quad beside it.
 	var quads := PackedFloat32Array([0, 0, 10, 0, 10, 10, 0, 10, 5.0, 0.0, 0.0, 0.0,

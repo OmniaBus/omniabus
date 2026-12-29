@@ -13,11 +13,14 @@ var _camera: Camera3D
 
 ## A scene with a tunnel cover 10 m wide (x -5..5) and 40 m long (z -20..20), no sun shadows. Its
 ## outside is left out (negative clear height) but for the last 10 m before the portal at z = 20.
-func _open() -> void:
+## `edit` changes the cover map (1 m cells, cell (0, 0) at x = z = -32).
+func _open(edit := Callable()) -> void:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBAF)
 	img.fill(Color(-1e4, 0.0, 0.0, 0.0))
 	img.fill_rect(Rect2i(27, 12, 10, 30), Color(CEILING, 1.0, 0.0, -CEILING))
 	img.fill_rect(Rect2i(27, 42, 10, 10), Color(CEILING, 1.0, 0.0, CEILING))
+	if edit.is_valid():
+		edit.call(img)
 	RenderingServer.global_shader_parameter_set("cover_map", ImageTexture.create_from_image(img))
 	RenderingServer.global_shader_parameter_set("cover_rect", Vector4(-32.0, -32.0, 1.0, 64.0))
 	_viewport = SubViewport.new()
@@ -97,3 +100,46 @@ func test_lining_is_not_drawn_from_above() -> void:
 	assert_true(inside.r > 0.01 and absf(inside.r - inside.b) < 0.2, "from inside: the wall (%s)" % inside)
 	var portal := await _pixel(Vector3(2, 3, 30), Vector3(-4.5, 4, 10))
 	assert_true(portal.r > 0.01 and absf(portal.r - portal.b) < 0.2, "through the portal: the wall (%s)" % portal)
+
+
+func _is_wall(c: Color) -> bool:
+	return c.r > 0.01 and absf(c.r - c.b) < 0.2
+
+
+func _left_wall() -> void:
+	var wall := QuadMesh.new()
+	wall.size = Vector2(40, 6)
+	_add(INSIDE, wall, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(-4.5, 3, 0)))
+
+
+## Where records of a merged tube meet at a kink, single cells inside it are uncovered.
+func test_a_gap_in_the_map_at_the_camera_keeps_the_tunnel() -> void:
+	if headless():
+		return
+	_open(func(img: Image) -> void: img.set_pixel(32, 32, Color(-1e4, 0, 0, 0)))
+	_left_wall()
+	var wall := await _pixel(Vector3(0.5, 3, 0.5), Vector3(-4.5, 3, -6))
+	assert_true(_is_wall(wall), "from inside, camera in an uncovered cell: the wall (%s)" % wall)
+
+
+## The approach road passes over another buried tube: it is not the one the view ray leaves.
+func test_a_tube_below_the_approach_does_not_open_the_portal() -> void:
+	if headless():
+		return
+	_open(func(img: Image) -> void: img.fill_rect(Rect2i(20, 56, 24, 7), Color(-1.5, 1, 0, -5)))
+	_left_wall()
+	for z: float in [27.0, 29.0, 31.0, 40.0]:
+		var wall := await _pixel(Vector3(2, 2.5, z), Vector3(-4.5, 3, 12))
+		assert_true(_is_wall(wall), "through the portal over the other tube, from z = %s (%s)" % [z, wall])
+
+
+## A wall at an angle to the map leaves the cells under parts of it uncovered.
+func test_a_slanted_wall_has_no_slivers() -> void:
+	if headless():
+		return
+	_open(func(img: Image) -> void: img.fill_rect(Rect2i(27, 12, 1, 40), Color(-1e4, 0, 0, 0)))
+	_left_wall()
+	var above := await _pixel(Vector3(10, 20, 0), Vector3(-4.5, 4, 0))
+	assert_true(above.b > 0.9 and above.r < 0.1, "from above: only the background (%s)" % above)
+	var grazing := await _pixel(Vector3(-3, 3, 30), Vector3(-4.5, 4, 0))
+	assert_true(_is_wall(grazing), "along the wall through the portal: the wall (%s)" % grazing)

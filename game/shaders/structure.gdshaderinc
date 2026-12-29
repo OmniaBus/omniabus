@@ -27,10 +27,16 @@ uniform float emissive = 0.0;  // lamp fixtures glow themselves
 
 varying vec3 world_pos;
 varying vec3 world_normal;
+#ifdef INSIDE
+varying flat float camera_outside;  // 1 if the camera is in no tunnel
+#endif
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+#ifdef INSIDE
+	camera_outside = 1.0 - step(0.5, tube_at(CAMERA_POSITION_WORLD).g);
+#endif
 }
 
 vec3 triplanar(vec3 p, vec3 n) {
@@ -54,7 +60,7 @@ float joints(vec3 p, vec3 n, float h, float l) {
 
 void fragment() {
 #ifdef INSIDE
-	if (seen_through_skin(world_pos, CAMERA_POSITION_WORLD, cover_at(world_pos))) {
+	if (camera_outside > 0.5 && seen_through_skin(world_pos, CAMERA_POSITION_WORLD)) {
 		discard;
 	}
 #endif
