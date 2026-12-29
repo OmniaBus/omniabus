@@ -169,7 +169,7 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 		} else if (set_->idle_only_) {
 			// Recorded without load only: louder, and saturation adds the bite that is missing.
 			const float drive = 1.0f + 2.0f * load;
-			x = soft_clip(x * drive) * (1.0f + load) / std::sqrt(drive);
+			x = soft_clip(x * drive) * (1.0f + 0.35f * load) / std::sqrt(drive); // +8 dB, as the synthesized engine
 		}
 		for (int l = 0; l < count; ++l) {
 			const LoopSet::Loop &q = set_->loops_[static_cast<std::size_t>(l)];
