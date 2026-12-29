@@ -34,7 +34,7 @@ const GearSelector := preload("res://bus/gear_selector.gd")
 
 ## A D / N / R selection was refused: the wanted position (1, 0, -1) and a GearSelector.Refusal.
 signal selector_refused(target: int, reason: int)
-## The gearbox entered or left reverse: hook for the reversing beeper (sounds follow later).
+## The gearbox entered or left reverse (bus/bus_sound.gd sounds the reversing beeper).
 signal reversing_changed(active: bool)
 
 
@@ -61,6 +61,8 @@ var model: Node3D
 var driver_eye := DEFAULT_DRIVER_EYE
 ## Warning sounds of the package (bus/warning_sounds.gd), null without [[sounds]].
 var sounds: Node
+## Engine, road, air and signal sounds (bus/bus_sound.gd); null with OMNIABUS_SOUND=0.
+var sound: Node3D
 
 var _package_model: Node3D  # the package's own model (runtime glTF), null = model_scene
 var _reversing := false
@@ -88,6 +90,11 @@ func _ready() -> void:
 	_build_doors()
 	_build_script_displays()
 	_build_lamp_nodes()
+	if OS.get_environment("OMNIABUS_SOUND") != "0":
+		sound = preload("res://bus/bus_sound.gd").new()
+		sound.name = "Sound"
+		add_child(sound)
+		sound.setup(self)
 	if package and not package.get_sounds().is_empty():
 		sounds = preload("res://bus/warning_sounds.gd").new()
 		sounds.name = "WarningSounds"
@@ -117,6 +124,8 @@ func _physics_process(delta: float) -> void:
 	if scripts:
 		_run_scripts(delta)
 		_apply_script_outputs()
+	if sound:
+		sound.tick(delta)
 
 
 func _process(_delta: float) -> void:

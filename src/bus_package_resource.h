@@ -33,6 +33,11 @@ public:
 	Array get_switches() const;
 	Array get_instruments() const;
 	Array get_sounds() const;
+	// [sound] (format 0.3): cylinders, engine_volume, turbo, drivetrain_volume, tyres, wind,
+	// air_volume, signals_volume (defaults without the table), idle_rpm and governor_rpm (from
+	// [engine]) and engine_position /
+	// air_position / signals_position (Vector3) only where the package sets them.
+	Dictionary get_sound_config() const;
 	// Every model node the definition names: [{"key": "axles[0].wheel_nodes[1]", "node": "Wheel_FR"}, …].
 	Array get_node_bindings() const;
 	// Kneeling parameters ({} without [suspension.kneeling]): side, lowering, lower_time, raise_time.

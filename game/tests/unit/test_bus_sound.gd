@@ -1,0 +1,200 @@
+extends "res://tests/framework/test_case.gd"
+## Bus sound (bus/bus_sound.gd, core/audio_mix.gd, VehicleSoundStream): which events play which
+## effect, the air system, the reversing beeper, the built-in warning sounds of packages without
+## [[sounds]], cab muffling for a listener inside, [sound] of format 0.3 and the volume settings.
+## The synthesis itself is measured in tests/sim/test_audio.cpp.
+
+const BUS_SCENE := preload("res://bus/bus.tscn")
+const DEFAULT_DIR := "res://vehicles/default"
+const PKG := "user://test-sound-bus"
+
+
+func after_each() -> void:
+	super.after_each()
+	if DirAccess.dir_exists_absolute(PKG):
+		for d in ["scripts", ""]:
+			var dir := PKG.path_join(d)
+			for f in DirAccess.get_files_at(dir):
+				DirAccess.remove_absolute(dir.path_join(f))
+			DirAccess.remove_absolute(dir)
+	AudioMix.set_cab(0.0)
+
+
+func _bus_in_tree(dir := ProjectSettings.globalize_path(DEFAULT_DIR)) -> BusVehicle:
+	set_env("OMNIABUS_BUS", dir)
+	var root := Node3D.new()
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	var bus := BUS_SCENE.instantiate() as BusVehicle
+	bus.external_control = true
+	root.add_child(bus)
+	add_to_tree(root)
+	return bus
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await tree.physics_frame
+
+
+func test_effects_are_rendered_once() -> void:
+	for name in VehicleSoundStream.effect_names():
+		var wav := BusSound.effect(name)
+		assert_true(wav != null and wav.data.size() > 100, "effect %s renders" % name)
+	assert_true(BusSound.effect("air_flow") == BusSound.effect("air_flow"), "cached")
+	assert_eq(BusSound.effect("rain").loop_mode, AudioStreamWAV.LOOP_FORWARD, "rain loops")
+	assert_eq(BusSound.effect("door_closed").loop_mode, AudioStreamWAV.LOOP_DISABLED, "door thump does not")
+	assert_true(VehicleSoundStream.render_effect("nope", 1, 44100) == null, "unknown effect")
+
+
+func test_bus_runs_engine_and_road() -> void:
+	var bus := _bus_in_tree()
+	assert_true(bus.sound != null, "every bus gets sound, also without [sound]")
+	assert_eq(bus.sound.engine_stream.get_voice(), "engine")
+	assert_eq(bus.sound.road_stream.get_voice(), "road")
+	await _frames(2)
+	assert_true(bus.sound.is_playing("Engine") and bus.sound.is_playing("Road"), "voices play")
+	var engine: AudioStreamPlayer3D = bus.sound.get_node("Engine")
+	assert_eq(engine.bus, AudioMix.ENGINE, "engine on the Engine bus")
+	assert_true(engine.position.z > 4.0, "rear engine by default")
+	assert_eq((bus.sound.get_node("Road") as AudioStreamPlayer3D).bus, AudioMix.SURROUNDINGS)
+
+
+func test_no_sound_with_env_off() -> void:
+	set_env("OMNIABUS_SOUND", "0")
+	var bus := _bus_in_tree()
+	assert_true(bus.sound == null, "OMNIABUS_SOUND=0")
+
+
+func test_brakes_and_parking_brake() -> void:
+	var bus := _bus_in_tree()
+	await _frames(2)
+	bus.parking_brake = false
+	await _frames(1)
+	assert_eq(bus.sound.last_effect("Air"), "parking_brake_off")
+	bus.brake = 1.0
+	await _frames(3)
+	assert_eq(bus.sound.last_effect("BrakeValve"), "brake_apply", "pressing the pedal")
+	var air: float = bus.sound.air_bar
+	bus.brake = 0.0
+	await _frames(1)
+	assert_eq(bus.sound.last_effect("Air"), "brake_release", "letting go after a full application")
+	assert_true(bus.sound.air_bar < air, "releasing costs air")
+	bus.brake = 0.1
+	await _frames(2)
+	bus.sound._play(bus.sound.get_node("Air"), "door_opened")  # marker
+	bus.brake = 0.0
+	await _frames(1)
+	assert_eq(bus.sound.last_effect("Air"), "door_opened", "a light touch does not hiss")
+	bus.parking_brake = true
+	await _frames(1)
+	assert_eq(bus.sound.last_effect("Air"), "parking_brake_on")
+
+
+func test_compressor_and_air_dryer() -> void:
+	var bus := _bus_in_tree()
+	await _frames(2)
+	bus.sound.air_bar = BusSound.CUT_IN - 0.01
+	await _frames(1)
+	assert_true(bus.sound.compressor_on, "compressor cuts in below CUT_IN")
+	bus.sound.air_bar = BusSound.CUT_OUT - 0.0001
+	await _frames(3)
+	assert_false(bus.sound.compressor_on, "and out at CUT_OUT")
+	assert_eq(bus.sound.last_effect("Air"), "air_purge", "the air dryer purges")
+
+
+func test_doors_and_builtin_warning_sounds() -> void:
+	var bus := _bus_in_tree()
+	await _frames(30)
+	var s: Node = bus.sound
+	assert_true(s.get_node_or_null("DoorWarning") != null and s.get_node_or_null("StopChime") != null,
+			"no [[sounds]] in the default package: built-in buzzer and chime from its lamps")
+	bus.press_switch("stop_request")
+	await _frames(2)
+	assert_true(s.is_playing("StopChime"), "stop request chimes")
+	bus.press_switch("doors")
+	await _frames(2)
+	assert_eq(s.last_effect("Door_front"), "door_open", "door valve opens")
+	await _frames(400)
+	assert_eq(s.last_effect("Door_middle"), "door_opened", "leaves reach their stops")
+	bus.press_switch("doors")
+	await _frames(3)
+	assert_true(s.is_playing("DoorWarning"), "warning while the lamp blinks")
+	await _frames(200)
+	assert_eq(s.last_effect("Door_rear"), "door_close", "closing")
+	await _frames(400)
+	assert_eq(s.last_effect("Door_rear"), "door_closed", "thump when shut")
+	assert_false(s.is_playing("DoorWarning"), "warning over")
+
+
+func test_reverse_beeper_and_selector_click() -> void:
+	var bus := _bus_in_tree()
+	await _frames(30)
+	bus.brake = 1.0
+	assert_true(bus.request_selector(-1), "R at a standstill with the brake held")
+	await _frames(3)
+	assert_eq(bus.sound.last_effect("Signals"), "selector", "selector button clicks")
+	assert_true(bus.sound.is_playing("ReverseBeeper"), "beeper in R")
+	assert_true(bus.request_selector(1))
+	await _frames(3)
+	assert_false(bus.sound.is_playing("ReverseBeeper"), "quiet again in D")
+
+
+func test_listener_in_the_cab_muffles_the_outside() -> void:
+	var bus := _bus_in_tree()
+	var camera := Camera3D.new()
+	bus.add_child(camera)
+	camera.position = bus.driver_eye
+	camera.make_current()
+	await _frames(30)
+	await tree.process_frame
+	assert_near(AudioMix.cab(), 1.0, 0.02, "closed cab")
+	var engine_bus := AudioServer.get_bus_index(AudioMix.ENGINE)
+	var lp := AudioServer.get_bus_effect(engine_bus, 0) as AudioEffectLowPassFilter
+	assert_true(AudioServer.is_bus_effect_enabled(engine_bus, 0) and lp.cutoff_hz < 1000.0, "low-pass on")
+	bus.press_switch("doors")
+	await _frames(400)
+	assert_between(AudioMix.cab(), 0.4, 0.5, "open doors let the outside in")
+	camera.position = Vector3(0.0, 2.0, -25.0)
+	await _frames(30)
+	assert_near(AudioMix.cab(), 0.0, 1e-6, "outside the bus: no muffling")
+	assert_false(AudioServer.is_bus_effect_enabled(engine_bus, 0), "filter bypassed")
+
+
+func test_sound_table_of_format_0_3() -> void:
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
+	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
+	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
+	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
+	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
+			"[sound.engine]\nposition = [0.5, 1.0, 5.0]\ncylinders = 4\n[sound.air]\nposition = [0.0, 0.3, 1.0]\n\n" +
+			"# Lua scripts, each in its own sandbox")
+	for f in [["package.toml", manifest], ["vehicle.toml", vehicle],
+			["scripts/doors.lua", FileAccess.get_file_as_string(DEFAULT_DIR.path_join("scripts/doors.lua"))]]:
+		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
+		file.store_string(f[1])
+		file.close()
+	var pkg := BusPackage.new()
+	assert_eq(pkg.load(ProjectSettings.globalize_path(PKG)), OK, "format 0.3 package loads: %s" % [pkg.get_errors()])
+	var cfg := pkg.get_sound_config()
+	assert_eq(cfg.cylinders, 4)
+	assert_false(cfg.has("signals_position"), "only set positions are returned")
+	var bus := _bus_in_tree(ProjectSettings.globalize_path(PKG))
+	assert_vec_near(bus.sound.get_node("Engine").position, Vector3(0.5, 1.0, 5.0), 1e-5, "engine position")
+	assert_vec_near(bus.sound.get_node("Air").position, Vector3(0.0, 0.3, 1.0), 1e-5, "air position")
+	var check := PackageCheck.run(ProjectSettings.globalize_path(PKG))
+	assert_eq(check.code, PackageCheck.EXIT_OK, "--check-package accepts [sound]: %s" % [check.errors])
+	assert_false(" ".join(check.warnings).contains("sound"), "no sound warnings: %s" % [check.warnings])
+
+
+func test_volume_settings_drive_the_buses() -> void:
+	AudioMix.set_cab(0.0)
+	AudioMix.apply_volumes({"master_volume": 0.8, "engine_volume": 0.5, "surroundings_volume": 0.0, "signals_volume": 1.0})
+	assert_near(AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Master")), linear_to_db(0.8), 0.01)
+	assert_near(AudioServer.get_bus_volume_db(AudioServer.get_bus_index(AudioMix.ENGINE)), linear_to_db(0.5), 0.01)
+	assert_true(AudioServer.is_bus_mute(AudioServer.get_bus_index(AudioMix.SURROUNDINGS)), "0 mutes")
+	assert_false(AudioServer.is_bus_mute(AudioServer.get_bus_index(AudioMix.SIGNALS)))
+	AudioMix.apply_volumes(game().settings)

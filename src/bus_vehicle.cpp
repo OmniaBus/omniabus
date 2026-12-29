@@ -41,6 +41,12 @@ void BusVehicle::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_engine_rpm"), &BusVehicle::get_engine_rpm);
 	ClassDB::bind_method(D_METHOD("get_gear"), &BusVehicle::get_gear);
 	ClassDB::bind_method(D_METHOD("is_lockup_engaged"), &BusVehicle::is_lockup_engaged);
+	ClassDB::bind_method(D_METHOD("get_engine_load"), &BusVehicle::get_engine_load);
+	ClassDB::bind_method(D_METHOD("get_turbine_rpm"), &BusVehicle::get_turbine_rpm);
+	ClassDB::bind_method(D_METHOD("get_axle_rpm"), &BusVehicle::get_axle_rpm);
+	ClassDB::bind_method(D_METHOD("get_drive_torque"), &BusVehicle::get_drive_torque);
+	ClassDB::bind_method(D_METHOD("get_converter_slip"), &BusVehicle::get_converter_slip);
+	ClassDB::bind_method(D_METHOD("get_tyre_slip"), &BusVehicle::get_tyre_slip);
 	ClassDB::bind_method(D_METHOD("get_wheel_count"), &BusVehicle::get_wheel_count);
 	ClassDB::bind_method(D_METHOD("get_wheel_info", "index"), &BusVehicle::get_wheel_info);
 	ClassDB::bind_method(D_METHOD("get_sim_params"), &BusVehicle::get_sim_params);
@@ -104,6 +110,54 @@ int BusVehicle::get_gear() const {
 
 bool BusVehicle::is_lockup_engaged() const {
 	return sim_.powertrain().lockup();
+}
+
+double BusVehicle::get_engine_load() const {
+	return sim_.powertrain().fuel();
+}
+
+namespace {
+double axle_omega(const omnia::sim::BusSim &sim) {
+	return 0.5 * (sim.wheel(2).omega + sim.wheel(3).omega);
+}
+} // namespace
+
+double BusVehicle::get_turbine_rpm() const {
+	return sim_.powertrain().turbine_rpm(axle_omega(sim_));
+}
+
+double BusVehicle::get_axle_rpm() const {
+	return axle_omega(sim_) * 60.0 / (2.0 * M_PI);
+}
+
+double BusVehicle::get_drive_torque() const {
+	const omnia::sim::BusParams &p = sim_.params();
+	const double first = p.gearbox.ratios.empty() ? 1.0 : p.gearbox.ratios[0];
+	const double max = sim_.powertrain().peak_torque() * first * p.gearbox.final_drive;
+	return max > 0.0 ? std::clamp(std::abs(sim_.powertrain().last_axle_torque()) / max, 0.0, 1.0) : 0.0;
+}
+
+double BusVehicle::get_converter_slip() const {
+	const omnia::sim::Powertrain &pt = sim_.powertrain();
+	if (pt.gear() == 0 || pt.lockup()) {
+		return 0.0;
+	}
+	const double peak = pt.peak_torque();
+	const double load = peak > 0.0 ? std::clamp(std::abs(pt.pump_torque()) / peak, 0.0, 1.0) : 0.0;
+	return (1.0 - std::clamp(pt.speed_ratio(), 0.0, 1.0)) * load;
+}
+
+double BusVehicle::get_tyre_slip() const {
+	double m = 0.0;
+	for (int i = 0; i < 4; ++i) {
+		if (!wheels_[i].grounded) {
+			continue;
+		}
+		const omnia::sim::WheelState &ws = sim_.wheel(i);
+		// Slip ratio 1 = locked/spinning; a slip angle of ~0.25 rad (14 deg) is far past the peak.
+		m = std::max({ m, std::abs(ws.slip_ratio), std::abs(ws.slip_angle) / 0.25 });
+	}
+	return std::clamp(m, 0.0, 1.0);
 }
 
 Dictionary BusVehicle::get_wheel_info(int p_index) const {

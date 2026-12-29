@@ -939,6 +939,51 @@ bool parse_vehicle(std::string_view text, const std::string &source, VehicleDefi
 		unique(s, "sound", x.name);
 		d.sounds.push_back(std::move(x));
 	}
+	if (format_minor < 3 && doc.get("sound")) {
+		root.error(doc.get("sound"), "sound", "needs format_version \"0.3\" in package.toml");
+	}
+	{
+		Section s = root.sub("sound", false);
+		if (s.present()) {
+			SoundConfig &x = d.sound;
+			x.present = true;
+			Section engine = s.sub("engine", false);
+			if (engine.present()) {
+				x.has_engine_position = engine.table()->get("position") != nullptr;
+				x.engine_position = engine.vec3("position", false, -50.0, 50.0);
+				x.cylinders = engine.integer("cylinders", x.cylinders, false, 1, 16);
+				x.engine_volume = engine.number("volume", x.engine_volume, false, 0.0, 4.0);
+				x.turbo = engine.number("turbo", x.turbo, false, 0.0, 4.0);
+				engine.finish();
+			}
+			Section drivetrain = s.sub("drivetrain", false);
+			if (drivetrain.present()) {
+				x.drivetrain_volume = drivetrain.number("volume", x.drivetrain_volume, false, 0.0, 4.0);
+				drivetrain.finish();
+			}
+			Section road = s.sub("road", false);
+			if (road.present()) {
+				x.tyres = road.number("tyres", x.tyres, false, 0.0, 4.0);
+				x.wind = road.number("wind", x.wind, false, 0.0, 4.0);
+				road.finish();
+			}
+			Section air = s.sub("air", false);
+			if (air.present()) {
+				x.has_air_position = air.table()->get("position") != nullptr;
+				x.air_position = air.vec3("position", false, -50.0, 50.0);
+				x.air_volume = air.number("volume", x.air_volume, false, 0.0, 4.0);
+				air.finish();
+			}
+			Section signals = s.sub("signals", false);
+			if (signals.present()) {
+				x.has_signals_position = signals.table()->get("position") != nullptr;
+				x.signals_position = signals.vec3("position", false, -50.0, 50.0);
+				x.signals_volume = signals.number("volume", x.signals_volume, false, 0.0, 4.0);
+				signals.finish();
+			}
+			s.finish();
+		}
+	}
 	for (Section &s : root.list("instruments", false, 64)) {
 		Instrument x;
 		x.name = s.name("name", true);

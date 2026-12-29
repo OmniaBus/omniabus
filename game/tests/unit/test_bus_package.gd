@@ -280,6 +280,7 @@ func test_semver_helpers_for_the_mod_index() -> void:
 	assert_eq(BusPackage.compare_versions("junk", "0.0.1"), -1, "malformed sorts first")
 	assert_true(BusPackage.is_format_supported("0.1"))
 	assert_true(BusPackage.is_format_supported("0.2"))
-	assert_false(BusPackage.is_format_supported("0.3"))
+	assert_true(BusPackage.is_format_supported("0.3"))
+	assert_false(BusPackage.is_format_supported("0.4"))
 	assert_false(BusPackage.is_format_supported("1.0"))
 	assert_false(BusPackage.is_format_supported("0.x"))

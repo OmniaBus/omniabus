@@ -274,6 +274,40 @@ void test_validation() {
 		check(has_error(errors_with("[scripts]", "[[sounds]]\nname = \"b\"\nkind = \"siren\"\n[scripts]"), "must be one of"),
 				"sound kinds");
 	}
+	{
+		const std::string anchor = "[scripts]";
+		const std::string with_sound =
+				"[sound.engine]\nposition = [0.0, 0.9, 5.4]\ncylinders = 8\nvolume = 1.5\nturbo = 0.5\n"
+				"[sound.drivetrain]\nvolume = 0.0\n[sound.road]\ntyres = 2.0\nwind = 0.5\n"
+				"[sound.air]\nvolume = 0.8\n[sound.signals]\nposition = [-0.6, 1.4, -5.0]\n[scripts]";
+		std::string text = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
+		VehicleDefinition plain;
+		std::vector<std::string> pe;
+		check(parse_vehicle(text, "vehicle.toml", plain, pe, 3) && !plain.sound.present && plain.sound.cylinders == 6 &&
+						plain.sound.engine_volume == 1.0,
+				"format 0.3: [sound] is optional, defaults without it");
+		text.replace(text.find(anchor), anchor.size(), with_sound);
+		VehicleDefinition d3;
+		std::vector<std::string> e3;
+		const SoundConfig &s = d3.sound;
+		check(parse_vehicle(text, "vehicle.toml", d3, e3, 3) && s.present && s.has_engine_position &&
+						s.engine_position.z == 5.4 && s.cylinders == 8 && s.engine_volume == 1.5 && s.turbo == 0.5 &&
+						s.drivetrain_volume == 0.0 && s.tyres == 2.0 && s.wind == 0.5 && !s.has_air_position &&
+						s.air_volume == 0.8 && s.has_signals_position && s.signals_volume == 1.0,
+				"format 0.3: [sound] subtables read");
+		VehicleDefinition d2;
+		std::vector<std::string> e2;
+		check(!parse_vehicle(text, "vehicle.toml", d2, e2, 2) && has_error(e2, "needs format_version \"0.3\""),
+				"format 0.2 refuses [sound]");
+		check(has_error(errors_with("[scripts]", "[sound.engine]\ncylinders = 20\n[scripts]"), "between 1 and 16"),
+				"[sound.engine] cylinders range");
+		check(has_error(errors_with("[scripts]", "[sound.engine]\nvolume = 9.0\n[scripts]"), "volume"),
+				"[sound] volume range");
+		check(has_error(errors_with("[scripts]", "[sound.horn]\nvolume = 1.0\n[scripts]"), "horn"),
+				"[sound] unknown subtable is an error");
+		check(has_error(errors_with("[scripts]", "[sound.road]\nsqueal = 1.0\n[scripts]"), "squeal"),
+				"[sound.road] unknown key is an error");
+	}
 	check(has_error(errors_with("name = \"middle\"", "name = \"Middle Door\""), "a-z, 0-9 or _"), "signal names");
 	check(has_error(errors_with("files = [\"scripts/doors.lua\"]", "files = [\"../../evil.lua\"]"), "relative path inside"),
 			"script paths stay inside the package");

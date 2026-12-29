@@ -21,9 +21,9 @@
     "format_version": {
       "type": "string",
       "maxLength": 16,
-      "pattern": "^0\\.[012]$",
-      "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.2)",
-      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.2.",
+      "pattern": "^0\\.[0-3]$",
+      "errorMessage": "must be \"MAJOR.MINOR\" of a supported package format (0.0 to 0.3)",
+      "description": "Package format MAJOR.MINOR (not the package's own version). This game version reads 0.0 to 0.3.",
       "minLength": 1
     },
     "id": {

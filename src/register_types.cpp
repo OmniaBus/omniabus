@@ -13,6 +13,7 @@
 #include "terrain_builder.h"
 #include "water_builder.h"
 #include "ground_builder.h"
+#include "vehicle_sound.h"
 
 using namespace godot;
 
@@ -29,6 +30,8 @@ void initialize_omniabus_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(StructureBuilder);
 	GDREGISTER_CLASS(RailBuilder);
 	GDREGISTER_CLASS(GroundBuilder);
+	GDREGISTER_CLASS(VehicleSoundStream);
+	GDREGISTER_INTERNAL_CLASS(VehicleSoundPlayback);
 }
 
 void uninitialize_omniabus_module(ModuleInitializationLevel p_level) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validates bus packages (format 0.1 and 0.2) against the JSON Schemas in docs/formats/schemas/.
+"""Validates bus packages (format 0.1 to 0.3) against the JSON Schemas in docs/formats/schemas/.
 
 Usage: tools/validate_bus_package.py [--self-test] <package_dir> [...]
 
@@ -37,7 +37,7 @@ except ImportError:
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO / "docs" / "formats" / "schemas"
 DEFAULT_PACKAGE = REPO / "game" / "vehicles" / "default"
-SUPPORTED_FORMATS = ("0.0", "0.1", "0.2")
+SUPPORTED_FORMATS = ("0.0", "0.1", "0.2", "0.3")
 LISTS = {"doors": "door", "lights": "lamp", "displays": "display", "switches": "switch", "sounds": "sound",
 		"instruments": "instrument"}
 
@@ -443,6 +443,8 @@ def check_package(root: Path) -> list[str]:
 	rule_errs = vehicle_rules(d)
 	if "sounds" in d and fv in ("0.0", "0.1"):
 		rule_errs.append((["sounds"], 'needs format_version "0.2" in package.toml'))
+	if "sound" in d and fv in ("0.0", "0.1", "0.2"):
+		rule_errs.append((["sound"], 'needs format_version "0.3" in package.toml'))
 	scripts = d.get("scripts")
 	if isinstance(scripts, dict) and isinstance(scripts.get("files"), list):
 		for i in range(len(scripts["files"])):
@@ -536,6 +538,11 @@ SELF_TEST_CASES = [
 			'nominal_length = 0.1\n[suspension.kneeling]\nside = "right"\nlowering = 0.15\nlower_time = 1.0\nraise_time = 1.0',
 			"must be less than suspension.nominal_length"),
 	("sound kind", "vehicle.toml", "[scripts]", '[[sounds]]\nname = "b"\nkind = "siren"\n[scripts]', "kind"),
+	("format 0.3", "package.toml", 'format_version = "0.1"', 'format_version = "0.3"', None),
+	("sound needs 0.3", "vehicle.toml", "[scripts]", '[sound.engine]\ncylinders = 8\n[scripts]',
+			'needs format_version "0.3"'),
+	("sound cylinders", "vehicle.toml", "[scripts]", '[sound.engine]\ncylinders = 20\n[scripts]', "cylinders"),
+	("sound unknown table", "vehicle.toml", "[scripts]", '[sound.horn]\nvolume = 1.0\n[scripts]', "horn"),
 ]
 
 SAFE_PATHS = ["vehicle.toml", "scripts/doors.lua", "a/b/c.lua", "..x/y.lua"]
@@ -602,7 +609,7 @@ def self_test() -> bool:
 
 
 def main(argv: list[str]) -> int:
-	parser = argparse.ArgumentParser(description="Validate OmniaBus bus packages (format 0.1 and 0.2).")
+	parser = argparse.ArgumentParser(description="Validate OmniaBus bus packages (format 0.1 to 0.3).")
 	parser.add_argument("--self-test", action="store_true", help="run the built-in negative cases first")
 	parser.add_argument("packages", nargs="*", type=Path, help="package directories")
 	args = parser.parse_args(argv)
