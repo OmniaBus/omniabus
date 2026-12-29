@@ -486,12 +486,15 @@ func test_lightning_in_thunderstorms_only() -> void:
 	calm.update(t, 0.0, 0.0)
 	var off := Weather.new(Weather.FixedSource.new(T.THUNDERSTORM))
 	off.lightning_enabled = false
+	var off_thunders := [0]
+	off.thunder.connect(func(_d: float, _s: float): off_thunders[0] += 1)
 	off.update(t, 0.0, 0.0)
 	for i in 60 * 60:
 		calm.update(t, 0.0, 1.0 / 60.0)
 		off.update(t, 0.0, 1.0 / 60.0)
 		assert_eq(calm.flash, 0.0, "no lightning in plain rain")
 		assert_eq(off.flash, 0.0, "lightning switched off")
+	assert_true(off_thunders[0] > 0, "flashes off: thunder still rolls")
 
 
 func test_flash_envelope_is_a_single_soft_pulse() -> void:

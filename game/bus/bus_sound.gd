@@ -36,7 +36,9 @@ var compressor_on := false
 var _bus: Node3D
 var _engine: AudioStreamPlayer3D
 var _road: AudioStreamPlayer3D
-var _air: AudioStreamPlayer3D  # brake chambers, spring brakes, air dryer (under the floor)
+var _air: AudioStreamPlayer3D  # service brake chambers (under the floor)
+var _spring: AudioStreamPlayer3D  # spring (parking) brakes: own player, a pedal release must not cut it
+var _dryer: AudioStreamPlayer3D  # air dryer purge at governor cut-out
 var _pedal: AudioStreamPlayer3D  # brake valve at the driver's feet
 var _gearbox: AudioStreamPlayer3D
 var _signals: AudioStreamPlayer3D
@@ -102,6 +104,8 @@ func setup(bus: Node3D) -> void:
 	var air_db := linear_to_db(maxf(float(cfg.get("air_volume", 1.0)), 0.0001))
 	var signals_db := linear_to_db(maxf(float(cfg.get("signals_volume", 1.0)), 0.0001))
 	_air = _player("Air", air_pos, AudioMix.SURROUNDINGS, 6.0, air_db)
+	_spring = _player("SpringBrake", air_pos, AudioMix.SURROUNDINGS, 6.0, air_db)
+	_dryer = _player("AirDryer", air_pos + Vector3(0.6, 0.0, 0.0), AudioMix.SURROUNDINGS, 6.0, air_db)
 	_pedal = _player("BrakeValve", bus.driver_eye + Vector3(0.0, -1.1, -0.5), AudioMix.SURROUNDINGS, 2.0, air_db - 8.0)
 	_gearbox = _player("Gearbox", engine_pos + Vector3(0.0, 0.0, -1.2), AudioMix.ENGINE, 6.0, -10.0)
 	_gearbox.stream = effect("shift")
@@ -186,7 +190,7 @@ func tick(delta: float) -> void:
 	_brakes(bus.brake, speed)
 	if bus.parking_brake != _parking:
 		_parking = bus.parking_brake
-		_play(_air, "parking_brake_on" if _parking else "parking_brake_off")
+		_play(_spring, "parking_brake_on" if _parking else "parking_brake_off")
 		if not _parking:
 			air_bar -= USE_PARKING
 	if bus.selector != _selector:
@@ -250,7 +254,7 @@ func _update_air(delta: float, rpm: float) -> void:
 		if air_bar >= CUT_OUT:
 			air_bar = CUT_OUT
 			compressor_on = false
-			_play(_air, "air_purge")
+			_play(_dryer, "air_purge")
 	elif air_bar < CUT_IN:
 		compressor_on = true
 
@@ -371,7 +375,7 @@ func _on_reversing(active: bool) -> void:
 		_beeper.stop()
 
 
-## Whether the player `name` is playing (tests): Engine, Road, Air, BrakeValve, Gearbox, Signals,
+## Whether the player `name` is playing (tests): Engine, Road, Air, SpringBrake, AirDryer, BrakeValve, Gearbox, Signals,
 ## ReverseBeeper, Kneel, DoorWarning, StopChime, Rain, Thunder, Door_<name>.
 func is_playing(player_name: String) -> bool:
 	var p := get_node_or_null(player_name)

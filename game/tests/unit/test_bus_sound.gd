@@ -74,7 +74,7 @@ func test_brakes_and_parking_brake() -> void:
 	await _frames(2)
 	bus.parking_brake = false
 	await _frames(1)
-	assert_eq(bus.sound.last_effect("Air"), "parking_brake_off")
+	assert_eq(bus.sound.last_effect("SpringBrake"), "parking_brake_off")
 	bus.brake = 1.0
 	await _frames(3)
 	assert_eq(bus.sound.last_effect("BrakeValve"), "brake_apply", "pressing the pedal")
@@ -91,7 +91,13 @@ func test_brakes_and_parking_brake() -> void:
 	assert_eq(bus.sound.last_effect("Air"), "door_opened", "a light touch does not hiss")
 	bus.parking_brake = true
 	await _frames(1)
-	assert_eq(bus.sound.last_effect("Air"), "parking_brake_on")
+	assert_eq(bus.sound.last_effect("SpringBrake"), "parking_brake_on")
+	bus.brake = 1.0
+	await _frames(3)
+	bus.brake = 0.0
+	await _frames(1)
+	assert_true(bus.sound.is_playing("SpringBrake") and bus.sound.last_effect("Air") == "brake_release",
+			"a pedal release right after does not cut the spring-brake vent")
 
 
 func test_compressor_and_air_dryer() -> void:
@@ -103,7 +109,7 @@ func test_compressor_and_air_dryer() -> void:
 	bus.sound.air_bar = BusSound.CUT_OUT - 0.0001
 	await _frames(3)
 	assert_false(bus.sound.compressor_on, "and out at CUT_OUT")
-	assert_eq(bus.sound.last_effect("Air"), "air_purge", "the air dryer purges")
+	assert_eq(bus.sound.last_effect("AirDryer"), "air_purge", "the air dryer purges")
 
 
 func test_doors_and_builtin_warning_sounds() -> void:
@@ -203,7 +209,7 @@ func test_volume_settings_drive_the_buses() -> void:
 func test_spawn_is_quiet() -> void:
 	var bus := _bus_in_tree()
 	await _frames(5)
-	assert_eq(bus.sound.last_effect("Air"), "", "no parking brake hiss for the start state")
+	assert_eq(bus.sound.last_effect("SpringBrake"), "", "no parking brake hiss for the start state")
 	assert_eq(bus.sound.last_effect("Signals"), "", "no selector click for the start state")
 
 
