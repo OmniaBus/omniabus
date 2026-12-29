@@ -511,6 +511,13 @@ As 0.7 with these differences in `tile.json` (the importer's `route_pieces.py` i
   way in the tile. `seq` numbers the relation's separate passes through this tile in the relation's
   way order (local to the tile; replaces `piece`). A piece that leaves the tile ends exactly on the
   tile edge, and the piece in the neighbouring tile starts at the same WGS84 point.
+  Optional `stops: [[stop key, platform, side], …]` (ADR 0020 §1, additive in 0.9): the stops the
+  relation serves on this piece, in the order of the line catalogue's variant. `stop key` = the
+  catalogue's stop id (the stop position, else the platform; negative for ways); `platform` = the
+  platform's id by the same convention, `0` if none is known (a stop that only has a platform
+  repeats its key); `side` = `"right"` or `"left"` of the travel direction, always given (`"right"`
+  when no platform is known). The piece is the one the bus passes the stop on, so the stop's own
+  entry (`stops` of a `tile.json`) can lie in the neighbouring tile. Older tiles do not have it.
 - `stops`: every stop and platform of those relations inside the tile, `{ osm_id, name, position,
   role }` with `role` `"stop"` or `"platform"`; platform ways have a negative `osm_id` (as in the
   line catalogue).
