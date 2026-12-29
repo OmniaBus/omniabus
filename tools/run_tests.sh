@@ -137,6 +137,11 @@ run tree-multimesh-region env GODOT="$GODOT" OMNIABUS_TILE="$(pwd)/tests/fixture
 # Autopilot over the fixture bridge (deck cut at a tile edge) and through the fixture tunnel.
 run route-drive-structures env OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/structures-region" timeout 600 \
 	"$GODOT" --headless --path game --fixed-fps 120 --script res://tests/route_drive_test.gd
+# A line drive with passenger service, every stop served (ADR 0020), on the mini-CDN fixture.
+if [ -n "${OMNIABUS_CDN_FIXTURE:-}" ]; then
+	run route-drive-service env OMNIABUS_WORLD_SOURCE="file://$OMNIABUS_CDN_FIXTURE/g2" OMNIABUS_START=line:r600/500 \
+		timeout 600 "$GODOT" --headless --path game --fixed-fps 120 --script res://tests/route_drive_test.gd
+fi
 
 if [ "$LOCAL_GPU" = 1 ]; then
 	gpu() {

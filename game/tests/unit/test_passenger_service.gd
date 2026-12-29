@@ -39,6 +39,7 @@ class FakeBus:
 	extends Node3D
 	var speed := 0.0
 	var open := false
+	var deaf := false  # the package ignores door requests
 	var log := []
 
 	func get_speed() -> float:
@@ -49,7 +50,8 @@ class FakeBus:
 
 	func request_doors(on: bool) -> void:
 		log.append(["doors", on])
-		open = on
+		if not deaf:
+			open = on
 
 	func request_stop() -> void:
 		log.append(["stop"])
@@ -395,6 +397,26 @@ func test_easy_opens_again_when_closed_too_soon() -> void:
 	_wait(30.0)
 	assert_eq(service.waiting(0), 0, "all of them got in")
 	assert_eq(bus.log[0], ["doors", true])
+
+
+func test_door_key_hint_when_the_bus_ignores_the_request() -> void:
+	_start()
+	bus.deaf = true
+	game().settings.service_realism = "easy"
+	game().settings_changed.emit()
+	service.flow._waiting[0] = [1]
+	_wait(1.0)
+	assert_eq(service.door_hint, "", "doors may be slow")
+	_wait(6.0)
+	assert_eq(service.door_hint, "open")
+	bus.open = true
+	_wait(0.1)
+	assert_eq(service.door_hint, "")
+	_wait(70.0)
+	assert_eq(service.door_hint, "close")
+	bus.open = false
+	_wait(0.1)
+	assert_eq(service.door_hint, "")
 
 
 func test_level_changed_on_the_way() -> void:

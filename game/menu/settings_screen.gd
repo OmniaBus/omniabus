@@ -11,10 +11,15 @@ const MapScreen := preload("res://menu/map_screen.gd")
 
 ## Categories: [key, caption]. "mods" only in the main menu (the mod browser lives there).
 const CATEGORIES := [["display", "Anzeige"], ["graphics", "Grafik"], ["time", "Zeit und Wetter"],
-	["world", "Karte"], ["audio", "Audio"], ["mods", "Mods"]]
+	["service", "Fahrgastbetrieb"], ["world", "Karte"], ["audio", "Audio"], ["mods", "Mods"]]
 ## Cache limits offered (GB, 0 = unlimited; Game.CHOICES.world_cache_gb).
 const CACHE_CHOICES := [[0.5, "0,5 GB"], [1.0, "1 GB"], [2.0, "2 GB"], [5.0, "5 GB (Standard)"], [10.0, "10 GB"],
 	[20.0, "20 GB"], [50.0, "50 GB"], [0.0, "Unbegrenzt"]]
+
+const SERVICE_HINTS := {
+	ServiceLevel.EASY: "Die Türen öffnen und schließen an der Haltestelle von selbst, die Haltezone ist groß. Der Fahrplan wird angezeigt, es gibt keine Punkte.",
+	ServiceLevel.NORMAL: "Du bedienst die Türen selbst. Pünktlichkeit, ausgelassene Haltestellen und Fahrkomfort zählen.",
+	ServiceLevel.REALISTIC: "Wie Normal, aber strenger: Zu früh abfahren, Haltestellen auslassen und Türen außerhalb der Haltestelle öffnen zählen doppelt."}
 
 ## False hides the "Mods" category and the diagnostics page (pause menu: main menu only).
 var show_mods := true
@@ -72,6 +77,7 @@ func _build() -> void:
 	_build_display(_pages.display)
 	_build_graphics(_pages.graphics)
 	_build_time(_pages.time)
+	_build_service(_pages.service)
 	_build_world(_pages.world)
 	_slider(_pages.audio, "master_volume", "Lautstärke (noch ohne Sound)", 0.0, 1.0, 0.05, func(v): return "%d %%" % roundi(v * 100))
 	if _pages.has("mods"):
@@ -148,6 +154,16 @@ func _build_time(box: VBoxContainer) -> void:
 		weather_items.append([Weather.NAMES[i], Weather.LABELS[i]])
 	_option(box, "weather_mode", "Wetter", weather_items)
 	_check(box, "lightning", "Blitze bei Gewitter")
+
+
+## How strict the passenger service of a line drive is (ADR 0020 §4).
+func _build_service(box: VBoxContainer) -> void:
+	_option(box, "service_realism", "Realismus", ServiceLevel.NAMES.map(func(l: String) -> Array: return [l, ServiceLevel.LABELS[l]]))
+	var hint := Label.new()
+	hint.theme_type_variation = "MutedLabel"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(hint)
+	_rows["service_hint"] = hint
 
 
 ## Map data: the tile cache limit (with the offline-pins warning), the catalogue countries and,
@@ -250,6 +266,7 @@ func _refresh() -> void:
 			ctl.set_value_no_signal(value)
 		elif ctl is LineEdit and not ctl.has_focus():
 			ctl.text = value
+	(_rows["service_hint"] as Label).text = SERVICE_HINTS[Game.settings.service_realism]
 	if _category == "world":  # disk use is not cheap: only while the page shows
 		(_rows["world_usage"] as Label).text = MapScreen.cache_text(data, Game.settings.world_cache_gb)
 	var chosen: Array = Game.settings.world_countries

@@ -3,10 +3,16 @@ extends CanvasLayer
 ## (continue / settings / main menu / quit) at its root. Back on the root — the "Weiterfahren"
 ## button top left, Esc, gamepad B or Start — resumes.
 
+const SUMMARY_WAIT := 5.0  # s: the summary comes at the latest this long after the run's end
+
+const RunSummaryScreen := preload("res://menu/run_summary_screen.gd")
 const SettingsScreen := preload("res://menu/settings_screen.gd")
 
 var stack: MenuStack
 var pause_screen: MenuScreen
+var _service: PassengerService
+var _finished: RunReport  # its summary waits for the bus to stand
+var _finished_t := 0.0
 
 
 class PauseScreen:
@@ -46,8 +52,8 @@ func _ready() -> void:
 	stack.push(pause_screen)
 	pause_screen.add_entry("Weiterfahren", resume)
 	pause_screen.add_entry("Einstellungen", open_settings)
-	pause_screen.add_entry("Hauptmenü", func(): Game.to_menu())
-	pause_screen.add_entry("Beenden", func(): get_tree().quit())
+	pause_screen.add_entry("Hauptmenü", leave.bind("Hauptmenü", Game.to_menu))
+	pause_screen.add_entry("Beenden", leave.bind("Beenden", func() -> void: get_tree().quit()))
 	stack.root_back.connect(resume)
 	visible = false
 
@@ -89,3 +95,55 @@ func open_settings() -> MenuScreen:
 	var s := SettingsScreen.new()
 	s.show_mods = false
 	return stack.push(s)
+
+
+## Leaves the world. A run under way shows its report first: "Zurück" goes on driving, the primary
+## action ends the run as incomplete and leaves.
+func leave(action: String, go: Callable) -> void:
+	if _service == null or _service.finished or not RunSummaryScreen.worth_showing(_service.current_report()):
+		go.call()
+		return
+	var s := RunSummaryScreen.new()
+	s.report = _service.current_report()
+	s.action_text = action
+	s.action = func() -> void:
+		_service.abort()
+		_save(_service.report)
+		go.call()
+	stack.push(s)
+
+
+## The end of the run: pauses and shows the summary; back drives on without a timetable.
+func open_summary(report: RunReport) -> MenuScreen:
+	open()
+	var s := RunSummaryScreen.new()
+	s.report = report
+	s.action_text = "Hauptmenü"
+	s.action = Game.to_menu
+	s.drive_on = resume
+	return stack.push(s)
+
+
+func _process(delta: float) -> void:
+	if _service == null:
+		_service = get_tree().get_first_node_in_group("service") as PassengerService
+		if _service:
+			_service.run_finished.connect(_on_run_finished)
+	elif _finished and not get_tree().paused:
+		_finished_t += delta
+		var bus: Node = _service.bus()
+		if _finished_t > SUMMARY_WAIT or (_finished_t > 1.0 and absf(bus.get_speed()) < StopService.STANDSTILL):
+			var report := _finished
+			_finished = null
+			open_summary(report)
+
+
+func _on_run_finished(report: RunReport) -> void:
+	if report.complete and not Game.tool_run():
+		_save(report)
+		_finished = report
+		_finished_t = 0.0
+
+
+func _save(report: RunReport) -> void:
+	report.save(int(Time.get_unix_time_from_system()))

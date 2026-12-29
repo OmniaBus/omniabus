@@ -4,6 +4,9 @@
 # instead teleports the bus to a few stops and saves screenshots.
 # VIEW_SEQ=<n> saves n consecutive frames per view while the bus creeps forward by
 # VIEW_STEP metres (default 0.25) per frame — flicker/aliasing shows up best that way.
+# A line start (OMNIABUS_START=line:…) runs the passenger service: the autopilot stops at every stop
+# somebody wants, asks the package for the doors and waits for the exchange and the departure time
+# (at most SERVE_WAIT); at the end no such stop may be missed. ROUTE_SERVE=0: drive through.
 # Run via tools/route_drive_test.sh
 extends SceneTree
 
@@ -12,7 +15,11 @@ const LOOKAHEAD_MIN := 6.0  # m, look closer at low speed so tight bends are not
 const LOOKAHEAD_MAX := 14.0
 const CRUISE := 35.0 / 3.6  # m/s
 const LATERAL_ACCEL := 1.6  # m/s^2, comfortable curve speed
-const TIMEOUT := 20.0 * 60.0  # s simulated
+const TIMEOUT := 40.0 * 60.0  # s simulated
+const STUCK_TIME := 60.0  # s at a standstill while it should drive
+const SERVE_WAIT := 60.0  # s after the exchange, for a departure time that is still to come
+const DOORS_TIME := 15.0  # s: doors that take longer to open or close are a failure
+const APPROACH_DECEL := 0.8  # m/s^2 towards a stop
 
 var _bus: BusVehicle
 var _pts: PackedVector3Array
@@ -31,6 +38,13 @@ var _view_list: Array = []
 var _route_end := "end"  # store starts: "open" until the tile ahead joins
 var _view_t := 0.0
 var _view_frame := 0
+var _service: Node  # PassengerService (untyped: its autoloads are unknown while this script compiles); null: no line start, or ROUTE_SERVE=0
+var _stuck_t := 0.0
+var _stop_t := 0.0  # s at the current stop in the current phase
+var _closing := false  # the run is over, the doors are still open
+var _shut := -1  # stop whose doors were asked to close
+var _serve_error := ""
+var _report: RunReport
 var _perf := {}  # ROUTE_PERF=1 with --watch: frame times per 5 s window
 var _perf_last_us := 0
 
@@ -82,6 +96,10 @@ func _setup() -> bool:
 				print("route extended: %.0f m (%s)" % [_build_path(world.tile.routes[0]), _route_end]))
 	_route_end = str(route.get("end", "end"))
 	print("route %s: %.0f m, %d points" % [route.name, d, _pts.size()])
+	if OS.get_environment("ROUTE_SERVE") != "0" and _views.is_empty():
+		_service = world.get_node_or_null("Service")
+		if _service:
+			_service.run_finished.connect(func(r: RunReport) -> void: _report = r)
 	if not _views.is_empty():
 		if _views_at.is_empty():
 			var stops_to_view := [3, 6, 8, 11]
@@ -185,8 +203,14 @@ func _physics_process(_delta: float) -> bool:
 	var speed := _bus.linear_velocity.length()
 	_max_speed = maxf(_max_speed, speed)
 
+	if not _serve_error.is_empty():
+		_finish(false, _serve_error)
+		return false
+	if _service and _serve(speed):
+		return false
 	var remaining := _cum[_cum.size() - 1] - _cum[_idx]
-	if remaining < 15.0:
+	var to_stop := _distance_to_wanted_stop()  # the last stop may be nearer to the end than that
+	if remaining < 15.0 and not to_stop < 100.0:
 		_bus.throttle = 0.0
 		_bus.brake = 1.0
 		if speed < 0.1 and _route_end != "open":  # an open end waits for the next tile to stream in
@@ -195,6 +219,11 @@ func _physics_process(_delta: float) -> bool:
 		return false
 	if _t > TIMEOUT or best_d > 25.0 or _min_up < 0.7 or pos.y < -100.0:
 		_finish(false, "aborted: err %.1f m, up %.2f, y %.1f, t %.0f s" % [best_d, _min_up, pos.y, _t])
+		return false
+
+	_stuck_t = _stuck_t + DT if speed < 0.1 else 0.0
+	if _stuck_t > STUCK_TIME:
+		_finish(false, "stuck at %.0f m, at %s: something is in the way (ROUTE_TRACE shows what)" % [_cum[_idx], pos.snapped(Vector3.ONE * 0.1)])
 		return false
 
 	# Pure pursuit on the target point LOOKAHEAD metres ahead.
@@ -225,6 +254,8 @@ func _physics_process(_delta: float) -> bool:
 		k += 1
 	v_target = minf(v_target, sqrt(2.0 * 1.0 * maxf(remaining - 15.0, 0.0)) + 1.0)
 	v_target = maxf(v_target, 3.0)
+	if to_stop < 200.0:
+		v_target = minf(v_target, sqrt(2.0 * APPROACH_DECEL * maxf(to_stop, 0.0)))
 	var e := v_target - speed
 	_bus.throttle = clampf(e * 0.5, 0.0, 1.0)
 	_bus.brake = clampf(-e * 0.4, 0.0, 1.0)
@@ -247,6 +278,9 @@ func _physics_process(_delta: float) -> bool:
 				var lp := st.get_contact_local_position(ci)
 				var bl := _bus.to_local(lp)
 				var cobj := st.get_contact_collider_object(ci) as CollisionObject3D
+				if cobj == null:  # a body without a node: placed objects (ObjectLayer), structures
+					print("      contact on a server body at %s  (bus frame %s)" % [lp.snapped(Vector3.ONE * 0.01), bl.snapped(Vector3.ONE * 0.01)])
+					continue
 				var shape_idx := st.get_contact_collider_shape(ci)
 				var owner_id := cobj.shape_find_owner(shape_idx)
 				var col := cobj.shape_owner_get_owner(owner_id) as CollisionShape3D
@@ -271,12 +305,81 @@ func _physics_process(_delta: float) -> bool:
 	return false
 
 
+## Metres until the front door is at the pole of the next stop somebody wants (INF: none known).
+func _distance_to_wanted_stop() -> float:
+	if _service == null or _service.finished or _service.flow == null:
+		return INF
+	var i: int = _service.next_stop
+	if i >= _service.stop_count() or not (_service.flow.demanded(i) or _service.stops.is_last(i)):
+		return INF
+	var d: float = _service.stops.distance_to_next()
+	return INF if is_nan(d) else d
+
+
+## At a stop: holds the bus, opens the doors, waits, closes them. False while driving.
+func _serve(speed: float) -> bool:
+	var i: int = _service.at_stop if _service.at_stop >= 0 else _service.next_stop
+	var d: float = _distance_to_wanted_stop()
+	var over: bool = _service.finished and _any_door_open()  # the last stop: close up and drive on
+	if _shut == i and not _any_door_open():  # served: off to the next one
+		_stop_t = 0.0
+		return false
+	if not over and _service.at_stop < 0 and not (d < 0.5 and _service.stops.in_zone(i)):
+		return false
+	_bus.throttle = 0.0
+	_bus.brake = 1.0
+	if speed > 0.1:
+		return true
+	_stop_t += DT
+	if over and not _closing:
+		_closing = true
+		_stop_t = 0.0
+	if _shut == i or over:
+		if fmod(_stop_t, 3.0) < DT:
+			_bus.request_doors(false)
+		if _stop_t > DOORS_TIME:
+			_serve_error = "stop %d: the doors do not close" % i
+		return true
+	if _service.at_stop < 0:
+		if fmod(_stop_t, 3.0) < DT:
+			_bus.request_doors(true)
+		if _stop_t > DOORS_TIME:
+			_serve_error = "stop %d (%s): not served, doors open: %s" % [i, _service.stop_name(i), _any_door_open()]
+		return true
+	if _service.exchange_finished():
+		var early: float = _service.timetable.scheduled(i) - _service.now
+		if not early > 0.0 or _stop_t > SERVE_WAIT:
+			print("  stop %2d %-24s at %5.0f m (pole %+.1f m)  boarded %d  aboard %d  %s" % [i, _service.stop_name(i), _cum[_idx],
+				_service.track.project(_service._world.to_local(_bus.global_transform * Vector3(0.0, 0.0, _service._front_z))).m \
+				- (_service.stops.pole_m[i] if not is_nan(_service.stops.pole_m[i]) else _service.stops.stop_m[i]),
+				_service._exchange.boarded, _service.aboard(), Timetable.deviation_text(_service.deviation())])
+			_shut = i
+			_stop_t = 0.0
+	return true
+
+
+func _any_door_open() -> bool:
+	return _service._doors.any(func(door: Dictionary) -> bool: return _bus.door_position(door.name) > 0.01)
+
+
+## The run must be complete, without a missed stop and with nobody left on board.
+func _check_report() -> bool:
+	if _report == null:
+		print("service: the run did not end")
+		return false
+	print("service: %s" % _report.summary())
+	return _report.complete and _report.count(StopService.State.MISSED) == 0 \
+		and _report.count(StopService.State.UNAVAILABLE) == 0 and _report.doors_outside == 0 and _service.aboard() == 0
+
+
 func _finish(ok: bool, msg: String) -> void:
 	print(msg)
 	print("physics process time (last frame): %.2f ms" % (Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0))
 	print("time %.0f s (%.1f min), max lateral error %.1f m, max speed %.1f km/h, min up %.3f at %.0f m" % [
 		_t, _t / 60.0, _max_err, _max_speed * 3.6, _min_up, _min_up_at])
 	var pass_ := ok and _max_err < 6.0 and _min_up > 0.9
+	if _service:
+		pass_ = _check_report() and pass_
 	print("ROUTE DRIVE TEST ", "PASSED" if pass_ else "FAILED")
 	if _watch:
 		# Leave the window open a moment so watchers see the arrival.

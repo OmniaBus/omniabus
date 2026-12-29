@@ -1,0 +1,211 @@
+extends "res://tests/framework/test_case.gd"
+## The service panel of the HUD, the summary screen and leaving a run from the pause menu
+## (ADR 0020 §1).
+
+const PAUSE := preload("res://menu/pause_menu.gd")
+const RunSummaryScreen := preload("res://menu/run_summary_screen.gd")
+const S := StopService.State
+
+
+class KeyBus:
+	extends Node3D
+	var keys := []
+
+	func switch_key_help() -> Array:
+		return keys
+
+	func get_speed() -> float:
+		return 0.0
+
+
+func after_each() -> void:
+	tree.paused = false
+	game().settings.service_realism = "normal"
+
+
+func _report(level := "normal", timetable := true) -> RunReport:
+	var r := RunReport.new()
+	r.ref = "38"
+	r.towards = "Jäger im Tal"
+	r.level = level
+	r.timetable = timetable
+	r.complete = true
+	var at := 7.0 * 3600.0
+	for spec in [["Rudolfstraße", S.SERVED, 10.0], ["Biegung", S.MISSED, NAN], ["Karlhof", S.PASSED, NAN], ["Jäger im Tal", S.SERVED, 300.0]]:
+		r.add_stop(spec[0], at if timetable else NAN)
+		var s: Dictionary = r.stops[-1]
+		s.state = spec[1]
+		if spec[1] == S.SERVED:
+			s.arrival = at - 20.0
+			s.departure = at + spec[2]
+			s.deviation = spec[2] if timetable else NAN
+			s.boarded = 3
+			s.alighted = 1
+		at += 120.0
+	r.comfort_events = 2
+	return r
+
+
+func _service() -> PassengerService:
+	var s := PassengerService.new()
+	s.stops = StopService.new(4)
+	s.flow = PassengerFlow.new(1, [1, 2, 3, 4], PackedFloat32Array(), "2026-12-29", 7)
+	s.report = _report()
+	s.stops.states.assign(s.report.stops.map(func(e: Dictionary) -> int: return e.state))
+	s._bus = KeyBus.new()
+	s._exchange = PassengerExchange.new(s.flow)
+	s.add_child(s._bus)
+	return s
+
+
+func test_panel_texts() -> void:
+	assert_eq(ServicePanel.where_text(347.0, 7.0 * 3600.0, false), "350 m · 07:00")
+	assert_eq(ServicePanel.where_text(NAN, 7.0 * 3600.0, true), "Abfahrt 07:00")
+	assert_eq(ServicePanel.where_text(12.4, NAN, false), "12 m", "no timetable")
+	assert_eq(ServicePanel.where_text(NAN, NAN, true), "")
+	assert_eq(ServicePanel.distance_text(-3.6), "−4 m", "past the pole")
+	assert_eq(ServicePanel.distance_text(-0.3), "0 m")
+	assert_eq(ServicePanel.distance_text(1240.0), "1,2 km")
+	assert_eq(ServicePanel.deviation_color(NAN), UiStyle.MUTED)
+	assert_eq(ServicePanel.deviation_color(60.0), UiStyle.STOP_GREEN)
+	assert_eq(ServicePanel.deviation_color(-60.0), UiStyle.WARN, "early is worse than late")
+	assert_eq(ServicePanel.deviation_color(400.0), UiStyle.AMBER)
+
+
+func test_waiting_for_the_departure_is_not_early() -> void:
+	assert_eq(ServicePanel.shown_color(-40.0, true), UiStyle.MUTED, "at the stop there is still time")
+	assert_eq(ServicePanel.shown_color(-40.0, false), UiStyle.WARN)
+	assert_eq(ServicePanel.shown_color(400.0, true), UiStyle.AMBER, "late is late")
+
+
+func test_panel_shrinks_without_its_hint() -> void:
+	var service := _service()
+	service.stops.states.fill(S.AHEAD)
+	service._variant = {"stops": [0, 1, 2, 3]}
+	for name in ["Rudolfstraße", "Biegung", "Karlhof", "Jäger im Tal"]:
+		service._stop_table.append({"name": name})
+	service.timetable = Timetable.new(PackedInt32Array(), 4, 0.0)
+	var panel: ServicePanel = add_to_tree(ServicePanel.new())
+	panel.set_process(false)
+	panel.visible = true
+	service.door_hint = "open"
+	panel.refresh(service)
+	await tree.process_frame
+	var tall := panel.size.y
+	panel.position = Vector2(16, 200)  # the HUD does this every frame; it pins the size
+	service.door_hint = ""
+	panel.refresh(service)
+	await tree.process_frame
+	await tree.process_frame
+	assert_true(panel.size.y < tall, "%.0f < %.0f" % [panel.size.y, tall])
+	service.free()
+
+
+func test_door_key() -> void:
+	var bus: KeyBus = add_to_tree(KeyBus.new())
+	assert_eq(ServicePanel.door_key(bus), "")
+	bus.keys = [["K", "kneel"], ["O", "door_front"], ["P", "door_rear"]]
+	assert_eq(ServicePanel.door_key(bus), "O")
+	assert_eq(ServicePanel.door_key(null), "")
+
+
+func test_summary_of_a_scored_run() -> void:
+	var r := _report()
+	var screen := RunSummaryScreen.new()
+	screen.report = r
+	screen.action_text = "Hauptmenü"
+	var resumed := [false]
+	screen.drive_on = func() -> void: resumed[0] = true
+	var stack: MenuStack = add_to_tree(MenuStack.new())
+	stack.push(MenuScreen.new())
+	stack.push(screen)
+	assert_eq(screen.score_label.text, "%d von 100 Punkten" % r.score())
+	assert_true(["Ausgelassene Haltestellen", "−10 Punkte"] in RunSummaryScreen.total_rows(r))
+	assert_true(["Verspätung", "−4 Punkte"] in RunSummaryScreen.total_rows(r), "2 minutes beyond the band")
+	assert_eq(screen.table.columns, 8)
+	r.comfort_events = 1
+	assert_true(["Fahrkomfort", "−1 Punkt"] in RunSummaryScreen.total_rows(r))
+	var row := screen.table.get_root().get_first_child()
+	assert_eq(range(8).map(func(c: int) -> String: return row.get_text(c)),
+		["Rudolfstraße", "07:00", "06:59", "07:00", "+0:10", "3", "1", "bedient"])
+	row = row.get_next()
+	assert_eq([row.get_text(3), row.get_text(5), row.get_text(7)], ["", "", "ausgelassen"])
+	screen.go_back()
+	assert_true(resumed[0], "back = drive on")
+
+
+func test_summary_without_points() -> void:
+	var screen := RunSummaryScreen.new()
+	screen.report = _report("normal", false)
+	screen.action_text = "Hauptmenü"
+	var stack: MenuStack = add_to_tree(MenuStack.new())
+	stack.push(screen)
+	assert_eq(screen.score_label.text, "Ohne Wertung")
+	assert_eq(screen.table.columns, 6, "no scheduled times, no deviation")
+	assert_true(screen.status_label.text.contains("keinen Fahrplan"))
+	assert_true(RunSummaryScreen.status_text(_report("easy"), true).contains("Einfach"))
+	assert_false(RunSummaryScreen.total_rows(_report("easy")).any(func(row: Array) -> bool: return row[0] == "Unsanft gefahren"))
+
+
+func test_leaving_a_run_shows_its_report_first() -> void:
+	var pause: CanvasLayer = add_to_tree(PAUSE.new())
+	var service := _service()
+	pause._service = service
+	var left := [0]
+	var go := func() -> void: left[0] += 1
+	pause.open()
+	pause.leave("Beenden", go)
+	assert_eq(left[0], 0)
+	var screen: MenuScreen = pause.stack.top_screen()
+	assert_eq(screen.primary_button.text, "Beenden")
+	screen.go_back()
+	assert_true(pause.stack.top_screen() == pause.pause_screen)
+	assert_false(service.finished, "back: the run goes on")
+	var runs := RunReport.load_runs().size()
+	pause.leave("Beenden", go)
+	pause.stack.top_screen().primary_button.pressed.emit()
+	assert_eq([left[0], service.finished, service.report.complete], [1, true, false])
+	assert_eq(RunReport.load_runs().size(), runs + 1)
+	assert_false(RunReport.load_runs()[-1].complete)
+	pause.leave("Hauptmenü", go)
+	assert_eq(left[0], 2, "the run is over: no second report")
+	service.free()
+
+
+func test_leaving_before_the_first_stop() -> void:
+	var pause: CanvasLayer = add_to_tree(PAUSE.new())
+	var service := _service()
+	service.stops.states.fill(S.AHEAD)
+	pause._service = service
+	var left := [0]
+	pause.leave("Beenden", func() -> void: left[0] += 1)
+	assert_eq(left[0], 1, "nothing to report")
+	service.free()
+
+
+func test_summary_opens_once_the_bus_stands() -> void:
+	var pause: CanvasLayer = add_to_tree(PAUSE.new())
+	pause._service = _service()
+	pause._finished = _report()
+	pause._process(0.5)
+	assert_false(pause.visible, "a moment to see the doors close")
+	pause._process(0.6)
+	assert_true(pause.visible and tree.paused)
+	assert_eq(pause.stack.top_screen().title, "Fahrt beendet")
+	pause.stack.top_screen().go_back()
+	assert_false(pause.visible or tree.paused, "drives on, not into the pause menu")
+	pause._service.free()
+
+
+func test_level_in_the_settings() -> void:
+	var stack: MenuStack = add_to_tree(MenuStack.new())
+	var screen: MenuScreen = preload("res://menu/settings_screen.gd").new()
+	screen.show_mods = false
+	stack.push(screen)
+	screen.show_category("service")
+	var level: OptionButton = screen._rows.service_realism
+	assert_eq(level.text, "Normal", "the default")
+	level.select(0)
+	level.item_selected.emit(0)
+	assert_eq(game().settings.service_realism, "easy")
+	assert_true(screen._rows.service_hint.text.contains("keine Punkte"))
