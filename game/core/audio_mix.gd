@@ -17,6 +17,7 @@ const OPEN_CUTOFF := 20000.0  # Hz: filter bypassed outside the bus
 ## saloon and a bulkhead behind the driver, so it loses more than tyres, air and rain.
 const CAB_FILTER := {ENGINE: [480.0, -5.0], SURROUNDINGS: [700.0, -2.0]}
 
+static var _damping := 1.0  # of the engine in this bus (set_cab_damping)
 static var _muffle := -1.0
 static var _base_db := {}  # bus -> volume from the settings (dB)
 
@@ -57,7 +58,7 @@ static func apply_volumes(settings: Dictionary) -> void:
 		var v := clampf(float(settings.get(SETTINGS[bus_name], 1.0)), 0.0, 1.0)
 		_base_db[bus_name] = linear_to_db(maxf(v, 0.0001))
 		AudioServer.set_bus_mute(index, v <= 0.0)
-		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (float(CAB_FILTER[bus_name][1]) * cab() if bus_name in MUFFLED else 0.0))
+		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (_cab_filter(bus_name).y * cab() if bus_name in MUFFLED else 0.0))
 
 
 ## How much the bus body muffles the outside world for the listener: 0 = outside (no filter),
@@ -74,9 +75,24 @@ static func set_cab(muffle: float) -> void:
 		var lp := AudioServer.get_bus_effect(index, 0) as AudioEffectLowPassFilter
 		if lp:
 			# Log-domain blend: 20 kHz .. the cab cut-off.
-			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(float(CAB_FILTER[bus_name][0])), muffle))
+			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(_cab_filter(bus_name).x), muffle))
 			AudioServer.set_bus_effect_enabled(index, 0, muffle > 0.0)
-		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + float(CAB_FILTER[bus_name][1]) * muffle)
+		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + _cab_filter(bus_name).y * muffle)
+
+
+## How much of the engine this bus keeps out of the closed cab: 1 = the default bus, 0 = hardly
+## anything (engine beside the driver), 2 = nearly everything.
+static func set_cab_damping(damping: float) -> void:
+	_damping = clampf(damping, 0.0, 2.0)
+	var muffle := cab()
+	_muffle = -1.0  # apply the new filter also while somebody sits in the cab
+	set_cab(muffle)
+
+
+## Closed cab of a bus: (low-pass Hz, dB). Damping 0 / 1 / 2 = 1920 / 480 / 120 Hz and 0 / -5 / -10 dB.
+static func _cab_filter(bus_name: StringName) -> Vector2:
+	var closed := Vector2(CAB_FILTER[bus_name][0], CAB_FILTER[bus_name][1])
+	return Vector2(closed.x * pow(4.0, 1.0 - _damping), closed.y * _damping) if bus_name == ENGINE else closed
 
 
 ## The current muffle amount (tests).

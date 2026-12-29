@@ -161,13 +161,10 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 			var p: Vector3 = cfg[key]
 			if absf(p.x) > half.x or absf(p.z) > half.z or p.y < -1.0 or p.y > body.ground_clearance + body.size.y + 1.0:
 				r.warnings.append("vehicle.toml: sound.%s: %s is more than 1 m off the body" % [key.trim_suffix("_position") , p])
-	var engine := cfg
 	var stream := VehicleSoundStream.new()
-	stream.configure("engine", { "cylinders": cfg.cylinders, "idle_rpm": engine.idle_rpm,
-		"max_rpm": engine.governor_rpm, "engine_gain": cfg.engine_volume, "turbo_gain": cfg.turbo,
-		"drivetrain_gain": cfg.drivetrain_volume })
+	stream.configure("engine", BusSound.voice_config(cfg, cfg))
 	var params := PackedFloat32Array()
-	for state in [[engine.idle_rpm, 0.3], [engine.governor_rpm, 1.0], [engine.governor_rpm, 0.0]]:
+	for state in [[cfg.idle_rpm, 0.3], [cfg.governor_rpm, 1.0], [cfg.governor_rpm, 0.0]]:
 		for i in 60:  # 0.5 s per state at 120 Hz
 			params.append_array([state[0], state[1], 1.0, state[0], state[0] / 6.0, state[1], 0.0, 1.0, 1, state[1]])
 	var out := stream.render_offline(params, 200, 24000)

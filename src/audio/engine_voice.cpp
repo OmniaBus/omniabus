@@ -10,6 +10,7 @@ namespace omnia::audio {
 namespace {
 
 constexpr int BLOCK = 32;
+constexpr float TONE_REF = 0.30f; // the hum level the saturation was tuned at
 
 struct Partial {
 	float order; // per crank revolution
@@ -40,6 +41,23 @@ void fill(float *t, int n, const Partial (&partials)[N], float order_scale, Nois
 }
 
 } // namespace
+
+EngineCharacter EngineCharacter::shaped(const EngineTraits &t) const {
+	EngineCharacter c = *this;
+	c.hum *= t.hum;
+	c.growl *= t.growl;
+	c.drive = 1.0f + (drive - 1.0f) * t.growl;
+	c.combustion *= t.clatter;
+	c.mech *= t.clatter;
+	c.jitter *= t.roughness;
+	c.fire_spread *= t.roughness;
+	const float open = std::exp2(1.0f - t.muffling); // every step of muffling halves the cut-offs
+	c.combustion_lp *= open;
+	c.top_lp *= open;
+	c.fan *= t.fan;
+	c.whine *= t.whine * t.whine; // the default is close to inaudible: 2 = +12 dB, 4 = +24 dB
+	return c;
+}
 
 void EngineVoice::configure(const EngineConfig &config, float rate) {
 	*this = EngineVoice();
@@ -157,7 +175,7 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		const int cyl_now = static_cast<int>(cycle_ * cyl);
 		if (wrapped || cyl_now != last_cyl_) {
 			last_cyl_ = cyl_now;
-			fire_gain_ = 1.0f + 0.05f * var_noise_.next(); // small, no limping
+			fire_gain_ = 1.0f + k.fire_spread * var_noise_.next(); // small, no limping
 			comb_env_ += rpm > 60.0f ? 1.0f : 0.0f;
 		}
 		const float fire = fire_smooth_.step(fire_gain_);
@@ -168,12 +186,12 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		const float wander = 1.0f + 0.10f * wander_.run(gauss_unit(var_noise_)) * wander_gain_;
 		float pos = cycle_ + k.jitter / cyl * jitter_[1].run(jitter_[0].run(gauss_unit(jitter_noise_))) * jitter_gain_;
 		pos -= std::floor(pos);
-		float hum = table(hum_table_, pos) * (0.32f + 0.68f * load) * (1.0f - 0.25f * r);
-		hum += table(growl_table_, pos) * (k.growl / k.hum) * load * (0.5f + 0.5f * r) * 2.0f;
+		float hum = k.hum / TONE_REF * table(hum_table_, pos) * (0.32f + 0.68f * load) * (1.0f - 0.25f * r);
+		hum += k.growl / TONE_REF * table(growl_table_, pos) * load * (0.5f + 0.5f * r) * 2.0f;
 		hum *= fire * wander * burn;
 		const float d = 1.0f + (k.drive - 1.0f) * load;
 		hum = soft_clip(hum * d) / std::sqrt(d);
-		float x = k.hum * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
+		float x = TONE_REF * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
 
 		// Combustion noise: overlapping swells, level independent of the firing rate.
 		comb_env_ *= comb_decay_;

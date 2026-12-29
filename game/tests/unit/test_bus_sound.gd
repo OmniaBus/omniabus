@@ -237,6 +237,30 @@ func test_sound_table_of_format_0_3() -> void:
 	assert_false(" ".join(check.warnings).contains("sound"), "no sound warnings: %s" % [check.warnings])
 
 
+func test_character_keys_reach_the_voice_and_the_cab() -> void:
+	var defaults := BusSound.voice_config({}, {})
+	for key in BusSound.ENGINE_TRAITS:
+		assert_eq(defaults[key], 1.0, key + " defaults to 1")
+	var bus := _bus_in_tree(_package("[sound.engine]\nhum = 0.5\ngrowl = 1.6\nroughness = 2.0\nmuffling = 1.5\ncab_damping = 2.0\n" +
+			"[sound.drivetrain]\nwhine = 3.0\n"))
+	var voice := BusSound.voice_config(bus.package.get_sound_config(), bus.get_sim_params())
+	assert_eq([voice.hum, voice.growl, voice.clatter, voice.roughness, voice.muffling, voice.whine], [0.5, 1.6, 1.0, 2.0, 1.5, 3.0])
+	var engine_lp := AudioServer.get_bus_effect(AudioServer.get_bus_index(AudioMix.ENGINE), 0) as AudioEffectLowPassFilter
+	var road_lp := AudioServer.get_bus_effect(AudioServer.get_bus_index(AudioMix.SURROUNDINGS), 0) as AudioEffectLowPassFilter
+	AudioMix.set_cab(1.0)
+	assert_near(engine_lp.cutoff_hz, 120.0, 1.0, "cab_damping 2")
+	assert_near(road_lp.cutoff_hz, 700.0, 1.0, "tyres and rain keep their filter")
+	AudioMix.set_cab_damping(1.0)
+	assert_near(engine_lp.cutoff_hz, 480.0, 1.0, "applies at once, also with somebody in the cab")
+	assert_near(AudioMix.cab(), 1.0, 1e-6)
+	bus.get_parent().queue_free()
+	await tree.process_frame
+	var next := _bus_in_tree()
+	assert_eq(next.package.get_sound_config().cab_damping, 1.0)
+	AudioMix.set_cab(1.0)
+	assert_near(engine_lp.cutoff_hz, 480.0, 1.0, "the next bus does not inherit it")
+
+
 func test_volume_settings_drive_the_buses() -> void:
 	AudioMix.set_cab(0.0)
 	AudioMix.apply_volumes({"master_volume": 0.8, "engine_volume": 0.5, "surroundings_volume": 0.0, "signals_volume": 1.0})

@@ -184,11 +184,9 @@ func _finish() -> void:
 ## The same character the game gives the bus (BusSound.setup): the package's [sound] and [engine].
 func _voice_config() -> Dictionary:
 	var cfg: Dictionary = _bus.package.get_sound_config() if _bus.package else {}
-	var sim: Dictionary = _bus.get_sim_params()
-	return {"cylinders": cfg.get("cylinders", 6), "idle_rpm": sim.idle_rpm, "max_rpm": sim.governor_rpm,
-		"engine_gain": cfg.get("engine_volume", 1.0), "turbo_gain": cfg.get("turbo", 1.0),
-		"drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "tyre_gain": cfg.get("tyres", 1.0),
-		"wind_gain": cfg.get("wind", 1.0)}
+	var out := BusSound.voice_config(cfg, _bus.get_sim_params())
+	out.merge({"tyre_gain": cfg.get("tyres", 1.0), "wind_gain": cfg.get("wind", 1.0)})
+	return out
 
 
 static func _write_wav(path: String, samples: PackedFloat32Array) -> void:

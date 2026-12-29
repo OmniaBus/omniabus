@@ -78,6 +78,18 @@ void VehicleSoundStream::configure(const String &p_voice, const Dictionary &p_co
 	e.turbo_gain = std::clamp(num(p_config, "turbo_gain", 1.0f), 0.0f, 4.0f);
 	e.drivetrain_gain = std::clamp(num(p_config, "drivetrain_gain", 1.0f), 0.0f, 4.0f);
 	e.seed = static_cast<uint32_t>(num(p_config, "seed", 1.0f));
+	omnia::audio::EngineTraits t;
+	const auto trait = [&](const char *key, float &value, float max) {
+		value = std::clamp(num(p_config, key, value), 0.0f, max);
+	};
+	trait("hum", t.hum, 3.0f);
+	trait("growl", t.growl, 3.0f);
+	trait("clatter", t.clatter, 3.0f);
+	trait("roughness", t.roughness, 3.0f);
+	trait("muffling", t.muffling, 3.0f);
+	trait("fan", t.fan, 3.0f);
+	trait("whine", t.whine, 4.0f);
+	e.character = e.character.shaped(t);
 	omnia::audio::RoadConfig &r = s->road;
 	r.tyre_gain = std::clamp(num(p_config, "tyre_gain", 1.0f), 0.0f, 4.0f);
 	r.wind_gain = std::clamp(num(p_config, "wind_gain", 1.0f), 0.0f, 4.0f);

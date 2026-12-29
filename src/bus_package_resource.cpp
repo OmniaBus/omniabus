@@ -343,6 +343,14 @@ Dictionary BusPackage::get_sound_config() const {
 	d["engine_volume"] = x.engine_volume;
 	d["turbo"] = x.turbo;
 	d["drivetrain_volume"] = x.drivetrain_volume;
+	d["hum"] = x.hum;
+	d["growl"] = x.growl;
+	d["clatter"] = x.clatter;
+	d["roughness"] = x.roughness;
+	d["muffling"] = x.muffling;
+	d["fan"] = x.fan;
+	d["whine"] = x.whine;
+	d["cab_damping"] = x.cab_damping;
 	d["tyres"] = x.tyres;
 	d["wind"] = x.wind;
 	d["air_volume"] = x.air_volume;

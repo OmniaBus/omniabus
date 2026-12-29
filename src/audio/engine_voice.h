@@ -22,8 +22,20 @@
 
 namespace omnia::audio {
 
-// Everything that makes this engine sound like this engine. One struct on purpose: a package may
-// get its own values later; today every bus uses the defaults (chosen by ear by the maintainer).
+// What a package may say about its engine ([sound.engine] / [sound.drivetrain]): how much of each
+// trait, 1 = the default bus, 0 = none. EngineCharacter::shaped() turns it into DSP values.
+struct EngineTraits {
+	float hum = 1.0f; // the low, even engine note
+	float growl = 1.0f; // rough edge while pulling
+	float clatter = 1.0f; // combustion and valve-train noise
+	float roughness = 1.0f; // how unevenly it fires
+	float muffling = 1.0f; // silencer and engine bay cladding
+	float fan = 1.0f; // cooling fan and intake
+	float whine = 1.0f; // gearbox and final drive
+};
+
+// Everything that makes this engine sound like this engine, in DSP terms. The defaults were chosen
+// by ear by the maintainer.
 struct EngineCharacter {
 	float hum = 0.30f; // order hum level
 	float growl = 0.26f; // half orders and upper orders under load
@@ -38,6 +50,9 @@ struct EngineCharacter {
 	float whine = 0.013f; // gearbox and final-drive whine
 	float top_lp = 4200.0f; // Hz, everything passes the engine bay cladding
 	float level = 0.645f; // balance against tyres and air
+	float fire_spread = 0.05f; // strength differences from firing to firing
+
+	EngineCharacter shaped(const EngineTraits &t) const;
 };
 
 // Per-vehicle settings of the engine voice ([engine], [sound.engine], [sound.drivetrain]).
