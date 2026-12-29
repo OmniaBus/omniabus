@@ -43,13 +43,23 @@ right-door bus), any open door counts and the case is logged as a data issue. Wh
 a request or waiting people (Bedarfshalt; −10 per missed demanded stop, Einfach does not score);
 Realistisch counts a missed demanded stop double.
 
+**Start:** a line start places the bus so that its **front door** stands at the projected first
+stop point (interpolated on the route, door `z` from the package) instead of today's bus origin at
+the nearest route vertex (`StoreStart.pose_at_stop`, which leaves the door ~5 m past the point);
+if the route has no geometry behind the first stop, the bus starts with its rear at the route
+start and the first stop's zone is widened to cover it. The first stop is served like any other.
+
 **Holding:** a door interlock ("Türbremse") holds the bus and cuts throttle while any door is
-not fully closed. The game applies it in `BusVehicle` from the door positions, for every package,
-with no new package key or Lua output in phase 1 (older games reject unknown `vehicle.toml` keys;
-an opt-out key for vintage buses can come later with a `game_version` requirement).
+not fully closed. `bus.gd` (which owns the door positions) passes a hold flag to `BusVehicle`,
+for every package, with no new package key or Lua output in phase 1 (older games reject unknown `vehicle.toml` keys;
+an opt-out key for vintage buses can come later with a `game_version` requirement). If the door
+script fails (the sandbox disables it and its outputs freeze), the game closes the doors itself,
+releases the hold and shows a HUD notice — the bus is never held for good.
 
 **Door request from the game** (Einfach auto doors, autopilot): new events `service.doors_open`
-/ `service.doors_close` sent to the package scripts on standstill inside the stop zone. The
+(on standstill inside the stop zone) and `service.doors_close` (after `exchange_done(i)` and not
+before the scheduled departure; without `run_s` right after the exchange; also at the first stop),
+sent to the package scripts. The
 default package and bus-linz-ag (new release) handle them; a package without a handler ignores
 them, and Einfach then shows the door key as a hint.
 
@@ -195,13 +205,14 @@ in this ADR first, so the three packages only meet there.
 - the catalogue scan learns way `maxspeed`/`highway` and `traffic_signals` nodes on route ways
   (today it keeps no way tags), then emits `stop_m` and `run_s`; `stop_weight` (needs
   buildings/POIs) comes later — the game uses equal weights until then;
-- tile `routes` pieces gain optional `stops: [[stop osm_id, platform osm_id | 0, side]]`
-  (per relation, because one stop node serves both directions, e.g. on line 38; `side` =
-  `"right"|"left"` of the travel direction). The pairing must be done **inside each relation**:
-today's `furniture.py` pairing is keyed by stop node (first relation wins), so a node shared by
-both directions gets one platform. New rule: the platform member that follows the stop in the
-relation's member order (as the catalogue's stop list does), fallback name within 40 m on the
-right of the travel direction;
+- tile `routes` pieces gain optional `stops: [[stop key, platform osm_id | 0, side]]`, per
+  relation, because one stop node serves both directions (e.g. on line 38). `stop key` = the
+  catalogue's key (stop position, else the platform — negative for ways — for platform-only
+  stops); `side` = `"right"|"left"` of the travel direction, always given. The pairing is done
+  **inside each relation** with the catalogue's own rule (`catalogue.py` `_stops`: adjacent
+  members in either order, each consumed once, distance/name check), ideally the same function —
+  not `furniture.py`'s per-node pairing (first relation wins); a name match within 40 m on the
+  right of the travel direction only as a fallback after it;
 - spec in `line-catalogue-v0.md` and `tile-v0.md` (additive keys, no format bump), golden
   fixture for line 38.
 
@@ -210,18 +221,20 @@ catalogue fixture (`game/tests/unit/fixtures/catalogue_fixture.gd`) with the new
 `game/service/`:
 - `route_track.gd`: `route_m(pos)`, `stop_m[]` on the stitched route, and re-matching when
   `route_changed` fires;
+- the line-start pose (front door at the first stop point) in `store_start.gd`;
 - `stop_service.gd`: state per stop `ahead → approach → in_zone → served|missed`;
 - `timetable.gd`;
 - `passenger_flow.gd`: counts, destinations, seeded RNG;
 - `run_report.gd`.
 
 Node `Service` under `TileWorld`, with signals `next_stop_changed(i)`, `waiting_changed(i, n)`,
-`stop_served(i, dev_s)`, `stop_missed(i)`, `boarding(door, n)`, `alighting(door, n)`,
-`exchange_done(i)` and `run_finished(report)`; the HUD panel and the summary screen. **S2 owns
+`stop_served(i, dev_s)`, `stop_missed(i)`, `boarding(i, door, n, duration_s)`,
+`alighting(i, door, n, duration_s)`, `exchange_done(i)` and `run_finished(report)`, plus
+read-only `Service.waiting_area(i) -> {position, heading}`; the HUD panel and the summary screen. **S2 owns
 all timing:** dwell = walk distance (waiting area → door portal) / 1.3 m/s + per-passenger door
 time, so delay does not depend on the visuals; S3 only animates within that time and never
 reports back. The autopilot in `route_drive_test.gd` learns to stop and send
-`service.doors_open` at every demanded stop; this end-to-end test lands after S3's first PR.
+`service.doors_open` / `service.doors_close` at every demanded stop; this end-to-end test lands after S3's first PR.
 
 **WP-S3, bus side + passenger visuals (game + bus-linz-ag; mocks the S2 signals).** First PR =
 the small bus-side part, so S2's end-to-end test can use it:
