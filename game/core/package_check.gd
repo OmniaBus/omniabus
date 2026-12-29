@@ -165,6 +165,8 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 	var recordings := PackageSounds.load_all(pkg)
 	for p in recordings.problems:
 		r.errors.append("vehicle.toml: " + p)
+	for f in PackageSounds.foreign_files(pkg):
+		r.errors.append("%s: %s" % [f, PackageArchive.ONLY_WAV])
 	for s in recordings.seams:
 		r.warnings.append("vehicle.toml: %s: the game crossfades it, cut the loop at a matching point" % s)
 	for g in PackageSounds.rpm_gaps(cfg.loops, cfg.idle_rpm, cfg.governor_rpm):

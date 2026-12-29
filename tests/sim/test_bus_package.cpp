@@ -312,15 +312,15 @@ void test_validation() {
 		std::string own = read_file(std::string(DEFAULT_DIR) + "vehicle.toml");
 		own.replace(own.find(anchor), anchor.size(),
 				"[sound.engine]\ncompressor = 0.0\n" + loop +
-						"[[sound.engine.loops]]\nfile = \"sounds/in/b.ogg\"\nrpm = 1400.5\nload = 1.0\nview = \"inside\"\nvolume = 0.5\n"
-						"[sound.files]\ndoor_open = \"sounds/d.wav\"\n[[sounds]]\nname = \"own\"\nkind = \"chime\"\nfile = \"sounds/c.ogg\"\n[scripts]");
+						"[[sound.engine.loops]]\nfile = \"sounds/in/b.wav\"\nrpm = 1400.5\nload = 1.0\nview = \"inside\"\nvolume = 0.5\n"
+						"[sound.files]\ndoor_open = \"sounds/d.wav\"\n[[sounds]]\nname = \"own\"\nkind = \"chime\"\nfile = \"sounds/c.wav\"\n[scripts]");
 		VehicleDefinition o;
 		std::vector<std::string> oe;
 		const bool own_ok = parse_vehicle(own, "vehicle.toml", o, oe, 3);
 		check(own_ok && o.sound.compressor == 0.0 && o.sound.loops.size() == 2 && o.sound.loops[0].load == -1 &&
-						o.sound.loops[0].view.empty() && o.sound.loops[0].volume == 1.0 && o.sound.loops[1].file == "sounds/in/b.ogg" &&
+						o.sound.loops[0].view.empty() && o.sound.loops[0].volume == 1.0 && o.sound.loops[1].file == "sounds/in/b.wav" &&
 						o.sound.loops[1].rpm == 1400.5 && o.sound.loops[1].load == 1 && o.sound.loops[1].view == "inside" &&
-						o.sound.files.size() == 1 && o.sound.files[0].first == "door_open" && o.sounds.back().file == "sounds/c.ogg",
+						o.sound.files.size() == 1 && o.sound.files[0].first == "door_open" && o.sounds.back().file == "sounds/c.wav",
 				"recordings: loops, files, warning sound: " + (oe.empty() ? std::string() : oe[0]));
 		const auto refuses = [&](const std::string &toml, const char *why) {
 			check(has_error(errors_with("[scripts]", toml + "[scripts]"), why), std::string("recordings refused: ") + why);
@@ -328,12 +328,14 @@ void test_validation() {
 		refuses("[sound.files]\nshift = \"../a.wav\"\n", "sounds/ folder");
 		refuses("[sound.files]\nshift = \"sounds/../../a.wav\"\n", "sounds/ folder");
 		refuses("[sound.files]\nshift = \"scripts/a.wav\"\n", "sounds/ folder");
-		refuses("[sound.files]\nshift = \"sounds/a.mp3\"\n", "must end in .wav or .ogg");
+		refuses("[sound.files]\nshift = \"sounds/a.mp3\"\n", "export as WAV");
+		refuses("[sound.files]\nshift = \"sounds/a.ogg\"\n", "export as WAV");
 		refuses("[sound.files]\nhorn = \"sounds/a.wav\"\n", "horn");
 		refuses(loop + "load = 0.5\n", "must be 0.0 (no load) or 1.0");
 		refuses(loop + "load = nan\n", "load");
 		refuses(loop + "view = \"roof\"\n", "must be one of");
 		refuses(loop + loop, "another loop has the same rpm");
+		refuses(loop + loop + "view = \"outside\"\n", "another loop has the same rpm");
 		refuses(loop + "view = \"inside\"\n", "for the outside too");
 		refuses("[[sound.engine.loops]]\nfile = \"sounds/a.wav\"\n", "rpm: missing");
 		std::string many;

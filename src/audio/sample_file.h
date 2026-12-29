@@ -1,10 +1,10 @@
 #pragma once
-// Sound files of vehicle packages (sounds/*.wav, *.ogg). The files come from mods and are
+// Sound files of vehicle packages (sounds/*.wav). The files come from mods and are
 // untrusted: every size is checked against the bytes that are really there, and the limits below
 // are checked before anything is decoded or allocated. Pure C++, no Godot includes.
 //
-// WAV (PCM 16 or 24 bit) is decoded here. For Ogg Vorbis only the container is read: channels,
-// rate and length, so an over-long file never reaches the decoder (Godot's libvorbis).
+// Only WAV (PCM 16 or 24 bit), read by this bounded reader: no file of a package reaches an audio
+// decoder of the engine (ADR 0013).
 
 #include <cstddef>
 #include <cstdint>
@@ -20,16 +20,14 @@ constexpr double MIN_LOOP_SECONDS = 0.5, MAX_LOOP_SECONDS = 20.0, MAX_SHOT_SECON
 constexpr std::size_t MAX_DECODED_BYTES = 64u << 20; // all sounds of a package together, as floats
 
 struct SoundInfo {
-	enum class Format { WAV, OGG_VORBIS };
-	Format format = Format::WAV;
 	int channels = 0;
 	int rate = 0; // Hz
-	int bits = 0; // WAV only
+	int bits = 0;
 	uint64_t frames = 0;
 	double seconds() const { return rate > 0 ? static_cast<double>(frames) / rate : 0.0; }
 };
 
-// Reads the header of a WAV or Ogg Vorbis file (told apart by content, not by name) and checks it
+// Reads the header of a WAV file (told by its content, not by its name) and checks it
 // against the limits. `loop` picks the length limits. False + a message for the modder if refused.
 bool probe_sound(const uint8_t *data, std::size_t size, bool loop, SoundInfo &out, std::string &error);
 

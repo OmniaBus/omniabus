@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -52,34 +53,6 @@ Bytes wav(int channels, int rate, int bits, std::size_t frames, int tag = 1) {
 	return b;
 }
 
-void ogg_page(Bytes &b, int flags, uint64_t granule, uint32_t serial, const Bytes &body) {
-	text(b, "OggS");
-	put(b, 0, 1);
-	put(b, static_cast<uint64_t>(flags), 1);
-	put(b, granule, 8);
-	put(b, serial, 4);
-	put(b, 0, 8); // sequence, checksum
-	put(b, body.size() / 255 + 1, 1);
-	for (std::size_t left = body.size(); left >= 255; left -= 255) {
-		put(b, 255, 1);
-	}
-	put(b, body.size() % 255, 1);
-	b.insert(b.end(), body.begin(), body.end());
-}
-
-Bytes ogg(int channels, int rate, uint64_t frames, const char *codec = "vorbis") {
-	Bytes id{ 1 };
-	text(id, codec);
-	put(id, 0, 4);
-	put(id, static_cast<uint64_t>(channels), 1);
-	put(id, static_cast<uint64_t>(rate), 4);
-	id.resize(30);
-	Bytes b;
-	ogg_page(b, 2, 0, 7, id);
-	ogg_page(b, 4, frames, 7, Bytes(300, 1));
-	return b;
-}
-
 std::string refused(const Bytes &b, bool loop = false) {
 	SoundInfo info;
 	std::string error;
@@ -97,35 +70,44 @@ void test_probe() {
 	check(probe_sound(b.data(), b.size(), true, info, error) && info.channels == 2 && info.rate == 44100 && info.bits == 24 &&
 					info.frames == 44100,
 			"WAV 24 bit stereo accepted");
-	b = ogg(1, 48000, 96000);
-	check(probe_sound(b.data(), b.size(), true, info, error) && info.format == SoundInfo::Format::OGG_VORBIS &&
-					info.seconds() == 2.0,
-			"Ogg Vorbis: channels, rate and length read without decoding");
 	check(says(refused(wav(1, 48000, 8, 48000)), "16 or 24"), "WAV 8 bit refused");
 	check(says(refused(wav(1, 48000, 32, 48000, 3)), "PCM"), "WAV float refused");
 	check(says(refused(wav(6, 48000, 16, 48000)), "channels"), "six channels refused");
 	check(says(refused(wav(1, 8000, 16, 8000)), "sample rate") && says(refused(wav(1, 96000, 16, 96000)), "sample rate"), "sample rates");
 	check(says(refused(wav(1, 22050, 16, 22050 * 11)), "long") && says(refused(wav(1, 22050, 16, 1000), true), "long"), "too long, too short for a loop");
 	check(says(refused(wav(1, 22050, 16, 0)), "long"), "no samples");
-	check(says(refused(ogg(1, 48000, uint64_t(48000) * 3600)), "long"), "Ogg: an hour in a small file is refused before decoding");
-	check(says(refused(ogg(1, 48000, 48000, "opusxx")), "not Vorbis"), "Ogg with another codec");
-	check(says(refused(Bytes(64, 0)), "neither"), "something else");
+	Bytes other(64, 0);
+	std::memcpy(other.data(), "OggS", 4);
+	check(says(refused(other), "export as WAV"), "another sound format: export as WAV");
+	check(says(refused(Bytes(64, 0)), "not a WAV"), "something else");
 	check(!refused(Bytes()).empty(), "an empty file");
 	check(says(refused(Bytes((8u << 20) + 1, 0)), "MiB"), "file size");
-	Bytes two = ogg(1, 48000, 48000);
-	const Bytes again = ogg(1, 48000, 48000);
-	two.insert(two.end(), again.begin(), again.end());
-	check(says(refused(two), "more than one"), "Ogg: chained streams refused (the length would lie)");
 	Bytes lie = wav(1, 48000, 16, 1000);
 	lie[40] = lie[41] = lie[42] = lie[43] = 0xff; // data chunk of 4 GiB
 	check(says(refused(lie), "cut off"), "WAV: a chunk longer than the file");
+	Bytes cut_off = wav(1, 48000, 16, 48000);
+	cut_off.resize(cut_off.size() - 1);
+	check(says(refused(cut_off), "cut off"), "WAV: truncated by one byte");
+	Bytes huge_rate = wav(1, 48000, 16, 1000);
+	huge_rate[24] = huge_rate[25] = huge_rate[26] = huge_rate[27] = 0xff;
+	check(says(refused(huge_rate), "sample rate"), "WAV: sample rate 2^32-1");
+	Bytes wide = wav(1, 48000, 16, 1000);
+	wide[22] = wide[23] = 0xff; // 65535 channels
+	check(!refused(wide).empty(), "WAV: 65535 channels");
+	Bytes chunks;
+	text(chunks, "RIFF....WAVE");
+	while (chunks.size() < (8u << 20) - 8) {
+		text(chunks, "junk");
+		put(chunks, 0, 4);
+	}
+	check(says(refused(chunks), "no sound data"), "WAV: a million empty chunks");
 }
 
 // Every cut-off and every single-byte change of a small file: no crash, no read past the end
 // (run with -fsanitize=address to prove the latter), and whatever is accepted also decodes.
 void test_broken_files() {
 	int accepted = 0;
-	for (const Bytes &good : { wav(2, 22050, 24, 40), ogg(2, 22050, 11025) }) {
+	for (const Bytes &good : { wav(2, 22050, 24, 40), wav(1, 48000, 16, 40) }) {
 		for (std::size_t cut = 0; cut < good.size(); ++cut) {
 			const Bytes b(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(cut));
 			refused(b);
@@ -137,7 +119,7 @@ void test_broken_files() {
 				b[at] = static_cast<uint8_t>(v);
 				SoundInfo info;
 				std::string error;
-				if (probe_sound(b.data(), b.size(), false, info, error) && info.format == SoundInfo::Format::WAV) {
+				if (probe_sound(b.data(), b.size(), false, info, error)) {
 					std::vector<float> x;
 					accepted += decode_wav(b.data(), b.size(), x, error) && x.size() == info.frames ? 1 : 1000000;
 				}
@@ -252,6 +234,33 @@ void test_loop_voice() {
 		// The steepest slope of the highest tone in it: 230 Hz at full scale moves 0.03 per sample.
 		check(ok && peak <= 1.0f && step < 0.07f, "loop drive: no clicks (peak " + std::to_string(peak) + ", largest step " + std::to_string(step) + ")");
 	}
+
+	// Loops for every load beside loops for full load.
+	const auto mixed = std::make_shared<const LoopSet>(std::vector<EngineLoop>{ loop(600.0f, -1.0f, 0.1f), loop(1200.0f, -1.0f, 0.1f),
+			loop(1200.0f, 1.0f, 0.5f), loop(2000.0f, 1.0f, 0.5f) });
+	const double below = rms(steady(mixed, 1199.0f, 1.0f), 48000), above = rms(steady(mixed, 1201.0f, 1.0f), 48000);
+	check(std::abs(above / below - 1.0) < 0.05, "a loop for this load replaces the one for every load at the same rpm");
+	{
+		LoopVoice v;
+		v.configure(mixed, RATE);
+		std::vector<float> out(static_cast<std::size_t>(2.0f * RATE));
+		float step = 0.0f;
+		for (std::size_t i = 0; i < out.size(); i += 240) {
+			v.render(1100.0f + 100.0f * static_cast<float>(i) / RATE, 1.0f, 1.0f, out.data() + i, 240);
+		}
+		for (std::size_t i = 1; i < out.size(); ++i) {
+			step = std::max(step, std::fabs(out[i] - out[i - 1]));
+		}
+		check(step < 0.02f, "sweep across that rpm: no jump (" + std::to_string(step) + ")");
+	}
+	double last = 0.0;
+	bool rises = true;
+	for (float load : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+		const double level = rms(steady(mixed, 600.0f, load), 48000);
+		rises = rises && level > 1.05 * last;
+		last = level;
+	}
+	check(rises && last > 2.0 * rms(steady(mixed, 600.0f, 0.0f), 48000), "the loop for every load still follows the accelerator");
 
 	// Pitched up 3.75 times, high content must not fold back: 9 kHz would come out as 14.25 kHz.
 	EngineLoop bright = loop(600.0f, -1.0f, 0.1f);

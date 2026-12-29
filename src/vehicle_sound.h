@@ -76,7 +76,7 @@ public:
 	static PackedStringArray effect_names();
 	static bool is_loop_effect(const String &p_name);
 
-	// Decodes an untrusted WAV or Ogg Vorbis file of a package (limits: src/audio/sample_file.h) to mono:
+	// Decodes an untrusted WAV file of a package (limits: src/audio/sample_file.h) to mono:
 	// {"samples": PackedFloat32Array, "rate": Hz, "seam": step across the loop point (> 1.5 clicks; such a loop
 	// comes back crossfaded)} or {"error": String}. `loop` picks the length limits.
 	static Dictionary decode_sound(const PackedByteArray &p_data, bool p_loop);

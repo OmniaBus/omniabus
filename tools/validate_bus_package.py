@@ -28,6 +28,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import package_archive
+
 try:
 	import jsonschema
 	from jsonschema.exceptions import ValidationError
@@ -355,7 +357,7 @@ def _loop_rules(d: dict) -> list[tuple[list, str]]:
 	where = ["sound", "engine", "loops"]
 	loops = _tables(d, *where)
 	for i, loop in loops:
-		key = tuple(repr(float(x) if _is_number(x) else x) for x in (loop.get("rpm"), loop.get("load"), loop.get("view")))
+		key = tuple(repr(float(x) if _is_number(x) else x) for x in (loop.get("rpm"), loop.get("load"), loop.get("view") == "inside"))
 		if key in seen:
 			out.append((where + [i, "rpm"], "another loop has the same rpm, load and view"))
 		seen.add(key)
@@ -405,43 +407,12 @@ def _wav_info(b: bytes) -> tuple[int, int, int]:
 	raise SoundError("WAV: no sound data")
 
 
-def _ogg_info(b: bytes) -> tuple[int, int, int]:
-	pos, end, channels, rate, serial, last = 0, 0, 0, 0, None, False
-	while pos < len(b):
-		if len(b) - pos < 27 or b[pos:pos + 5] != b"OggS\0":
-			raise SoundError("Ogg: broken page")
-		segments = b[pos + 26]
-		body = pos + 27 + segments
-		size = sum(b[pos + 27:body])
-		if len(b) < body + size:
-			raise SoundError("Ogg: cut off")
-		number = b[pos + 14:pos + 18]
-		if serial is None:
-			if size < 30 or b[body:body + 11] != b"\x01vorbis\0\0\0\0":
-				raise SoundError("Ogg: not Vorbis (Opus, FLAC and others are not supported)")
-			serial, channels, rate = number, b[body + 11], struct.unpack_from("<I", b, body + 12)[0]
-		elif last or number != serial:
-			raise SoundError("Ogg: more than one stream in the file")
-		granule = struct.unpack_from("<Q", b, pos + 6)[0]
-		if granule != 0xFFFFFFFFFFFFFFFF:
-			if granule < end:
-				raise SoundError("Ogg: broken time stamps")
-			end = granule
-		last = bool(b[pos + 5] & 4)
-		pos = body + size
-	if not last:
-		raise SoundError("Ogg: cut off")
-	return channels, rate, end
-
-
 def sound_frames(b: bytes, loop: bool) -> int:
 	"""Header check of a recording (the game decodes it as well); frames, or SoundError."""
 	if b[:4] == b"RIFF" and b[8:12] == b"WAVE":
 		channels, rate, frames = _wav_info(b)
-	elif b[:4] == b"OggS":
-		channels, rate, frames = _ogg_info(b)
 	else:
-		raise SoundError("neither WAV nor Ogg Vorbis")
+		raise SoundError("not a WAV file: only WAV is supported, export as WAV")
 	if channels not in (1, 2):
 		raise SoundError(f"{channels} channels (mono or stereo only)")
 	if not SOUND_RATES[0] <= rate <= SOUND_RATES[1]:
@@ -459,17 +430,15 @@ def _sound_files(root: Path, d: dict, out: list):
 	if isinstance(files, dict):
 		used += [(["sound", "files", k], v, k in LOOP_EFFECTS) for k, v in files.items()]
 	used += [(["sounds", i, "file"], t.get("file"), t.get("kind") == "buzzer") for i, t in _tables(d, "sounds")]
-	decoded, seen = 0, set()
+	decoded = 0
 	for path, rel, loop in used:
-		if not (isinstance(rel, str) and is_safe_relative_path(rel) and rel.startswith("sounds/") and rel.endswith((".wav", ".ogg"))):
+		if not (isinstance(rel, str) and is_safe_relative_path(rel) and rel.startswith("sounds/") and rel.endswith(".wav")):
 			continue  # the schema says so
 		problem = package_file_problem(root, rel)
 		if problem is None:
 			try:
 				frames = sound_frames((root / rel).read_bytes(), loop)
-				if (rel, loop) not in seen:
-					seen.add((rel, loop))
-					decoded += frames * 4
+				decoded += frames * 4  # every use counts: the game keeps a copy per loop
 				if decoded > MAX_DECODED_BYTES:
 					raise SoundError("all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)")
 			except (SoundError, OSError) as e:
@@ -479,7 +448,7 @@ def _sound_files(root: Path, d: dict, out: list):
 
 
 # Size limits of the game (src/bus_package_resource.cpp, src/script/lua_sandbox.h); None = no limit.
-MAX_BYTES = {".toml": 1024 * 1024, ".lua": 256 * 1024, ".glb": None, ".wav": MAX_SOUND_BYTES, ".ogg": MAX_SOUND_BYTES}
+MAX_BYTES = {".toml": 1024 * 1024, ".lua": 256 * 1024, ".glb": None, ".wav": MAX_SOUND_BYTES}
 
 
 def package_file_problem(root: Path, rel: str) -> str | None:
@@ -587,6 +556,8 @@ def check_package(root: Path) -> list[str]:
 		rule_errs.extend((["sounds", i, "file"], 'needs format_version "0.3" in package.toml')
 				for i, t in _tables(d, "sounds") if "file" in t)
 	_sound_files(root, d, rule_errs)
+	for f in sorted(p for p in (root / "sounds").rglob("*") if p.suffix.lower() in package_archive.FOREIGN_SOUNDS)[:20]:
+		errors.append(f"{f}: {package_archive.ONLY_WAV}")
 	scripts = d.get("scripts")
 	if isinstance(scripts, dict) and isinstance(scripts.get("files"), list):
 		for i in range(len(scripts["files"])):
@@ -701,17 +672,17 @@ def _self_test_sounds(pkg: Path, result) -> int:
 	"""Recordings (format 0.3): (name, definition, sounds/a.wav, expected error or None)."""
 	loop = '[[sound.engine.loops]]\nfile = "sounds/a.wav"\nrpm = 600\n'
 	shot = '[sound.files]\ndoor_open = "sounds/a.wav"\n'
-	ogg = (REPO / "tests/fixtures/sounds/tone.ogg").read_bytes()
 	cases = [
 		("engine loop", loop, _wav(), None),
 		("engine loop with every key", loop + 'load = 1.0\nview = "outside"\nvolume = 0.5\n', _wav(bits=24, channels=2), None),
-		("Ogg Vorbis (told by its content)", loop, ogg, None),
+		("Ogg named .wav", loop, b"OggS" + bytes(60), "export as WAV"),
+		("Ogg file", loop.replace("a.wav", "a.ogg"), _wav(), "export as WAV"),
 		("single sound", shot, _wav(0.1), None),
 		("warning sound file", '[[sounds]]\nname = "b"\nkind = "buzzer"\nfile = "sounds/a.wav"\n', _wav(), None),
 		("missing sound file", shot.replace("a.wav", "b.wav"), _wav(), "does not exist"),
 		("sound outside sounds/", shot.replace("sounds/a.wav", "scripts/a.wav"), _wav(), "sounds/ folder"),
 		("sound path leaves the package", shot.replace("sounds/a.wav", "sounds/../../a.wav"), _wav(), "files.door_open"),
-		("sound suffix", shot.replace("a.wav", "a.mp3"), _wav(), "must end in .wav or .ogg"),
+		("sound suffix", shot.replace("a.wav", "a.mp3"), _wav(), "must end in .wav"),
 		("unknown sound name", shot.replace("door_open", "horn"), _wav(), "unknown key"),
 		("short loop", loop, _wav(0.3), "0.30 s long"),
 		("long loop", loop, _wav(20.5), "20.50 s long"),
@@ -720,12 +691,13 @@ def _self_test_sounds(pkg: Path, result) -> int:
 		("sound channels", loop, _wav(channels=6), "6 channels"),
 		("float WAV", loop, _wav(tag=3, bits=16), "only PCM"),
 		("cut-off WAV", loop, _wav()[:-10], "cut off"),
-		("cut-off Ogg", loop, ogg[:-10], "cut off"),
-		("not a sound", loop, b"hello world, this is text", "neither WAV"),
-		("empty sound", loop, b"", "neither WAV"),
+		("not a sound", loop, b"hello world, this is text", "not a WAV file"),
+		("empty sound", loop, b"", "not a WAV file"),
 		("loop load", loop + "load = 0.5\n", _wav(), "must be 0.0 (no load)"),
 		("loop without rpm", loop.replace("rpm = 600\n", ""), _wav(), "rpm: missing"),
 		("same loop twice", loop + loop, _wav(), "another loop has the same"),
+		("same loop, view spelled out", loop + loop + 'view = "outside"\n', _wav(), "another loop has the same"),
+		("too much sound together", "".join(loop.replace("600", str(600 + i)) for i in range(18)), _wav(20.0, 48000), "too long"),
 		("only cab loops", loop + 'view = "inside"\n', _wav(), "for the outside too"),
 	]
 	for name, extra, data, expected in cases:
@@ -738,7 +710,13 @@ def _self_test_sounds(pkg: Path, result) -> int:
 			(pkg / file).write_text(text.replace(old, new, 1), encoding="utf-8")
 		errors = check_package(pkg)
 		result(name, not errors if expected is None else any(expected in e for e in errors), errors or ["(no errors)"])
-	return len(cases)
+	(pkg / "sounds" / "a.wav").write_bytes(_wav())
+	(pkg / "sounds" / "more").mkdir()
+	(pkg / "sounds" / "more" / "unused.ogg").write_bytes(b"OggS")
+	(pkg / "vehicle.toml").write_text((DEFAULT_PACKAGE / "vehicle.toml").read_text(encoding="utf-8"), encoding="utf-8")
+	errors = check_package(pkg)
+	result("unused Ogg file in sounds/", any("unused.ogg" in e and "export as WAV" in e for e in errors), errors)
+	return len(cases) + 1
 
 
 def self_test() -> bool:

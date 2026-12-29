@@ -26,7 +26,7 @@ without recompiling anything (ADR 0003). It holds:
 | `model.glb` | no | glTF 2.0 binary; moving parts are separate named nodes (see *Model node names*). Loaded at runtime (no import step). Without a model the game shows its built-in Linz city bus model. |
 | `scripts/*.lua` | no | Vehicle scripts, sandboxed (see *Scripts*). |
 | `textures/` | no | Extra textures referenced by the glTF file. |
-| `sounds/*.wav`, `*.ogg` | no | Own recordings (format 0.3), see *Own recordings*. Without them the game synthesizes every sound. |
+| `sounds/*.wav` | no | Own recordings (format 0.3), see *Own recordings*. Without them the game synthesizes every sound. |
 | `LICENSE`, `README.md` | recommended | License text and description. |
 
 All paths inside the package are **relative, with forward slashes**, never absolute, never
@@ -325,7 +325,7 @@ file = "sounds/idle.wav"
 rpm = 600
 
 [sound.files]
-door_open = "sounds/door_open.ogg"
+door_open = "sounds/door_open.wav"
 ```
 
 A fuller engine:
@@ -357,7 +357,7 @@ view = "inside"
 
 | Key | Type | Meaning |
 |-----|------|---------|
-| `file` | path | the loop, `sounds/….wav` or `.ogg` |
+| `file` | path | the loop, `sounds/….wav` |
 | `rpm` | number 100..8000 | engine speed of the recording |
 | `load` | 0.0 or 1.0, *opt.* | recorded without load (idle, coasting, revving in neutral) or under full load; left out = used for every load |
 | `view` | `"outside"` or `"inside"`, *opt.* | `inside` = recorded in the cab. In the cab only these are heard, without the cab filter; the others are heard outside. Without `inside` loops the others are heard in the cab too, muffled by it (`cab_damping`). At least one loop must not be `inside` |
@@ -380,10 +380,12 @@ view = "inside"
 (gear selector), `shift` (gear change), and the loops `air_flow` (kneeling) and `reverse_beep`.
 Volumes and positions of `[sound.air]` and `[sound.signals]` apply as usual.
 
-**Files:** WAV (PCM, 16 or 24 bit) or Ogg Vorbis, mono or stereo (mixed to mono: the game places
-the sound in the world), 22.05 to 48 kHz, at most 8 MiB each. Loops (engine, `air_flow`,
+**Files:** WAV only (PCM, 16 or 24 bit), 22.05 to 48 kHz, at most 8 MiB each; export Ogg, MP3 or
+FLAC as WAV first. Stereo is allowed but mixed to mono, because the game places the sound in the
+world: mono files are half the size. 5 s of mono at 48 kHz and 16 bit take about 0.5 MB, a full
+engine with 20 such loops about 10 MB. Loops (engine, `air_flow`,
 `reverse_beep`, buzzers) last 0.5 to 20 s, single sounds at most 10 s. All sounds of a package
-together: 64 MiB decoded, about 6 minutes at 48 kHz.
+together: 64 MiB decoded, about 6 minutes at 48 kHz; a file used twice counts twice.
 
 **A file that is missing or broken** costs only its own sound: the game logs a warning and plays
 the synthesized one (one broken engine loop = the whole engine synthesized). `--check-package`
@@ -407,10 +409,13 @@ decodes the files and warns about
    `load` out.
 4. **Level:** the same recording level for all speeds, never into clipping. Bring full load to
    about −15 dBFS RMS, which is as loud as the synthesized engine; idle then lies about 10 dB below.
+   Other sounds: single ones peak at about −3 to −6 dBFS, the buzzer and `reverse_beep` at about
+   −8 dBFS RMS. The game then plays them as loud as its own (a buzzer 24 dB and a chime 16 dB
+   lower, because they sit next to the driver's ear).
 5. **Cut the loop** at two rising zero crossings a whole number of engine cycles apart (one cycle
    = 120 / rpm seconds, so 0.2 s at 600 rpm), 2 to 5 s long. Listen to it repeating: a click means
    the ends do not meet, a "wow" means the rpm drifted.
-6. Export as WAV, or Ogg Vorbis at quality 6 or better to save space.
+6. Export as WAV, mono, 16 bit.
 
 **Licence:** use your own recordings, or files whose licence allows redistribution and changes
 (CC0, CC BY, CC BY-SA). The mod index accepts nothing with NC or ND and no sounds taken from
@@ -552,7 +557,7 @@ from the mod index like any mod (mod browser: Herunterladen / Aktualisieren / L�
 `vehicle` that is not installed falls back to the default bus with the notice "Bus nicht
 installiert — unter Mods herunterladen". `tools/package_archive.py --unpack ZIP DIR` checks an
 archive with the installer's rules (safe relative paths, regular files, file types `.toml .lua
-.glb .png .jpg .jpeg .webp .wav .ogg .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/`COPYING*`, size and
+.glb .png .jpg .jpeg .webp .wav .md .txt` and `LICENSE*`/`CREDITS*`/`README*`/`COPYING*`, size and
 compression limits, shared vectors `tests/fixtures/archives/vectors.json`) and unpacks it with
 "keep" `.import` files; `check-package.yml` uses it for archive artifacts.
 

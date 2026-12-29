@@ -17,10 +17,6 @@ uint32_t u32(const uint8_t *p) {
 	return u16(p) | u16(p + 2) << 16;
 }
 
-uint64_t u64(const uint8_t *p) {
-	return static_cast<uint64_t>(u32(p)) | static_cast<uint64_t>(u32(p + 4)) << 32;
-}
-
 bool fail(std::string &error, const std::string &message) {
 	error = message;
 	return false;
@@ -81,57 +77,6 @@ bool parse_wav(const uint8_t *d, std::size_t size, WavChunks &w, std::string &er
 	return fail(error, "WAV: no sound data");
 }
 
-bool parse_ogg(const uint8_t *d, std::size_t size, SoundInfo &out, std::string &error) {
-	std::size_t pos = 0;
-	uint32_t serial = 0;
-	bool first = true, last = false;
-	uint64_t end = 0;
-	while (pos < size) {
-		if (size - pos < 27 || std::memcmp(d + pos, "OggS", 4) != 0 || d[pos + 4] != 0) {
-			return fail(error, "Ogg: broken page");
-		}
-		const uint8_t *page = d + pos;
-		const std::size_t segments = page[26];
-		if (size - pos - 27 < segments) {
-			return fail(error, "Ogg: cut off");
-		}
-		std::size_t body = 0;
-		for (std::size_t i = 0; i < segments; ++i) {
-			body += page[27 + i];
-		}
-		if (size - pos - 27 - segments < body) {
-			return fail(error, "Ogg: cut off");
-		}
-		const uint8_t *b = page + 27 + segments;
-		if (first) {
-			// Vorbis identification header: 1 "vorbis", version 0, channels, rate, ...
-			if (body < 30 || b[0] != 1 || std::memcmp(b + 1, "vorbis", 6) != 0 || u32(b + 7) != 0) {
-				return fail(error, "Ogg: not Vorbis (Opus, FLAC and others are not supported)");
-			}
-			serial = u32(page + 14);
-			out.channels = b[11];
-			out.rate = static_cast<int>(std::min<uint32_t>(u32(b + 12), 1u << 30));
-			first = false;
-		} else if (last || u32(page + 14) != serial) {
-			return fail(error, "Ogg: more than one stream in the file");
-		}
-		const uint64_t granule = u64(page + 6);
-		if (granule != UINT64_MAX) { // -1: no packet ends on this page
-			if (granule < end) {
-				return fail(error, "Ogg: broken time stamps");
-			}
-			end = granule;
-		}
-		last = (page[5] & 4) != 0;
-		pos += 27 + segments + body;
-	}
-	if (first || !last) {
-		return fail(error, "Ogg: cut off");
-	}
-	out.frames = end;
-	return true;
-}
-
 } // namespace
 
 bool probe_sound(const uint8_t *data, std::size_t size, bool loop, SoundInfo &out, std::string &error) {
@@ -144,18 +89,12 @@ bool probe_sound(const uint8_t *data, std::size_t size, bool loop, SoundInfo &ou
 		if (!parse_wav(data, size, w, error)) {
 			return false;
 		}
-		out.format = SoundInfo::Format::WAV;
 		out.channels = w.channels;
 		out.rate = w.rate;
 		out.bits = w.bits;
 		out.frames = w.channels > 0 ? w.bytes / static_cast<std::size_t>(w.channels * w.bits / 8) : 0;
-	} else if (size >= 4 && std::memcmp(data, "OggS", 4) == 0) {
-		out.format = SoundInfo::Format::OGG_VORBIS;
-		if (!parse_ogg(data, size, out, error)) {
-			return false;
-		}
 	} else {
-		return fail(error, "neither WAV nor Ogg Vorbis");
+		return fail(error, "not a WAV file: only WAV is supported, export as WAV");
 	}
 	if (out.channels != 1 && out.channels != 2) {
 		return fail(error, std::to_string(out.channels) + " channels (mono or stereo only)");

@@ -482,7 +482,7 @@ void check_path(Section &s, const std::string &key, const std::string &path, con
 	}
 }
 
-// A recording: sounds/<...>.wav or .ogg.
+// A recording: sounds/<...>.wav.
 std::string sound_file(Section &s, const std::string &key, bool required) {
 	const std::string path = s.string(key, "", required);
 	if (path.empty()) {
@@ -492,8 +492,8 @@ std::string sound_file(Section &s, const std::string &key, bool required) {
 	const std::string ext = path.size() > 4 ? path.substr(path.size() - 4) : "";
 	if (!is_safe_relative_path(path) || path.rfind("sounds/", 0) != 0) {
 		s.error(n, key, "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\"");
-	} else if (ext != ".wav" && ext != ".ogg") {
-		s.error(n, key, "must end in .wav or .ogg");
+	} else if (ext != ".wav") {
+		s.error(n, key, "must end in .wav: only WAV is supported, export as WAV");
 	}
 	return path;
 }
@@ -523,7 +523,7 @@ void read_sound_loops(Section &engine, std::vector<SoundLoop> &loops) {
 		l.volume = s.number("volume", 1.0, false, 0.0, 4.0);
 		s.finish();
 		for (const SoundLoop &o : loops) {
-			if (o.rpm == l.rpm && o.load == l.load && o.view == l.view) {
+			if (o.rpm == l.rpm && o.load == l.load && (o.view == "inside") == (l.view == "inside")) {
 				s.error(s.table()->get("rpm"), "rpm", "another loop has the same rpm, load and view");
 				break;
 			}

@@ -1476,11 +1476,11 @@
           "errorMessage": "must be a file in the package's sounds/ folder, like \"sounds/idle.wav\""
         },
         {
-          "pattern": "^[\\s\\S]+\\.(?:wav|ogg)$",
-          "errorMessage": "must end in .wav or .ogg"
+          "pattern": "^[\\s\\S]+\\.wav$",
+          "errorMessage": "must end in .wav: only WAV is supported, export as WAV"
         }
       ],
-      "description": "Recording in the package's sounds/ folder: WAV (PCM 16/24 bit) or Ogg Vorbis, mono or stereo, 22.05 to 48 kHz, at most 8 MiB. Loops last 0.5 to 20 s, other sounds at most 10 s."
+      "description": "Recording in the package's sounds/ folder: WAV (PCM 16/24 bit), mono or stereo, 22.05 to 48 kHz, at most 8 MiB. Loops last 0.5 to 20 s, other sounds at most 10 s."
     },
     "sound_loop": {
       "type": "object",

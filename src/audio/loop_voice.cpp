@@ -18,12 +18,16 @@ std::vector<float> half(const std::vector<float> &x) {
 		sum += k == 0 ? h[k] : 2.0f * h[k];
 	}
 	const std::size_t n = x.size();
+	std::vector<float> ring(n + 2 * REACH); // the loop with its neighbours on both sides
+	for (std::size_t i = 0; i < ring.size(); ++i) {
+		ring[i] = x[(i + n - REACH) % n];
+	}
 	std::vector<float> y(n / 2);
 	for (std::size_t i = 0; i < y.size(); ++i) {
-		const std::size_t c = 2 * i + n;
-		float v = h[0] * x[c % n];
-		for (std::size_t k = 1; k <= REACH; ++k) {
-			v += h[k] * (x[(c + k) % n] + x[(c - k) % n]);
+		const float *c = ring.data() + REACH + 2 * i;
+		float v = h[0] * c[0];
+		for (int k = 1; k <= REACH; ++k) {
+			v += h[k] * (c[k] + c[-k]);
 		}
 		y[i] = v / sum;
 	}
@@ -49,26 +53,36 @@ LoopSet::LoopSet(const std::vector<EngineLoop> &loops) {
 		}
 		p.level[1] = half(p.level[0]);
 		p.level[2] = half(p.level[1]);
-		const int index = static_cast<int>(loops_.size());
 		loops_.push_back(std::move(p));
-		if (l.load < 0.0f || l.load < 0.5f) {
-			idle_.loops.push_back(index);
-		}
-		if (l.load < 0.0f || l.load >= 0.5f) {
-			load_.loops.push_back(index);
-		}
 	}
-	const bool any_load = std::any_of(loops.begin(), loops.end(), [](const EngineLoop &l) { return l.load < 0.0f; });
-	idle_only_ = load_.loops.empty() || (any_load && idle_.loops == load_.loops);
-	load_only_ = idle_.loops.empty();
-	if (load_.loops.empty()) {
+	// A loop for every load plays in both layers, unless a loop for that load has the same rpm.
+	const auto fill = [&](std::vector<int> &layer, bool loaded) {
+		const auto own = [&](const Loop &l) { return l.load >= 0.0f && (l.load >= 0.5f) == loaded; };
+		for (int i = 0; i < static_cast<int>(loops_.size()); ++i) {
+			const Loop &l = loops_[static_cast<std::size_t>(i)];
+			const bool replaced = l.load < 0.0f &&
+					std::any_of(loops_.begin(), loops_.end(), [&](const Loop &o) { return own(o) && o.rpm == l.rpm; });
+			if (own(l) || (l.load < 0.0f && !replaced)) {
+				layer.push_back(i);
+			}
+		}
+		std::sort(layer.begin(), layer.end(),
+				[&](int a, int b) { return loops_[static_cast<std::size_t>(a)].rpm < loops_[static_cast<std::size_t>(b)].rpm; });
+	};
+	fill(idle_, false);
+	fill(load_, true);
+	load_only_ = idle_.empty();
+	if (load_.empty()) {
 		load_ = idle_;
 	}
-	if (idle_.loops.empty()) {
+	if (idle_.empty()) {
 		idle_ = load_;
 	}
-	for (Layer *layer : { &idle_, &load_ }) {
-		std::stable_sort(layer->loops.begin(), layer->loops.end(), [&](int a, int b) { return loops_[a].rpm < loops_[b].rpm; });
+	for (int i : idle_) {
+		loops_[static_cast<std::size_t>(i)].both = std::find(load_.begin(), load_.end(), i) != load_.end();
+	}
+	for (int i : load_) {
+		loops_[static_cast<std::size_t>(i)].both = std::find(idle_.begin(), idle_.end(), i) != idle_.end();
 	}
 }
 
@@ -124,55 +138,67 @@ void LoopVoice::render(float target_rpm, float target_load, float running, float
 	// Neighbours in rpm, from the smoothed rpm at the start of the block (blocks are ~5 ms).
 	struct Pair {
 		int low = 0, high = 0;
+		float from = 1.0f, inv_width = 0.0f; // rpm of `low`, 1 / log distance to `high`
 	};
 	const float centre = rpm2_.value;
-	const auto neighbours = [&](const LoopSet::Layer &layer) {
-		Pair p{ layer.loops.front(), layer.loops.front() };
-		for (int l : layer.loops) {
+	const auto loop_at = [&](int l) -> const LoopSet::Loop & { return set_->loops_[static_cast<std::size_t>(l)]; };
+	const auto neighbours = [&](const std::vector<int> &layer) {
+		Pair p{ layer.front(), layer.front() };
+		for (int l : layer) {
 			p.high = l;
-			if (set_->loops_[static_cast<std::size_t>(l)].rpm > centre) {
+			if (loop_at(l).rpm > centre) {
 				break;
 			}
 			p.low = l;
 		}
+		if (p.low != p.high) {
+			p.from = loop_at(p.low).rpm;
+			p.inv_width = 1.0f / std::log(loop_at(p.high).rpm / p.from);
+		}
 		return p;
 	};
 	const Pair idle = neighbours(set_->idle_), loaded = neighbours(set_->load_);
-	const bool two_layers = !set_->idle_only_ && !set_->load_only_;
+	const bool same = set_->idle_ == set_->load_;
 	const float inv_rate = 1.0f / rate_;
-	const auto mix = [&](const Pair &p, float rpm) {
-		if (p.low == p.high) {
-			return play(p.low, rpm);
-		}
-		const float a = set_->loops_[static_cast<std::size_t>(p.low)].rpm, b = set_->loops_[static_cast<std::size_t>(p.high)].rpm;
-		if (b <= a) { // the same rpm twice (a loop for every load beside one for this load)
-			return play(p.high, rpm);
-		}
-		const float u = clamp01(std::log(std::max(rpm, 1.0f) / a) / std::log(b / a));
-		// Equal power: the recordings are not in phase with each other.
-		return std::cos(0.5f * PI * u) * play(p.low, rpm) + std::sin(0.5f * PI * u) * play(p.high, rpm);
-	};
 	const int count = static_cast<int>(set_->loops_.size());
 	dull_.set(900.0f + 12000.0f * load_.value * load_.value, rate_);
 	for (int i = 0; i < frames; ++i) {
 		const float rpm = rpm2_.step(rpm1_.step(target_rpm));
 		const float load = load_.step(clamp01(target_load));
-		float x;
-		if (two_layers) {
-			x = std::cos(0.5f * PI * load) * mix(idle, rpm) + std::sin(0.5f * PI * load) * mix(loaded, rpm);
+		// `apart` = recordings for this load only, `both` = the same recording with and without load.
+		float apart = 0.0f, both = 0.0f;
+		const auto add = [&](int l, float share, float power, float linear) {
+			const LoopSet::Loop &q = loop_at(l);
+			(q.both ? both : apart) += share * (q.both ? linear : power) * play(l, rpm);
+		};
+		const auto mix = [&](const Pair &p, float power, float linear) {
+			if (p.low == p.high) {
+				add(p.low, 1.0f, power, linear);
+				return;
+			}
+			const float u = clamp01(std::log(std::max(rpm, 1.0f) / p.from) * p.inv_width);
+			// Equal power: the recordings are not in phase with each other.
+			add(p.low, std::cos(0.5f * PI * u), power, linear);
+			add(p.high, std::sin(0.5f * PI * u), power, linear);
+		};
+		if (same) {
+			mix(idle, 1.0f, 1.0f);
 		} else {
-			x = mix(idle, rpm);
+			mix(idle, std::cos(0.5f * PI * load), 1.0f - load);
+			mix(loaded, std::sin(0.5f * PI * load), load);
 		}
 		if (set_->load_only_) {
 			// Recorded under load only: softer and duller off the accelerator.
-			x = dull_.run(x) * (0.5f + 0.5f * load);
-		} else if (set_->idle_only_) {
-			// Recorded without load only: louder, and saturation adds the bite that is missing.
+			both = dull_.run(both) * (0.5f + 0.5f * load);
+		} else {
+			// No recording of its own under load: louder, and saturation adds the bite that is
+			// missing (+8 dB, as the synthesized engine).
 			const float drive = 1.0f + 2.0f * load;
-			x = soft_clip(x * drive) * (1.0f + 0.35f * load) / std::sqrt(drive); // +8 dB, as the synthesized engine
+			both = soft_clip(both * drive) * (1.0f + 0.35f * load) / std::sqrt(drive);
 		}
+		const float x = apart + both;
 		for (int l = 0; l < count; ++l) {
-			const LoopSet::Loop &q = set_->loops_[static_cast<std::size_t>(l)];
+			const LoopSet::Loop &q = loop_at(l);
 			position_[l] += static_cast<double>(rpm / q.rpm * q.rate * inv_rate) / static_cast<double>(q.level[0].size());
 			position_[l] -= std::floor(position_[l]);
 		}

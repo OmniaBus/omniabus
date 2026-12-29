@@ -5,19 +5,15 @@
 #include <vector>
 
 #include <godot_cpp/classes/audio_server.hpp>
-#include <godot_cpp/classes/audio_stream_ogg_vorbis.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
-#include <godot_cpp/variant/packed_vector2_array.hpp>
 
 #include "audio/sample_file.h"
 
 namespace godot {
 
 namespace {
-
-constexpr int OGG_DELAY = 2; // frames, see decode_ogg()
 
 float num(const Dictionary &d, const char *key, float fallback) {
 	if (!d.has(key)) {
@@ -217,57 +213,6 @@ Ref<AudioStreamWAV> VehicleSoundStream::to_wav(const PackedFloat32Array &p_sampl
 			static_cast<int>(std::clamp<int64_t>(p_mix_rate, 8000, 192000)), p_loop);
 }
 
-namespace {
-
-// Godot's Vorbis decoder at the file's own rate: the playback resamples to the mix rate, so it is
-// asked for exactly one input frame per output frame.
-bool decode_ogg(const PackedByteArray &p_data, bool p_loop, const omnia::audio::SoundInfo &info, std::vector<float> &out,
-		std::string &error) {
-	Ref<AudioStreamOggVorbis> stream = AudioStreamOggVorbis::load_from_buffer(p_data);
-	Ref<AudioStreamPlayback> playback;
-	if (stream.is_valid()) {
-		playback = stream->instantiate_playback();
-	}
-	if (playback.is_null()) {
-		error = "Ogg: cannot be decoded";
-		return false;
-	}
-	AudioServer *server = AudioServer::get_singleton();
-	const double unity = static_cast<double>(server->get_mix_rate()) * server->get_playback_speed_scale() / info.rate;
-	playback->start(0.0);
-	// The resampler's history delays the sound by OGG_DELAY frames. It counts in 1/65536 frames and
-	// rounds down: ask for a hair more than one.
-	const int64_t want = static_cast<int64_t>(info.frames);
-	out.reserve(static_cast<std::size_t>(want));
-	while (static_cast<int64_t>(out.size()) < want) {
-		const PackedVector2Array part = playback->mix_audio(static_cast<float>(unity * (1.0 + 4.0e-6)),
-				static_cast<int32_t>(std::min<int64_t>(want - static_cast<int64_t>(out.size()), 4096)));
-		if (part.is_empty()) {
-			break;
-		}
-		for (int64_t i = 0; i < part.size(); ++i) {
-			const Vector2 v = part[i];
-			const float x = 0.5f * (v.x + v.y);
-			out.push_back(std::isfinite(x) ? x : 0.0f);
-		}
-	}
-	playback->stop();
-	if (static_cast<int64_t>(out.size()) < want || want <= OGG_DELAY) {
-		error = "Ogg: cannot be decoded";
-		return false;
-	}
-	out.erase(out.begin(), out.begin() + OGG_DELAY);
-	// The decoder stops at the end of the file, so the delay swallowed the last frames: bridge them.
-	// (Letting the stream loop would bring them, but a broken file could then keep the decoder busy.)
-	const float last = out.back(), next = p_loop ? out.front() : 0.0f;
-	for (int i = 1; i <= OGG_DELAY; ++i) {
-		out.push_back(last + (next - last) * static_cast<float>(i) / static_cast<float>(OGG_DELAY + 1));
-	}
-	return true;
-}
-
-} // namespace
-
 Dictionary VehicleSoundStream::decode_sound(const PackedByteArray &p_data, bool p_loop) {
 	Dictionary d;
 	omnia::audio::SoundInfo info;
@@ -275,8 +220,7 @@ Dictionary VehicleSoundStream::decode_sound(const PackedByteArray &p_data, bool 
 	std::vector<float> s;
 	const std::size_t size = static_cast<std::size_t>(p_data.size());
 	const bool ok = omnia::audio::probe_sound(p_data.ptr(), size, p_loop, info, error) &&
-			(info.format == omnia::audio::SoundInfo::Format::WAV ? omnia::audio::decode_wav(p_data.ptr(), size, s, error)
-																  : decode_ogg(p_data, p_loop, info, s, error));
+			omnia::audio::decode_wav(p_data.ptr(), size, s, error);
 	if (!ok) {
 		d["error"] = String::utf8(error.c_str());
 		return d;

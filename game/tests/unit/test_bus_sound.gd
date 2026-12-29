@@ -380,16 +380,6 @@ func _loops(entries: Array) -> String:
 
 
 func test_decoded_files() -> void:
-	var ogg := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/sounds/tone.ogg").simplify_path())
-	var d := VehicleSoundStream.decode_sound(ogg, true)
-	assert_false(d.has("error"), "Ogg decodes: %s" % d.get("error", ""))
-	assert_eq([d.rate, d.samples.size()], [32000, 19200], "at its own rate and length")
-	var off := 0.0
-	for i in 19200:
-		var t := i / 32000.0
-		off = maxf(off, absf(d.samples[i] - 0.25 * sin(TAU * 440.0 * t) - 0.125 * sin(TAU * 660.0 * t)))
-	assert_true(off < 0.03, "both channels mixed, not shifted by a sample (%f)" % off)
-	assert_true(VehicleSoundStream.decode_sound(ogg.slice(0, 3000), true).has("error"), "cut-off file")
 	assert_true(VehicleSoundStream.decode_sound(PackedByteArray(), false).has("error"), "empty file")
 	var ramp := PackedFloat32Array()
 	for i in RATE:
@@ -402,6 +392,31 @@ func test_decoded_files() -> void:
 	assert_true(VehicleSoundStream.decode_sound(bytes, true).seam > PackageSounds.MAX_LOOP_SEAM, "a jump at the loop point is measured")
 	assert_eq(VehicleSoundStream.decode_sound(bytes, true).samples.size(), RATE - RATE / 20, "and crossfaded")
 	assert_eq(VehicleSoundStream.decode_sound(bytes, false).samples.size(), RATE, "a single sound stays as it is")
+	assert_true(VehicleSoundStream.decode_sound(bytes.slice(0, bytes.size() - 1), false).has("error"), "cut-off file")
+
+
+func test_other_sound_formats_are_refused() -> void:
+	var hint := "export as WAV"
+	var ogg := "OggS".to_ascii_buffer()
+	ogg.resize(4000)
+	assert_true(VehicleSoundStream.decode_sound(ogg, false).get("error", "").contains(hint), "told by its content")
+	# Named in the definition: the package does not load. Renamed to .wav: that sound is synthesized.
+	var pkg := BusPackage.new()
+	assert_true(pkg.load(_package('[sound.files]\nshift = "sounds/a.ogg"\n')) != OK)
+	assert_true("\n".join(pkg.get_errors()).contains(hint), "%s" % [pkg.get_errors()])
+	var dir := _package('[sound.files]\nshift = "sounds/a.wav"\n')
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("sounds"))
+	for name in ["a.wav", "unused.ogg"]:
+		var f := FileAccess.open(PKG.path_join("sounds").path_join(name), FileAccess.WRITE)
+		f.store_buffer(ogg)
+		f.close()
+	assert_eq(pkg.load(dir), OK)
+	var sounds := PackageSounds.load_all(pkg)
+	assert_true(sounds.effects.is_empty() and sounds.problems.size() == 1 and sounds.problems[0].contains(hint), "%s" % [sounds.problems])
+	var check := PackageCheck.run(dir)
+	assert_eq(check.code, PackageCheck.EXIT_INVALID)
+	var errors := "\n".join(check.errors)
+	assert_true(errors.contains("a.wav") and errors.contains("sounds/unused.ogg") and errors.count(hint) == 2, errors)
 
 
 func test_recorded_engine_replaces_the_synthesized_one() -> void:
@@ -512,3 +527,5 @@ func test_check_package_names_the_missing_rpm() -> void:
 	assert_eq(PackageSounds.rpm_gaps([loop.call(500.0), loop.call(2200.0)], 600.0, 2300.0), [[1050, "", "outside"]], "middle missing")
 	assert_eq(PackageSounds.rpm_gaps([loop.call(600.0, 0), loop.call(1500.0, 0), loop.call(1500.0, 1), loop.call(1000.0, -1, "inside")],
 			600.0, 2300.0), [[600, "with load", "outside"], [2300, "", "inside"]], "per load and view")
+	assert_eq(PackageSounds.rpm_gaps([loop.call(600.0), loop.call(1200.0, 1), loop.call(2000.0, 1)], 600.0, 2300.0),
+			[[2300, "without load", "outside"]], "a loop for every load beside loops with load")

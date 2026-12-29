@@ -30,7 +30,10 @@ MAX_UNPACKED = 512 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
 MAX_FILES = 2000
 MAX_RATIO = 200  # per-file compression ratio (zip bombs)
-ALLOWED_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".ogg", ".md", ".txt"}
+ALLOWED_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".md", ".txt"}
+# Sound formats people may try: refused with a hint. The game reads only WAV (ADR 0013).
+FOREIGN_SOUNDS = {".ogg", ".oga", ".opus", ".mp3", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".wma"}
+ONLY_WAV = "file type not allowed: sounds must be WAV, export as WAV"
 ALLOWED_NAMES = re.compile(r"^(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$", re.IGNORECASE)
 # Licence texts in a top-level LICENSES/ directory: no suffix, .txt, .md or an SPDX version (".0").
 LICENSES_NAME = re.compile(r"^LICENSES/[A-Za-z0-9+-]+(\.[A-Za-z0-9+-]+)*$")
@@ -188,7 +191,8 @@ def check_entries(data: bytes, label: str) -> tuple[list[zipfile.ZipInfo], dict]
 		if info.file_size > MAX_FILE:
 			raise ArchiveError(f"{label}: {info.filename!r}: larger than {MAX_FILE} bytes")
 		if not allowed_file(info.filename):
-			raise ArchiveError(f"{label}: {info.filename!r}: file type not allowed in a package")
+			foreign = PurePosixPath(info.filename).suffix.lower() in FOREIGN_SOUNDS
+			raise ArchiveError(f"{label}: {info.filename!r}: {ONLY_WAV if foreign else 'file type not allowed in a package'}")
 		if info.file_size > MAX_RATIO * max(info.compress_size, 1) and info.file_size > 1024 * 1024:
 			raise ArchiveError(f"{label}: {info.filename!r}: compression ratio above {MAX_RATIO}")
 		check_local_header(data, info, label)

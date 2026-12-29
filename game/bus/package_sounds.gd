@@ -1,6 +1,6 @@
 class_name PackageSounds
 extends RefCounted
-## The own recordings of a vehicle package (sounds/*.wav, *.ogg; format 0.3): loaded and decoded
+## The own recordings of a vehicle package (sounds/*.wav; format 0.3): loaded and decoded
 ## once when the bus is built. The files are untrusted: BusPackage.read_file keeps them inside the
 ## package, VehicleSoundStream.decode_sound checks format and limits (src/audio/sample_file.h).
 ## A file that cannot be used costs only its own sound: the game then plays the synthesized one
@@ -67,6 +67,24 @@ static func load_all(package: BusPackage) -> PackageSounds:
 	return out
 
 
+## Sound files of other formats in the package's sounds/ folder (checkers refuse them).
+static func foreign_files(package: BusPackage) -> PackedStringArray:
+	var out := PackedStringArray()
+	var folders := ["sounds"]
+	while not folders.is_empty() and out.size() < 20:
+		var folder: String = folders.pop_back()
+		var dir := DirAccess.open(package.get_directory().path_join(folder))
+		if dir == null:
+			continue
+		for f in dir.get_files():
+			if PackageArchive.is_foreign_sound(f):
+				out.append(folder.path_join(f))
+		for d in dir.get_directories():
+			if not dir.is_link(d) and folder.count("/") < 8:
+				folders.append(folder.path_join(d))
+	return out
+
+
 func has_engine() -> bool:
 	return not outside.is_empty()
 
@@ -84,26 +102,33 @@ static func rpm_gaps(loops: Array, idle: float, governor: float) -> Array:
 	var out := []
 	for view in ["outside", "inside"]:
 		var here := loops.filter(func(l): return (l.view == "inside") == (view == "inside"))
-		var both_loads := here.any(func(l): return l.load == 0) and here.any(func(l): return l.load == 1)
-		for load in [0, 1] if both_loads else [-1]:
-			var rpms := []
-			for l in here:
-				if load < 0 or l.load < 0 or l.load == load:
-					rpms.append(float(l.rpm))
-			if rpms.is_empty():
-				continue
-			rpms.sort()
-			var wanted := []
-			if rpms[0] > idle * MAX_PITCH:
-				wanted.append(idle)
-			for i in range(1, rpms.size()):
-				if rpms[i] > rpms[i - 1] * MAX_PITCH * MAX_PITCH:
-					wanted.append(sqrt(rpms[i] * rpms[i - 1]))
-			if rpms[-1] < governor / MAX_PITCH:
-				wanted.append(governor)
-			for rpm in wanted:
-				out.append([roundi(rpm / 50.0) * 50, ["without load", "with load", ""][load], view])
+		# With and without load the engine plays its own loops plus those for every load.
+		var gaps := []
+		for load in [0, 1]:
+			var rpms := here.filter(func(l): return l.load < 0 or l.load == load).map(func(l): return float(l.rpm))
+			gaps.append(_gaps(rpms if not rpms.is_empty() else here.map(func(l): return float(l.rpm)), idle, governor))
+		for rpm in gaps[0]:
+			out.append([rpm, "" if rpm in gaps[1] else "without load", view])
+		for rpm in gaps[1]:
+			if not rpm in gaps[0]:
+				out.append([rpm, "with load", view])
 	return out
+
+
+## The rpm missing between `idle` and `governor` in one layer of loops.
+static func _gaps(rpms: Array, idle: float, governor: float) -> Array:
+	var wanted := []
+	if rpms.is_empty():
+		return wanted
+	rpms.sort()
+	if rpms[0] > idle * MAX_PITCH:
+		wanted.append(idle)
+	for i in range(1, rpms.size()):
+		if rpms[i] > rpms[i - 1] * MAX_PITCH * MAX_PITCH:
+			wanted.append(sqrt(rpms[i] * rpms[i - 1]))
+	if rpms[-1] < governor / MAX_PITCH:
+		wanted.append(governor)
+	return wanted.map(func(rpm): return roundi(rpm / 50.0) * 50)
 
 
 func _load(package: BusPackage, path: String, loop: bool, where: String) -> Dictionary:
@@ -111,6 +136,10 @@ func _load(package: BusPackage, path: String, loop: bool, where: String) -> Dict
 	if not _cache.has(key):
 		_cache[key] = _decode(package, path, loop)
 	var d: Dictionary = _cache[key]
+	if not d.has("error"):
+		_decoded += d.samples.size() * 4  # every use counts: the engine keeps a copy per loop
+		if _decoded > MAX_DECODED_BYTES:
+			d = { "error": "all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)" }
 	if d.has("error"):
 		problems.append("%s: %s: %s" % [where, path, d.error])
 		return {}
@@ -123,9 +152,4 @@ func _decode(package: BusPackage, path: String, loop: bool) -> Dictionary:
 	var file := BusPackage.read_file(package.get_directory(), path, MAX_FILE_BYTES)
 	if file.has("error"):
 		return { "error": "cannot be read (a regular file inside the package, at most 8 MiB)" }
-	var d := VehicleSoundStream.decode_sound(file.data, loop)
-	if not d.has("error"):
-		_decoded += d.samples.size() * 4
-		if _decoded > MAX_DECODED_BYTES:
-			return { "error": "all sounds of the package together are too long (64 MiB decoded, about 6 minutes at 48 kHz)" }
-	return d
+	return VehicleSoundStream.decode_sound(file.data, loop)

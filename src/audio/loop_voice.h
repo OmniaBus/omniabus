@@ -33,13 +33,11 @@ private:
 	struct Loop {
 		std::vector<float> level[LEVELS];
 		float rate = 48000.0f, rpm = 600.0f, volume = 1.0f, load = -1.0f;
-	};
-	struct Layer {
-		std::vector<int> loops; // by rising rpm
+		bool both = false; // plays with and without load
 	};
 	std::vector<Loop> loops_;
-	Layer idle_, load_; // without / with load
-	bool idle_only_ = false, load_only_ = false; // recorded at one load only
+	std::vector<int> idle_, load_; // loops used without / with load, by rising rpm
+	bool load_only_ = false; // nothing recorded without load
 };
 
 class LoopVoice {

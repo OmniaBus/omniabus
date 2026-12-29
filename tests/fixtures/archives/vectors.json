@@ -14,13 +14,13 @@
      "data": "RIFF"
     },
     {
-     "name": "sounds/doors/open.ogg",
-     "data": "OggS"
+     "name": "sounds/doors/open.WAV",
+     "data": "RIFF"
     }
    ]
   },
   {
-   "case": "file type sounds/idle.mp3",
+   "case": "file type sounds/idle.ogg",
    "expect": "refused",
    "entries": [
     {
@@ -28,11 +28,11 @@
      "data": "id = \"a.b\"\n"
     },
     {
-     "name": "sounds/idle.mp3",
+     "name": "sounds/idle.ogg",
      "data": "x"
     }
    ],
-   "error": "file type not allowed"
+   "error": "export as WAV"
   },
   {
    "case": "valid package",
