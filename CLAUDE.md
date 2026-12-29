@@ -68,7 +68,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   spot → queue → `door_portal` → model nodes `Seat_<n>`/`Stand_<n>` (`make_bus.py` `passenger_places()`); no nodes = nobody inside, people getting off appear at the door.
   `service/passenger_renderer.gd`: one MultiMesh per body and level (near figure: the 10 closest within 8 m), a blob per person
   in one more draw call, dissolving people in a shader of their own. Figures = vertex animation textures
-  (`shaders/passenger.gdshaderinc`), baked by `tools/models/make_passengers.py` (sources, licences, how to bake again:
+  (`shaders/passenger.gdshaderinc`; they move by the global `passenger_clock`, not `TIME`, which runs on while paused), baked by `tools/models/make_passengers.py` (sources, licences, how to bake again:
   `assets/passengers/CREDITS.md`; never edit the `.res`). The clips' rig has other rest poses and narrower hips: `Rig.play` takes
   bone directions, leans the legs in and gives waiting people poses. Elbows are hinges (`hinge`), `clear_hands` moves hands out of
   body and thighs; the `.res` carries `marks` for the unit test that guards both. Figures are lit per vertex (budget). Measure with `tools/crowd_probe.sh` (budget 1 ms GPU),

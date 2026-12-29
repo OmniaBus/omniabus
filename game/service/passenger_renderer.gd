@@ -9,6 +9,11 @@ extends Node3D
 const FADE_SHADER := preload("res://shaders/passenger_fade.gdshader")
 const BLOB_SHADER := preload("res://shaders/passenger_blob.gdshader")
 const BLOB_RANGE := 40.0
+const CLOCK_WRAP := 3600.0  # s, like TIME: the shader counts in 32-bit floats
+
+## Seconds the figures move by (global `passenger_clock`), one for all renderers; stands still while the game is paused.
+static var clock := 0.0
+static var _clock_frame := -1
 
 ## Near figures: at most this many (the closest ones) and only within this distance (m).
 var near_max := 10
@@ -88,7 +93,11 @@ func remove(id: int) -> void:
 	_dirty = true
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _clock_frame != Engine.get_process_frames():  # the first renderer of a frame moves it on
+		_clock_frame = Engine.get_process_frames()
+		clock = fmod(clock + delta, CLOCK_WRAP)
+		RenderingServer.global_shader_parameter_set("passenger_clock", clock)
 	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
 	if camera:
 		refresh(camera)
