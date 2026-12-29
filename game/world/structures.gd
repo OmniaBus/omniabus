@@ -17,6 +17,7 @@ const LIGHTS := 6  # pooled tunnel lights near the camera
 const LIGHT_REACH := 70.0  # m: tunnel lamps farther from the camera get no real light
 const MATERIAL_NAMES := ["concrete", "steel", "stone", "brick", "wood", "lining", "lamp"]
 const LINING_NAMES := ["lining", "lamp"]  # drawn inside tunnels, by INSIDE_SHADER from outside
+const LINING_GROUP := "tunnel_lining"  # the lining's meshes
 ## View distances (m) by mesh name prefix: whole structures are landmarks, details are small.
 const RANGES := {"structures": 3000.0, "structdetail": 400.0}
 
@@ -107,6 +108,8 @@ func build_meshes(tile_node: Node3D, builder: StructureBuilder, heights := Packe
 		mi.visibility_range_end_margin = 20.0
 		if part.detail or OS.has_environment("OMNIABUS_DEBUG_NO_SHADOWS"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif MATERIAL_NAMES[int(part.material)] == "lining":
+			mi.add_to_group(LINING_GROUP)
 		root.add_child(mi)
 
 
@@ -119,6 +122,8 @@ func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D
 	var body := StaticBody3D.new()
 	body.name = "StructureCollision"
 	tile_node.add_child(body)
+	if _camera_in_tunnel:
+		_set_lining_shadows(true)  # the new tile's too
 	for c: Dictionary in builder.get_collision():
 		if queue_collision.is_valid():
 			queue_collision.call(c.faces, body, String(c.name))
@@ -298,12 +303,21 @@ func in_tunnel(at: Vector3) -> bool:
 
 ## Seen from inside a tunnel, lining and lamps take the plain shader: the test whether they are
 ## seen through missing skin costs ~5 ms there (UHD 630, High) even when it is skipped per pixel.
+## The lining also stops the sun then, in place of the skin (from outside it would shade the ground that
+## dips into the tube).
 func _set_camera_in_tunnel(inside: bool) -> void:
 	if inside == _camera_in_tunnel:
 		return
 	_camera_in_tunnel = inside
 	for key: String in LINING_NAMES:
 		_materials[MATERIAL_NAMES.find(key)].shader = OUTSIDE_SHADER if inside else INSIDE_SHADER
+	_set_lining_shadows(inside)
+
+
+## `both`: also the lining's back, which faces the sun, casts shadows.
+func _set_lining_shadows(both: bool) -> void:
+	get_tree().set_group(LINING_GROUP, "cast_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED if both \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 
 
 ## The cover at a world position: {under: below a deck or tunnel ceiling, tunnel, light}.
