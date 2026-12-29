@@ -49,6 +49,7 @@ func _init() -> void:
 	box.add_theme_constant_override("separation", 2)
 	split.add_child(box)
 	_line = _label(box, "SmallLabel")
+	_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_caption = _label(box, "MutedLabel")
 	_stop = _label(box, "HeadingLabel")
 	_stop.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -56,6 +57,7 @@ func _init() -> void:
 	box.add_child(row)
 	_where = _label(row, "")
 	_where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_where.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_deviation = _label(row, "")
 	_hint = _label(box, "")
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -120,7 +122,7 @@ static func where_text(place: String, scheduled: float, departing: bool) -> Stri
 ## Where the next stop is: "" (unknown), the metres to its pole, at it (the doors may open here), or passed.
 static func place_text(distance: float, in_zone: bool) -> String:
 	if in_zone:
-		return "an der Haltestelle"
+		return "erreicht"
 	if not is_finite(distance):
 		return ""
 	return distance_text(distance) if distance >= 0.0 else "schon vorbei"

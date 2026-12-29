@@ -57,6 +57,21 @@ func test_roundabout_is_one_manoeuvre() -> void:
 	assert_eq(_turns(_track([[200.0, 50.0, 6.0], [4.0, -190.0, 15.0], [4.0, 50.0, 6.0], [200.0]])), [[K.ROUNDABOUT, -90, 200]], "third exit")
 
 
+func test_left_at_a_corner_then_right_is_no_roundabout() -> void:
+	# Line 192, Lärchenauerstraße: the road's own bend, a sharp left, 23 m later a right turn.
+	assert_eq(_turns(_track([[200.0, 28.0, 20.0], [15.0, -74.0, 0.01], [23.0, 84.0, 3.0], [200.0]])),
+		[[K.TURN, -70, 220], [K.TURN, 80, 250]])
+
+
+func test_a_turning_loop_keeps_its_side() -> void:
+	for side in [1, -1]:
+		for angle in [150.0, 180.0, 195.0]:
+			for radius in [6.0, 14.0]:
+				var t := _turns(_track([[60.0, side * angle, radius], [100.0]]))
+				assert_eq(t.map(func(e: Array) -> Array: return [e[0], signi(e[1])]), [[K.TURN, side]], "%d° r %d" % [side * angle, radius])
+	assert_eq(_turns(_track([[60.0, 180.0, 0.01], [100.0]])).map(func(e: Array) -> int: return signi(e[1])), [-1], "on the spot: to the left")
+
+
 func test_a_growing_route_gives_the_same_turns() -> void:
 	var legs := [[200.0, 90.0], [150.0, -90.0], [90.0, 60.0], [200.0]]
 	var g := RouteGuide.new()

@@ -70,6 +70,9 @@ func test_nothing_overlaps_and_the_attribution_stays_free() -> void:
 			hud._service_panel.set_process(false)  # no service here: its largest state by hand
 			hud._service_panel.visible = true
 			hud._service_panel._stop.text = "Leonfeldner Straße / Autobahnauffahrt"
+			hud._service_panel._line.text = "275  Sankt Valentin, Kabinenbahn - San Valentino, Cabinovia"
+			hud._service_panel._where.text = "schon vorbei"
+			hud._service_panel._deviation.text = "ohne Fahrplan"
 			hud._service_panel._hint.text = "Falsche Richtung: bitte wenden"
 			hud._debug.visible = true
 			hud.show_notice("Haltestelle Knabenseminarstraße ausgelassen")

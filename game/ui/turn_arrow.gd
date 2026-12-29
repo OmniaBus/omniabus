@@ -32,10 +32,12 @@ static func shown_angle(of: RouteGuide.Kind, a: float) -> float:
 	if of == RouteGuide.Kind.OFF_ROUTE:
 		return snappedf(a, STEP)
 	var eighth := snappedf(a, PI / 4.0)
-	# A turn never looks like straight on; right around is always to the left (right-hand traffic).
+	# A turn never looks like straight on; around a roundabout and back is always to the left (right-hand traffic).
 	if of == RouteGuide.Kind.TURN and eighth == 0.0:
 		return signf(a) * PI / 4.0
-	return -PI if absf(eighth) > PI * 0.9 else eighth
+	if absf(eighth) > PI * 0.9:
+		return PI if of == RouteGuide.Kind.TURN and a > 0.0 else -PI
+	return eighth
 
 
 func _draw() -> void:
@@ -44,9 +46,12 @@ func _draw() -> void:
 		var d := Vector2.UP.rotated(angle)
 		_arrow(PackedVector2Array([mid - d * 18.0, mid + d * 8.0]), d)
 		return
-	if is_equal_approx(angle, -PI):
-		_arrow(PackedVector2Array([mid + Vector2(10, 20), mid + Vector2(10, -8), mid + Vector2(6, -15), mid + Vector2(-1, -17),
-			mid + Vector2(-8, -15), mid + Vector2(-12, -8), mid + Vector2(-12, 4)]), Vector2.DOWN)
+	if is_equal_approx(absf(angle), PI):
+		var side := Vector2(-signf(angle), 1.0)  # drawn to the left, mirrored to the right
+		var bow := PackedVector2Array()
+		for p: Vector2 in [Vector2(10, 20), Vector2(10, -8), Vector2(6, -15), Vector2(-1, -17), Vector2(-8, -15), Vector2(-12, -8), Vector2(-12, 4)]:
+			bow.append(mid + p * side)
+		_arrow(bow, Vector2.DOWN)
 		return
 	var out := Vector2.UP.rotated(angle)
 	var knee := mid + Vector2(-out.x * 10.0, 0.0)

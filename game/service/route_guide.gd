@@ -14,7 +14,10 @@ const ENTRY := deg_to_rad(25.0)  # the way into and out of a roundabout may bend
 const KINK := deg_to_rad(3.0)  # route points with less are straight on
 const SAME := 20.0  # m between places of one turn
 const RING := 60.0  # m between the parts of a roundabout
+const CORNER := deg_to_rad(65.0)  # more within 2 m is a street corner, not a piece of a ring
 const STRAIGHT_ON := deg_to_rad(30.0)
+const TURN_STEP := 2.0  # m the CHORD moves on while a turn is added up
+const REVERSAL := deg_to_rad(150.0)  # more within one TURN_STEP: turned around on the spot
 const REDO := 60.0  # m before the old end of a growing route are looked at again
 
 ## [{m, angle, kind}] in route order; m = the middle of the corner.
@@ -56,7 +59,7 @@ func _add(track: RouteTrack, bend: Dictionary) -> void:
 		return
 	bend.sharp = absf(bend.angle)
 	var whole := _angle(track, bend.m, WIDE_GAP)
-	if signf(whole) == signf(bend.angle) and absf(whole) > absf(bend.angle):
+	if signf(whole) == signf(bend.angle) and absf(whole) > bend.sharp:
 		bend.angle = whole
 	_bends.append(bend)
 
@@ -71,7 +74,7 @@ func _find_turns(track: RouteTrack) -> void:
 			var ring := _bends[i + 1]
 			var out := _bends[i + 2]
 			if b.angle > 0.0 and ring.angle < 0.0 and out.angle > 0.0 and ring.sharp >= TURN \
-					and ring.from - b.to < RING and out.from - ring.to < RING:
+					and ring.from - b.to < RING and out.from - ring.to < RING and _is_arc(track, ring):
 				var net := _between(track, b.from - GAP - CHORD, out.to + GAP)
 				turns.append({"m": b.m, "angle": net if absf(net) > STRAIGHT_ON else 0.0, "kind": Kind.ROUNDABOUT, "end": out.m})
 				i += 3
@@ -79,6 +82,17 @@ func _find_turns(track: RouteTrack) -> void:
 		if b.sharp >= TURN:
 			turns.append({"m": b.m, "angle": b.angle, "kind": Kind.TURN, "end": b.m})
 		i += 1
+
+
+## Whether the bend is spread over an arc; a left turn at a corner is a turn of its own.
+static func _is_arc(track: RouteTrack, bend: Dictionary) -> bool:
+	for m in track.kinks(bend.from - 1.0, KINK):
+		if m > bend.to + 1.0:
+			break
+		var into: Vector3 = track.at(m - 1.0).forward
+		if into.angle_to(track.at(m + 1.0).forward) > CORNER:
+			return false
+	return true
 
 
 ## The first manoeuvre the bus has not finished at `m` and that starts before `until`; {} if none.
@@ -94,11 +108,21 @@ static func _angle(track: RouteTrack, m: float, gap: float) -> float:
 	return _between(track, m - gap - CHORD, m + gap)
 
 
-## The turn from the direction of the CHORD at `a` to that of the CHORD at `b`.
+## The turn from the direction of the CHORD at `a` to that of the CHORD at `b`. A large one is added up on the
+## way: a loop keeps its side, also beyond 180°. Turning around on the spot is to the left (right-hand traffic).
 static func _between(track: RouteTrack, a: float, b: float) -> float:
 	var into := _chord(track, a)
-	var from := _chord(track, b)
-	return into.angle_to(from)  # x east, y south: right is positive
+	var direct := into.angle_to(_chord(track, b))  # x east, y south: right is positive
+	if absf(direct) < PI / 2.0:
+		return direct
+	var steps := ceili((b - a) / TURN_STEP)
+	var sum := 0.0
+	for i in range(1, steps + 1):
+		var from := _chord(track, lerpf(a, b, float(i) / steps))
+		var turn := into.angle_to(from)
+		sum += turn - TAU if turn > REVERSAL else turn
+		into = from
+	return sum
 
 
 ## Near an end of the route the chord gets shorter, but not nothing.
