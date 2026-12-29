@@ -169,6 +169,22 @@ func test_a_dead_door_script_is_reported_with_closed_doors() -> void:
 		assert_eq(notices.size(), 1, "the door key is dead, the driver is told once: %s" % [notices])
 
 
+func test_one_of_several_scripts_failing_while_loading_is_reported() -> void:
+	var dir := _package("error('broken')")
+	var vehicle := FileAccess.get_file_as_string(dir.path_join("vehicle.toml"))
+	_write("vehicle.toml", vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/doors.lua", "scripts/b.lua"]'))
+	_write("scripts/b.lua", "function on_tick() end")
+	set_env("OMNIABUS_BUS", dir)
+	var bus := BUS_SCENE.instantiate() as BusVehicle
+	bus.external_control = true
+	var notices := []
+	bus.driver_notice.connect(func(text: String) -> void: notices.append(text))
+	add_to_tree(bus)
+	await _seconds(0.1)
+	assert_eq(notices.size(), 1, "told once although the other script lives: %s" % [notices])
+	assert_true(notices.size() == 1 and String(notices[0]).contains("doors.lua"), "names the script: %s" % [notices])
+
+
 func test_another_failing_script_does_not_touch_the_doors() -> void:
 	var dir := _package(_default_script())
 	var vehicle := FileAccess.get_file_as_string(dir.path_join("vehicle.toml"))

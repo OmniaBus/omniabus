@@ -101,7 +101,7 @@ var _hold_time := 0.0  # s the driver has pressed the throttle against the door 
 var _override_time := 0.0  # s of that at full throttle
 var _hold_overridden := false
 var _hold_noticed := false
-var _door_fault := false  # the door script failed, the game closed the doors
+var _failed_scripts := {}  # index of a script the driver was told about -> true
 # Doors: name, side, z, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
 var _doors: Array[Dictionary] = []
 var _switch_keys := {}  # physical keycode -> switch name
@@ -557,10 +557,7 @@ func _build_doors() -> void:
 
 
 func _update_doors(delta: float) -> void:
-	if not _door_fault and _door_control_failed():
-		_door_fault = true
-		var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
-		driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
+	_report_failed_scripts()
 	for door in _doors:
 		var output: String = "door." + door.name
 		var open := scripts != null and bool(scripts.get_output(output))
@@ -573,17 +570,20 @@ func _update_doors(delta: float) -> void:
 			leaf[0].basis = leaf[1] * Basis(Vector3.UP, leaf[2] * door.position)
 
 
-## The script that worked a door was disabled by an error, or no script is left to work them.
-func _door_control_failed() -> bool:
-	if scripts == null or _doors.is_empty() or scripts.get_script_count() == 0:
-		return false
-	for door in _doors:
-		if scripts.is_output_orphaned("door." + door.name):
-			return true
+## Tells the driver once about each script an error has disabled; if it worked the doors, that
+## nobody works them any more.
+func _report_failed_scripts() -> void:
+	if scripts == null:
+		return
 	for i in scripts.get_script_count():
-		if scripts.is_script_enabled(i):
-			return false
-	return true
+		if scripts.is_script_enabled(i) or _failed_scripts.has(i):
+			continue
+		_failed_scripts[i] = true
+		if _doors.any(func(d: Dictionary) -> bool: return scripts.is_output_orphaned("door." + d.name)):
+			var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
+			driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
+		else:
+			driver_notice.emit("Fahrzeugskript ausgefallen: %s" % scripts.get_script_name(i).get_file())
 
 
 ## The door interlock (ADR 0020 §1): holds the bus while any door is not fully closed, for every
