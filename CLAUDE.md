@@ -361,7 +361,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   threads break it). MultiMeshes: fill them with `MultiMeshBuffer.fill` (one buffer; `set_instance_*` and setting `mesh`
   on a filled MultiMesh read the buffer back from the GPU = a full stall each), change custom data via
   `MultiMeshBuffer.set_custom` + `flush()`. Ground masks read back asynchronously (`texture_get_data_async`) and assemble
-  on a worker; the structures' cover map is rasterized on a worker and redrawn on joins/leaves only if they touch it.
+  on a worker (its callback runs just before the same frame's `frame_post_draw`: never render-and-read from it; run
+  `tests/ground_mask_test.gd` on `:0` after changes, CI has no GPU); the structures' cover map is rasterized on a worker and redrawn on joins/leaves only if they touch it.
 - `tools/join_probe.sh` — stutter from tiles joining/leaving: glides the bus along a line (`JOIN_SPEED`, `JOIN_LEGS`
   there and back, `JOIN_LEAVE=<n>` leaves to the menu during the n-th join), logs every frame split into node process /
   flush (deferred, freeing) / draw / physics nodes / rest with the main-thread streaming steps in it (`FrameSteps`,

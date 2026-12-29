@@ -25,6 +25,7 @@ var _full_size: Vector2i
 var _strips: Array[PackedByteArray] = []  # read-back strips (RGBA, _strip_format), assembled on the worker
 var _strip_format := -1  # Image.Format of the read-back bytes
 var _strip := 0
+var _render_next := false  # the next strip waits for `_process`
 var _cam: Camera3D
 var _task := -1  # worker assembling the mask
 var _result: ImageTexture
@@ -136,15 +137,24 @@ func _render_strip() -> void:
 
 
 func _read_strip() -> void:
+	if not _read_async():
+		_read_sync()
+
+
+## Requests the read-back of the strip just drawn; false if this renderer cannot do it.
+func _read_async() -> bool:
 	var rd := RenderingServer.get_rendering_device()
 	var tex := RenderingServer.texture_get_rd_texture(get_texture().get_rid()) if rd else RID()
 	var format := _image_format(rd, tex)
-	if format >= 0:
-		_strip_format = format
-		if rd.texture_get_data_async(tex, 0, _relay(weakref(self))) == OK:
-			return
-		# Refused: the callback would never come (no more masks this session). Read back now.
-	# No RenderingDevice (Compatibility) or an unexpected format: read back synchronously.
+	if format < 0:
+		return false
+	_strip_format = format
+	# Refused: the callback would never come (no more masks this session).
+	return rd.texture_get_data_async(tex, 0, _relay(weakref(self))) == OK
+
+
+## Fallback: no RenderingDevice (Compatibility), an unexpected format or a refused request.
+func _read_sync() -> void:
 	var img := get_texture().get_image()
 	if img == null or img.is_empty():
 		_fail()
@@ -188,7 +198,9 @@ func _strip_read(data: PackedByteArray) -> void:
 	_strips.append(data)
 	_strip += 1
 	if _strip * size.y < _full_size.y:
-		_render_strip()
+		# Not from here: the read-back callback runs inside the frame being finished, just before its
+		# `frame_post_draw`, which would read the viewport before the new strip is drawn.
+		_render_next = true
 		return
 	_strip_size = size  # the worker must not read the viewport
 	_task = WorkerThreadPool.add_task(_assemble, false, "ground mask")
@@ -214,6 +226,9 @@ func _assemble() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _render_next:
+		_render_next = false
+		_render_strip()
 	if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
 		return
 	WorkerThreadPool.wait_for_task_completion(_task)
