@@ -177,7 +177,11 @@ func test_a_tile_that_failed_to_join_counts_as_missing() -> void:
 	assert_false(TILE_WORLD.usable_local("14/1/1", store, {"14/1/1": true}), "installed but failed to join")
 	var world := _world()
 	world.store_start = {"kind": "tile"}  # what a streaming tile start has (_update_missing reads it)
+	# A load-set tile that failed to join is in `missing` whatever its store status.
+	world._needed = {"load": ["14/1/1"], "prefetch": [], "corridor_rest": []}
 	world._failed_joins["14/1/1"] = true
+	world._update_missing()
+	assert_true("14/1/1" in world.missing, "listed as missing")
 	world._on_tile_ready("14/1/1")
 	assert_false(world._failed_joins.has("14/1/1"), "a new version may join again")
 	world._failed_joins["14/1/1"] = true

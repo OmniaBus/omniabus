@@ -2749,7 +2749,10 @@ func _stream_build_step() -> void:
 				region.remove_tiles([id])
 				_drop_tile_lamps(id)
 		_cleanup.clear()
-		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
+		# A new version that arrived (into pending/) while the damaged one was joining: promote it now
+		# and try it, instead of waiting until some other tile is unloaded.
+		for id: String in get_node("/root/WorldSync").store().promote_pending(_scene_tiles.keys()):
+			_on_tile_ready(id)
 		return
 	# The view of the scene set after a join or leave, on a worker: nothing joins or leaves meanwhile.
 	if _view_task >= 0:

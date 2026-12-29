@@ -229,4 +229,5 @@ func test_failed_join_and_unload_retry() -> void:
 	# The damaged tile failed to join and left nothing behind.
 	assert_false(target in world.scene_set(), "a tile whose part is damaged does not join")
 	assert_false(world.region.tile_ids().has(target))
+	assert_true(target in world.missing, "the damaged tile is warned about (and the guard's put-back applies)")
 	assert_true(world.get_node_or_null("Tile_" + target.replace("/", "_")) == null)
