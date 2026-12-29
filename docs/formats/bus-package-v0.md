@@ -265,7 +265,7 @@ optional; volumes are linear gains 0..4 on top of the player's settings (default
 | `road.wind` | number 0..4 | 1 | wind noise |
 | `air.position` | [x, y, z] m | rear axle, 0.4 m up | brakes, spring brakes, air dryer (door valves sound at their doors, kneeling at the front axle) |
 | `air.volume` | number 0..4 | 1 | all air sounds and door thumps |
-| `signals.position` | [x, y, z] m | dashboard, in front of the driver | relay and selector clicks, built-in door warning |
+| `signals.position` | [x, y, z] m | dashboard, in front of the driver | relay and selector clicks, built-in door warning (that one by default right at the driver) |
 | `signals.volume` | number 0..4 | 1 | relay, selector, reversing beeper, built-in warning and chime |
 
 ```toml
@@ -413,8 +413,9 @@ decodes the files and warns about
 4. **Level:** the same recording level for all speeds, never into clipping. Bring full load to
    about −15 dBFS RMS, which is as loud as the synthesized engine; idle then lies about 10 dB below.
    Other sounds: single ones peak at about −3 to −6 dBFS, the buzzer and `reverse_beep` at about
-   −8 dBFS RMS. The game then plays them as loud as its own (a buzzer 24 dB and a chime 16 dB
-   lower, because they sit next to the driver's ear).
+   −8 dBFS RMS. The game then plays them as loud as its own: a buzzer without `node`
+   sounds 5 dB below the recording at the driver's ear, a chime at the recording's level; 4 m away from
+   the source they are 24 and 16 dB below it.
 5. **Cut the loop** at two rising zero crossings a whole number of engine cycles apart (one cycle
    = 120 / rpm seconds, so 0.2 s at 600 rpm), 2 to 5 s long. Listen to it repeating: a click means
    the ends do not meet, a "wow" means the rpm drifted.

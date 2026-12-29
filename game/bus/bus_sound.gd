@@ -148,7 +148,10 @@ func setup(bus: Node3D, recordings: PackageSounds = null) -> void:
 		elif not has_package_sounds and l.name == "stop_request":
 			_stop_output = "lamp." + l.name
 	if not _warning_output.is_empty():
-		_buzzer = _player("DoorWarning", signals_pos, AudioMix.SIGNALS, 3.0, signals_db + WarningSounds.BUZZER_DB)
+		# As loud as a [[sounds]] buzzer: at the driver unless the package places its signals.
+		_buzzer = _player("DoorWarning", cfg.get("signals_position", bus.driver_eye), AudioMix.SIGNALS,
+				WarningSounds.UNIT_SIZE, signals_db + WarningSounds.BUZZER_DB)
+		_buzzer.max_db = minf(signals_db + WarningSounds.BUZZER_EAR_DB, 0.0)
 		_buzzer.stream = WarningSounds.buzzer_stream()
 	if not _stop_output.is_empty():
 		_chime = _player("StopChime", bus.driver_eye + Vector3(0.6, 0.6, 2.0), AudioMix.SIGNALS, 4.0, signals_db + WarningSounds.CHIME_DB)
