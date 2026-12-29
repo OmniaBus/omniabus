@@ -152,9 +152,10 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 
 		// Firing clock: one table pass per engine cycle.
 		cycle_ += rpm / 120.0f * inv_rate;
+		const bool wrapped = cycle_ >= 1.0f; // a single cylinder fires here and nowhere else
 		cycle_ -= std::floor(cycle_);
 		const int cyl_now = static_cast<int>(cycle_ * cyl);
-		if (cyl_now != last_cyl_) {
+		if (wrapped || cyl_now != last_cyl_) {
 			last_cyl_ = cyl_now;
 			fire_gain_ = 1.0f + 0.05f * var_noise_.next(); // small, no limping
 			comb_env_ += rpm > 60.0f ? 1.0f : 0.0f;

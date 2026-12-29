@@ -151,6 +151,18 @@ void test_engine_config() {
 		const auto y = engine_steady(2000.0f, 1.0f, 1.0f, 2.0f, c);
 		check(finite(y) && peak(y) < 1.0f && rms(y, 48000) > 0.02, "engine: " + std::to_string(n) + " cylinders render");
 	}
+	for (int n : { 1, 2, 6 }) { // every cylinder count burns fuel, not only hums
+		EngineConfig burning, silent;
+		burning.cylinders = silent.cylinders = n;
+		silent.character.combustion = 0.0f;
+		auto a = engine_steady(1200.0f, 1.0f, 1.0f, 2.0f, burning);
+		const auto b = engine_steady(1200.0f, 1.0f, 1.0f, 2.0f, silent);
+		for (std::size_t i = 0; i < a.size(); ++i) {
+			a[i] -= b[i];
+		}
+		check(rms(a, 48000) > 0.02, "engine: " + std::to_string(n) + " cylinders have combustion noise (" +
+				std::to_string(rms(a, 48000)) + ")");
+	}
 	EngineConfig fast; // a small engine: the pitch follows beyond truck speeds
 	fast.cylinders = 4;
 	fast.max_rpm = 6000.0f;

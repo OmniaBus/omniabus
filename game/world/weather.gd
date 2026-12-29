@@ -10,8 +10,8 @@ extends RefCounted
 ##   weather.wind  # current wind incl. gusts, m/s in world space (x east, z south)
 ##   weather.snow_changed.connect(...)  # snow cover / depth / road snow moved noticeably
 
-## A lightning flash just started (real time). `delay` = seconds until its thunder would be
-## heard (distance / speed of sound), `strength` 0..1. Hook for the sound system.
+## A strike happened (also with flashes switched off): `delay` = seconds until its
+## thunder is heard (distance / speed of sound), `strength` 0..1. BusSound plays it.
 signal thunder(delay: float, strength: float)
 
 ## The snow on the ground changed noticeably (by SNOW_SIGNAL_STEP, or reached 0 / 1): `cover`
