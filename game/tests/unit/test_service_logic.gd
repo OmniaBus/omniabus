@@ -270,6 +270,22 @@ func test_exchange_shares_out_anew_when_a_door_closes() -> void:
 	assert_near(t, 1.0 + 0.3 + 21 * 1.5, 0.3, "both open doors work to the end")
 
 
+func test_exchange_in_a_nearly_full_bus() -> void:
+	var f := _flow()
+	f.capacity = 10
+	f._aboard[1] = 3
+	f._aboard[3] = 6
+	f.total = 9
+	f._waiting[1] = range(12).map(func(_k: int) -> int: return 2)
+	var x := PassengerExchange.new(f)
+	var announced := []
+	x.boarding.connect(func(_i: int, d: int, n: int, _s: float) -> void: announced.append([d, n]))
+	x.begin(1)
+	_run(x, 60.0, {0: {"walk": 0.0, "boards": false}, 1: {"walk": 0.0, "boards": true}, 2: {"walk": 0.0, "boards": true}})
+	assert_eq([x.alighted, x.boarded, f.total], [3, 4, 10])
+	assert_eq(announced.slice(0, 2), [[1, 2], [2, 1]], "one seat is free: the one door 0 is still leaving is not yet")
+
+
 func test_exchange_walk_starts_again_after_closing() -> void:
 	var f := _flow()
 	f._waiting[1] = [2]
@@ -368,6 +384,12 @@ func test_comfort_events() -> void:
 	c.update(0.01, 20.0, 0.0)
 	c.update(0.01, 20.0, 0.0)
 	assert_eq(c.events, 2, "a teleport is no jolt")
+	c.events = 0
+	for k in 800:  # hard for 1 s, soft for 0.6 s, hard again
+		var a := 2.5 if k < 200 or (k >= 260 and k < 400) else (0.5 if k < 260 else 0.0)
+		v = 20.0 if k == 0 else v - a * 0.01
+		c.update(0.01, v, 0.0)
+	assert_eq(c.events, 1, "easing off for a moment is the same brake")
 	var off := ComfortMeter.new()
 	assert_false(off.update(0.01, 0.0, 0.0) or off.update(0.01, -0.1, 0.0), "Einfach: off")
 

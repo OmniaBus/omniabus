@@ -14,14 +14,18 @@ const TRACK_BACK := 40.0  # m around the last position searched for the next one
 const TRACK_AHEAD := 80.0
 const WRONG_WAY := 5.0  # m a route piece leading across the bus's heading counts as further away
 const DETOUR := 0.02  # m per metre a stop's place differs from the catalogue's `stop_m`
+const SHIFT_COST := 0.001  # m per metre: of equal chains the one whose route starts where the line does
 const WRONG_SIDE := 15.0  # m: a pass with the pole on its left counts as this much further away
 const SHORT := 150.0  # m (+ share) a place on an open route may fall short of the expected distance
 const SHORT_SHARE := 0.15
+const BLOCK := 16  # segments
 const LOST := 40.0  # m beside the route: search all of it again
 
 var length := 0.0
 var open_end := false  # the route goes on in a tile that is not loaded
 var _pts := PackedVector3Array()
+var _plan := PackedVector2Array()  # _pts seen from above (x, z)
+var _blocks: Array[Rect2] = []  # per BLOCK segments: where a stop may lie to be near one of them
 var _cum := PackedFloat32Array()
 var _last := -1.0
 
@@ -29,6 +33,8 @@ var _last := -1.0
 ## `route`: {points: [[x, y, z]], lane_offsets, end} as in TileWorld.tile.routes.
 func set_route(route: Dictionary) -> void:
 	_pts.clear()
+	_plan.clear()
+	_blocks.clear()
 	_cum.clear()
 	length = 0.0
 	open_end = str(route.get("end", "end")) == "open"
@@ -45,12 +51,18 @@ func set_route(route: Dictionary) -> void:
 			var fwd := (into + from).normalized()
 			p += fwd.cross(Vector3.UP) * float(offs[i]) / maxf(fwd.dot(from if into == Vector3.ZERO else into), 0.5)
 		if not _pts.is_empty():
-			var step := _flat(p).distance_to(_flat(_pts[-1]))
+			var step := _flat(p).distance_to(_plan[-1])
 			if step < 0.01:
 				continue
 			length += step
 		_pts.append(p)
+		_plan.append(_flat(p))
 		_cum.append(length)
+	for i in range(0, _plan.size() - 1, BLOCK):
+		var box := Rect2(_plan[i], Vector2.ZERO)
+		for k in range(i + 1, mini(i + BLOCK + 1, _plan.size())):
+			box = box.expand(_plan[k])
+		_blocks.append(box.grow(maxf(FIRST_STOP_REACH, STOP_REACH) + SAME_PASS))
 
 
 func is_empty() -> bool:
@@ -71,7 +83,7 @@ func project(pos: Vector3, from := 0.0, to := INF, heading := Vector3.ZERO) -> D
 		var q := _on_segment(i, pos, from, to)
 		var cost: float = q.distance
 		if facing != Vector2.ZERO:
-			cost += WRONG_WAY * (1.0 - facing.dot((_flat(_pts[i + 1]) - _flat(_pts[i])).normalized()))
+			cost += WRONG_WAY * (1.0 - facing.dot((_plan[i + 1] - _plan[i]).normalized()))
 		if cost < least:
 			least = cost
 			best = q
@@ -117,11 +129,14 @@ func at(m: float) -> Dictionary:
 ## catalogue's `stop_m` (or empty), which tells the passes apart. `poles`: where people wait, if
 ## known (Vector3 or null per stop): they wait on the right of the travel direction. `after`: only
 ## places beyond it (−1 = from the first stop on). `shift`: `stop_m` minus the distance on this route
-## (which may start later than the line), known from a stop bound before; NAN = the first stop that
-## binds sets it.
+## (which may start later than the line), known from a stop bound before; NAN = each place of the first
+## stop near the route offers one, the one that fits the other stops best wins.
 ##
 ## While the route is open its missing part may hold the right pass: nothing binds after a stop
 ## whose tile is not loaded, nor far short of its expected distance.
+##
+## Cost (headless, desktop CPU): 275 points × 12 stops 1.5 ms, 1500 × 30 17 ms, 3000 × 30 31 ms. Call it only
+## for the stops still ahead, as the route grows; `after` leaves out what is behind.
 func project_stops(positions: Array, expected := PackedInt32Array(), poles := [], after := -1.0,
 		shift := NAN) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -129,46 +144,63 @@ func project_stops(positions: Array, expected := PackedInt32Array(), poles := []
 	out.fill(NAN)
 	if is_empty():
 		return out
-	# Chains of increasing distance: [cost, m of the last bound stop, chain up to there, shift].
-	var chains: Array = [[0.0, after, [], shift]]
+	var cands: Array = []  # per stop: [Vector2(m, cost)]
+	var shifts: Array = [] if is_nan(shift) else [shift]
 	for k in positions.size():
 		if positions[k] == null and open_end:
 			break
+		var places: Array[Vector2] = []
+		if positions[k] is Vector3:
+			places = _candidates(positions[k], after, k == 0 and after < 0.0)
+		for c in places.size():
+			if k < poles.size() and poles[k] is Vector3:
+				var lane := at(places[c].x)
+				if (poles[k] - lane.position).dot(lane.right) < 0.0:
+					places[c].y += WRONG_SIDE
+		cands.append(places)
+		if shifts.is_empty() and k < expected.size():
+			shifts = places.map(func(place: Vector2) -> float: return expected[k] - place.x)
+	if shifts.is_empty():
+		shifts = [0.0]
+	var best: Array = []
+	for s: float in shifts:
+		var found := _chain(cands, expected, after, s)
+		found[0] += absf(s) * SHIFT_COST
+		if best.is_empty() or found[0] < best[0]:
+			best = found
+	for bound: Vector2 in best[2]:
+		out[int(bound.x)] = bound.y
+	return out
+
+
+## The cheapest chain of places in stop order for one `shift`: [cost, m of the last bound stop,
+## [Vector2(stop, m)]].
+func _chain(cands: Array, expected: PackedInt32Array, after: float, shift: float) -> Array:
+	var chains: Array = [[0.0, after, []]]
+	for k in cands.size():
 		var next: Array = []
 		for c: Array in chains:
-			next.append([c[0] + UNBOUND_COST, c[1], c[2], c[3]])
-		var cands: Array[Vector2] = []
-		if positions[k] is Vector3:
-			cands = _candidates(positions[k], after, k == 0 and after < 0.0)
-		var still_to_come := false
-		var bound_any := false
-		for cand in cands:
+			next.append([c[0] + UNBOUND_COST, c[1], c[2]])
+		var short := 0
+		for cand: Vector2 in cands[k]:
 			var cost := cand.y
-			if k < poles.size() and poles[k] is Vector3:
-				var lane := at(cand.x)
-				if (poles[k] - lane.position).dot(lane.right) < 0.0:
-					cost += WRONG_SIDE
+			if k < expected.size():
+				var want := expected[k] - shift
+				if open_end and cand.x < want * (1.0 - SHORT_SHARE) - SHORT:
+					short += 1
+					continue
+				cost += absf(cand.x - want) * DETOUR
 			var best: Array = []
 			for c: Array in chains:
-				if c[1] >= cand.x:
-					continue
-				var s: float = c[3]
-				var detour := 0.0
-				if k < expected.size():
-					if is_nan(s):
-						s = expected[k] - cand.x
-					var want := expected[k] - s
-					if open_end and cand.x < want * (1.0 - SHORT_SHARE) - SHORT:
-						still_to_come = true
-						continue
-					detour = absf(cand.x - want) * DETOUR
-				if best.is_empty() or c[0] + detour + cost < best[0]:
-					best = [c[0] + detour + cost, cand.x, c[2] + [Vector2(k, cand.x)], s]
+				if c[1] < cand.x and (best.is_empty() or c[0] < best[0]):
+					best = c
 			if not best.is_empty():
-				next.append(best)
-				bound_any = true
-		if still_to_come and not bound_any:
-			break  # so is everything after it
+				next.append([best[0] + cost, cand.x, best[2] + [Vector2(k, cand.x)]])
+		if short > 0 and short == cands[k].size():
+			# Still to come, and so is everything after it.
+			for c: Array in chains:
+				c[0] += UNBOUND_COST * (cands.size() - k)
+			break
 		# Of two chains the one that costs more and ends later can never win.
 		next.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
 		chains = []
@@ -177,9 +209,7 @@ func project_stops(positions: Array, expected := PackedInt32Array(), poles := []
 			if c[1] < least:
 				chains.append(c)
 				least = c[1]
-	for bound: Vector2 in chains[0][2]:
-		out[int(bound.x)] = bound.y
-	return out
+	return chains[0]
 
 
 ## Local minima of the distance to the route: [Vector2(m, distance)], one per pass of the street.
@@ -187,9 +217,15 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 	var p := _flat(pos)
 	var near := PackedVector2Array()
 	var least := INF
-	for i in range(_segment(after), _pts.size() - 1):  # hot: a few hundred segments per stop
-		var a := _flat(_pts[i])
-		var d := _flat(_pts[i + 1]) - a
+	var in_reach := false
+	for i in range(_segment(after), _pts.size() - 1):  # hot: thousands of segments per stop
+		if near.is_empty() or i % BLOCK == 0:
+			in_reach = _blocks[i / BLOCK].has_point(p)
+		if not in_reach:
+			near.append(Vector2(_cum[i], INF))
+			continue
+		var a := _plan[i]
+		var d := _plan[i + 1] - a
 		var seg := _cum[i + 1] - _cum[i]
 		var t := clampf((p - a).dot(d) / (seg * seg), clampf((after - _cum[i]) / seg, 0.0, 1.0), 1.0)
 		var dist := p.distance_to(a + d * t)
@@ -200,7 +236,7 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 		return out
 	for i in near.size():
 		var d := near[i].y
-		if d > least + SAME_PASS or (i > 0 and near[i - 1].y <= d) or (i + 1 < near.size() and near[i + 1].y < d):
+		if is_inf(d) or d > least + SAME_PASS or (i > 0 and near[i - 1].y <= d) or (i + 1 < near.size() and near[i + 1].y < d):
 			continue
 		if open_end and near[i].x > length - 0.5 and d > OPEN_END_REACH:
 			continue
@@ -209,8 +245,8 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 
 
 func _on_segment(i: int, pos: Vector3, from: float, to: float) -> Dictionary:
-	var a := _flat(_pts[i])
-	var d := _flat(_pts[i + 1]) - a
+	var a := _plan[i]
+	var d := _plan[i + 1] - a
 	var seg := _cum[i + 1] - _cum[i]
 	var rel := _flat(pos) - a
 	var t := clampf(rel.dot(d) / d.length_squared(), clampf((from - _cum[i]) / seg, 0.0, 1.0), clampf((to - _cum[i]) / seg, 0.0, 1.0))
