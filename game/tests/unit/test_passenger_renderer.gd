@@ -190,13 +190,14 @@ func _depth(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt
 	return deep
 
 
-# Lowest and highest of these vertices above the thighs (m).
+# Lowest of these vertices above the thighs, and what nine in ten stay below (m): a finger tip may reach
+# over the edge of the thigh, with nothing but the seat far below it.
 func _above(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt32Array, triangles: PackedInt32Array) -> Vector2:
 	var faces: Array[PackedVector3Array] = []
 	for t in triangles:
 		faces.append(PackedVector3Array([_at_row(image, index[3 * t], row), _at_row(image, index[3 * t + 1], row), _at_row(image, index[3 * t + 2], row)]))
-	var out := Vector2(INF, -INF)
-	for k in range(0, vertices.size(), 4):
+	var heights := PackedFloat32Array()
+	for k in vertices.size():
 		var p := _at_row(image, vertices[k], row)
 		var top := -INF
 		for f in faces:
@@ -206,5 +207,8 @@ func _above(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt
 			if hit != null:
 				top = maxf(top, (hit as Vector3).y)
 		if top > -INF:
-			out = Vector2(minf(out.x, p.y - top), maxf(out.y, p.y - top))
-	return out
+			heights.append(p.y - top)
+	if heights.is_empty():
+		return Vector2(INF, INF)  # not over the thighs at all
+	heights.sort()
+	return Vector2(heights[0], heights[int(heights.size() * 0.9)])

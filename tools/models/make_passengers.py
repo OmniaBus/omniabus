@@ -1004,19 +1004,22 @@ def clear_hands(parts, rig, r, o, clear):
             hand = np.concatenate(hand)
             return hand, hand[:, axis] * sign - wall[tuple((hand[:, flat] * 100 + 200).astype(int).clip(0, 399).T)]
 
-        if way == "up":  # flat on the thigh: heel of the hand and finger tips equally high above it
+        if way == "up":  # flat on the thigh: heel and finger tips equally high above it, then both edges of the hand
             wrist, tip = rig.order.index(f"DEF-hand.{side}"), rig.order.index(f"DEF-f_middle.03.{side}")
-            for _ in range(4):
+            for step in range(8):
                 hand, d = gaps(0)
                 start = r[0, wrist] @ rig.bones[rig.order[wrist]][1] + o[0, wrist]
                 along = (r[0, tip] @ rig.bones[rig.order[tip]][2] + o[0, tip] - start) * [1.0, 0.0, 1.0]
                 far = np.linalg.norm(along)
-                share = (hand - start) @ along / far ** 2
-                heel, tips = d[share < 0.45].min(), d[share > 0.65].min()
-                if not np.isfinite(heel - tips):
-                    break
-                angle = float(np.clip((tips - heel) / (0.6 * far), -0.3, 0.3))
-                rig.turn_hand(r, o, side, about(np.cross([0.0, 1.0, 0.0], along / far), angle))
+                across = np.cross([0.0, 1.0, 0.0], along / far)
+                share, wide, axle = (hand - start) @ along / far ** 2, far, across
+                if step % 2:
+                    share, axle = (hand - start) @ across, -along / far
+                    low, high = np.percentile(share, [5, 95])
+                    share, wide = (share - low) / (high - low), high - low
+                near, away = d[share < 0.4].min(), d[share > 0.6].min()
+                if np.isfinite(near - away):
+                    rig.turn_hand(r, o, side, about(axle, float(np.clip((away - near) / (0.6 * wide), -0.2, 0.2))))
         move = max(-gaps(k)[1].min() for k in range(0, len(r), max(1, len(r) // 12))) + gap
         if way == "front":  # only as far as it touches; elsewhere it rests on the body
             move = max(move, 0.0)
