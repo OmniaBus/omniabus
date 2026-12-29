@@ -1488,9 +1488,10 @@ func _physics_process(_delta: float) -> void:
 
 
 ## OMNIABUS_HITCH_LOG: prints `what` when it took longer than HITCH_MS since `since` (usec);
-## returns now, for the next step.
+## returns now, for the next step. Also reports the step to FrameSteps (join probe).
 static func _hitch(what: String, since: int) -> int:
 	var now := Time.get_ticks_usec()
+	FrameSteps.add(what, now - since)
 	if _hitch_log and now - since > HITCH_MS * 1000.0:
 		print("hitch: %s %.0f ms" % [what, (now - since) / 1000.0])
 	return now
@@ -2283,13 +2284,13 @@ func _stream_build_step() -> void:
 		_task = -1
 		_build_jobs = _finish_jobs(_prepared)
 		_prepared = {}
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			_hitch("finish jobs " + _building, t0)
 	while not _build_jobs.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_USEC:
 		var job: Array = _build_jobs.pop_front()
 		var tj := Time.get_ticks_usec()
 		var err: Error = (job[0] as Callable).call()
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			_hitch("join job '%s' %s" % [job[1], _building], tj)
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
@@ -2304,7 +2305,7 @@ func _stream_build_step() -> void:
 		else:
 			var tj := Time.get_ticks_usec()
 			_tile_joined(joined)
-			if _hitch_log:
+			if _hitch_log or FrameSteps.enabled:
 				_hitch("tile joined " + joined, tj)
 		return
 	# Failed joins are taken out again only while no worker reads the region (tile list, lamps).
@@ -2328,7 +2329,7 @@ func _stream_build_step() -> void:
 		var ta := Time.get_ticks_usec()
 		if region.add_tiles(store, [id]).is_empty():
 			return
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			ta = _hitch("region add tile " + id, ta)
 		store.set_scene_set(_scene_tiles.keys() + [id])
 		store.used(id)
@@ -2338,7 +2339,7 @@ func _stream_build_step() -> void:
 			_rebuild_lamps()
 			if _street_lights:
 				_street_lights.add_tile(id, _tile_lamps[id])
-			if _hitch_log:
+			if _hitch_log or FrameSteps.enabled:
 				_hitch("lamps " + id, ta)
 		_building = id
 		_ground_focus = _ground_points()
@@ -2369,7 +2370,7 @@ func _unload_far() -> void:
 		return  # the next timer tick
 	var t := Time.get_ticks_usec()
 	_unload_tile(far[0])
-	if _hitch_log:
+	if _hitch_log or FrameSteps.enabled:
 		_hitch("unload " + far[0], t)
 	_unload_pending = far.size() > 1
 	var store: TileStore = get_node("/root/WorldSync").store()

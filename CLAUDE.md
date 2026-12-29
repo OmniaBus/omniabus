@@ -321,6 +321,11 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (`OMNIABUS_START=line:r1147453/70224` = Linz Hbf, line 77); `SPOT_GLIDE=<m/s>` then moves the bus along the route
   (streaming hitches); `OMNIABUS_HITCH_LOG=1` prints main-thread streaming/collision steps over 20 ms. Water SSR only
   within 450/900 m (`water.gd` QUALITY `ssr_range`): one far SSR chunk in the frustum costs a screen + depth copy.
+- `tools/join_probe.sh` — stutter from tiles joining/leaving: glides the bus along a line (`JOIN_SPEED`, `JOIN_LEGS`
+  there and back, `JOIN_LEAVE=<n>` leaves to the menu during the n-th join), logs every frame split into node process /
+  flush (deferred, freeing) / draw / physics nodes / rest with the main-thread streaming steps in it (`FrameSteps`,
+  `JOIN_OUT=<csv>`), prints worst / p99 / frames >33 ms and memory per leg; `tools/join_report.py <csv>…` sums runs.
+  Run it on a fixed copy of the CDN (`tools/cdn_mirror.py <dir>`, then `OMNIABUS_WORLD_SOURCE=file://<dir>`): same tiles, offline.
 - `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 5 route positions (no VSync;
   `OMNIABUS_PERF_SPOTS=0.72,0.735` = other route fractions, 0.735 = spruce group).
 - `tools/perf_breakdown.sh` (`RENDERER=mobile` optional) — GPU cost per feature (shadows, MSAA,
