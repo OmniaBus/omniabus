@@ -25,7 +25,7 @@ var finished := false
 var alight_s := 1.5  # per passenger (BoardingRules)
 var board_s := 1.5
 var _flow: PassengerFlow
-var _batches := {}  # door -> {t, off, off_s, on, on_from, on_s}: people still to go
+var _batches := {}  # door -> {t, off, off_s, off_at, on, on_s, on_at}: people still to go, s per person, time of the next
 var _settle := 0.0
 var _known := {}  # doors that got their share
 var _walked := 0.0  # s since the first door opened: people are on their way
@@ -53,15 +53,15 @@ func update(dt: float, doors: Dictionary) -> void:
 	for door: int in _batches.keys():
 		if doors.has(door):
 			_step(door, dt)
-		else:
-			_batches.erase(door)  # it closed: whoever was not through yet queues again
 	if doors.is_empty():
 		_settle = SETTLE
 		_walked = 0.0
 		_known.clear()
+		_batches.clear()
 		return
 	_walked += dt
-	if not _known.is_empty() and not _known.has_all(doors.keys()):  # one more door
+	# One more door or one less: share out anew.
+	if not _known.is_empty() and not (_known.size() == doors.size() and _known.has_all(doors.keys())):
 		_batches.clear()
 		_known.clear()
 		_settle = SETTLE

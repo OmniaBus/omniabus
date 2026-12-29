@@ -102,6 +102,19 @@ func test_open_route_does_not_bind_the_way_back_to_the_way_out() -> void:
 	assert_near(m[2], 700.0, 0.1, "a stop the loaded tile lacks blocks nothing")
 
 
+func test_catalogue_distances_of_a_route_that_starts_later() -> void:
+	# The first stop is not in the tiles: the route starts 1.5 km into the line.
+	var t := _track([[0, 0], [0, -3000]], 0.0, "open")
+	var stops := [false, _p(0, -5), _p(0, -500), _p(0, -1000)]
+	var expected := PackedInt32Array([0, 1505, 2000, 2500])
+	assert_near(t.project_stops(stops, expected)[3], 1000.0, 0.1)
+	var back := _track([[0, 0], [0, -3000], [-6, -3000], [-6, 0]])
+	var m := back.project_stops([false, _p(-3, -5), _p(-3, -1000)], PackedInt32Array([0, 4005, 5000]))
+	assert_near(m[2], 1000.0, 0.1, "not the way back")
+	m = back.project_stops([_p(-3, -1000)], PackedInt32Array([5000]), [], 5.0, 4000.0)
+	assert_near(m[0], 1000.0, 0.1, "shift known from an earlier call")
+
+
 func test_loop_line_starts_at_its_start() -> void:
 	var t := _track([[0, 0], [0, -300], [300, -300], [300, 100], [0, 100], [0, 1]])
 	t.start_at(0.0)
@@ -236,6 +249,16 @@ func test_unbound_stops() -> void:
 	assert_eq(lost.states[1], S.APPROACH)
 	lost.bind(PackedFloat32Array([0.0, NAN, 400.0]), true)
 	assert_eq([lost.next, lost.states[1]], [2, S.UNAVAILABLE], "lost its place on the approach")
+	var back := _service([5.0, NAN, 2000.0])
+	back.update(5.0, 0.0, 0.0, RIGHT, RIGHT)
+	back.update(6.0, 0.0, 1.0, [], RIGHT)
+	assert_eq([back.next, back.first_open()], [2, 1])
+	back.bind(PackedFloat32Array([5.0, 2350.0, 2500.0]), false)
+	assert_eq([back.next, back.states[1]], [1, S.AHEAD], "the route grew to the stop skipped before")
+	back = _service([5.0, NAN, 2000.0], [false, false, false])
+	back.update(500.0, 0.0, 10.0, [], RIGHT)
+	back.bind(PackedFloat32Array([5.0, 400.0, 2000.0]), false)
+	assert_eq(back.next, 2, "but not to one behind the bus")
 	var none := StopService.new(2)
 	none.bind(PackedFloat32Array([NAN, NAN]), true)
 	assert_true(none.finished(), "a complete route without any stop")

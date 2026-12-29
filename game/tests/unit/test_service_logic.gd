@@ -149,6 +149,9 @@ func test_board_alight_and_carry_over() -> void:
 	f.carry_over(2, 3)
 	assert_eq([f.total, f.alighting(2), f.alighting(3)], [1, 0, 1], "missed the stop: off at the next one")
 	assert_false(f.alight(2))
+	f._aboard[4] = 3
+	f.carry_over(4, 5)
+	assert_eq(f.alighting(4), 3, "nowhere to go after the last stop")
 
 
 # --- Exchange --------------------------------------------------------------------------------
@@ -251,6 +254,36 @@ func test_exchange_door_opening_late_takes_its_share() -> void:
 		["off", 1, 0, 5], ["on", 1, 0, 5], ["off", 1, 1, 5], ["on", 1, 1, 5], ["done", 1]])
 	assert_near(t, 1.0 + 0.3 + 15.0, 0.2)
 	assert_eq([x.alighted, x.boarded], [10, 10])
+
+
+func test_exchange_shares_out_anew_when_a_door_closes() -> void:
+	var f := _flow()
+	f._waiting[1] = range(41).map(func(_k: int) -> int: return 2)
+	var x := PassengerExchange.new(f)
+	var three := {0: {"walk": 0.0, "boards": true}, 1: {"walk": 0.0, "boards": true}, 2: {"walk": 0.0, "boards": true}}
+	x.begin(1)
+	for k in 20:
+		x.update(0.05, three)
+	three.erase(1)
+	var t := 1.0 + _run(x, 60.0, three)
+	assert_eq(x.boarded, 41)
+	assert_near(t, 1.0 + 0.3 + 21 * 1.5, 0.3, "both open doors work to the end")
+
+
+func test_exchange_walk_starts_again_after_closing() -> void:
+	var f := _flow()
+	f._waiting[1] = [2]
+	var x := PassengerExchange.new(f)
+	var events := _log(x)
+	x.begin(1)
+	var door := {0: {"walk": 13.0, "boards": true}}
+	for k in 100:
+		x.update(0.05, door)
+	x.update(0.05, {})
+	for k in 8:
+		x.update(0.05, door)
+	assert_eq(events.size(), 2)
+	assert_near(events[1][4], events[0][4], 0.01, "all 10 s of it")
 
 
 func test_exchange_does_not_promise_taken_seats() -> void:

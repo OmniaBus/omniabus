@@ -116,43 +116,59 @@ func at(m: float) -> Dictionary:
 ## the smallest total distance that keeps the order wins, the earlier pass on a tie. `expected`: the
 ## catalogue's `stop_m` (or empty), which tells the passes apart. `poles`: where people wait, if
 ## known (Vector3 or null per stop): they wait on the right of the travel direction. `after`: only
-## places beyond it (−1 = from the first stop on).
+## places beyond it (−1 = from the first stop on). `shift`: `stop_m` minus the distance on this route
+## (which may start later than the line), known from a stop bound before; NAN = the first stop that
+## binds sets it.
 ##
 ## While the route is open its missing part may hold the right pass: nothing binds after a stop
 ## whose tile is not loaded, nor far short of its expected distance.
-func project_stops(positions: Array, expected := PackedInt32Array(), poles := [], after := -1.0) -> PackedFloat32Array:
+func project_stops(positions: Array, expected := PackedInt32Array(), poles := [], after := -1.0,
+		shift := NAN) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(positions.size())
 	out.fill(NAN)
 	if is_empty():
 		return out
-	# Chains of increasing distance: [cost, m of the last bound stop, chain up to there].
-	var chains: Array = [[0.0, after, []]]
+	# Chains of increasing distance: [cost, m of the last bound stop, chain up to there, shift].
+	var chains: Array = [[0.0, after, [], shift]]
 	for k in positions.size():
 		if positions[k] == null and open_end:
 			break
 		var next: Array = []
 		for c: Array in chains:
-			next.append([c[0] + UNBOUND_COST, c[1], c[2]])
+			next.append([c[0] + UNBOUND_COST, c[1], c[2], c[3]])
 		var cands: Array[Vector2] = []
 		if positions[k] is Vector3:
 			cands = _candidates(positions[k], after, k == 0 and after < 0.0)
+		var still_to_come := false
+		var bound_any := false
 		for cand in cands:
 			var cost := cand.y
-			if k < expected.size():
-				if open_end and cand.x < expected[k] * (1.0 - SHORT_SHARE) - SHORT:
-					continue
-				cost += absf(cand.x - expected[k]) * DETOUR
 			if k < poles.size() and poles[k] is Vector3:
 				var lane := at(cand.x)
 				if (poles[k] - lane.position).dot(lane.right) < 0.0:
 					cost += WRONG_SIDE
 			var best: Array = []
 			for c: Array in chains:
-				if c[1] < cand.x and (best.is_empty() or c[0] < best[0]):
-					best = c
+				if c[1] >= cand.x:
+					continue
+				var s: float = c[3]
+				var detour := 0.0
+				if k < expected.size():
+					if is_nan(s):
+						s = expected[k] - cand.x
+					var want := expected[k] - s
+					if open_end and cand.x < want * (1.0 - SHORT_SHARE) - SHORT:
+						still_to_come = true
+						continue
+					detour = absf(cand.x - want) * DETOUR
+				if best.is_empty() or c[0] + detour + cost < best[0]:
+					best = [c[0] + detour + cost, cand.x, c[2] + [Vector2(k, cand.x)], s]
 			if not best.is_empty():
-				next.append([best[0] + cost, cand.x, best[2] + [Vector2(k, cand.x)]])
+				next.append(best)
+				bound_any = true
+		if still_to_come and not bound_any:
+			break  # so is everything after it
 		# Of two chains the one that costs more and ends later can never win.
 		next.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
 		chains = []

@@ -39,6 +39,14 @@ func _init(stops: int) -> void:
 		states.append(State.AHEAD)
 
 
+## The first stop the run has not dealt with; everything from here on may still get another place.
+func first_open() -> int:
+	for i in range(count() - 1, -1, -1):
+		if states[i] in [State.SERVED, State.MISSED, State.PASSED]:
+			return i + 1
+	return 0
+
+
 func count() -> int:
 	return states.size()
 
@@ -60,8 +68,13 @@ func bind(m: PackedFloat32Array, complete: bool) -> void:
 		var gap := is_nan(m[i]) and (i < last_bound or complete)
 		if gap and i >= next and i != at_stop:
 			states[i] = State.UNAVAILABLE
-		elif not is_nan(m[i]) and states[i] == State.UNAVAILABLE and i >= next:
-			states[i] = State.AHEAD
+		elif not is_nan(m[i]) and states[i] == State.UNAVAILABLE and i >= first_open():
+			if i >= next:
+				states[i] = State.AHEAD
+			elif at_stop < 0 and not m[i] < _front:  # skipped too soon: the route now leads there
+				states[i] = State.AHEAD
+				next = i
+				next_changed.emit(i)
 	_skip_unavailable()
 
 
