@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/diesel_voice.h"
 #include "audio/vehicle_synth.h"
 
 #include "check.h"
@@ -228,9 +229,66 @@ void test_effects() {
 	check(render_effect("door_closed", RATE, 5) == render_effect("door_closed", RATE, 5), "effect: deterministic");
 }
 
+std::vector<float> diesel_steady(float rpm, float pedal, int gear, float fuel, bool adapted, float rate, float seconds) {
+	DieselVoice v;
+	DieselConfig c;
+	c.adapted = adapted;
+	v.configure(c, rate);
+	DieselParams p;
+	p.rpm = rpm;
+	p.pedal = pedal;
+	p.gear = gear;
+	p.fuel = fuel;
+	std::vector<float> out(static_cast<std::size_t>(seconds * rate));
+	for (std::size_t i = 0; i < out.size(); i += 256) {
+		v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(256, out.size() - i)));
+	}
+	return out;
+}
+
+void test_diesel_voice() {
+	const std::size_t settle = static_cast<std::size_t>(0.5f * RATE);
+	const auto idle = diesel_steady(600.0f, 0.0f, 1, 0.3f, false, RATE, 2.0f);
+	const auto full = diesel_steady(2000.0f, 1.0f, 3, 1.0f, false, RATE, 2.0f);
+	check(finite(idle) && finite(full), "diesel: finite output");
+	check(rms(full, settle) > 2.0 * rms(idle, settle), "diesel: full load louder than idle");
+	check(peak(full) <= 0.892f, "diesel: limiter ceiling -1 dBFS holds");
+	// Same character at 22.05 and 48 kHz: RMS within 1 dB (noise scaled by sqrt(rate)).
+	const auto lo = diesel_steady(1500.0f, 0.53f, 2, 0.5f, false, 22050.0f, 4.0f);
+	const auto hi = diesel_steady(1500.0f, 0.53f, 2, 0.5f, false, 48000.0f, 4.0f);
+	const double d = 20.0 * std::log10(rms(hi, 48000) / rms(lo, 22050));
+	check(std::abs(d) < 1.0, "diesel: level at 48 kHz within 1 dB of 22.05 kHz (" + std::to_string(d) + " dB)");
+	// Adapted: overrun at speed (no fuel) is quieter than the original, which sounds like idle.
+	const auto orig_over = diesel_steady(1600.0f, 0.0f, 4, 0.0f, false, RATE, 2.0f);
+	const auto adap_over = diesel_steady(1600.0f, 0.0f, 4, 0.0f, true, RATE, 2.0f);
+	check(rms(adap_over, settle) < 0.6 * rms(orig_over, settle), "diesel adapted: overrun quieter than the original");
+	// No clicks through gear changes, pedal steps and fuel cut.
+	DieselVoice v;
+	DieselConfig c;
+	c.adapted = true;
+	v.configure(c, RATE);
+	std::vector<float> out(static_cast<std::size_t>(8.0f * RATE));
+	DieselParams p;
+	for (std::size_t i = 0; i < out.size(); i += 480) {
+		const float t = static_cast<float>(i) / RATE;
+		p.pedal = t < 1.0f ? 0.0f : (t < 5.0f ? 1.0f : 0.0f);
+		p.fuel = p.pedal > 0.0f ? 1.0f : (t < 1.0f ? 0.3f : 0.0f);
+		p.gear = t < 1.0f ? 1 : 1 + static_cast<int>((t - 1.0f) / 1.3f) % 5;
+		p.rpm = t < 1.0f ? 600.0f : 900.0f + std::fmod((t - 1.0f) * 900.0f, 1200.0f);
+		p.compressor = t > 3.0f ? 1.0f : 0.0f;
+		v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(480, out.size() - i)));
+	}
+	check(finite(out), "diesel drive: finite");
+	const double cr = click_ratio(out);
+	check(cr < 16.0, "diesel drive: no clicks (worst " + std::to_string(cr) + "x local rms)");
+	check(diesel_steady(900.0f, 0.4f, 1, 0.4f, true, RATE, 0.5f) == diesel_steady(900.0f, 0.4f, 1, 0.4f, true, RATE, 0.5f),
+			"diesel: deterministic");
+}
+
 } // namespace
 
 void run_audio_tests() {
+	test_diesel_voice();
 	test_engine_levels_and_pitch();
 	test_engine_no_clicks();
 	test_engine_deterministic();

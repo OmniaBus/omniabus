@@ -94,6 +94,7 @@ double Powertrain::axle_torque(double throttle, double axle_omega) {
 	const double ratio = total_ratio();
 	engine_torque_ = engine_torque_at(throttle_, engine_omega_);
 	fuel_ = fuel_at(throttle_, engine_omega_);
+	pedal_ = engine_omega_ / RPM_TO_RAD > p_.engine.governor_rpm ? 0.0 : throttle_;
 
 	if (gear_ == 0) {
 		pump_torque_ = 0.0;

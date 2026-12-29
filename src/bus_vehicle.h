@@ -52,6 +52,7 @@ public:
 	bool is_lockup_engaged() const;
 	// Sound telemetry (cheap getters, no allocation; game/bus/bus_sound.gd reads them each tick).
 	double get_engine_load() const; // fuel 0 (overrun) .. 1 (full load)
+	double get_engine_pedal() const; // accelerator after limiter and governor cut, 0..1
 	double get_turbine_rpm() const; // gearbox input, signed
 	double get_axle_rpm() const; // driven axle, signed
 	double get_drive_torque() const; // |axle torque| relative to full engine torque in 1st, 0..1

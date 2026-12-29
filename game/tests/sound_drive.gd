@@ -147,7 +147,7 @@ func _record() -> void:
 	var s: Node = _bus.get("sound")
 	var comp := 1.0 if s and s.compressor_on else 0.0
 	var row := [_bus.get_engine_rpm(), _bus.get_engine_load(), 1.0, _bus.get_turbine_rpm(), _bus.get_axle_rpm(),
-		_bus.get_drive_torque(), _bus.get_converter_slip(), comp]
+		_bus.get_drive_torque(), _bus.get_converter_slip(), comp, _bus.get_gear(), _bus.get_engine_pedal()]
 	for x in row:
 		_engine.append(x)
 	for x in [absf(_bus.get_speed()), 0.0, _bus.get_tyre_slip(), 0.0]:
@@ -163,15 +163,23 @@ func _finish() -> void:
 		DirAccess.make_dir_recursive_absolute(_out)
 		var f := FileAccess.open(_out.path_join("telemetry.json"), FileAccess.WRITE)
 		f.store_string(JSON.stringify({"dt": DT, "cylinders": _voice_config().cylinders, "phases": _marks, "columns": ["t", "phase", "rpm", "load",
-			"running", "turbine_rpm", "axle_rpm", "drive_torque", "converter_slip", "compressor", "speed", "gear",
+			"running", "turbine_rpm", "axle_rpm", "drive_torque", "converter_slip", "compressor", "engine_gear", "pedal", "speed", "gear",
 			"brake", "kneel", "air_bar"], "rows": _log}))
 		f.close()
 		var block := int(RATE * DT)
-		for voice in ["engine", "road"]:
+		# stem_engine.wav = the model the game runs (OMNIABUS_ENGINE_MODEL); --all-engines adds one
+		# stem per model (stem_engine_<model>.wav) for comparisons.
+		var stems := {"stem_engine.wav": ["engine", BusSound.engine_model()], "stem_road.wav": ["road", ""]}
+		if OS.get_cmdline_user_args().has("--all-engines"):
+			for m in ["procedural", "diesel_original", "diesel"]:
+				stems["stem_engine_%s.wav" % m] = ["engine", m]
+		for file in stems:
+			var cfg := _voice_config()
+			cfg.model = stems[file][1]
 			var stream := VehicleSoundStream.new()
-			stream.configure(voice, _voice_config())
-			var samples := stream.render_offline(_engine if voice == "engine" else _road, block, RATE)
-			_write_wav(_out.path_join("stem_%s.wav" % voice), samples)
+			stream.configure(stems[file][0], cfg)
+			var samples := stream.render_offline(_engine if stems[file][0] == "engine" else _road, block, RATE)
+			_write_wav(_out.path_join(file), samples)
 		print("sound drive: %.1f s written to %s" % [_t, _out])
 	quit(0)
 

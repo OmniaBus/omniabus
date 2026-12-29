@@ -25,6 +25,28 @@ float num(const Dictionary &d, const char *key, float fallback) {
 	return fallback;
 }
 
+// Engine inputs from 10 floats (VehicleSoundShared::params order) into the chosen model.
+void render_engine(int model, omnia::audio::EngineVoice &engine, omnia::audio::DieselVoice &diesel, const float *q,
+		float *out, int frames) {
+	if (model == 0) {
+		const omnia::audio::EngineParams p{ q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7] };
+		engine.render(p, out, frames);
+		return;
+	}
+	omnia::audio::DieselParams p;
+	p.rpm = q[0];
+	p.fuel = q[1];
+	p.running = q[2];
+	p.turbine_rpm = q[3];
+	p.axle_rpm = q[4];
+	p.drive_torque = q[5];
+	p.converter_slip = q[6];
+	p.compressor = q[7];
+	p.gear = static_cast<int>(std::lround(q[8]));
+	p.pedal = q[9];
+	diesel.render(p, out, frames);
+}
+
 float mix_rate() {
 	AudioServer *server = AudioServer::get_singleton();
 	const float r = server ? server->get_mix_rate() : 0.0f;
@@ -40,6 +62,7 @@ void VehicleSoundStream::_bind_methods() {
 								 "converter_slip", "compressor"),
 			&VehicleSoundStream::set_engine);
 	ClassDB::bind_method(D_METHOD("set_road", "speed", "wet", "slip", "wind"), &VehicleSoundStream::set_road);
+	ClassDB::bind_method(D_METHOD("set_engine_drive", "gear", "pedal"), &VehicleSoundStream::set_engine_drive);
 	ClassDB::bind_method(D_METHOD("render_offline", "params", "block_frames", "mix_rate"),
 			&VehicleSoundStream::render_offline);
 	ClassDB::bind_static_method("VehicleSoundStream", D_METHOD("render_effect", "name", "seed", "mix_rate"),
@@ -63,6 +86,19 @@ void VehicleSoundStream::configure(const String &p_voice, const Dictionary &p_co
 	e.turbo_gain = std::clamp(num(p_config, "turbo_gain", 1.0f), 0.0f, 4.0f);
 	e.drivetrain_gain = std::clamp(num(p_config, "drivetrain_gain", 1.0f), 0.0f, 4.0f);
 	e.seed = static_cast<uint32_t>(num(p_config, "seed", 1.0f));
+	const String model = p_config.get("model", "procedural");
+	s->engine_model = model == "diesel_original" ? 1 : (model == "diesel" ? 2 : 0);
+	omnia::audio::DieselConfig &d = s->diesel;
+	d.adapted = s->engine_model == 2;
+	d.cylinders = e.cylinders;
+	d.idle_rpm = e.idle_rpm;
+	d.max_rpm = e.max_rpm;
+	if (d.adapted) { // the original tuning keeps its own levels; the adaptation honours [sound]
+		d.gain = e.engine_gain;
+		d.turbo_volume = e.turbo_gain;
+		d.drivetrain_gain = e.drivetrain_gain;
+	}
+	d.seed = e.seed;
 	omnia::audio::RoadConfig &r = s->road;
 	r.tyre_gain = std::clamp(num(p_config, "tyre_gain", 1.0f), 0.0f, 4.0f);
 	r.wind_gain = std::clamp(num(p_config, "wind_gain", 1.0f), 0.0f, 4.0f);
@@ -84,6 +120,11 @@ void VehicleSoundStream::set_engine(double p_rpm, double p_load, double p_runnin
 	for (int i = 0; i < 8; ++i) {
 		shared_->params[i].store(std::isfinite(v[i]) ? static_cast<float>(v[i]) : 0.0f, std::memory_order_relaxed);
 	}
+}
+
+void VehicleSoundStream::set_engine_drive(int64_t p_gear, double p_pedal) {
+	shared_->params[8].store(static_cast<float>(std::clamp<int64_t>(p_gear, -16, 16)), std::memory_order_relaxed);
+	shared_->params[9].store(std::isfinite(p_pedal) ? static_cast<float>(p_pedal) : 0.0f, std::memory_order_relaxed);
 }
 
 void VehicleSoundStream::set_road(double p_speed, double p_wet, double p_slip, double p_wind) {
@@ -148,7 +189,7 @@ PackedFloat32Array VehicleSoundStream::render_offline(const PackedFloat32Array &
 	PackedFloat32Array out;
 	const float rate = static_cast<float>(std::clamp<int64_t>(p_mix_rate, 8000, 192000));
 	const int block = static_cast<int>(std::clamp<int64_t>(p_block_frames, 1, 1 << 20));
-	const int stride = shared_->voice == 1 ? 4 : 8;
+	const int stride = shared_->voice == 1 ? 4 : VehicleSoundShared::ENGINE_PARAMS;
 	const int64_t blocks = p_params.size() / stride;
 	if (blocks <= 0 || blocks * block > (int64_t(1) << 28)) {
 		return out;
@@ -165,12 +206,12 @@ PackedFloat32Array VehicleSoundStream::render_offline(const PackedFloat32Array &
 			v.render(p, w + b * block, block);
 		}
 	} else {
-		omnia::audio::EngineVoice v;
-		v.configure(shared_->engine, rate);
+		auto engine = std::make_unique<omnia::audio::EngineVoice>();
+		auto diesel = std::make_unique<omnia::audio::DieselVoice>();
+		engine->configure(shared_->engine, rate);
+		diesel->configure(shared_->diesel, rate);
 		for (int64_t b = 0; b < blocks; ++b) {
-			const float *q = in + b * stride;
-			const omnia::audio::EngineParams p{ q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7] };
-			v.render(p, w + b * block, block);
+			render_engine(shared_->engine_model, *engine, *diesel, in + b * stride, w + b * block, block);
 		}
 	}
 	return out;
@@ -182,6 +223,7 @@ void VehicleSoundPlayback::setup(const std::shared_ptr<VehicleSoundShared> &p_sh
 		road_.configure(shared_->road, p_rate);
 	} else {
 		engine_.configure(shared_->engine, p_rate);
+		diesel_.configure(shared_->diesel, p_rate);
 	}
 }
 
@@ -202,8 +244,11 @@ int32_t VehicleSoundPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 			const omnia::audio::RoadParams p{ get(0), get(1), get(2), get(3) };
 			road_.render(p, buf_, n);
 		} else {
-			const omnia::audio::EngineParams p{ get(0), get(1), get(2), get(3), get(4), get(5), get(6), get(7) };
-			engine_.render(p, buf_, n);
+			float q[VehicleSoundShared::ENGINE_PARAMS];
+			for (int k = 0; k < VehicleSoundShared::ENGINE_PARAMS; ++k) {
+				q[k] = get(k);
+			}
+			render_engine(shared_->engine_model, engine_, diesel_, q, buf_, n);
 		}
 		for (int i = 0; i < n; ++i) {
 			p_buffer[done + i].left = buf_[i];

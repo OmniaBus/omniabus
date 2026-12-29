@@ -168,7 +168,7 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 	var params := PackedFloat32Array()
 	for state in [[engine.idle_rpm, 0.3], [engine.governor_rpm, 1.0], [engine.governor_rpm, 0.0]]:
 		for i in 60:  # 0.5 s per state at 120 Hz
-			params.append_array([state[0], state[1], 1.0, state[0], state[0] / 6.0, state[1], 0.0, 1.0])
+			params.append_array([state[0], state[1], 1.0, state[0], state[0] / 6.0, state[1], 0.0, 1.0, 1, state[1]])
 	var out := stream.render_offline(params, 200, 24000)
 	var peak := 0.0
 	for x in out:

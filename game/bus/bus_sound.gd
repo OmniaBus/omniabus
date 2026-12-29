@@ -93,7 +93,7 @@ func setup(bus: Node3D) -> void:
 	engine_stream.configure("engine", { "cylinders": cfg.get("cylinders", 6),
 		"idle_rpm": sim.get("idle_rpm", 600.0), "max_rpm": sim.get("governor_rpm", 2300.0),
 		"engine_gain": cfg.get("engine_volume", 1.0), "turbo_gain": cfg.get("turbo", 1.0),
-		"drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "seed": 1 })
+		"drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "seed": 1, "model": engine_model() })
 	_engine = _player("Engine", engine_pos, AudioMix.ENGINE, 14.0, 6.0)
 	_engine.stream = engine_stream
 	road_stream = VehicleSoundStream.new()
@@ -160,6 +160,13 @@ func setup(bus: Node3D) -> void:
 	_road.play()
 
 
+## Engine sound model: "procedural" (default), "diesel_original" (the maintainer's diesel synth,
+## original tuning) or "diesel" (that synth adapted to the bus); OMNIABUS_ENGINE_MODEL picks one.
+static func engine_model() -> String:
+	var m := OS.get_environment("OMNIABUS_ENGINE_MODEL")
+	return m if m in ["procedural", "diesel_original", "diesel"] else "procedural"
+
+
 ## Effect `name` (VehicleSoundStream.render_effect), rendered once per run and shared.
 static func effect(name: String) -> AudioStreamWAV:
 	if not _effects.has(name):
@@ -181,6 +188,7 @@ func tick(delta: float) -> void:
 	_update_air(delta, rpm)
 	engine_stream.set_engine(rpm, bus.get_engine_load(), 1.0, bus.get_turbine_rpm(), bus.get_axle_rpm(),
 			bus.get_drive_torque(), bus.get_converter_slip(), 1.0 if compressor_on else 0.0)
+	engine_stream.set_engine_drive(bus.get_gear(), bus.get_engine_pedal())
 	var wet := 0.0
 	var wind := 0.0
 	if _weather:

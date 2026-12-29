@@ -170,18 +170,21 @@ def report(folder: Path):
 			start = tele["phases"][i][0]
 			lines.append(f"| {phase} | {start:.1f} | " + " | ".join(
 					f"{per_phase[n][i][1]:.1f}" if i < len(per_phase[n]) else "" for n in names) + " |")
-	if tele and (folder / "stem_engine.wav").exists():
-		lines += ["", "## Engine pitch against the rpm", ""] + engine_pitch(folder, tele)
+	stems = sorted(folder.glob("stem_engine*.wav"))
+	if tele and stems:
+		lines += ["", "## Engine pitch against the rpm", ""]
+		for stem in stems:
+			lines += engine_pitch(folder, tele, stem.name)
 	(folder / "report.md").write_text("\n".join(lines) + "\n")
 	print("\n".join(lines))
 
 
-def engine_pitch(folder: Path, tele) -> list[str]:
+def engine_pitch(folder: Path, tele, name: str) -> list[str]:
 	import matplotlib
 	matplotlib.use("Agg")
 	import matplotlib.pyplot as plt
 	from scipy.signal import spectrogram
-	rate, x = read_wav(folder / "stem_engine.wav")
+	rate, x = read_wav(folder / name)
 	mono = x.mean(axis=1)
 	cols = tele["columns"]
 	rows = np.array([[r[i] for i in range(len(cols)) if i != 1] for r in tele["rows"]], dtype=float)
@@ -215,7 +218,7 @@ def engine_pitch(folder: Path, tele) -> list[str]:
 	ax[0].set_ylabel("Hz")
 	ax[0].set_ylim(0, 2000)
 	ax[0].legend(loc="upper right")
-	ax[0].set_title("stem_engine.wav")
+	ax[0].set_title(name)
 	ax[1].plot(t, rpm, "k-", lw=0.8)
 	ax[1].set_ylabel("rpm")
 	ax[2].plot(t, rows[:, names.index("load")], "r-", lw=0.8, label="load (fuel)")
@@ -223,15 +226,16 @@ def engine_pitch(folder: Path, tele) -> list[str]:
 	ax[2].plot(t, rows[:, names.index("compressor")], "g-", lw=0.8, label="compressor")
 	ax[2].legend(loc="upper right")
 	ax[2].set_xlabel("s")
-	for start, name in tele["phases"]:
+	for start, phase in tele["phases"]:
 		for a in ax:
 			a.axvline(start, color="w" if a is ax[0] else "0.7", lw=0.5)
-		ax[1].text(start, ax[1].get_ylim()[1], name, fontsize=7, rotation=90, va="top")
+		ax[1].text(start, ax[1].get_ylim()[1], phase, fontsize=7, rotation=90, va="top")
 	fig.tight_layout()
-	fig.savefig(folder / "spectrogram_engine.png", dpi=90)
+	png = "spectrogram_" + name.removeprefix("stem_").removesuffix(".wav") + ".png"
+	fig.savefig(folder / png, dpi=90)
 	plt.close(fig)
-	return [f"Strongest 20-400 Hz peak at the firing frequency (or 0.5/2/3/4x) in {hits} of {total} "
-			f"spectrogram columns ({100 * hits / max(total, 1):.0f} %). Picture: spectrogram_engine.png."]
+	return [f"- {name}: strongest 20-400 Hz peak at the firing frequency (or 0.5/2/3/4x) in {hits} of {total} "
+			f"spectrogram columns ({100 * hits / max(total, 1):.0f} %). Picture: {png}."]
 
 
 def main(argv):

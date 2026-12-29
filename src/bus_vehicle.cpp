@@ -42,6 +42,7 @@ void BusVehicle::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_gear"), &BusVehicle::get_gear);
 	ClassDB::bind_method(D_METHOD("is_lockup_engaged"), &BusVehicle::is_lockup_engaged);
 	ClassDB::bind_method(D_METHOD("get_engine_load"), &BusVehicle::get_engine_load);
+	ClassDB::bind_method(D_METHOD("get_engine_pedal"), &BusVehicle::get_engine_pedal);
 	ClassDB::bind_method(D_METHOD("get_turbine_rpm"), &BusVehicle::get_turbine_rpm);
 	ClassDB::bind_method(D_METHOD("get_axle_rpm"), &BusVehicle::get_axle_rpm);
 	ClassDB::bind_method(D_METHOD("get_drive_torque"), &BusVehicle::get_drive_torque);
@@ -114,6 +115,10 @@ bool BusVehicle::is_lockup_engaged() const {
 
 double BusVehicle::get_engine_load() const {
 	return sim_.powertrain().fuel();
+}
+
+double BusVehicle::get_engine_pedal() const {
+	return sim_.powertrain().pedal();
 }
 
 namespace {
