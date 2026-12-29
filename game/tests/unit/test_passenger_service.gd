@@ -487,6 +487,38 @@ func test_pole_and_side_from_a_later_tile() -> void:
 	assert_eq(service.stops.sides[2], "left", "nothing new was loaded: not even looked at")
 
 
+func test_tile_that_joins_again() -> void:
+	_start(3, PackedInt32Array())
+	_tile_joins()
+	_wait(0.05)
+	var again: Array = world.joined.duplicate()
+	world.joined.clear()
+	world.route_changed.emit()
+	_wait(0.05)
+	world.poles[102] = [Vector3(LANE + 3.0, 0.0, -610.0)]
+	world.joined = again
+	world.route_changed.emit()
+	_wait(0.05)
+	assert_near(service.stops.pole_m[2], 610.0, 0.1)
+
+
+func test_stop_request_when_the_line_ends_at_the_next_stop() -> void:
+	_start(3, PackedInt32Array())
+	service.flow._aboard[2] = 5
+	service.flow.total = 5
+	_drive(0, 100.0)
+	assert_eq(service.next_stop, 1)
+	world.region.found[2] = -1
+	service._bound[2] = NAN
+	world.missing = [service._tile_of(2)]
+	_wait(0.05)
+	assert_eq(service.alighting_at(1), 5)
+	bus.log.clear()
+	_drive(1)
+	assert_eq(bus.log.count(["stop"]), 1)
+	assert_eq(events.count(["missed", 1]), 0)
+
+
 func test_only_the_stops_own_pole_counts() -> void:
 	_start()
 	world.poles = {100: [Vector3(6.5, 0.0, -46.0)],  # 26 m away

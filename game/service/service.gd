@@ -59,8 +59,8 @@ var _bound := PackedFloat32Array()
 var _missing := []  # tiles that could not be had at the last binding
 var _start_m := NAN  # route metres of the stop the bus was placed at
 var _in_zone := false
-var _bound_to := []  # [route points, end, missing tiles] the stops were last placed on
-var _seen_tiles := {}  # tile id -> true: loaded at some binding so far
+var _bound_to := []  # [route points, end] the stops were last placed on
+var _joined := []  # tiles that were there at the last check
 var _exchange: PassengerExchange
 var _request := StopRequest.new()
 var _rng := RandomNumberGenerator.new()
@@ -448,13 +448,14 @@ func _bind_stops() -> void:
 	var first := track.is_empty()
 	# Tiles that left, or came without a longer route, change nothing: skip the search (long lines: ms).
 	var tiles: Array = _world.joined_tiles()
-	_missing = _world.missing.duplicate()
-	var ends := [route.points.size(), str(route.get("end", "end")), _missing]
-	if not first and ends == _bound_to and tiles.all(func(id: String) -> bool: return _seen_tiles.has(id)):
+	var ends := [route.points.size(), str(route.get("end", "end"))]
+	var nothing_new := not first and ends == _bound_to and tiles.all(func(id: String) -> bool: return id in _joined)
+	_joined = tiles.duplicate()
+	if nothing_new:
+		if _world.missing != _missing:
+			_apply_places()
 		return
 	_bound_to = ends
-	for id: String in tiles:
-		_seen_tiles[id] = true
 	track.set_route(route)
 	var links: Dictionary = route.get("stop_links", {})
 	var found: Array = _world.region.variant_stop_indices(_world.anchor, _world.tile.stops)
@@ -500,10 +501,22 @@ func _bind_stops() -> void:
 			_locate(i, _world.tile.stops[found[i]], links, i in moved)
 	if first and not is_nan(_bound[stops.start_stop]):
 		track.start_at(_bound[stops.start_stop])
-	# A stop still without a place is missing in the data only once its tile is there (or cannot be had).
-	stops.bind(_bound, str(route.get("end", "end")) == "end" and range(from, _bound.size()).all(
+	_apply_places()
+
+
+## Tells StopService the places. A stop still without one is missing in the data only once its tile
+## is there (or cannot be had).
+func _apply_places() -> void:
+	_missing = _world.missing.duplicate()
+	var wanted := flow != null and flow.alighting(next_stop) > 0 if next_stop < stop_count() else false
+	var heading_for := next_stop
+	stops.bind(_bound, _bound_to[1] == "end" and range(stops.first_open(), _bound.size()).all(
 		func(i: int) -> bool: return not is_nan(_bound[i]) or _tile_loaded(i) or _tile_of(i) in _world.missing))
 	_end_at_last_stop()
+	# The line ends at the stop the bus is heading for: now somebody wants to get off there.
+	if at_stop < 0 and next_stop == heading_for and not wanted and flow != null and next_stop < stop_count() \
+			and flow.alighting(next_stop) > 0:
+		_request.arm(true, _rng.randf())
 
 
 ## Whether the tile stop `i` lies in (by the catalogue's position) is loaded.
