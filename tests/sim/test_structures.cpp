@@ -252,6 +252,225 @@ double collision_height(const Built &b, double x, double z, double below = 1e9) 
 	return best;
 }
 
+// Highest drawn concrete face above (x, z) with its y above `floor`, or -inf.
+double drawn_roof(const Built &b, double x, double z, double floor = 0.5) {
+	double best = -std::numeric_limits<double>::infinity();
+	for (const MeshPart &m : b.meshes) {
+		for (size_t t = 0; m.material == M_CONCRETE && t < m.indices.size(); t += 3) {
+			double p[3][3];
+			for (int k = 0; k < 3; ++k) {
+				const float *v = &m.positions[m.indices[t + k] * 3];
+				p[k][0] = v[0] + m.centre_x;
+				p[k][1] = v[1];
+				p[k][2] = v[2] + m.centre_z;
+			}
+			const double det = (p[1][2] - p[2][2]) * (p[0][0] - p[2][0]) + (p[2][0] - p[1][0]) * (p[0][2] - p[2][2]);
+			if (std::fabs(det) < 1e-9) {
+				continue;
+			}
+			const double l0 = ((p[1][2] - p[2][2]) * (x - p[2][0]) + (p[2][0] - p[1][0]) * (z - p[2][2])) / det;
+			const double l1 = ((p[2][2] - p[0][2]) * (x - p[2][0]) + (p[0][0] - p[2][0]) * (z - p[2][2])) / det;
+			const double l2 = 1.0 - l0 - l1;
+			const double y = l0 * p[0][1] + l1 * p[1][1] + l2 * p[2][1];
+			if (l0 >= -1e-6 && l1 >= -1e-6 && l2 >= -1e-6 && y > floor) {
+				best = std::max(best, y);
+			}
+		}
+	}
+	return best;
+}
+
+// Whether a vertical concrete face at x = `x` (a tube's outer wall) covers (y, z).
+bool drawn_wall(const Built &b, double x, double y, double z) {
+	for (const MeshPart &m : b.meshes) {
+		for (size_t t = 0; m.material == M_CONCRETE && t < m.indices.size(); t += 3) {
+			double p[3][2];
+			bool on = true;
+			for (int k = 0; k < 3; ++k) {
+				const float *v = &m.positions[m.indices[t + k] * 3];
+				on = on && std::fabs(v[0] + m.centre_x - x) < 1e-3;
+				p[k][0] = v[1];
+				p[k][1] = v[2] + m.centre_z;
+			}
+			const double det = (p[1][1] - p[2][1]) * (p[0][0] - p[2][0]) + (p[2][0] - p[1][0]) * (p[0][1] - p[2][1]);
+			if (!on || std::fabs(det) < 1e-9) {
+				continue;
+			}
+			const double l0 = ((p[1][1] - p[2][1]) * (y - p[2][0]) + (p[2][0] - p[1][0]) * (z - p[2][1])) / det;
+			const double l1 = ((p[2][1] - p[0][1]) * (y - p[2][0]) + (p[0][0] - p[2][0]) * (z - p[2][1])) / det;
+			if (l0 >= -1e-6 && l1 >= -1e-6 && l0 + l1 <= 1.0 + 1e-6) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// The outer roof and walls of a tube are drawn only where the full-detail ground leaves them bare
+// (coarser ground LODs cut below a buried roof edge: it would stick out of the meadow).
+void test_buried_tubes() {
+	std::printf("structures: buried tubes\n");
+	// A 120 m box tube along z at x = 100: roof y = 6.45, outer walls at x = 95 and 105.
+	Structures s;
+	Tunnel t = sample().tunnels[0];
+	t.shape = BOX;
+	t.flags = START_OPEN | END_OPEN;
+	s.tunnels.push_back(t);
+	const double roof = 6.45;
+	auto ground = [](auto height) {
+		omnia::terrain::Heightfield hf;
+		hf.width = hf.depth = 126;
+		hf.spacing = 1.6;
+		hf.min_x = 0.0;
+		hf.min_z = -100.0;
+		for (int r = 0; r < hf.depth; ++r) {
+			for (int c = 0; c < hf.width; ++c) {
+				hf.h.push_back(float(height(hf.min_x + c * hf.spacing, hf.min_z + r * hf.spacing)));
+			}
+		}
+		return hf;
+	};
+	auto same_meshes = [](const Built &a, const Built &b) {
+		bool same = a.meshes.size() == b.meshes.size();
+		for (size_t i = 0; same && i < a.meshes.size(); ++i) {
+			same = a.meshes[i].positions == b.meshes[i].positions && a.meshes[i].indices == b.meshes[i].indices;
+		}
+		return same;
+	};
+	const Built bare = build(s);
+	check_near(drawn_roof(bare, 100.0, 0.0), roof, 1e-3, "without a ground the roof is drawn");
+	check(drawn_wall(bare, 95.0, 3.0, 0.0) && drawn_wall(bare, 105.0, 3.0, 0.0), "without a ground the walls are drawn");
+	std::string why;
+
+	const auto hill = ground([](double, double) { return 8.0; });
+	const Built buried = build(s, BuildParams(), &hill);
+	bool any = false;
+	for (double z = -59.5; z < 60.0; z += 1.0) {
+		for (double x = 95.1; x < 105.0; x += 0.7) {
+			any = any || std::isfinite(drawn_roof(buried, x, z));
+		}
+		any = any || drawn_wall(buried, 95.0, 3.0, z) || drawn_wall(buried, 105.0, 3.0, z);
+	}
+	check(!any, "a buried tube has no outer roof or walls");
+	size_t lining = 0, lining_bare = 0;
+	for (const MeshPart &m : buried.meshes) {
+		lining += m.material == M_LINING ? m.indices.size() : 0;
+	}
+	for (const MeshPart &m : bare.meshes) {
+		lining_bare += m.material == M_LINING ? m.indices.size() : 0;
+	}
+	check(lining == lining_bare && lining > 0, "the lining of a buried tube stays");
+	bool same = buried.collision.size() == bare.collision.size() && buried.cover.size() == bare.cover.size() &&
+			buried.lamps.size() == bare.lamps.size();
+	for (size_t i = 0; same && i < bare.collision.size(); ++i) {
+		same = buried.collision[i].faces == bare.collision[i].faces;
+	}
+	check(same, "collision, cover and lamps do not depend on the ground");
+
+	const auto low = ground([](double, double) { return 3.0; });
+	check(same_meshes(build(s, BuildParams(), &low), bare), "an exposed tube is drawn unchanged (walls down to their foot)");
+	const auto flush = ground([&](double, double) { return roof; });
+	check(same_meshes(build(s, BuildParams(), &flush), bare), "ground level with the roof does not cover it");
+
+	// Rolling ground: every bare spot of roof and wall edge stays covered by a face, most of the
+	// buried part goes, and below a bare roof edge the wall reaches down to its foot.
+	const auto rolling = ground([](double x, double z) { return 6.4 + 1.5 * std::sin(x * 0.45) + 1.5 * std::sin(z * 0.17); });
+	const Built mixed = build(s, BuildParams(), &rolling);
+	int missing = 0, buried_drawn = 0, buried_all = 0;
+	for (double z = -59.9; z < 60.0; z += 0.37) {
+		for (double x = 95.05; x < 105.0; x += 0.31) {
+			const bool drawn = std::fabs(drawn_roof(mixed, x, z) - roof) < 1e-3;
+			const double g = rolling.sample(x, z);
+			missing += g < roof && !drawn;
+			buried_all += g > roof + 0.8;
+			buried_drawn += g > roof + 0.8 && drawn;
+		}
+		for (double x : { 95.0, 105.0 }) {
+			if (rolling.sample(x, z) < roof) {
+				missing += !drawn_wall(mixed, x, 6.3, z) || !drawn_wall(mixed, x, 0.0, z);
+			}
+		}
+	}
+	check(missing == 0, "no gap in the bare part of a partly buried tube (" + std::to_string(missing) + ")");
+	check(buried_all > 1000 && buried_drawn * 20 < buried_all, "the buried part of it is left out (" +
+			std::to_string(buried_drawn) + " of " + std::to_string(buried_all) + " spots drawn)");
+	check(meshes_sane(mixed, why), "partly buried tube: triangles sane " + why);
+
+	// The ground is not drawn inside a terrain hole (portals): the tube stays there.
+	Structures holed = s;
+	Hole h;
+	h.xz = { 92, 40, 108, 40, 108, 70, 92, 70 };
+	holed.holes.push_back(h);
+	const Built bh = build(holed, BuildParams(), &hill);
+	check(std::isfinite(drawn_roof(bh, 100.0, 40.5)) && std::isfinite(drawn_roof(bh, 100.0, 59.0)) &&
+			drawn_wall(bh, 95.0, 3.0, 50.0), "the tube stays drawn inside a terrain hole");
+	check(!std::isfinite(drawn_roof(bh, 100.0, 30.0)), "and is left out beyond it");
+
+	// The cover map tells where the outside is left out (negative clear height), for the shaders.
+	const std::vector<float> map = rasterize_cover(bh.cover, 64.0, -64.0, 1.0, 128, -1e4f);
+	auto clear = [&](double x, double z) { return map[(size_t(z + 64.0) * 128 + size_t(x - 64.0)) * 4 + 3]; };
+	check(clear(100.5, 0.5) == -6.0f && clear(100.5, 30.5) == -6.0f, "cover map: outside left out");
+	check(clear(100.5, 50.5) == 6.0f && clear(100.5, 59.5) == 6.0f, "cover map: outside drawn in the terrain hole");
+	std::vector<CoverQuad> crossing(2, bh.cover[0]);
+	crossing[0].xz = crossing[1].xz = { 0, 0, 4, 0, 4, 4, 0, 4 };
+	crossing[0].buried = false;
+	crossing[1].buried = true;
+	for (int order = 0; order < 2; ++order) {
+		check(rasterize_cover(crossing, 0.0, 0.0, 1.0, 4, -1e4f)[3] == 6.0f, "where tubes cross, a drawn outside counts");
+		std::swap(crossing[0], crossing[1]);
+	}
+
+	// Beyond the heightfield nothing is known to be covered.
+	Structures far = s;
+	for (auto &p : far.tunnels[0].points) {
+		p[0] += 1000.0f;
+	}
+	check(same_meshes(build(far, BuildParams(), &hill), build(far)), "beyond the heightfield the tube stays drawn");
+
+	// A vault whose crown is bare keeps its sides: seen from the side it must not be open.
+	Structures vault = s;
+	vault.tunnels[0].shape = ARCHED;
+	const auto shoulder = ground([](double, double) { return 5.8; });
+	check(same_meshes(build(vault, BuildParams(), &shoulder), build(vault)), "a vault with a bare crown keeps its sides");
+	const Built bv = build(vault, BuildParams(), &hill);
+	check(!std::isfinite(drawn_roof(bv, 100.0, 0.0)) && !drawn_wall(bv, 95.0, 1.0, 0.0), "a buried vault is left out");
+}
+
+// Hostile input: endless buried tubes must not cost endless ground look-ups.
+void test_buried_budget() {
+	Structures s;
+	omnia::terrain::Heightfield hf;
+	hf.width = hf.depth = 1025;
+	hf.spacing = 90.0;
+	hf.min_x = hf.min_z = -46000.0;
+	hf.h.assign(1025 * 1025, 100.0f);
+	for (int i = 0; i < 3000; ++i) {
+		Tunnel t;
+		t.flags = START_OPEN | END_OPEN | UNLIT;
+		t.width = 60.0f;
+		t.height = 6.0f;
+		t.points = { { -45000.0f, 0.0f, float(i) }, { 45000.0f, 0.0f, float(i) } };
+		s.tunnels.push_back(t);
+	}
+	Hole h;
+	for (int k = 0; k < 4096; ++k) {
+		const double a = 2.0 * M_PI * k / 4096.0;
+		h.xz.push_back(float(45900.0 * std::cos(a)));
+		h.xz.push_back(float(45900.0 * std::sin(a)));
+	}
+	s.holes.assign(16, h);
+	hf.spacing = 0.09; // absurdly fine
+	hf.min_x = hf.min_z = -46.0;
+	const auto t0 = std::chrono::steady_clock::now();
+	const Built b = build(s, BuildParams(), &hf);
+	hf.spacing = 90.0;
+	hf.min_x = hf.min_z = -46000.0;
+	const Built c = build(s, BuildParams(), &hf);
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	check(ms < 20000.0 && b.triangles > 0 && c.triangles > 0, "3000 buried tubes of 90 km below 16 huge holes: " +
+			std::to_string(int(ms)) + " ms");
+}
+
 void test_build() {
 	std::printf("structures: mesher\n");
 	const Structures s = sample();
@@ -583,5 +802,7 @@ void run_structures_tests() {
 	test_budget();
 	test_round_trip();
 	test_build();
+	test_buried_tubes();
+	test_buried_budget();
 	test_cover_and_holes();
 }

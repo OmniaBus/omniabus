@@ -145,6 +145,7 @@ struct CoverQuad {
 	bool tunnel;
 	float light;
 	float height;
+	bool buried = false; // tunnels: part of the outer roof or walls is left out here (build(), ground)
 };
 
 // A tunnel lamp: position below the ceiling (tile frame) and the tunnel direction there.
@@ -174,6 +175,8 @@ struct BuildParams {
 // neighbours are dropped). Items are assigned to the chunk of their first point (supports: of their position).
 // `ground` (the tile's heightfield, may be null): portal facades reach up to the terrain above
 // them, so no gap opens between a facade and the hill behind its terrain hole.
+// A tube's outer roof and walls are left out where that ground hides them (its coarser render
+// LODs cut below a buried roof edge); collision, cover, lamps and lining do not depend on it.
 Built build(const Structures &s, const BuildParams &params = BuildParams(),
 		const omnia::terrain::Heightfield *ground = nullptr);
 
@@ -193,7 +196,7 @@ bool inside(const std::vector<float> &xz, double x, double z);
 // Rasterises cover quads into a `size` x `size` grid of `cell` m cells starting at (x0, z0)
 // (row 0 at z0, the smallest z): 4 floats per cell — the highest cover underside y (or
 // `none_y` if uncovered), 1 if a tunnel covers the cell, the tunnel lamp light there and the
-// tunnel's clear height.
+// tunnel's clear height, negative where every tunnel there is `buried`.
 std::vector<float> rasterize_cover(const std::vector<CoverQuad> &quads, double x0, double z0, double cell, int size,
 		float none_y);
 

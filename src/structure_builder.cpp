@@ -139,7 +139,7 @@ Array StructureBuilder::build(const PackedFloat32Array &heights, const Dictionar
 		o[8] = q.y;
 		o[9] = q.tunnel ? 1.0f : 0.0f;
 		o[10] = q.light;
-		o[11] = q.height;
+		o[11] = q.buried ? -q.height : q.height;
 	}
 	lamps.resize(int64_t(built.lamps.size() * 5));
 	float *lv = lamps.ptrw();
@@ -213,7 +213,8 @@ PackedFloat32Array StructureBuilder::rasterize_cover(const PackedFloat32Array &q
 		c.y = q[i + 8];
 		c.tunnel = q[i + 9] > 0.5f;
 		c.light = q[i + 10];
-		c.height = q[i + 11];
+		c.height = std::fabs(q[i + 11]);
+		c.buried = q[i + 11] < 0.0f;
 		qs.push_back(c);
 	}
 	const std::vector<float> r = os::rasterize_cover(qs, x0, z0, cell, int(size), float(none_y));

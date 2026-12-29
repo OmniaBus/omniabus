@@ -224,6 +224,9 @@ void fragment() {
 	// road mask leaves covered places out, so roads there skip the edge effects.
 	vec4 covered = cover_at(world_pos);
 	float under = under_cover(world_pos, covered);
+	if (under * covered.g > 0.5 && seen_through_skin(world_pos, CAMERA_POSITION_WORLD, covered)) {
+		under = 0.0;  // coarse ground above a buried tube
+	}
 	// Footprint of the pixel in road-mask levels: the edge bands fade out by level 4.5 (below).
 	float mask_lod = log2(max(length(p_dx), length(p_dy)) / road_mask_texel);
 	if (l_edge != 0 && road_mask_rect.z > 0.0 && !(l_edge == 2 && under > 0.5) && mask_lod < 4.5) {

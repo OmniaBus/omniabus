@@ -199,7 +199,7 @@ func cover_world() -> PackedFloat32Array:
 
 
 ## Cover quads (COVER_FLOATS each: x, z of four corners, underside y, tunnel, light, tunnel
-## height) moved by `xf`.
+## height, negative where the ground buries the tube and its outside is not drawn) moved by `xf`.
 static func transform_cover(quads: PackedFloat32Array, xf: Transform3D) -> PackedFloat32Array:
 	if xf == Transform3D.IDENTITY:
 		return quads
@@ -323,7 +323,8 @@ func _update_lights(at: Vector3) -> void:
 
 
 func _make_materials() -> Array[ShaderMaterial]:
-	var shader := preload("res://shaders/structure.gdshader")
+	var outside := preload("res://shaders/structure.gdshader")
+	var inside := preload("res://shaders/structure_inside.gdshader")
 	var plaster: Texture2D = load("res://assets/textures/plaster/color.jpg")
 	var paving: Texture2D = load("res://assets/textures/paving/color.jpg")
 	# name: [colour, texture, tile size, texture mean, roughness, metallic, pattern, emissive]
@@ -340,7 +341,7 @@ func _make_materials() -> Array[ShaderMaterial]:
 	for key: String in MATERIAL_NAMES:
 		var l: Array = looks[key]
 		var m := ShaderMaterial.new()
-		m.shader = shader
+		m.shader = inside if key in ["lining", "lamp"] else outside
 		m.set_shader_parameter("albedo_color", l[0])
 		m.set_shader_parameter("use_texture", l[1] != null)
 		if l[1] != null:
