@@ -59,10 +59,17 @@ func _build() -> void:
 	set_primary(action_text, action)
 
 
-## After the last stop the screen opens by itself, maybe under a drive key (Space = parking brake =
-## ui_accept): the focus is on the table then, where it does nothing.
+## After the last stop the screen opens by itself, maybe under the driver's keys: the focus is on the
+## table then, where they do nothing …
 func default_focus() -> Control:
 	return table if drive_on.is_valid() else primary_button
+
+
+## … and Space (parking brake, but also ui_accept) never presses a button: the arrows are drive keys
+## too and may have moved the focus. Enter, gamepad A and the mouse work.
+func _input(event: InputEvent) -> void:
+	if drive_on.is_valid() and is_visible_in_tree() and event is InputEventKey and event.physical_keycode == KEY_SPACE:
+		get_viewport().set_input_as_handled()
 
 
 func go_back() -> void:

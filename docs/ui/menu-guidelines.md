@@ -17,6 +17,7 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
   (pause menu: continue driving; main menu: nothing — quit is an explicit entry).
   One exception: the summary after the last stop ("Fahrt beendet", `run_summary_screen.gd`) opens by itself over the
   drive, so its back button says "Weiterfahren" and resumes instead of showing the pause menu.
+  Space does nothing there: it is the parking brake, and the driver may be pressing it.
 - A screen that must not be left (an install is running) returns `false` from `can_go_back()`
   and disables its back button with `set_back_enabled(false)`.
 - Focus: a pushed screen focuses `default_focus()` (first focusable control of the content).

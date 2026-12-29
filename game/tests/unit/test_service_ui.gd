@@ -228,6 +228,15 @@ func test_the_end_of_a_run_saves_it_and_leaving_at_once_still_shows_it() -> void
 	service.free()
 
 
+func _key(code: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		tree.root.push_input(e)
+
+
 func _press(action: String) -> void:
 	for down in [true, false]:
 		var e := InputEventAction.new()
@@ -246,19 +255,18 @@ func test_a_drive_key_does_not_leave_the_summary() -> void:
 	pause._show_summary("Hauptmenü", func() -> void: left[0] += 1)
 	await tree.process_frame
 	await tree.process_frame
-	for down in [true, false]:
-		var e := InputEventKey.new()
-		e.keycode = KEY_SPACE
-		e.physical_keycode = KEY_SPACE
-		e.pressed = down
-		tree.root.push_input(e)
+	_key(KEY_SPACE)
 	await _press("ui_accept")
 	assert_eq(left[0], 0)
 	assert_eq(pause.stack.top_screen().title, "Fahrt beendet", "still there")
 	for k in 6:  # past the last row the focus goes on to the button (keyboard and gamepad)
 		await _press("ui_down")
 	assert_true(tree.root.gui_get_focus_owner() == pause.stack.top_screen().primary_button)
-	await _press("ui_accept")
+	_key(KEY_SPACE)  # the arrows are drive keys too and may have brought the focus here
+	await tree.process_frame
+	assert_eq(left[0], 0, "Space never leaves")
+	_key(KEY_ENTER)
+	await tree.process_frame
 	assert_eq(left[0], 1)
 
 
