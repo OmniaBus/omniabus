@@ -188,7 +188,8 @@ def engine_pitch(folder: Path, tele) -> list[str]:
 	names = [c for c in cols if c != "phase"]
 	t = rows[:, names.index("t")]
 	rpm = rows[:, names.index("rpm")]
-	fire = rpm / 60.0 * 3.0
+	cylinders = int(tele.get("cylinders", 6))
+	fire = rpm / 60.0 * cylinders / 2.0
 	f, ts, s = spectrogram(mono, fs=rate, nperseg=8192, noverlap=6144, scaling="spectrum")
 	band = (f >= 20) & (f <= 400)
 	# Strongest peak near the expected firing frequency (+-35 %) vs elsewhere in 20-400 Hz.
@@ -209,7 +210,7 @@ def engine_pitch(folder: Path, tele) -> list[str]:
 	fig, ax = plt.subplots(3, 1, figsize=(14, 10), sharex=True, gridspec_kw={"height_ratios": [3, 1, 1]})
 	ax[0].pcolormesh(ts, f[f <= 2000], 10 * np.log10(s[f <= 2000] + 1e-12), shading="auto", cmap="magma",
 			vmin=-110, vmax=-30)
-	ax[0].plot(t, fire, "c-", lw=0.8, label="firing frequency (rpm/60 x 3)")
+	ax[0].plot(t, fire, "c-", lw=0.8, label=f"firing frequency (rpm/60 x {cylinders}/2)")
 	ax[0].plot(t, 2 * fire, "c--", lw=0.6, label="2nd harmonic")
 	ax[0].set_ylabel("Hz")
 	ax[0].set_ylim(0, 2000)

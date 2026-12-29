@@ -82,6 +82,7 @@ void EngineVoice::fire(float load, float rpm) {
 }
 
 void EngineVoice::render(const EngineParams &p, float *out, int frames) {
+	const DenormalGuard denormals;
 	const float inv_rate = 1.0f / rate_;
 	const float half_cyl = 0.5f * static_cast<float>(c_.cylinders);
 	const float target_rpm = std::clamp(p.rpm, 0.0f, 4000.0f);
@@ -187,6 +188,7 @@ void RoadVoice::configure(const RoadConfig &config, float rate) {
 }
 
 void RoadVoice::render(const RoadParams &p, float *out, int frames) {
+	const DenormalGuard denormals;
 	const float inv_rate = 1.0f / rate_;
 	for (int i = 0; i < frames; ++i) {
 		const float v = speed_.step(std::min(std::abs(p.speed), 40.0f));

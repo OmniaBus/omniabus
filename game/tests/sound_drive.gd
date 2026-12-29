@@ -162,19 +162,28 @@ func _finish() -> void:
 	if not _out.is_empty():
 		DirAccess.make_dir_recursive_absolute(_out)
 		var f := FileAccess.open(_out.path_join("telemetry.json"), FileAccess.WRITE)
-		f.store_string(JSON.stringify({"dt": DT, "phases": _marks, "columns": ["t", "phase", "rpm", "load",
+		f.store_string(JSON.stringify({"dt": DT, "cylinders": _voice_config().cylinders, "phases": _marks, "columns": ["t", "phase", "rpm", "load",
 			"running", "turbine_rpm", "axle_rpm", "drive_torque", "converter_slip", "compressor", "speed", "gear",
 			"brake", "kneel", "air_bar"], "rows": _log}))
 		f.close()
 		var block := int(RATE * DT)
 		for voice in ["engine", "road"]:
 			var stream := VehicleSoundStream.new()
-			var sim: Dictionary = _bus.get_sim_params()
-			stream.configure(voice, {"idle_rpm": sim.idle_rpm, "max_rpm": sim.governor_rpm})
+			stream.configure(voice, _voice_config())
 			var samples := stream.render_offline(_engine if voice == "engine" else _road, block, RATE)
 			_write_wav(_out.path_join("stem_%s.wav" % voice), samples)
 		print("sound drive: %.1f s written to %s" % [_t, _out])
 	quit(0)
+
+
+## The same character the game gives the bus (BusSound.setup): the package's [sound] and [engine].
+func _voice_config() -> Dictionary:
+	var cfg: Dictionary = _bus.package.get_sound_config() if _bus.package else {}
+	var sim: Dictionary = _bus.get_sim_params()
+	return {"cylinders": cfg.get("cylinders", 6), "idle_rpm": sim.idle_rpm, "max_rpm": sim.governor_rpm,
+		"engine_gain": cfg.get("engine_volume", 1.0), "turbo_gain": cfg.get("turbo", 1.0),
+		"drivetrain_gain": cfg.get("drivetrain_volume", 1.0), "tyre_gain": cfg.get("tyres", 1.0),
+		"wind_gain": cfg.get("wind", 1.0)}
 
 
 static func _write_wav(path: String, samples: PackedFloat32Array) -> void:

@@ -5,6 +5,11 @@
 #include <cmath>
 #include <cstdint>
 
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#define OMNIA_AUDIO_SSE 1
+#endif
+
 namespace omnia::audio {
 
 constexpr float PI = 3.14159265358979f;
@@ -101,9 +106,43 @@ struct Smoothed {
 	float value = 0.0f, k = 1.0f;
 	void time(float seconds, float rate) { k = seconds <= 0.0f ? 1.0f : 1.0f - std::exp(-1.0f / (seconds * rate)); }
 	float step(float target) {
-		value += k * (target - value);
+		const float d = target - value;
+		// Snap when close: an exponential approach never arrives and would settle in subnormal
+		// numbers (measured 3-16x slower synthesis at idle and standstill).
+		value = std::fabs(d) < 1e-6f ? target : value + k * d;
 		return value;
 	}
+};
+
+// Flushes subnormal floats to zero while it lives (filter tails decaying towards silence are
+// otherwise many times slower on x86 and ARM). Restores the previous mode on exit.
+class DenormalGuard {
+public:
+	DenormalGuard() {
+#if defined(OMNIA_AUDIO_SSE)
+		saved_ = _mm_getcsr();
+		_mm_setcsr(saved_ | 0x8040u); // FTZ + DAZ
+#elif defined(__aarch64__)
+		uint64_t fpcr;
+		__asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+		saved_ = fpcr;
+		fpcr |= (uint64_t(1) << 24); // FZ
+		__asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+#endif
+	}
+	~DenormalGuard() {
+#if defined(OMNIA_AUDIO_SSE)
+		_mm_setcsr(static_cast<unsigned int>(saved_));
+#elif defined(__aarch64__)
+		const uint64_t fpcr = saved_;
+		__asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+#endif
+	}
+	DenormalGuard(const DenormalGuard &) = delete;
+	DenormalGuard &operator=(const DenormalGuard &) = delete;
+
+private:
+	uint64_t saved_ = 0;
 };
 
 // Soft limiter: transparent below ~0.5, saturates smoothly towards +-1.

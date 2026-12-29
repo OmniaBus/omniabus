@@ -234,7 +234,7 @@ optional; volumes are linear gains 0..4 on top of the player's settings (default
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
-| `engine.position` | [x, y, z] m | rear end of the body, 0.8 m up | where the engine (and drivetrain) sounds from |
+| `engine.position` | [x, y, z] m | centre line, 0.9 m ahead of the rear end of the body, 0.6 m above its underside | where the engine (and drivetrain) sounds from |
 | `engine.cylinders` | integer 1..16 | 6 | even-firing 4-stroke: the firing frequency is rpm / 60 × cylinders / 2 |
 | `engine.volume` | number 0..4 | 1 | engine level |
 | `engine.turbo` | number 0..4 | 1 | turbocharger whistle and intake hiss |

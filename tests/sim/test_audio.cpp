@@ -147,6 +147,16 @@ void test_engine_no_clicks() {
 	check(peak(out, out.size() - 4800) < 0.02f, "engine off: fades to silence");
 }
 
+void test_smoothing_arrives() {
+	Smoothed s;
+	s.time(0.01f, RATE);
+	s.value = 1.0f;
+	for (int i = 0; i < 48000; ++i) {
+		s.step(0.0f);
+	}
+	check(s.value == 0.0f, "smoothing reaches its target exactly (no subnormal tail)");
+}
+
 void test_engine_deterministic() {
 	const auto a = engine_steady(1000.0f, 0.5f, 0.5f, 3);
 	const auto b = engine_steady(1000.0f, 0.5f, 0.5f, 3);
@@ -224,6 +234,7 @@ void run_audio_tests() {
 	test_engine_levels_and_pitch();
 	test_engine_no_clicks();
 	test_engine_deterministic();
+	test_smoothing_arrives();
 	test_road();
 	test_effects();
 }

@@ -62,8 +62,13 @@ var _gear := 0
 var _kneel_pos := 0.0
 var _kneel_level := 0.0
 var _weather: Object  # world/weather.gd of the game clock, if any
-var _thunder_in := -1.0  # s until the pending thunder, < 0 = none
-var _thunder_db := 0.0
+## Pending thunder: s until each rumble (< 0 = free slot) and its level. Flashes come >= 6 s
+## apart, but sound from a far strike can take ~17 s: several may be on their way at once.
+var _thunder_in := PackedFloat32Array([-1.0, -1.0, -1.0, -1.0])
+var _thunder_db := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _brake_armed := true  # pedal was let go: the next press may hiss (keyboard ramps it up)
+var _seeded := false  # _parking/_selector/_gear taken from the bus on the first tick
+var _drivetrain_db := 0.0
 var _muffle := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -137,11 +142,13 @@ func setup(bus: Node3D) -> void:
 	_thunder.name = "Thunder"
 	_thunder.bus = AudioMix.SURROUNDINGS
 	_thunder.stream = effect("thunder")
+	_thunder.max_polyphony = 3
 	add_child(_thunder)
 
-	_parking = bus.parking_brake
-	_selector = bus.selector
-	_gear = bus.get_gear()
+	_drivetrain_db = linear_to_db(maxf(float(cfg.get("drivetrain_volume", 1.0)), 0.0001))
+	# Every effect now, not on first use inside a physics tick (parking_brake_on takes ~10 ms).
+	for name in VehicleSoundStream.effect_names():
+		effect(name)
 	if bus.has_signal("reversing_changed"):
 		bus.reversing_changed.connect(_on_reversing)
 	_engine.play()
@@ -158,6 +165,12 @@ static func effect(name: String) -> AudioStreamWAV:
 ## Follows the bus: called from its physics step after the scripts ran.
 func tick(delta: float) -> void:
 	var bus := _bus
+	if not _seeded:
+		# The bus sets its start selector and parking brake after setup(): no hiss or click at spawn.
+		_seeded = true
+		_parking = bus.parking_brake
+		_selector = bus.selector
+		_gear = bus.get_gear()
 	var rpm: float = bus.get_engine_rpm()
 	var speed := absf(bus.get_speed())
 	_update_air(delta, rpm)
@@ -181,7 +194,7 @@ func tick(delta: float) -> void:
 	var gear: int = bus.get_gear()
 	if gear != _gear:
 		if gear > 0 and _gear > 0:
-			_gearbox.volume_db = -14.0 + 8.0 * bus.get_engine_load()
+			_gearbox.volume_db = -14.0 + 8.0 * bus.get_engine_load() + _drivetrain_db
 			_gearbox.play()
 		_gear = gear
 	_doors_tick()
@@ -215,7 +228,10 @@ func _exit_tree() -> void:
 ## Brake pedal: a short "pst" when it is let go after a real application (louder at a standstill,
 ## where nothing masks it), a faint inflow hiss at the valve when it is pressed.
 func _brakes(brake: float, speed: float) -> void:
-	if brake > 0.2 and _brake_was <= 0.05:
+	if brake <= 0.05:
+		_brake_armed = true
+	elif brake > 0.2 and _brake_armed:
+		_brake_armed = false
 		_play(_pedal, "brake_apply")
 	_brake_peak = maxf(_brake_peak, brake)
 	if brake < 0.05 and _brake_was >= 0.05:
@@ -312,17 +328,32 @@ func _weather_tick(delta: float) -> void:
 			_rain.play(_rng.randf() * 1.5)
 	elif _rain.playing:
 		_rain.stop()
-	if _thunder_in >= 0.0:
-		_thunder_in -= delta
-		if _thunder_in < 0.0:
-			_thunder.volume_db = _thunder_db
-			_thunder.pitch_scale = _rng.randf_range(0.8, 1.15)
-			_thunder.play()
+	for i in _thunder_in.size():
+		if _thunder_in[i] >= 0.0:
+			_thunder_in[i] -= delta
+			if _thunder_in[i] < 0.0:
+				_thunder.volume_db = _thunder_db[i]
+				_thunder.pitch_scale = _rng.randf_range(0.8, 1.15)
+				_thunder.play()
 
 
 func _on_thunder(delay: float, strength: float) -> void:
-	_thunder_in = clampf(delay, 0.0, 30.0)
-	_thunder_db = linear_to_db(clampf(strength, 0.05, 1.0)) - 2.0
+	var slot := 0
+	for i in _thunder_in.size():  # a free slot, else the one due soonest is replaced
+		if _thunder_in[i] < 0.0 or _thunder_in[i] < _thunder_in[slot]:
+			slot = i
+			if _thunder_in[i] < 0.0:
+				break
+	_thunder_in[slot] = clampf(delay, 0.0, 30.0)
+	_thunder_db[slot] = linear_to_db(clampf(strength, 0.05, 1.0)) - 2.0
+
+
+## Pending rumbles (tests).
+func thunder_pending() -> int:
+	var n := 0
+	for t in _thunder_in:
+		n += 1 if t >= 0.0 else 0
+	return n
 
 
 func _on_reversing(active: bool) -> void:

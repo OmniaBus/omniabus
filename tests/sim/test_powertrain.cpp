@@ -286,7 +286,31 @@ void test_determinism() {
 
 } // namespace
 
+// Sound telemetry: fuel after the governors, pump and axle torque of the last step, turbine speed.
+void test_sound_accessors() {
+	std::printf("sound telemetry\n");
+	Powertrain d(P);
+	d.update(DT, 0.0, Selector::Drive, 0.0);
+	const double t = d.axle_torque(0.0, 0.0);
+	check_near(d.last_axle_torque(), t, 1e-12, "last_axle_torque = the returned torque");
+	check(d.pump_torque() > 0.0, "the converter loads the idling engine at a standstill");
+	check_near(d.fuel(), 0.0, 1e-12, "no throttle at idle speed: no extra fuel");
+	d.axle_torque(0.6, 0.0);
+	check_near(d.fuel(), 0.6, 1e-12, "fuel = throttle below the governed speed");
+	check_near(d.turbine_rpm(10.0), 10.0 * gear_ratio(1) / RPM, 1e-9, "turbine rpm in 1st");
+	double peak = 0.0;
+	for (const auto &pt : P.engine.full_load) {
+		peak = std::max(peak, pt.second);
+	}
+	check_near(d.peak_torque(), peak, 1e-12, "peak torque from the full-load curve");
+	Powertrain n(P);
+	n.update(DT, 0.0, Selector::Neutral, 0.0);
+	n.axle_torque(1.0, 0.0);
+	check(n.last_axle_torque() == 0.0 && n.fuel() == 1.0, "neutral: full fuel, no axle torque");
+}
+
 void run_powertrain_tests() {
+	test_sound_accessors();
 	test_initial_state();
 	test_converter_stall();
 	test_direction_changes();

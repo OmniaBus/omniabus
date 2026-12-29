@@ -198,3 +198,95 @@ func test_volume_settings_drive_the_buses() -> void:
 	assert_true(AudioServer.is_bus_mute(AudioServer.get_bus_index(AudioMix.SURROUNDINGS)), "0 mutes")
 	assert_false(AudioServer.is_bus_mute(AudioServer.get_bus_index(AudioMix.SIGNALS)))
 	AudioMix.apply_volumes(game().settings)
+
+
+func test_spawn_is_quiet() -> void:
+	var bus := _bus_in_tree()
+	await _frames(5)
+	assert_eq(bus.sound.last_effect("Air"), "", "no parking brake hiss for the start state")
+	assert_eq(bus.sound.last_effect("Signals"), "", "no selector click for the start state")
+
+
+func test_ramped_brake_pedal_hisses_once() -> void:
+	var bus := _bus_in_tree()
+	await _frames(5)
+	for i in 60:  # keyboard speed: 2.5 pedal travel per second
+		bus.brake = minf(1.0, i * 2.5 / 120.0)
+		await _frames(1)
+	assert_eq(bus.sound.last_effect("BrakeValve"), "brake_apply", "a ramped press hisses")
+	var player: AudioStreamPlayer3D = bus.sound.get_node("BrakeValve")
+	player.set_meta("effect", "")
+	bus.brake = 0.6
+	await _frames(2)
+	bus.brake = 1.0
+	await _frames(2)
+	assert_eq(bus.sound.last_effect("BrakeValve"), "", "pumping without letting go does not hiss again")
+
+
+func test_rain_and_thunder_from_the_weather() -> void:
+	var weather_script := GDScript.new()
+	weather_script.source_code = "extends RefCounted\nsignal thunder(delay: float, strength: float)\n" + \
+			"var conditions := {\"rain\": 0.8}\nvar road_wetness := 1.0\nvar gust_speed := 4.0\n"
+	weather_script.reload()
+	var clock_script := GDScript.new()
+	clock_script.source_code = "extends Node\nvar weather: RefCounted\nvar sun_elevation := 30.0\n"
+	clock_script.reload()
+	var clock: Node = clock_script.new()
+	clock.weather = weather_script.new()
+	clock.add_to_group("game_clock")
+	add_to_tree(clock)
+	var bus := _bus_in_tree()
+	await _frames(3)
+	assert_true(bus.sound.is_playing("Rain"), "rain loop plays")
+	clock.weather.thunder.emit(0.1, 1.0)
+	clock.weather.thunder.emit(0.3, 0.5)
+	assert_eq(bus.sound.thunder_pending(), 2, "two rumbles on their way, none dropped")
+	await _frames(60)
+	assert_true(bus.sound.is_playing("Thunder"), "thunder after its delay")
+	assert_eq(bus.sound.thunder_pending(), 0)
+	clock.weather.conditions = {"rain": 0.0}
+	await _frames(2)
+	assert_false(bus.sound.is_playing("Rain"), "dry again")
+
+
+func test_indicator_relay_and_shift_volume() -> void:
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
+	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
+	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
+	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
+	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
+			"[[lights]]\nname = \"blinker\"\nkind = \"indicator_left\"\n\n[[switches]]\nname = \"blink\"\nkind = \"toggle\"\n\n" +
+			"[sound.drivetrain]\nvolume = 0.5\n\n# Lua scripts, each in its own sandbox")
+	vehicle = vehicle.replace('files = ["scripts/doors.lua"]', 'files = ["scripts/blink.lua"]')
+	var script := "function on_event(name, value)\n\tif name == 'switch.blink' then vehicle.set('lamp.blinker', value and 1 or 0) end\nend\n"
+	for f in [["package.toml", manifest], ["vehicle.toml", vehicle], ["scripts/blink.lua", script]]:
+		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
+		file.store_string(f[1])
+		file.close()
+	var bus := _bus_in_tree(ProjectSettings.globalize_path(PKG))
+	assert_true(bus.package != null, "test package loads")
+	await _frames(3)
+	bus.press_switch("blink")
+	await _frames(2)
+	assert_eq(bus.sound.last_effect("Signals"), "relay_on", "relay ticks when the indicator lamp lights")
+	bus.press_switch("blink")
+	await _frames(2)
+	assert_eq(bus.sound.last_effect("Signals"), "relay_off", "and tocks when it goes out")
+	assert_near(bus.sound._drivetrain_db, linear_to_db(0.5), 0.01, "[sound.drivetrain] volume reaches the shift thump")
+
+
+func test_check_package_warns_about_a_far_sound_position() -> void:
+	DirAccess.make_dir_recursive_absolute(PKG.path_join("scripts"))
+	var manifest := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("package.toml"))
+	manifest = manifest.replace('format_version = "0.1"', 'format_version = "0.3"')
+	var vehicle := FileAccess.get_file_as_string(DEFAULT_DIR.path_join("vehicle.toml"))
+	vehicle = vehicle.replace("# Lua scripts, each in its own sandbox",
+			"[sound.air]\nposition = [0.0, 0.3, 30.0]\n\n# Lua scripts, each in its own sandbox")
+	for f in [["package.toml", manifest], ["vehicle.toml", vehicle],
+			["scripts/doors.lua", FileAccess.get_file_as_string(DEFAULT_DIR.path_join("scripts/doors.lua"))]]:
+		var file := FileAccess.open(PKG.path_join(f[0]), FileAccess.WRITE)
+		file.store_string(f[1])
+		file.close()
+	var check := PackageCheck.run(ProjectSettings.globalize_path(PKG))
+	assert_eq(check.code, PackageCheck.EXIT_OK, "a warning only")
+	assert_true(" ".join(check.warnings).contains("sound.air"), "warns: %s" % [check.warnings])
