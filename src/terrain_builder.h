@@ -56,6 +56,11 @@ public:
 	// clockwise (Godot), so the normals point out of them.
 	static PackedVector3Array flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices);
 
+	// The triangles of a mesh as a plain list (3 vertices each, the order of `indices`; empty =
+	// `vertices` already is one), e.g. for a ConcavePolygonShape3D. Triangles with an index out
+	// of range are skipped; a trailing incomplete triangle is dropped.
+	static PackedVector3Array indexed_faces(const PackedVector3Array &vertices, const PackedInt32Array &indices);
+
 	// Coverage texels of the hard ground surfaces (src/terrain/surface_cover.h): `cells` = the
 	// surface raster (palette indices), `types` = surface type per palette index. RGBA8 bytes,
 	// one texel per cell.

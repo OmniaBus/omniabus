@@ -30,6 +30,8 @@ var _cover_centre := Vector2(INF, INF)
 static var published_rect := Vector4(0.0, 0.0, 1.0, 0.0)
 var _cover_image: Image
 var _cover_texture: ImageTexture
+var _cover_task := -1  # worker rasterizing the cover map
+var _cover_drawn: Array = []  # [rgba, Vector2 x0/z0] from the worker
 var _lights: Array[OmniLight3D] = []
 var _light_tick := 0.0
 var stats := {"decks": 0, "tunnels": 0, "holes": 0, "triangles": 0, "mesh_ms": 0.0, "upload_ms": 0.0}
@@ -104,12 +106,18 @@ func build_meshes(tile_node: Node3D, builder: StructureBuilder, heights := Packe
 
 
 ## The rest of add_tile() after build_meshes(), on the main thread: collision below `tile_node`,
-## stats, cover quads and tunnel lamps (placed by `xf` in the scene).
-func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D) -> void:
+## stats, cover quads and tunnel lamps (placed by `xf` in the scene). `queue_collision` (a
+## Callable(faces: PackedVector3Array, body: StaticBody3D, name: String)): the collision shapes
+## are handed to it instead of being made now (Jolt builds a trimesh shape on the main thread
+## when it enters the tree: TileWorld builds them nearest to the bus first, within its budget).
+func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D, queue_collision := Callable()) -> void:
 	var body := StaticBody3D.new()
 	body.name = "StructureCollision"
 	tile_node.add_child(body)
 	for c: Dictionary in builder.get_collision():
+		if queue_collision.is_valid():
+			queue_collision.call(c.faces, body, String(c.name))
+			continue
 		var shape := ConcavePolygonShape3D.new()
 		shape.backface_collision = true  # thin parapets and walls: solid from both sides
 		shape.set_faces(c.faces)
@@ -136,7 +144,8 @@ func register_tile(tile_node: Node3D, builder: StructureBuilder, xf: Transform3D
 		own.append_array(PackedFloat32Array([p.x, p.y, p.z]))
 	_tile_cover[tile_node.get_instance_id()] = cover
 	_tile_lamps[tile_node.get_instance_id()] = own
-	_cover_centre = Vector2(INF, INF)  # redraw with the new tile
+	if _touches_map(cover):
+		_cover_centre = Vector2(INF, INF)  # redraw with the new tile
 
 
 ## Forgets the cover quads and tunnel lamps of `tile_node` (unloaded while streaming, ADR 0019
@@ -145,6 +154,7 @@ func unregister_tile(tile_node: Node3D) -> void:
 	var key := tile_node.get_instance_id()
 	if not _tile_cover.has(key):
 		return
+	var gone: PackedFloat32Array = _tile_cover[key]
 	_tile_cover.erase(key)
 	_tile_lamps.erase(key)
 	_cover = PackedFloat32Array()
@@ -155,7 +165,24 @@ func unregister_tile(tile_node: Node3D) -> void:
 	for l: PackedFloat32Array in _tile_lamps.values():
 		for i in range(0, l.size() - 2, 3):
 			_add_lamp(Vector3(l[i], l[i + 1], l[i + 2]))
-	_cover_centre = Vector2(INF, INF)
+	if _touches_map(gone):
+		_cover_centre = Vector2(INF, INF)
+
+
+## Whether any of `quads` (scene frame) lies in the cover map drawn now (else no redraw: a tile
+## joining or leaving far from the camera does not change it).
+func _touches_map(quads: PackedFloat32Array) -> bool:
+	if _cover_centre == Vector2(INF, INF) or _cover_image == null:
+		return true
+	var half := COVER_CELLS * COVER_CELL * 0.5
+	var map := Rect2(_cover_centre - Vector2(half, half), Vector2(2.0 * half, 2.0 * half))
+	for i in range(0, quads.size() - COVER_FLOATS + 1, COVER_FLOATS):
+		var q := Rect2(quads[i], quads[i + 1], 0.0, 0.0)
+		for k in range(1, 4):
+			q = q.expand(Vector2(quads[i + k * 2], quads[i + k * 2 + 1]))
+		if q.intersects(map, true):
+			return true
+	return false
 
 
 func _add_lamp(p: Vector3) -> void:
@@ -190,6 +217,9 @@ static func transform_cover(quads: PackedFloat32Array, xf: Transform3D) -> Packe
 
 ## The cover map is global: a region without structures (or the menu) must not see this one's.
 func _exit_tree() -> void:
+	if _cover_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_cover_task)
+		_cover_task = -1
 	if _cover_texture != null:
 		_publish_rect(Vector4(0.0, 0.0, 1.0, 0.0))
 		_cover_centre = Vector2(INF, INF)
@@ -205,21 +235,39 @@ func _process(delta: float) -> void:
 	if cam == null:
 		return
 	var at := cam.global_position
-	if _cover.size() > 0 and Vector2(at.x, at.z).distance_to(_cover_centre) > COVER_RECENTRE:
-		_update_cover(Vector2(at.x, at.z))
+	if _cover_task >= 0:
+		if WorkerThreadPool.is_task_completed(_cover_task):
+			WorkerThreadPool.wait_for_task_completion(_cover_task)
+			_cover_task = -1
+			_show_cover(_cover_drawn[0], _cover_drawn[1])
+	elif _cover.size() > 0 and Vector2(at.x, at.z).distance_to(_cover_centre) > COVER_RECENTRE:
+		_update_cover(Vector2(at.x, at.z), _cover_image != null)
 	_light_tick -= delta
 	if _light_tick <= 0.0 and _lamps.size() > 0:
 		_light_tick = 0.2
 		_update_lights(at)
 
 
-## Redraws the cover map centred on `centre` (world x, z) and publishes it to the shaders.
-func _update_cover(centre: Vector2) -> void:
+## Redraws the cover map centred on `centre` (world x, z) and publishes it to the shaders;
+## `async`: rasterized on a worker (~10-30 ms for 512² cells), shown when it is done (the old
+## map stays meanwhile; it reaches COVER_CELLS / 2 - COVER_RECENTRE = 160 m beyond the camera).
+func _update_cover(centre: Vector2, async := false) -> void:
 	_cover_centre = centre
 	var half := COVER_CELLS * COVER_CELL * 0.5
 	var x0 := floorf(centre.x - half)
 	var z0 := floorf(centre.y - half)
-	var rgba := StructureBuilder.rasterize_cover(_cover, x0, z0, COVER_CELL, COVER_CELLS, NO_COVER)
+	if async:
+		var quads := _cover
+		_cover_task = WorkerThreadPool.add_task(func() -> void:
+			_cover_drawn = [StructureBuilder.rasterize_cover(quads, x0, z0, COVER_CELL, COVER_CELLS, NO_COVER),
+				Vector2(x0, z0)], false, "cover map")
+		return
+	_show_cover(StructureBuilder.rasterize_cover(_cover, x0, z0, COVER_CELL, COVER_CELLS, NO_COVER), Vector2(x0, z0))
+
+
+func _show_cover(rgba: PackedFloat32Array, at: Vector2) -> void:
+	var x0 := at.x
+	var z0 := at.y
 	if _cover_image == null:
 		_cover_image = Image.create_from_data(COVER_CELLS, COVER_CELLS, false, Image.FORMAT_RGBAF, rgba.to_byte_array())
 		_cover_texture = ImageTexture.create_from_image(_cover_image)

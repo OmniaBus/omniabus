@@ -190,7 +190,9 @@ static func map_texts(st: Dictionary) -> Array[String]:
 	if st.get("downloading", false):
 		corner = "Karte ↓ %d %s · %s" % [st.tiles, "Kachel" if st.tiles == 1 else "Kacheln",
 			WorldData.size_text(maxi(0, int(st.total_bytes) - int(st.bytes)))]
-	if st.get("inconsistent", false):
+	if st.get("holding", false):  # TileWorld._ground_guard: no collision below the bus yet
+		warning = "Gelände wird geladen – der Bus wartet"
+	elif st.get("inconsistent", false):
 		warning = "Routendaten voraus inkonsistent"
 	elif int(st.get("missing", 0)) > 0:
 		var m: float = st.get("missing_m", INF)

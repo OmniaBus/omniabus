@@ -159,6 +159,44 @@ func test_traffic_signals_follow_the_controllers_frame_by_frame() -> void:
 	sig.free()
 
 
+func test_traffic_signals_stay_right_when_tiles_join_and_leave() -> void:
+	# A tile joining or leaving touches only its own groups (a full pass over ~900 groups cost
+	# 10-20 ms in the frame of every join); the others keep their place in the timing wheel.
+	# Joined groups show their state at once, unloaded ones drop out, re-added ones don't pile up.
+	var sig := TrafficSignals.new()
+	var ctrl := func(id: String) -> Dictionary:
+		return {"id": id, "position": [0, 0, 0], "offset_s": 3, "groups": {
+			"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}}
+	sig.add_controllers("a", [ctrl.call("j")], Transform3D())
+	var refreshed := {}
+	sig.group_changed.connect(func(k: String, _s: SignalController.State) -> void: refreshed[k] = true)
+	var day := 1000.0
+	sig.update(day)
+	assert_true(refreshed.has("a:j.e") and refreshed.has("a:j.n"), "first update computes every group")
+	refreshed.clear()
+	sig.add_controllers("b", [ctrl.call("k")], Transform3D())
+	day += 0.05
+	sig.update(day)
+	assert_true(refreshed.has("b:k.e") and refreshed.has("b:k.n"), "the joined tile's groups are computed at once")
+	assert_eq(sig.state_of("b:k.e"), (sig.controllers["b:k"] as SignalController).state("e", day))
+	sig.remove_tile("a")
+	sig.add_controllers("a", [ctrl.call("j")], Transform3D())  # the same tile back
+	for f in range(0, 30 * 130):
+		day += 1.0 / 30.0
+		sig.update(day)
+		for key: String in ["a:j.e", "b:k.n"]:
+			var sc: SignalController = sig.controllers[key.get_slice(".", 0)]
+			var g := key.get_slice(".", 1)
+			var shown := sig.state_of(key)
+			assert_true(shown == sc.state(g, day) or shown == sc.state(g, day - 0.1), "%s at %.2f s" % [key, day])
+	var waiting := 0
+	for slot: int in sig._slots:
+		for key: String in sig._slots[slot]:
+			waiting += 1 if key == "a:j.e" else 0
+	assert_true(waiting <= 2, "a re-added group does not pile up in the timing wheel (%d entries)" % waiting)
+	sig.free()
+
+
 func test_next_change_is_bounded_for_groups_that_never_change() -> void:
 	var c := SignalController.from_json({"id": "x", "position": [0, 0, 0], "groups": {
 		"g1": {"kind": "vehicle", "heading": 0.0}, "g2": {"kind": "vehicle", "heading": 0.3}},

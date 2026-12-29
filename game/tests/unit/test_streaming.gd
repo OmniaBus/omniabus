@@ -142,6 +142,46 @@ func test_map_texts() -> void:
 	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 970.0})[1], "Kartendaten voraus fehlen (~1 km)")
 	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 30.0})[1], "Kartendaten voraus fehlen", "adjacent: no distance")
 	assert_eq(HUD.map_texts({"inconsistent": true})[1], "Routendaten voraus inkonsistent")
+	assert_eq(HUD.map_texts({"holding": true, "missing": 1, "missing_m": 0.0})[1], "Gelände wird geladen – der Bus wartet",
+		"a held bus says why it waits")
+
+
+func test_bus_is_held_where_its_ground_is_missing() -> void:
+	# A tile (or the collision below the bus) can be late: the bus must never fall through the
+	# world. Over the unbuilt column of g2 it is held in place, over ground it drives on.
+	if info.is_empty():
+		print("  (OMNIABUS_CDN_FIXTURE not set: skipped)")
+		return
+	var world := _start("g2")
+	assert_eq(await world.load_finished, OK, world.load_error_text)
+	await tree.process_frame
+	var root := world.get_parent()
+	root.get_node("Bus").free()
+	var bus := RigidBody3D.new()
+	bus.name = "Bus"
+	var col := CollisionShape3D.new()
+	col.shape = BoxShape3D.new()
+	bus.add_child(col)
+	root.add_child(bus)
+	var start := NeededSet.tile(world.anchor)
+	var size := NeededSet.tile_size_m(start.y)
+	# Four tiles east (nothing built there), moving east: held at once, velocity kept.
+	bus.global_position = Vector3(size * 4.0, 50.0, 0.0)
+	bus.linear_velocity = Vector3(10.0, 0.0, 0.0)
+	for i in 20:  # well within STREAM_INTERVAL: the start tile is not unloaded meanwhile
+		await tree.physics_frame
+	assert_true(world.ground_hold_s > 0.0, "held")
+	assert_true(bus.freeze, "frozen in place")
+	assert_near(bus.global_position.y, 50.0, 0.01, "did not fall")
+	assert_true(world.stream_status().holding)
+	# Back above the start tile's ground: released with its velocity.
+	bus.global_position = Vector3(0.0, 400.0, 0.0)
+	for i in 10:
+		await tree.physics_frame
+	assert_false(bus.freeze, "released over ground")
+	assert_eq(world.ground_hold_s, 0.0)
+	assert_true(bus.linear_velocity.x > 5.0, "keeps the speed it had")
+	assert_false(world.stream_status().holding)
 
 
 func test_failed_join_and_unload_retry() -> void:

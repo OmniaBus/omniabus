@@ -3,7 +3,9 @@ extends SubViewport
 ## `lit_surface.gdshader`: gravel verges beside roads, worn path edges, dusty road edges and
 ## gutters along kerbs. Rendered once in its own world after loading, in strips of
 ## `STRIP_ROWS` rows (bounds the transient multisampled render target), read back, mipmapped
-## (the mip levels give the soft falloff away from the edges), then freed.
+## (the mip levels give the soft falloff away from the edges), then freed. The read-back is
+## asynchronous where the renderer has a RenderingDevice (a synchronous one stalled the frame
+## ~40 ms per strip while driving); converting and mipmapping run on a worker thread.
 ## Needs a renderer: on the headless display server the ground simply has no verges.
 ## A pure top-down projection: covered areas (bridge decks, tunnels; StructureLayer cover quads)
 ## are blanked out, so the ground below a bridge or above a tunnel gets no road marks.
@@ -19,23 +21,28 @@ signal finished(texture: ImageTexture)
 var _materials: Array
 var _rect: Rect2  # world x/z covered by the mask
 var _texel: float  # m per pixel
-var _full: Image
+var _full_size: Vector2i
+var _strips: Array[PackedByteArray] = []  # read-back strips (RGBA, _strip_format), assembled on the worker
+var _strip_format := -1  # Image.Format of the read-back bytes
 var _strip := 0
 var _cam: Camera3D
+var _task := -1  # worker assembling the mask
+var _result: ImageTexture
+var _strip_size: Vector2i
 
 
-## `rect`: world x/z area to cover, with the carriageways and sidewalks below `meshes` (only
-## those touching `rect` are copied); `materials` get the mask as shader parameters; `covers`:
-## covered areas (StructureLayer.COVER_FLOATS each, x/z of four corners first, world frame)
-## drawn as "no road".
-func _init(meshes: Node, rect: Rect2, materials: Array, covers := PackedFloat32Array()) -> void:
+## `rect`: world x/z area to cover, with the carriageways and sidewalks below `meshes` (a node or
+## an array of nodes; only meshes touching `rect` are copied); `materials` get the mask as shader
+## parameters; `covers`: covered areas (StructureLayer.COVER_FLOATS each, x/z of four corners
+## first, world frame) drawn as "no road".
+func _init(meshes: Variant, rect: Rect2, materials: Array, covers := PackedFloat32Array()) -> void:
 	name = "GroundMask"
 	_materials = materials
 	_texel = maxf(METRES_PER_PIXEL, sqrt(rect.size.x * rect.size.y / MAX_PIXELS))
 	_texel = maxf(_texel, maxf(rect.size.x, rect.size.y) / MAX_SIDE)  # long, narrow tiles
 	var full_size := Vector2i(maxi(ceili(rect.size.x / _texel), 1), maxi(ceili(rect.size.y / _texel), 1))
 	_rect = Rect2(rect.position, Vector2(full_size) * _texel)
-	_full = Image.create_empty(full_size.x, full_size.y, false, Image.FORMAT_RG8)
+	_full_size = full_size
 	size = Vector2i(full_size.x, mini(STRIP_ROWS, full_size.y))
 	own_world_3d = true
 	world_3d = World3D.new()
@@ -53,7 +60,11 @@ func _init(meshes: Node, rect: Rect2, materials: Array, covers := PackedFloat32A
 	add_child(_cam)
 	var road := _flat(Color(1.0, 0.0, 0.0))
 	var walk := _flat(Color(0.0, 1.0, 0.0))
-	for node in meshes.find_children("*", "MeshInstance3D", true, false):
+	var found: Array[Node] = []
+	for root: Node in (meshes if meshes is Array else [meshes]):
+		for pattern in ["roads*", "sidewalks*"]:  # filtered by the engine, not here (thousands of meshes)
+			found.append_array(root.find_children(pattern, "MeshInstance3D", true, false))
+	for node in found:
 		var src := node as MeshInstance3D
 		var n := String(src.name)
 		var mat: Material = road if n.begins_with("roads") else (walk if n.begins_with("sidewalks") else null)
@@ -125,29 +136,97 @@ func _render_strip() -> void:
 
 
 func _read_strip() -> void:
+	var rd := RenderingServer.get_rendering_device()
+	var tex := RenderingServer.texture_get_rd_texture(get_texture().get_rid()) if rd else RID()
+	var format := _image_format(rd, tex)
+	if format >= 0:
+		_strip_format = format
+		rd.texture_get_data_async(tex, 0, _relay(weakref(self)))
+		return
+	# No RenderingDevice (Compatibility) or an unexpected format: read back synchronously.
 	var img := get_texture().get_image()
 	if img == null or img.is_empty():
-		push_warning("ground mask: render read-back failed, no verges")
-		finished.emit(null)
-		queue_free()
+		_fail()
 		return
-	img.convert(Image.FORMAT_RG8)
-	var row := _strip * size.y
-	var rows := mini(size.y, _full.get_height() - row)
-	_full.blit_rect(img, Rect2i(0, 0, size.x, rows), Vector2i(0, row))
+	_strip_format = img.get_format()
+	_strip_read(img.get_data())
+
+
+## The read-back callback: ignored once the mask is gone (the scene was left meanwhile).
+static func _relay(mask: WeakRef) -> Callable:
+	return func(data: PackedByteArray) -> void:
+		var m: Variant = mask.get_ref()
+		if m != null:
+			m._strip_read(data)
+
+
+## The Image format of read-back bytes of `tex`, -1 if it is none of the expected ones.
+static func _image_format(rd: RenderingDevice, tex: RID) -> int:
+	if rd == null or not tex.is_valid():
+		return -1
+	match rd.texture_get_format(tex).format:
+		RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT:
+			return Image.FORMAT_RGBAH
+		RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB:
+			return Image.FORMAT_RGBA8
+		RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT:
+			return Image.FORMAT_RGBAF
+	return -1
+
+
+func _strip_read(data: PackedByteArray) -> void:
+	if not is_inside_tree():
+		return
+	var bpp := {Image.FORMAT_RGBAH: 8, Image.FORMAT_RGBA8: 4, Image.FORMAT_RGBAF: 16}.get(_strip_format, 0) as int
+	if data.size() != size.x * size.y * bpp:
+		_fail()
+		return
+	_strips.append(data)
 	_strip += 1
-	if _strip * size.y < _full.get_height():
+	if _strip * size.y < _full_size.y:
 		_render_strip()
 		return
-	_full.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(_full)
+	_strip_size = size  # the worker must not read the viewport
+	_task = WorkerThreadPool.add_task(_assemble, false, "ground mask")
+
+
+func _fail() -> void:
+	push_warning("ground mask: render read-back failed, no verges")
+	finished.emit(null)
+	queue_free()
+
+
+## Worker: the strips into one RG8 image, mipmapped, as a texture.
+func _assemble() -> void:
+	var full := Image.create_empty(_full_size.x, _full_size.y, false, Image.FORMAT_RG8)
+	for i in _strips.size():
+		var img := Image.create_from_data(_strip_size.x, _strip_size.y, false, _strip_format, _strips[i])
+		img.convert(Image.FORMAT_RG8)
+		var row := i * _strip_size.y
+		full.blit_rect(img, Rect2i(0, 0, _strip_size.x, mini(_strip_size.y, _full_size.y - row)), Vector2i(0, row))
+	_strips = []
+	full.generate_mipmaps()
+	_result = ImageTexture.create_from_image(full)
+
+
+func _process(_delta: float) -> void:
+	if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
+		return
+	WorkerThreadPool.wait_for_task_completion(_task)
+	_task = -1
 	var rect := Vector4(_rect.position.x, _rect.position.y, 1.0 / _rect.size.x, 1.0 / _rect.size.y)
 	for m: ShaderMaterial in _materials:
-		m.set_shader_parameter("road_mask", tex)
+		m.set_shader_parameter("road_mask", _result)
 		m.set_shader_parameter("road_mask_rect", rect)
 		m.set_shader_parameter("road_mask_texel", _texel)
-	finished.emit(tex)
+	finished.emit(_result)
 	queue_free()
+
+
+func _exit_tree() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
 
 
 ## Unshaded, both sides, added: overlapping roads and paths keep both channels.
