@@ -18,13 +18,16 @@ const MAX_LATERAL := 1.2  # m from the lane centre
 const MISS_MARGIN := 10.0  # m beyond the zone before a stop is given up (the bus may still roll or back up)
 
 var zone := Vector2(-8.0, 3.0)  # m the front door may stand before / past the stop point
+var pole_margin := 3.0  # m it may stand before / past the pole
 var stop_m := PackedFloat32Array()  # along the route (RouteTrack.project_stops), NAN = not bound
+var pole_m := PackedFloat32Array()  # where the stop's pole stands along the route, NAN = no pole
 var sides: Array[String] = []  # platform side per stop
 var states: Array[int] = []
 var next := 0
 var at_stop := -1  # served and not left yet
 var last_served := -1
-var start_zone_end := 0.0  # m past the first stop point its zone reaches at least (see StoreStart)
+var start_stop := 0  # where the bus was placed: the first stop the map data has
+var start_zone_end := 0.0  # m past its stop point its zone reaches at least (see StoreStart)
 var demanded := Callable()  # (i) -> bool: someone wants to get on or off
 var data_issues := {}  # stop index -> text: served although the data looks wrong
 var _front := NAN
@@ -34,6 +37,8 @@ var _lateral := INF
 func _init(stops: int) -> void:
 	stop_m.resize(stops)
 	stop_m.fill(NAN)
+	pole_m.resize(stops)
+	pole_m.fill(NAN)
 	for i in stops:
 		sides.append("right")
 		states.append(State.AHEAD)
@@ -87,7 +92,7 @@ func update(front_m: float, lateral: float, speed: float, open_sides: Array, bus
 		if absf(speed) > DEPARTED and open_sides.is_empty():
 			_leave()
 		return
-	while not finished() and not is_nan(stop_m[next]) and front_m > stop_m[next] + zone_of(next).y + MISS_MARGIN:
+	while not finished() and not is_nan(stop_m[next]) and front_m > _given_up_at(next):
 		_give_up(next)
 	if finished() or is_nan(stop_m[next]):
 		return
@@ -108,16 +113,46 @@ func update(front_m: float, lateral: float, speed: float, open_sides: Array, bus
 	served.emit(i)
 
 
+## The stretch of the route (from, to in m) where the front door serves stop `i`: around the stop
+## point, widened to cover the pole, which is what the driver sees. It ends halfway to a neighbour's.
 func zone_of(i: int) -> Vector2:
-	return Vector2(zone.x, maxf(zone.y, start_zone_end)) if i == 0 else zone
+	var z := _wide_zone(i)
+	var before := _neighbour(i, -1)
+	if before >= 0 and _wide_zone(before).y > z.x:
+		z.x = maxf(z.x, (_marks(before).y + _marks(i).x) * 0.5 + 0.01)
+	var after := _neighbour(i, 1)
+	if after >= 0 and _wide_zone(after).x < z.y:
+		z.y = minf(z.y, (_marks(i).y + _marks(after).x) * 0.5 - 0.01)
+	return z
+
+
+func _wide_zone(i: int) -> Vector2:
+	var z := Vector2(stop_m[i] + zone.x, stop_m[i] + (maxf(zone.y, start_zone_end) if i == start_stop else zone.y))
+	if is_nan(pole_m[i]):
+		return z
+	return Vector2(minf(z.x, pole_m[i] - pole_margin), maxf(z.y, pole_m[i] + pole_margin))
+
+
+## Stop point and pole of stop `i` in route order (the same twice without a pole).
+func _marks(i: int) -> Vector2:
+	var p := stop_m[i] if is_nan(pole_m[i]) else pole_m[i]
+	return Vector2(minf(stop_m[i], p), maxf(stop_m[i], p))
+
+
+## The nearest stop with a place before (−1) or after (+1) stop `i`, -1 if none.
+func _neighbour(i: int, step: int) -> int:
+	var k := i + step
+	while k >= 0 and k < count() and is_nan(stop_m[k]):
+		k += step
+	return k if k >= 0 and k < count() else -1
 
 
 ## Whether the front door stands in the zone of stop `i` (at the last update()).
 func in_zone(i: int) -> bool:
 	if i < 0 or i >= count() or is_nan(stop_m[i]) or absf(_lateral) > MAX_LATERAL:
 		return false
-	var d := _front - stop_m[i]
-	return d >= zone_of(i).x and d <= zone_of(i).y
+	var z := zone_of(i)
+	return _front >= z.x and _front <= z.y
 
 
 ## Whether doors may open here: in the zone of the next stop or of the one just served.
@@ -125,9 +160,12 @@ func in_any_zone() -> bool:
 	return in_zone(next) or in_zone(last_served) or at_stop >= 0
 
 
-## Metres from the front door to the next stop point (NAN if unknown, negative once past it).
+## Metres from the front door to the pole of the next stop, else to its stop point (NAN if unknown,
+## negative once past it).
 func distance_to_next() -> float:
-	return NAN if finished() else stop_m[next] - _front
+	if finished():
+		return NAN
+	return (stop_m[next] if is_nan(pole_m[next]) else pole_m[next]) - _front
 
 
 func is_last(i: int) -> bool:
@@ -135,6 +173,19 @@ func is_last(i: int) -> bool:
 		if states[k] != State.UNAVAILABLE:
 			return false
 	return true
+
+
+## The run ends at the stop just served: everyone is through at the last one.
+func end_run() -> void:
+	at_stop = -1
+	next = count()
+	next_changed.emit(next)
+
+
+func _given_up_at(i: int) -> float:
+	var end := zone_of(i).y + MISS_MARGIN
+	var after := _neighbour(i, 1)
+	return end if after < 0 else minf(end, zone_of(after).x)
 
 
 func _leave() -> void:

@@ -137,29 +137,32 @@ static func install(sync: Node, ids: Array, start_tile: String, progress := Call
 	return ""
 
 
-## The bus pose at stop `stop_position` (anchor frame) on `route`: on the route point nearest the
-## stop, shifted by its lane offset, heading along the route (at a terminus: backwards).
-## {position: Vector3, heading: float (rad about +Y, Godot forward = -Z)}.
-static func pose_at_stop(route: Dictionary, stop_position: Vector3) -> Dictionary:
-	var pts: Array = route.points
-	var offs: Array = route.get("lane_offsets", [])
-	var i := 0
-	var best := INF
-	for k in pts.size():
-		var d := Vector2(pts[k][0] - stop_position.x, pts[k][2] - stop_position.z).length_squared()
-		if d < best:
-			best = d
-			i = k
-	var at: Array = pts[i]
-	var a: Array = at
-	var b: Array = pts[mini(i + 3, pts.size() - 1)]
-	if b == a:
-		a = pts[maxi(i - 3, 0)]
-		b = at
-	var fwd := Vector3(b[0] - a[0], 0.0, b[2] - a[2]).normalized()
-	var lane: float = offs[i] if i < offs.size() else 0.0
-	return {"position": Vector3(at[0], at[1] + 0.4, at[2]) + fwd.cross(Vector3.UP) * lane,
-		"heading": atan2(-fwd.x, -fwd.z)}
+const HALF_LENGTH := 6.07  # m, a 12 m bus
+
+
+## The bus pose for serving the first stop `stop_position` (anchor frame) of `route` (ADR 0020 §1):
+## its front door (`door_z` in the vehicle frame) at the stop point, in the lane, heading along the
+## route. Without route behind the stop the bus stands with its rear (`half_length` behind the
+## origin) at the route start and is past the stop point.
+## {position: Vector3, heading: float (rad about +Y, Godot forward = -Z), zone_end: m past the stop
+## point its zone must reach for the bus to stand in it, 0 = the normal zone does, stop_m: the stop
+## point along the route, NAN if it is not near it}.
+static func pose_at_stop(route: Dictionary, stop_position: Vector3, door_z := -5.2, half_length := HALF_LENGTH) -> Dictionary:
+	var track := RouteTrack.new()
+	track.set_route(route)
+	var stop_m := track.project_stops([stop_position])[0]
+	var near_m := 0.0 if is_nan(stop_m) else stop_m
+	var origin_m := maxf(near_m + door_z, half_length)
+	var back := track.at(origin_m - 4.0)
+	var ahead := track.at(origin_m + 4.0)
+	var fwd: Vector3 = ahead.position - back.position  # the chord under the bus
+	fwd.y = 0.0
+	if fwd.length() < 0.1:
+		fwd = track.at(origin_m).forward
+	fwd = fwd.normalized()
+	var past := origin_m - door_z - near_m
+	return {"position": track.at(origin_m).position + Vector3(0.0, 0.4, 0.0), "heading": atan2(-fwd.x, -fwd.z),
+		"zone_end": past + 1.0 if past > 0.01 else 0.0, "stop_m": stop_m}
 
 
 ## The z14 tile of a WGS84 point.

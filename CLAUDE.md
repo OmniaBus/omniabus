@@ -206,7 +206,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   No stop picker, no all-stops list. Catalogue format `docs/formats/line-catalogue-v0.md`, parser
   `catalogue/line_catalogue.gd` (strict; optional variant `climb_m`). Test `tests/unit/test_line_picker.gd`
   (Testland catalogue `tests/unit/fixtures/catalogue_fixture.gd`).
-- Passenger service (ADR 0020, `game/service/`, pure logic so far, tests `test_service_logic.gd`, `test_route_track.gd`):
+- Passenger service (ADR 0020, `game/service/`, tests `test_service_logic.gd`, `test_route_track.gd`, `test_passenger_service.gd`):
+  node `Service` (`service.gd`, group `service`, created by `TileWorld` for line starts only) steps the pure classes at 30 Hz,
+  emits the signals the visuals and the HUD listen to and talks to the bus through optional methods (`request_doors`,
+  `request_stop`, `set_next_stop`, `set_at_stop`). The stop zone is widened to cover the pole (`StopService.zone_of`: in Linz
+  the poles stand up to 16 m before the OSM stop point); line starts put the front door at the first stop (`StoreStart.pose_at_stop`).
+  Level = setting `service_realism`;
   stops are indices of the catalogue variant. `RouteTrack` = metres on the stitched route's lane + stops bound in order
   (`stop_m` of the catalogue only tells two passes of a street apart), `StopService` = state per stop (`passed` = nobody
   wanted it, `unavailable` = not in the map data), `Timetable` (`run_s`; without it "ohne Fahrplan"), `PassengerFlow`

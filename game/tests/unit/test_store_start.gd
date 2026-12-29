@@ -65,11 +65,31 @@ func test_geometry_helpers() -> void:
 	assert_eq(StoreStart.lonlat_tile(14.2858, 48.3069), Vector2i(8842, 5674), "Linz Hauptplatz")
 	assert_near(StoreStart.bearing(14.0, 48.0, 14.1, 48.0), PI / 2.0, 0.01, "east")
 	assert_near(StoreStart.bearing(14.0, 48.0, 14.0, 48.1), 0.0, 0.01, "north")
-	var route := {"points": [[0.0, 0.0, 0.0], [0.0, 0.0, -10.0], [0.0, 0.0, -20.0], [0.0, 0.0, -30.0]],
-		"lane_offsets": [2.0, 2.0, 2.0, 2.0]}
-	var pose := StoreStart.pose_at_stop(route, Vector3(3.0, 0.0, -9.0))
-	assert_near(pose.heading, 0.0, 1e-5, "facing -z along the route")
-	assert_vec_near(pose.position, Vector3(2.0, 0.4, -10.0), 1e-4, "lane offset to the right")
+
+
+func test_front_door_at_the_first_stop() -> void:
+	var route := {"points": [[0.0, 0.0, 0.0], [0.0, 1.0, -100.0], [100.0, 1.0, -100.0]], "lane_offsets": [2.0, 2.0, 2.0]}
+	var pose := StoreStart.pose_at_stop(route, Vector3(3.0, 0.0, -50.0), -5.2, 6.0)
+	assert_near(pose.heading, 0.0, 1e-3, "facing -z along the route")
+	assert_vec_near(pose.position, Vector3(2.0, 0.85, -44.8), 0.02, "in the lane, origin 5.2 m behind the stop point")
+	assert_near(pose.zone_end, 0.0, 1e-6)
+	# The stop lies before the first route point: the rear stands at the route start.
+	pose = StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, 40.0), -5.2, 6.0)
+	assert_near(pose.position.z, -6.0, 0.02)
+	assert_near(pose.zone_end, 12.2, 0.02, "door at 11.2 m + 1 m")
+	assert_near(pose.stop_m, 0.0, 1e-3)
+	assert_true(is_nan(StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, 400.0)).stop_m), "not near the route")
+
+
+func test_start_on_a_street_the_line_uses_both_ways() -> void:
+	for deg in range(0, 360, 9):
+		var d := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(deg))
+		var pts := [d * 0.0, d * 1000.0].map(func(p: Vector3) -> Array: return [p.x, p.y, p.z])
+		var route := {"points": pts + [[pts[1][0] + 1.0, 0.0, pts[1][2] + 1.0], pts[0]], "lane_offsets": [1.6, 1.6, 1.6, 1.6]}
+		for beside: float in [-3.0, 0.0, 3.0]:
+			var stop := d * 20.0 + d.cross(Vector3.UP) * beside
+			var pose := StoreStart.pose_at_stop(route, stop, -5.2, 6.0)
+			assert_true((Vector3.FORWARD.rotated(Vector3.UP, pose.heading)).dot(d) > 0.9, "%d deg, %.0f m beside: outbound" % [deg, beside])
 
 
 func test_line_start_downloads_and_places_the_bus() -> void:
@@ -95,6 +115,11 @@ func test_line_start_downloads_and_places_the_bus() -> void:
 	var first: Array = world.tile.stops[route.stops[0]].position
 	assert_true(Vector2(bus.global_position.x - first[0], bus.global_position.z - first[2]).length() < 80.0,
 		"bus at the first stop")
+	var service: PassengerService = world.get_node("Service")
+	assert_eq(service.stop_count(), world.store_start.variant.stops.size())
+	assert_near(service.stops.stop_m[0], service.track.project(bus.global_transform * Vector3(0, 0, -5.2)).m,
+		service.stops.start_zone_end + 1.0, "the bus stands in the first stop's zone")
+	assert_false(service.waiting_area(0).is_empty(), "the first stop has a waiting area")
 	assert_true(world.attribution_text().contains("OpenStreetMap"), "attribution from the head: %s" % world.attribution_text())
 	assert_false(_sync().store()._scene_set.is_empty(), "the loaded tiles are the scene set")
 	# A variant whose relation has no pieces in the tiles is a start failure, not a free start.
