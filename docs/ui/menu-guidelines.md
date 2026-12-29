@@ -15,6 +15,8 @@ Tests: `game/tests/unit/test_menu_stack.gd`.
 - **Back is always the same thing**: the back button (top left), **Esc** and **gamepad B** pop
   the top screen. An open dropdown closes first. On the root screen back emits `root_back`
   (pause menu: continue driving; main menu: nothing — quit is an explicit entry).
+  One exception: the summary after the last stop ("Fahrt beendet", `run_summary_screen.gd`) opens by itself over the
+  drive, so its back button says "Weiterfahren" and resumes instead of showing the pause menu.
 - A screen that must not be left (an install is running) returns `false` from `can_go_back()`
   and disables its back button with `set_back_enabled(false)`.
 - Focus: a pushed screen focuses `default_focus()` (first focusable control of the content).
@@ -32,8 +34,8 @@ Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
 ├─ Fahren (line_picker.gd, kept)            ├─ Einstellungen (settings_screen.gd, no "Mods",
 │  └─ Linie (line_page.gd)                  │  no "Diagnose")
 │     └─ Bus wählen (bus_page.gd)           │  └─ Datum und Uhrzeit (date_time_screen.gd)
-│        └─ Mods (mod_browser.gd)           ├─ Hauptmenü
-├─ Karte (map_screen.gd: tiles, "Hier       └─ Beenden
+│        └─ Mods (mod_browser.gd)           ├─ Hauptmenü ┐ line drive under way: first
+├─ Karte (map_screen.gd: tiles, "Hier       └─ Beenden   ┘ "Fahrt beenden?" (run_summary_screen.gd)
 │  umsehen" = fly mode)
 ├─ Mods (mod_browser.gd)
 ├─ Einstellungen (settings_screen.gd)

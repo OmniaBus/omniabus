@@ -10,6 +10,10 @@ const S := StopService.State
 class KeyBus:
 	extends Node3D
 	var keys := []
+	var door := 0.0
+
+	func door_position(_name: String) -> float:
+		return door
 
 	func switch_key_help() -> Array:
 		return keys
@@ -195,6 +199,52 @@ func test_summary_opens_once_the_bus_stands() -> void:
 	pause.stack.top_screen().go_back()
 	assert_false(pause.visible or tree.paused, "drives on, not into the pause menu")
 	pause._service.free()
+
+
+func test_the_end_of_a_run_saves_it_and_leaving_at_once_still_shows_it() -> void:
+	var pause: CanvasLayer = add_to_tree(PAUSE.new())
+	var service := _service()
+	pause._service = service
+	service.finished = true
+	DirAccess.remove_absolute(RunReport.PATH)
+	pause._on_run_finished(_report())
+	assert_eq([RunReport.load_runs().size(), pause._finished], [0, null], "a tool run saves and shows nothing")
+	game()._tool_run = false
+	pause._on_run_finished(_report())
+	game()._tool_run = true
+	assert_eq(RunReport.load_runs().size(), 1)
+	var left := [0]
+	pause.open()
+	pause.leave("Beenden", func() -> void: left[0] += 1)
+	assert_eq(left[0], 0, "the summary first")
+	var screen: MenuScreen = pause.stack.top_screen()
+	assert_eq([screen.title, screen.primary_button.text], ["Fahrt beendet", "Beenden"])
+	screen.primary_button.pressed.emit()
+	assert_eq([left[0], RunReport.load_runs().size()], [1, 1], "not saved twice")
+	screen.go_back()
+	assert_false(pause.visible)
+	pause._process(10.0)
+	assert_false(pause.visible, "shown once")
+	service.free()
+
+
+func test_doors_closed_too_soon_ask_for_the_doors() -> void:
+	var service := _service()
+	service.timetable = Timetable.new(PackedInt32Array(), 4, 0.0)
+	service.stops.at_stop = 0
+	service.flow._waiting[0] = [1]
+	service._exchange.begin(0)
+	service._rules = ServiceLevel.rules("normal")
+	var panel: ServicePanel = add_to_tree(ServicePanel.new())
+	panel.set_process(false)
+	panel.bus = service._bus
+	service._bus.keys = [["O", "doors"]]
+	assert_false(service.exchange_finished())
+	assert_eq(panel._hint_text(service), "Türen öffnen: Taste O")
+	service._doors = [{"name": "door.1"}]
+	service._bus.door = 0.5
+	assert_eq(panel._hint_text(service), "Fahrgäste steigen ein und aus …")
+	service.free()
 
 
 func test_level_in_the_settings() -> void:

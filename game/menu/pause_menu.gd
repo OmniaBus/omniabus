@@ -100,6 +100,9 @@ func open_settings() -> MenuScreen:
 ## Leaves the world. A run under way shows its report first: "Zurück" goes on driving, the primary
 ## action ends the run as incomplete and leaves.
 func leave(action: String, go: Callable) -> void:
+	if _finished:  # the run has just ended, its summary was still to come
+		_show_summary(action, go)
+		return
 	if _service == null or _service.finished or not RunSummaryScreen.worth_showing(_service.current_report()):
 		go.call()
 		return
@@ -113,14 +116,14 @@ func leave(action: String, go: Callable) -> void:
 	stack.push(s)
 
 
-## The end of the run: pauses and shows the summary; back drives on without a timetable.
-func open_summary(report: RunReport) -> MenuScreen:
-	open()
+## The summary of the finished run (once); back drives on without a timetable.
+func _show_summary(action: String, go: Callable) -> MenuScreen:
 	var s := RunSummaryScreen.new()
-	s.report = report
-	s.action_text = "Hauptmenü"
-	s.action = Game.to_menu
+	s.report = _finished
+	s.action_text = action
+	s.action = go
 	s.drive_on = resume
+	_finished = null
 	return stack.push(s)
 
 
@@ -133,9 +136,8 @@ func _process(delta: float) -> void:
 		_finished_t += delta
 		var bus: Node = _service.bus()
 		if _finished_t > SUMMARY_WAIT or (_finished_t > 1.0 and absf(bus.get_speed()) < StopService.STANDSTILL):
-			var report := _finished
-			_finished = null
-			open_summary(report)
+			open()
+			_show_summary("Hauptmenü", Game.to_menu)
 
 
 func _on_run_finished(report: RunReport) -> void:

@@ -120,15 +120,21 @@ func _hint_text(s: PassengerService) -> String:
 	if s.finished:
 		return ""
 	if not s.door_hint.is_empty():
-		var key := door_key(bus)
-		return "Türen %s%s" % ["öffnen" if s.door_hint == "open" else "schließen", ": Taste " + key if not key.is_empty() else ""]
+		return _door_text(s.door_hint == "open")
 	if s.at_stop < 0:
 		return ""
 	if not s.exchange_finished():
+		if s.doors_shut() and not s.auto_doors():  # closed too soon
+			return _door_text(true)
 		return "Fahrgäste steigen ein und aus …"
 	if s.timetable.available() and s.now < s.timetable.scheduled(s.at_stop):
 		return "Abfahrt abwarten"
 	return "Bereit zur Abfahrt"
+
+
+func _door_text(open: bool) -> String:
+	var key := door_key(bus)
+	return "Türen %s%s" % ["öffnen" if open else "schließen", ": Taste " + key if not key.is_empty() else ""]
 
 
 ## The key of the bus package's door switch, "" if it has none.

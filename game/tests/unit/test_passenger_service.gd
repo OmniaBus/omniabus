@@ -454,13 +454,26 @@ func test_no_comfort_event_from_a_hold() -> void:
 				bus.speed = 0.0
 				_wait(3.0)
 				world.ground_hold_s = 0.0
-				if put_back:  # back on the last ground, standing
+				if put_back:  # back on the last ground, standing; its wheels run down (get_speed)
 					bus.position.z += 15.0
+					bus.speed = speed
+					for k in 10:
+						bus.speed -= speed / 10.0
+						_wait(0.1)
 				else:
 					bus.speed = speed
 				_wait(5.0)
 				assert_eq(service.comfort.events, 0, "%s, %.1f m/s, put back: %s" % [level, speed, put_back])
 				world.free()
+
+
+func test_report_during_a_stop_counts_who_boarded_so_far() -> void:
+	_start()
+	service.flow._waiting[0] = [1, 2]
+	bus.open = true
+	_wait(10.0)
+	assert_eq(service.at_stop, 0)
+	assert_eq(service.current_report().stops[0].boarded, 2)
 
 
 func test_hard_braking_after_a_hold_still_counts() -> void:

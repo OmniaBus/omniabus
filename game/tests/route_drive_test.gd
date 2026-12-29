@@ -335,18 +335,20 @@ func _serve(speed: float) -> bool:
 		_closing = true
 		_stop_t = 0.0
 	if _shut == i or over:
-		if fmod(_stop_t, 3.0) < DT:
+		if fmod(_stop_t - DT, 3.0) < DT:
 			_bus.request_doors(false)
 		if _stop_t > DOORS_TIME:
 			_serve_error = "stop %d: the doors do not close" % i
 		return true
 	if _service.at_stop < 0:
-		if fmod(_stop_t, 3.0) < DT:
+		if fmod(_stop_t - DT, 3.0) < DT:
 			_bus.request_doors(true)
 		if _stop_t > DOORS_TIME:
 			_serve_error = "stop %d (%s): not served, doors open: %s" % [i, _service.stop_name(i), _any_door_open()]
 		return true
-	if _service.exchange_finished():
+	if not _service.exchange_finished():
+		_stop_t = 0.0  # SERVE_WAIT counts from here
+	else:
 		var early: float = _service.timetable.scheduled(i) - _service.now
 		if not early > 0.0 or _stop_t > SERVE_WAIT:
 			print("  stop %2d %-24s at %5.0f m (pole %+.1f m)  boarded %d  aboard %d  %s" % [i, _service.stop_name(i), _cum[_idx],

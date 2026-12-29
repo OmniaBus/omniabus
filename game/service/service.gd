@@ -25,7 +25,7 @@ const DEFAULT_DOORS := [{"name": "front", "side": "right", "z": -5.2}]  # a bus 
 const FALLBACK_SIDE := 3.0  # m beside the lane: waiting area without platform or pole
 const AREA_REACH := 25.0  # m along the route: a pole or platform further from the stop point is not its place
 const AREA_WIDTH := 15.0  # m beside the lane, likewise
-const HOLD_SETTLE := 2.0  # s after such a hold without comfort events: a bus put back still has spinning wheels
+const HOLD_SETTLE := 2.0  # s without comfort events after TileWorld's ground guard held the bus: put back, its wheels still spin
 const DOOR_RETRY := 3.0  # s: Einfach asks for the doors again
 const DOOR_TRIES := 2  # requests before the driver is told to use the key (doors take a while to close)
 
@@ -119,6 +119,11 @@ func _ready() -> void:
 
 func bus() -> Node3D:
 	return _bus
+
+
+## Einfach: the game asks the bus for the doors.
+func auto_doors() -> bool:
+	return _rules.get("auto_doors", false)
 
 
 func stop_count() -> int:
@@ -473,6 +478,11 @@ func _open_doors(from: float) -> Array:
 	if not _bus.has_method("door_position"):
 		return []
 	return range(_doors.size()).filter(func(d: int) -> bool: return _bus.door_position(_doors[d].name) >= from)
+
+
+## No door is open or moving.
+func doors_shut() -> bool:
+	return _open_doors(0.01).is_empty()
 
 
 ## The door centre on the outside of the bus (global).
