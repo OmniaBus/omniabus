@@ -232,6 +232,7 @@ int main() {
 		{ "rail", run_rail_tests },
 		{ "ground", run_ground_tests },
 		{ "audio", run_audio_tests },
+		{ "recordings", run_recording_tests },
 	};
 	std::vector<std::pair<const char *, int>> counts;
 	for (const auto &s : suites) {

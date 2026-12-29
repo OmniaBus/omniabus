@@ -6,11 +6,10 @@
 //   - a restricted environment: a vetted subset of base, string, table, math and utf8
 //     (no io, os, package/require, debug, coroutine, load/dofile, bytecode),
 //   - a memory limit enforced by a custom allocator,
-//   - a CPU budget per tick: an instruction-count hook plus a wall-clock safety net,
+//   - a CPU budget per tick: an instruction-count hook plus a CPU time safety net,
 //   - error isolation: an error escaping a callback disables only that script.
 // The script API (api version 0) is documented in docs/formats/bus-package-v0.md.
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,6 +19,8 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+#include "cpu_clock.h"
 
 struct lua_State;
 struct lua_Debug;
@@ -40,8 +41,9 @@ struct Limits {
 	std::int64_t instructions_per_tick = 20000;
 	// Loading (chunk + on_init) runs once and may build tables: at least this many instructions.
 	std::int64_t instructions_per_load = 200000;
-	// Wall-clock safety net per script and tick for work the instruction count does not see
-	// (one VM instruction can compare or copy a long string). Generous: OS preemption counts too.
+	// CPU time safety net per script and tick for work the instruction count does not see (one VM
+	// instruction can compare or copy a long string). The thread's own time (cpu_clock.h): while
+	// the machine lets it wait, a script cannot run up time.
 	double time_per_tick_ms = 50.0;
 	// Sustained CPU time per script (callbacks incl. garbage collection), decaying average over
 	// about one second of game time: stops scripts that stay just under the per-tick net.
@@ -111,7 +113,8 @@ private:
 
 class LuaScript {
 public:
-	LuaScript(std::string name, ScriptIO *io, const Limits &limits = Limits());
+	LuaScript(std::string name, ScriptIO *io, const Limits &limits = Limits(),
+			const CpuClock &clock = CpuClock::thread());
 	~LuaScript();
 	LuaScript(const LuaScript &) = delete;
 	LuaScript &operator=(const LuaScript &) = delete;
@@ -175,9 +178,7 @@ private:
 
 	static int protected_setup(lua_State *L);
 	static const char *read_source(lua_State *L, void *data, std::size_t *size);
-	double elapsed_ms() const {
-		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick_start_).count();
-	}
+	bool out_of_time() const { return tick_watch_.over(limits_.time_per_tick_ms); }
 	static int protected_load(lua_State *L);
 	static int protected_call(lua_State *L);
 	bool run(Call &call, int (*fn)(lua_State *));
@@ -199,7 +200,8 @@ private:
 	std::uint64_t log_suppressed_ = 0;
 	// CPU budget of the current tick.
 	std::int64_t instructions_left_ = 0;
-	std::chrono::steady_clock::time_point tick_start_;
+	const CpuClock *clock_;
+	CpuStopwatch tick_watch_;
 	int hook_count_ = 0;
 	double recent_ms_ = 0.0; // decaying sum of callback CPU time
 	bool budget_exceeded_ = false;

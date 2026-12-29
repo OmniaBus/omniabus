@@ -76,6 +76,16 @@ struct Switch {
 // true, a chime rings once when it turns true.
 struct Sound {
 	std::string name, kind, node;
+	std::string file; // own recording (format 0.3), "" = the synthesized tone
+};
+
+// An engine recording at a fixed rpm ([[sound.engine.loops]]).
+struct SoundLoop {
+	std::string file;
+	double rpm = 0.0;
+	int load = -1; // 0 without, 1 with full load, -1 = for every load
+	std::string view; // "outside", "inside" (taken in the cab) or "" = both
+	double volume = 1.0;
 };
 
 // Vehicle sound character (format 0.3, optional [sound]): the game synthesizes engine, drivetrain,
@@ -90,6 +100,9 @@ struct SoundConfig {
 	// Character of the engine: 1 = the default bus, 0 = none (omnia::audio::EngineTraits).
 	double hum = 1.0, growl = 1.0, clatter = 1.0, roughness = 1.0, muffling = 1.0, fan = 1.0, whine = 1.0;
 	double cab_damping = 1.0; // how much of the engine the closed cab keeps out
+	double compressor = 1.0; // air compressor
+	std::vector<SoundLoop> loops; // recordings instead of the synthesized engine
+	std::vector<std::pair<std::string, std::string>> files; // effect name -> recording ([sound.files])
 	double tyres = 1.0, wind = 1.0, air_volume = 1.0, signals_volume = 1.0;
 };
 

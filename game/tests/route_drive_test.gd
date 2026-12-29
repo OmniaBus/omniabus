@@ -39,6 +39,8 @@ var _route_end := "end"  # store starts: "open" until the tile ahead joins
 var _view_t := 0.0
 var _view_frame := 0
 var _service: Node  # PassengerService (untyped: its autoloads are unknown while this script compiles); null: no line start, or ROUTE_SERVE=0
+var _crowd: Node  # PassengerCrowd beside it
+var _most_inside := 0  # people drawn inside at the same time
 var _stuck_t := 0.0
 var _stop_t := 0.0  # s at the current stop in the current phase
 var _closing := false  # the run is over, the doors are still open
@@ -100,6 +102,7 @@ func _setup() -> bool:
 		_service = world.get_node_or_null("Service")
 		if _service:
 			_service.run_finished.connect(func(r: RunReport) -> void: _report = r)
+			_crowd = world.get_node_or_null("PassengerCrowd")
 	if not _views.is_empty():
 		if _views_at.is_empty():
 			var stops_to_view := [3, 6, 8, 11]
@@ -209,6 +212,8 @@ func _physics_process(_delta: float) -> bool:
 	if _t > TIMEOUT:  # before _serve: an exchange that never ends holds the bus there
 		_finish(false, "aborted: not at the end after %.0f s, at %.0f m, at stop %d" % [_t, _cum[_idx], _service.at_stop if _service else -1])
 		return false
+	if _crowd:
+		_most_inside = maxi(_most_inside, _crowd.inside_shown())
 	if _service and _serve(speed):
 		return false
 	var remaining := _cum[_cum.size() - 1] - _cum[_idx]
@@ -367,12 +372,16 @@ func _any_door_open() -> bool:
 	return _service._doors.any(func(door: Dictionary) -> bool: return _bus.door_position(door.name) > 0.01)
 
 
-## The run must be complete, without a missed stop and with nobody left on board.
+## The run must be complete, without a missed stop and with nobody left on board, neither counted nor drawn.
 func _check_report() -> bool:
 	if _report == null:
 		print("service: the run did not end")
 		return false
 	print("service: %s" % _report.summary())
+	if _crowd == null or _most_inside == 0 or _crowd.inside_shown() > 0:
+		print("passengers: %s" % ("not drawn" if _crowd == null else "at most %d drawn inside, %d at the end" % [_most_inside, _crowd.inside_shown()]))
+		return false
+	print("passengers: at most %d drawn inside" % _most_inside)
 	return _report.complete and _report.count(StopService.State.MISSED) == 0 \
 		and _report.count(StopService.State.UNAVAILABLE) == 0 and _report.doors_outside == 0 and _service.aboard() == 0
 

@@ -731,6 +731,35 @@ def seat(mesh, x0, x1, z, base):
                               (x1, cushion + 0.55, z + SEAT_DEPTH + 0.10), (x0, cushion + 0.55, z + SEAT_DEPTH + 0.10)])
 
 
+def seat_rows():
+    """The double seats: x0, x1, front edge z, what they stand on (a housing, the platform, the floor)."""
+    w = HALF_W - 0.03
+    for rows, x0, x1 in ((SEAT_ROWS_LEFT, -w + 0.03, -AISLE_X), (SEAT_ROWS_RIGHT, AISLE_X, w - 0.03)):
+        for z in rows:
+            yield x0, x1, z, housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (
+                REAR_PLATFORM[1] if z > REAR_PLATFORM[0] else CAB_FLOOR)
+
+
+def passenger_places():
+    """-> [(node name, position, turn about y)]: where passengers sit (on the cushion, below the
+    hips) and stand (on the floor); they face the node's -z."""
+    sit = []
+    for x0, x1, z, base in seat_rows():
+        for share in (0.26, 0.74):
+            sit.append(((x0 + (x1 - x0) * share, base + 0.45, z + 0.27), 0.0))
+    for k in range(5):
+        sit.append(((-0.96 + 0.48 * k, REAR_PLATFORM[1] + 0.45, REAR_BENCH_Z + 0.27), 0.0))
+    # Standing: in the aisle one behind the other, in the area opposite door 2 facing the door, and
+    # beside the doors 2 and 3 clear of their leaves (they reach in to x ~0.62).
+    stand = [((-0.06 if k % 2 else 0.06, CAB_FLOOR, -4.05 + 0.46 * k), 0.0) for k in range(6)]
+    stand += [((-0.06 if k % 2 else 0.06, CAB_FLOOR, 0.55 + 0.46 * k), 0.0) for k in range(6)]
+    stand += [((-0.12, CAB_FLOOR, 0.55 + 0.46 * k), 0.0) for k in range(6, 9)]  # past door 3
+    stand += [((x, CAB_FLOOR, z), -math.pi / 2) for z in (-1.30, -0.82, -0.34, 0.14) for x in (-0.98, -0.55, -0.12, 0.30)]
+    stand += [((0.38, CAB_FLOOR, z), -math.pi / 2) for z in (3.45, 3.95, 4.42)]
+    return [("Seat_%d" % (k + 1), p, turn) for k, (p, turn) in enumerate(sit)] + [
+        ("Stand_%d" % (k + 1), p, turn) for k, (p, turn) in enumerate(stand)]
+
+
 def build_interior():
     """Cab and passenger saloon (without the inner skin of the body): seen through the windows,
     the windscreen and open doors, and from the driver's seat."""
@@ -765,11 +794,7 @@ def build_interior():
     # Raised rear platform over the engine.
     pz, py = REAR_PLATFORM
     # Seats; over a wheel housing or the platform they stand on it.
-    seats = []
-    for rows, x0, x1 in ((SEAT_ROWS_LEFT, -w + 0.03, -AISLE_X), (SEAT_ROWS_RIGHT, AISLE_X, w - 0.03)):
-        for z in rows:
-            base = housing_top(z, z + SEAT_DEPTH + 0.1, x0 + x1) or (py if z > pz else floor_y)
-            seats.append((x0, x1, z, base))
+    seats = list(seat_rows())
     # Wheel housings: boxes from the floor over the wheels (the far-side wheels stay hidden),
     # 1 cm inside the underbody's liner walls, not in their plane; widened into a podium under
     # every seat standing on them (no seat may hang over the edge).
@@ -1110,6 +1135,8 @@ def build(out_path):
     interior.append(g.node("SteeringWheel", count("SteeringWheel", sw), translation=STEER_POS,
                            rotation=mat_to_quat(tilt), extras={"omniabus": {"role": "steering_wheel", "axis": [0, 1, 0]}}))
     interior.append(g.node("DriverEye", translation=DRIVER_EYE, extras={"omniabus": {"role": "driver_eye"}}))
+    for name, at, turn in passenger_places():
+        interior.append(g.node(name, translation=at, rotation=(0.0, math.sin(turn / 2), 0.0, math.cos(turn / 2)) if turn else None))
     lod_children[0].append(g.node("Interior", children=interior, extras={"omniabus": {
         "visibility_range": list(LOD_RANGES["Interior"]), "cast_shadow": False}}))
     wipers = [("Wiper_L", (-0.98, WINDSCREEN[1] + 0.05, ZF - 0.012), 0.95), ("Wiper_R", (0.12, WINDSCREEN[1] + 0.03, ZF - 0.012), 0.95)]

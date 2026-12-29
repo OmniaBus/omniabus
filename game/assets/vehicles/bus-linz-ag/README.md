@@ -47,6 +47,7 @@ Wheel positions and body size match the physics (`src/sim/bus_params.h`), checke
 | `Body_LOD0/1/2` | mesh | Body shell with roof units (LOD 0/1 also underbody and wheel housings). LOD 2 has no door openings (doors painted on). LOD 1/2 contain a plain inward-facing box (floor, walls, light ceiling) that stands in for the interior behind windows and open doors. |
 | `Cab` | mesh | Interior seen through windows, windscreen and open doors and from the driver's seat: inner skin of walls, pillars and ceiling, floor with door thresholds and jambs, wheel housings, raised rear platform, double seats and rear bench, grab rails and poles, driver's partition, console and seat. Without it the open doors would show the far-side wheels and the sky through a hollow shell. |
 | `DriverEye` | empty | The seated driver's eye point (-0.75, 1.95, -4.65); the driver camera sits here and looks along −z. |
+| `Seat_1` … `Seat_39`, `Stand_1` … `Stand_34` | empty | Places of the passengers inside: on the cushion below the hips / on the floor; they face the node's −z. |
 | `ShadowProxy` | mesh | All static shadow casters in one mesh (`shadow_only`): coarse body, mirrors, wheels at nominal height. Body, doors, wheels and details cast no shadow themselves — every shadow-casting instance costs draw calls in each shadow split. |
 
 ### Level of detail and shadows

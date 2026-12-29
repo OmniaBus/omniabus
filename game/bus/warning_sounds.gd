@@ -2,7 +2,7 @@ class_name WarningSounds
 extends Node3D
 ## Warning sounds of a vehicle package ([[sounds]], format 0.2): output "sound.<name>" (bool).
 ## A buzzer sounds while its output is true, a chime rings once when it turns true. The tones
-## are synthesized (no sound files yet); each plays from its model node or the driver's seat.
+## are synthesized unless the package brings its own recording; each plays from its model node or the driver's seat.
 
 const MIX_RATE := 22050
 const BUZZER_HZ := 1150.0  # door buzzer: harsh square-ish tone
@@ -19,12 +19,14 @@ static var _chime: AudioStreamWAV
 var _sounds := {}
 
 
-## `bus` provides model + driver_eye; `defs` = BusPackage.get_sounds().
-func setup(bus: Node3D, defs: Array) -> void:
+## `bus` provides model + driver_eye; `defs` = BusPackage.get_sounds(); `recordings` = PackageSounds.warnings.
+func setup(bus: Node3D, defs: Array, recordings := {}) -> void:
 	for d in defs:
 		var player := AudioStreamPlayer3D.new()
 		player.name = "Sound_" + d.name
-		player.stream = buzzer_stream() if d.kind == "buzzer" else chime_stream()
+		player.stream = recordings.get(d.name)
+		if player.stream == null:
+			player.stream = buzzer_stream() if d.kind == "buzzer" else chime_stream()
 		player.unit_size = 4.0
 		player.volume_db = BUZZER_DB if d.kind == "buzzer" else CHIME_DB
 		player.max_db = 0.0  # no boost at the driver's ear

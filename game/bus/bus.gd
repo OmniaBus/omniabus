@@ -119,16 +119,19 @@ func _ready() -> void:
 	_build_doors()
 	_build_script_displays()
 	_build_lamp_nodes()
+	var recordings := PackageSounds.load_all(package)
+	if package:
+		recordings.log_problems(package.get_manifest().id)
 	if OS.get_environment("OMNIABUS_SOUND") != "0":
 		sound = preload("res://bus/bus_sound.gd").new()
 		sound.name = "Sound"
 		add_child(sound)
-		sound.setup(self)
+		sound.setup(self, recordings)
 	if package and not package.get_sounds().is_empty():
 		sounds = preload("res://bus/warning_sounds.gd").new()
 		sounds.name = "WarningSounds"
 		add_child(sounds)
-		sounds.setup(self, package.get_sounds())
+		sounds.setup(self, package.get_sounds(), recordings.warnings)
 	# A route set before _ready (the world places the bus first) reaches the scripts now.
 	var route: Array = _destination
 	_destination = ["", ""]

@@ -172,14 +172,20 @@ func _finish() -> void:
 			"brake", "kneel", "air_bar"], "rows": _log}))
 		f.close()
 		var block := int(RATE * DT)
+		var recordings := PackageSounds.load_all(_bus.package)
 		for voice in ["engine", "road"]:
 			var stream := VehicleSoundStream.new()
 			var cfg := _voice_config()
 			if voice == "road":
 				cfg.seed = 7  # as BusSound.setup()
+			elif recordings.has_engine():
+				cfg.recorded = true  # stem_loops.wav has the engine
 			stream.configure(voice, cfg)
 			var samples := stream.render_offline(_engine if voice == "engine" else _road, block, RATE)
 			_write_wav(_out.path_join("stem_%s.wav" % voice), samples)
+		for l in [["loops", recordings.outside], ["loops_cab", recordings.inside]]:
+			if not l[1].is_empty():
+				_write_wav(_out.path_join("stem_%s.wav" % l[0]), BusSound._loop_stream(l[1]).render_offline(_engine, block, RATE))
 		print("sound drive: %.1f s written to %s" % [_t, _out])
 	quit(0)
 

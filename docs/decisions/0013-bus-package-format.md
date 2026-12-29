@@ -80,7 +80,8 @@ All points that were open were accepted as recommended:
    counted) for destination displays.
 8. **Default limits** as proposed: 512 KiB memory per script; 20 000 instructions per tick and
    per event shared by the scripts of a vehicle (max 32 events per tick), 200 000 for loading;
-   50 ms wall clock per batch per script; 100 ms per second sustained per script and per
+   50 ms wall clock per batch per script (since 2026-12-29 the script's own CPU time, so that a
+   stall of the machine disables nobody); 100 ms per second sustained per script and per
    vehicle; max 16 scripts; scripts run at the physics rate (120 Hz).
 9. **Named-signal script API** (`vehicle.set("lamp.stop_request", 1)`); outputs must be
    declared by the definition.
@@ -113,3 +114,12 @@ All points that were open were accepted as recommended:
    in `sounds/`): no game release and no published package uses it yet, so one bump covers all of
    it. Everything in it is optional; packages without it keep the default sound. After the first
    release or published 0.3 package, new keys need 0.4 as usual.
+3. **Own recordings** (`sounds/*.wav`) replace single sounds; everything else stays
+   synthesized. The game is lenient (a broken file costs only its own sound, with a warning in the
+   log), the checkers are strict (error). Files are untrusted: format, size and length are
+   checked before anything is decoded. With engine loops the pitch always follows the rpm, also
+   outside the recorded range; the checker names the rpm that is missing.
+4. **WAV only for now.** Compressed formats would hand untrusted files to a third-party decoder
+   inside the game, already while a mod is being installed. WAV is read by our own small, bounded
+   and tested reader; the cost is larger packages. Ogg Vorbis can be added later without breaking
+   any package, once its files can be decoded safely.

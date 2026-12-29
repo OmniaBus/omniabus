@@ -61,6 +61,12 @@ EngineCharacter EngineCharacter::shaped(const EngineTraits &t) const {
 	return c;
 }
 
+EngineCharacter EngineCharacter::without_engine() const {
+	EngineCharacter c = *this;
+	c.hum = c.growl = c.growl_extra = c.combustion = c.mech = c.rumble = c.fan = 0.0f;
+	return c;
+}
+
 void EngineVoice::configure(const EngineConfig &config, float rate) {
 	*this = EngineVoice();
 	c_ = config;
@@ -237,7 +243,7 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 			comp_env_ += 1.0f;
 		}
 		comp_env_ *= comp_decay_;
-		x += 0.05f * comp * comp_bp_.run(comp_env_);
+		x += 0.05f * c_.compressor_gain * comp * comp_bp_.run(comp_env_);
 
 		x = top_lp_.run(dc_.run(x)) * running;
 		out[i] = to_output(x * c_.engine_gain * k.level);
