@@ -42,6 +42,26 @@ func add_tile(key: String, data: PackedFloat32Array) -> void:
 		_make_pool()
 
 
+## The meshes of one tile's lamps below a new node, outside the tree (worker-thread safe once the
+## shared meshes exist: they are made by the first add_tile/setup on the main thread, or here).
+## Hand the result to add_built() on the main thread.
+func build_tile(key: String, data: PackedFloat32Array) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Lamps_" + key.replace("/", "_")
+	_build_meshes(data, holder)
+	return holder
+
+
+## The lamps of one tile with their meshes made by build_tile().
+func add_built(key: String, data: PackedFloat32Array, holder: Node3D) -> void:
+	remove_tile(key)
+	_by_tile[key] = data
+	_rebuild_records()
+	add_child(holder)
+	if _pool.is_empty():
+		_make_pool()
+
+
 ## Drops the lamps of tile `key`.
 func remove_tile(key: String) -> void:
 	if not _by_tile.has(key):
@@ -103,11 +123,10 @@ func _build_meshes(data: PackedFloat32Array, holder: Node3D) -> void:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = mesh
-			mm.instance_count = xfs.size()
-			for j in xfs.size():
-				var xf: Transform3D = xfs[j]
-				xf.origin -= centre
-				mm.set_instance_transform(j, xf)
+			var local := []
+			for xf: Transform3D in xfs:
+				local.append(Transform3D(xf.basis, xf.origin - centre))
+			MultiMeshBuffer.fill(mm, local)  # one upload, no per-instance calls (MultiMeshBuffer)
 			var inst := MultiMeshInstance3D.new()
 			inst.multimesh = mm
 			inst.position = centre

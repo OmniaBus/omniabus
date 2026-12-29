@@ -109,8 +109,12 @@ func _process(delta: float) -> void:
 			fov = 70.0
 			_chase_pos = _chase_pos.lerp(_desired_chase_position(), 1.0 - exp(-4.0 * delta))
 			var focus := xf.origin + Vector3.UP * 2.0
-			global_position = _unblocked(focus, xf.origin + _orbit(_chase_pos - xf.origin), delta)
-			look_at(focus, Vector3.UP)
+			var orbit := xf.origin + _orbit(_chase_pos - xf.origin)
+			global_position = _unblocked(focus, orbit, delta)
+			# Pulled all the way in (an obstacle right behind the focus): look the way the orbit
+			# looks, look_at() refuses a target at the camera's own position.
+			look_at(focus if not global_position.is_equal_approx(focus) else global_position + (focus - orbit),
+				Vector3.UP)
 		Mode.DRIVER:
 			fov = 75.0
 			# Driver sits front left (right-hand traffic); the bus knows its eye point (model

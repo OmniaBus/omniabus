@@ -47,6 +47,9 @@ void TerrainBuilder::_bind_methods() {
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("check_grid", "terrain"), &TerrainBuilder::check_grid);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("flat_normals", "vertices", "indices"),
 			&TerrainBuilder::flat_normals);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("indexed_faces", "vertices", "indices"),
+			&TerrainBuilder::indexed_faces);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("faces_aabb", "points"), &TerrainBuilder::faces_aabb);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("surface_cover", "cells", "types"),
 			&TerrainBuilder::surface_cover);
 }
@@ -85,6 +88,45 @@ PackedVector3Array TerrainBuilder::flat_normals(const PackedVector3Array &vertic
 		out[k[2]] = n;
 	}
 	return normals;
+}
+
+PackedVector3Array TerrainBuilder::indexed_faces(const PackedVector3Array &vertices, const PackedInt32Array &indices) {
+	const int64_t vertex_count = vertices.size();
+	if (indices.size() == 0) {
+		return vertices.slice(0, vertex_count - vertex_count % 3);
+	}
+	const int64_t corners = indices.size() - indices.size() % 3;
+	PackedVector3Array faces;
+	faces.resize(corners);
+	const Vector3 *v = vertices.ptr();
+	const int32_t *idx = indices.ptr();
+	Vector3 *out = faces.ptrw();
+	int64_t n = 0;
+	for (int64_t i = 0; i < corners; i += 3) {
+		const int32_t a = idx[i], b = idx[i + 1], c = idx[i + 2];
+		if (a < 0 || b < 0 || c < 0 || a >= vertex_count || b >= vertex_count || c >= vertex_count) {
+			continue;
+		}
+		out[n++] = v[a];
+		out[n++] = v[b];
+		out[n++] = v[c];
+	}
+	faces.resize(n);
+	return faces;
+}
+
+AABB TerrainBuilder::faces_aabb(const PackedVector3Array &points) {
+	const int64_t n = points.size();
+	if (n == 0) {
+		return AABB();
+	}
+	const Vector3 *p = points.ptr();
+	Vector3 lo = p[0], hi = p[0];
+	for (int64_t i = 1; i < n; ++i) {
+		lo = lo.min(p[i]);
+		hi = hi.max(p[i]);
+	}
+	return AABB(lo, hi - lo);
 }
 
 bool TerrainBuilder::parse_clip(const Variant &v, ot::ClipQuad &quad) {
