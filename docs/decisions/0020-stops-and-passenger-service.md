@@ -81,8 +81,9 @@ only; voice in phase 2.
 **Schedule:** scheduled departure per stop (§3), deviation of the actual departure, "on time"
 −0:30…+3:00; early is worse than late (passengers miss the bus).
 
-**End of run:** the run finishes when the last stop is served (its scheduled time = arrival,
-there is no departure), when the bus passes the last stop zone without serving it (last stop
+**End of run:** the run finishes after `exchange_done` at the last stop (everyone has alighted;
+the last stop's scheduled time is compared with its arrival = the moment it is served, there is
+no departure), when the bus passes the last stop zone without serving it (last stop
 missed), or "incomplete" when the player leaves via the pause menu. Then a summary screen (menu
 framework): per stop
 arrival/departure/deviation, served/missed, boarded/alighted; totals: passengers, comfort events,
