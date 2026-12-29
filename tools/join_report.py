@@ -10,7 +10,7 @@ import collections
 import re
 import statistics
 
-SPLIT = ["nodes_ms", "flush_ms", "draw_ms", "phys_nodes_ms", "phys_rest_ms"]
+SPLIT = ["nodes_ms", "flush_ms", "draw_ms", "phys_nodes_ms", "rest_ms"]
 # Steps that contain others (tile_world.gd _process): left out of the per-step sums.
 OUTER = {"stream build step", "stream check"}
 
@@ -57,7 +57,7 @@ def main():
                 continue
             slow_n += 1
             for k in SPLIT:
-                split[k] += r[k]
+                split[k] += r.get(k, r.get("phys_rest_ms", 0.0) if k == "rest_ms" else 0.0)
             for name, ms in r["steps"]:
                 if name not in OUTER:
                     steps[step_kind(name)] += ms

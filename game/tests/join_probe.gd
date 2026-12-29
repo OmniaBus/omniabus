@@ -8,8 +8,10 @@
 #   JOIN_MAX_M=<m>       turn (or stop) after this distance along the route instead of its end
 #   JOIN_OUT=<file>      per-frame CSV: time, m, frame ms and its split: nodes' process, flush
 #                        (deferred calls, freeing) up to the draw, the draw (CPU), nodes' physics
-#                        process, the rest (physics server, input, swap), physics steps; gpu,
-#                        tiles, steps (FrameSteps: what=ms). Columns = the "slow:" lines.
+#                        process, the rest (physics server, RenderingServer sync = render calls
+#                        queued by worker threads, input, swap), physics steps, Godot's physics
+#                        time (nodes + server); gpu, tiles, steps (FrameSteps: what=ms). Columns =
+#                        the "slow:" lines.
 #   JOIN_LEAVE=<n>       leave to the menu while the n-th tile join after the start is running
 #                        (test for freeing a scene during a join), then quit
 # The summary line "join probe: …" has the worst frame, the 99th percentile and the frames over
@@ -17,7 +19,7 @@
 extends SceneTree
 
 const SETTLE_FRAMES := 60
-const HEADER := "t_s;route_m;frame_ms;nodes_ms;flush_ms;draw_ms;phys_nodes_ms;phys_rest_ms;phys_steps;gpu_ms;tiles;steps"
+const HEADER := "t_s;route_m;frame_ms;nodes_ms;flush_ms;draw_ms;phys_nodes_ms;rest_ms;phys_steps;physics_ms;gpu_ms;tiles;steps"
 
 var _scene: Node
 var _world: Node
@@ -202,8 +204,8 @@ func _log(dt: float, seg: PackedFloat32Array, steps: Array) -> void:
 	var parts := PackedStringArray()
 	for s: Array in steps:
 		parts.append("%s=%.1f" % [String(s[0]).replace(";", ","), s[1]])
-	var row := "%.3f;%.1f;%.2f;%.2f;%.2f;%.2f;%.2f;%.2f;%d;%.2f;%d;%s" % [(Time.get_ticks_usec() - _t0) / 1e6, _d, dt,
-		seg[0], seg[1], seg[2], seg[3], seg[4], int(seg[5]),
+	var row := "%.3f;%.1f;%.2f;%.2f;%.2f;%.2f;%.2f;%.2f;%d;%.2f;%.2f;%d;%s" % [(Time.get_ticks_usec() - _t0) / 1e6, _d, dt,
+		seg[0], seg[1], seg[2], seg[3], seg[4], int(seg[5]), Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		RenderingServer.viewport_get_measured_render_time_gpu(vp), _world.scene_set().size(), " ".join(parts)]
 	_rows.append(row)
 	if dt > 33.0:
