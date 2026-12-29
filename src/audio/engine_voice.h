@@ -39,6 +39,7 @@ struct EngineTraits {
 struct EngineCharacter {
 	float hum = 0.30f; // order hum level
 	float growl = 0.26f; // half orders and upper orders under load
+	float growl_extra = 0.0f; // more of them, past the saturation (which would eat the hum instead)
 	float jitter = 0.07f; // firing-time drift, share of a firing interval
 	float drive = 1.8f; // saturation of the hum under load (warm upper harmonics)
 	float combustion = 0.12f; // combustion noise level

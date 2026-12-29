@@ -174,7 +174,10 @@ func _finish() -> void:
 		var block := int(RATE * DT)
 		for voice in ["engine", "road"]:
 			var stream := VehicleSoundStream.new()
-			stream.configure(voice, _voice_config())
+			var cfg := _voice_config()
+			if voice == "road":
+				cfg.seed = 7  # as BusSound.setup()
+			stream.configure(voice, cfg)
 			var samples := stream.render_offline(_engine if voice == "engine" else _road, block, RATE)
 			_write_wav(_out.path_join("stem_%s.wav" % voice), samples)
 		print("sound drive: %.1f s written to %s" % [_t, _out])

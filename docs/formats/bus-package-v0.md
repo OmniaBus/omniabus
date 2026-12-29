@@ -278,11 +278,34 @@ The engine keys from `hum` to `cab_damping` and `drivetrain.whine` are amounts: 
 bus, 0 is none of it. Change one or two at a time, by 0.3 or more, and listen from the driver's
 seat and from outside. Starting points:
 
-| Bus | Settings |
-|-----|----------|
-| modern and quiet | `growl = 0.4`, `clatter = 0.65`, `muffling = 1.6`, `cab_damping = 1.3`, `whine = 0.3` |
-| older, loud | `roughness = 2`, `clatter = 1.8`, `growl = 1.6`, `muffling = 0.5`, `cab_damping = 0.6` |
-| you hear turbo and gearbox | `turbo = 3`, `whine = 3` |
+```toml
+# modern and quiet
+[sound.engine]
+growl = 0.4
+clatter = 0.65
+muffling = 1.6
+cab_damping = 1.3
+[sound.drivetrain]
+whine = 0.3
+```
+
+```toml
+# older and loud
+[sound.engine]
+roughness = 2.0
+clatter = 1.8
+growl = 1.6
+muffling = 0.5
+cab_damping = 0.6
+```
+
+```toml
+# you hear turbo and gearbox
+[sound.engine]
+turbo = 3.0
+[sound.drivetrain]
+whine = 3.0
+```
 
 Unknown keys and tables are errors, like everywhere in `vehicle.toml`. The rpm range of the
 sound comes from `[engine]` (`idle_rpm`, `governor_rpm`).
