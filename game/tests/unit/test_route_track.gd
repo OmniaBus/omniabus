@@ -122,7 +122,7 @@ func test_catalogue_distances_of_a_route_that_starts_later() -> void:
 	assert_true(is_nan(m[1]), "still to come")
 	m = open.project_stops([_p(0, 0), _p(0, -700), _p(0, -1400)], PackedInt32Array([0, 1200, 1500]))
 	assert_true(is_nan(m[1]) and is_nan(m[2]), "nothing binds behind a stop still to come")
-	open = _track([[0, 0], [0, -1500], [6, -1500], [6, 0]], 0.0, "open")
+	open = _track([[0, 0], [0, -1500], [-6, -1500], [-6, 0]], 0.0, "open")
 	m = open.project_stops([_p(-5, -15), _p(4, -500)], PackedInt32Array([15, 500]))
 	assert_eq([roundi(m[0]), roundi(m[1])], [15, 500], "an offset that gives up the rest never wins")
 	var after := 300.1 + 1e-7
