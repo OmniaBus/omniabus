@@ -331,6 +331,9 @@ void test_engine_traits() {
 			1.4 * rms(with(idle, 600.0f, 0.0f, 0.3f), 48000), "traits: hum 2 is a fuller idle");
 	const double half_order = band_energy(normal, 108.0, 116.0); // order 4.5 at 1500 rpm = 112.5 Hz
 	check(half_order > 2.0 * band_energy(with([](EngineTraits &t) { t.growl = 0.0f; }), 108.0, 116.0), "traits: growl brings the half orders");
+	const auto rough = with([](EngineTraits &t) { t.growl = 3.0f; });
+	check(band_energy(rough, 108.0, 116.0) > 2.5 * half_order && band_energy(rough, 71.0, 79.0) > 0.7 * band_energy(normal, 71.0, 79.0),
+			"traits: growl 3 adds to the half orders and leaves the firing note alone");
 	const double noise = band_energy(normal, 400.0, 700.0);
 	check(band_energy(with([](EngineTraits &t) { t.clatter = 2.0f; }), 400.0, 700.0) > 2.5 * noise, "traits: clatter 2");
 	const double top = band_energy(normal, 1500.0, 2000.0);
@@ -340,14 +343,28 @@ void test_engine_traits() {
 			1.2 * rms(with(idle, 1500.0f, 0.0f, 0.0f), 48000), "traits: fan is heard while coasting");
 	check(tone_over_noise(with([](EngineTraits &t) { t.roughness = 0.0f; }, 600.0f, 0.0f, 0.3f), 30.0) > tone_idle + 3.0,
 			"traits: roughness 0 fires like a machine");
-	for (float all : { 0.0f, 3.0f }) {
-		EngineTraits t;
-		t.hum = t.growl = t.clatter = t.roughness = t.muffling = t.fan = t.whine = all;
-		EngineConfig c;
-		c.character = EngineCharacter().shaped(t);
-		c.engine_gain = 4.0f;
-		const auto x = engine_steady(2300.0f, 1.0f, 1.0f, 2.0f, c);
-		check(finite(x) && peak(x) <= 1.0f, "traits: everything at " + std::to_string(static_cast<int>(all)) + " stays in range");
+	for (int cylinders : { 1, 6, 16 }) { // the loudest a package can ask for, and nothing at all
+		for (const bool most : { false, true }) {
+			EngineTraits t;
+			t.hum = t.growl = t.clatter = t.roughness = t.fan = most ? 3.0f : 0.0f;
+			t.whine = most ? 4.0f : 0.0f;
+			t.muffling = most ? 0.0f : 3.0f;
+			EngineConfig c;
+			c.cylinders = cylinders;
+			c.character = EngineCharacter().shaped(t);
+			c.engine_gain = c.turbo_gain = c.drivetrain_gain = 4.0f;
+			EngineVoice v;
+			v.configure(c, RATE);
+			EngineParams p;
+			p.rpm = p.turbine_rpm = 2300.0f;
+			p.axle_rpm = 400.0f;
+			p.pedal = p.fuel = p.drive_torque = p.converter_slip = p.compressor = 1.0f;
+			p.gear = 3;
+			std::vector<float> x(96000);
+			v.render(p, x.data(), 96000);
+			check(finite(x) && peak(x) <= 1.0f, "traits: " + std::string(most ? "everything" : "nothing") + " with " +
+					std::to_string(cylinders) + " cylinders stays in range");
+		}
 	}
 	EngineVoice loud, plain; // gearbox whine at 1500 turbine rpm: 725 Hz
 	EngineTraits t;

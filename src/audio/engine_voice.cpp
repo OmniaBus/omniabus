@@ -45,8 +45,10 @@ void fill(float *t, int n, const Partial (&partials)[N], float order_scale, Nois
 EngineCharacter EngineCharacter::shaped(const EngineTraits &t) const {
 	EngineCharacter c = *this;
 	c.hum *= t.hum;
-	c.growl *= t.growl;
-	c.drive = 1.0f + (drive - 1.0f) * t.growl;
+	const float saturated = std::min(t.growl, 1.0f);
+	c.growl *= saturated;
+	c.drive = 1.0f + (drive - 1.0f) * saturated;
+	c.growl_extra = growl * std::max(t.growl - 1.0f, 0.0f);
 	c.combustion *= t.clatter;
 	c.mech *= t.clatter;
 	c.jitter *= t.roughness;
@@ -187,10 +189,12 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		float pos = cycle_ + k.jitter / cyl * jitter_[1].run(jitter_[0].run(gauss_unit(jitter_noise_))) * jitter_gain_;
 		pos -= std::floor(pos);
 		float hum = k.hum / TONE_REF * table(hum_table_, pos) * (0.32f + 0.68f * load) * (1.0f - 0.25f * r);
-		hum += k.growl / TONE_REF * table(growl_table_, pos) * load * (0.5f + 0.5f * r) * 2.0f;
+		const float growl = table(growl_table_, pos);
+		hum += k.growl / TONE_REF * growl * load * (0.5f + 0.5f * r) * 2.0f;
 		hum *= fire * wander * burn;
 		const float d = 1.0f + (k.drive - 1.0f) * load;
 		hum = soft_clip(hum * d) / std::sqrt(d);
+		hum += 0.6f / TONE_REF * k.growl_extra * growl * load * (0.5f + 0.5f * r) * fire * burn;
 		float x = TONE_REF * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
 
 		// Combustion noise: overlapping swells, level independent of the firing rate.
@@ -236,7 +240,7 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		x += 0.05f * comp * comp_bp_.run(comp_env_);
 
 		x = top_lp_.run(dc_.run(x)) * running;
-		out[i] = soft_clip(x * c_.engine_gain * k.level);
+		out[i] = to_output(x * c_.engine_gain * k.level);
 	}
 }
 

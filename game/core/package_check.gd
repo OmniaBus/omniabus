@@ -175,7 +175,7 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 			return
 		peak = maxf(peak, absf(x))
 	if peak >= 0.999:
-		r.warnings.append("sound: the engine voice clips (engine.volume %.2f too high?)" % cfg.engine_volume)
+		r.warnings.append("sound: the engine clips at full load: lower engine.volume (%.2f), clatter, growl, hum, drivetrain.volume or whine" % cfg.engine_volume)
 
 
 static func _inputs(host: VehicleScriptHost, pkg: BusPackage, speed: float) -> void:
