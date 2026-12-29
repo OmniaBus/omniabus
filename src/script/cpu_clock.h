@@ -18,8 +18,13 @@ struct CpuClock {
 
 // Measures on one thread: start() and the reads must come from the same one.
 //
-// The result is never below the CPU time used (up to cpu_error_ms, which is added) and never above
-// the wall-clock time: with a coarse or missing CPU clock it is stricter, not more generous.
+// The result is the CPU time plus cpu_error_ms, but never above the wall-clock time: with a coarse
+// or missing CPU clock it is stricter, not more generous. Two limits of the coarse one (Windows):
+// - Sums over many measurements get the addition every time: about seven stalls of 16 ms or more
+//   within a second still reach the sustained limit of 100 ms. Leaving it out there would let
+//   scripts hide between two timer interrupts.
+// - Windows charges a whole step to the thread that runs at the interrupt. A thread taken off its
+//   core several times in one measurement may have used more than the result says.
 class CpuStopwatch {
 public:
 	explicit CpuStopwatch(const CpuClock &clock = CpuClock::thread()) : clock_(&clock) { start(); }

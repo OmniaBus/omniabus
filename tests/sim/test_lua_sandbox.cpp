@@ -525,6 +525,16 @@ void test_stalls_do_not_count() {
 		FakeTime::wall_step = 80.0; // the thread is off its core before every look at the clock
 		f.script->tick(1.0 / 120.0);
 		check(f.script->enabled(), label + "a stalled thread does not disable a script: " + f.script->error());
+		int stalled = 1;
+		while (f.script->enabled() && stalled < 600) {
+			f.script->tick(1.0 / 120.0);
+			++stalled;
+		}
+		if (tick == 0.0) {
+			check(f.script->enabled(), label + "nor do stalls in every tick: " + f.script->error());
+		} else { // each counts one step towards the sustained limit (cpu_clock.h)
+			check(stalled >= 6 && f.error_contains("CPU time limit"), label + "only many stalls in a row do, after " + std::to_string(stalled));
+		}
 
 		FakeTime::set(0.0, 0.0, tick);
 		Fixture busy(Limits(), *clock);

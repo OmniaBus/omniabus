@@ -623,7 +623,8 @@ all scripts of a **vehicle** (split evenly); memory and the per-batch time net a
 - **Sustained CPU** 100 ms per second (decaying average over about one second of game time,
   callbacks including garbage collection), per script **and** for all scripts of a vehicle
   together (then the heaviest script is disabled): stops scripts that stay just under the
-  per-batch net.
+  per-batch net. On Windows each callback stalled by the machine counts up to one step (16 ms)
+  here, so about seven such stalls within a second can still disable a script.
 - The instruction budget at 120 Hz (≈ 2.4 M instructions per second, a few tens of ms) stays
   below the sustained limit, so a script using its full budget every tick is not disabled.
 - At most 32 events per tick reach the scripts. Source ≤ 256 KiB. The random generator is
