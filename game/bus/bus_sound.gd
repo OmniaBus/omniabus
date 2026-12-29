@@ -45,7 +45,7 @@ var _kneel: AudioStreamPlayer3D
 var _buzzer: AudioStreamPlayer3D  # built-in door warning for packages without [[sounds]]
 var _chime: AudioStreamPlayer3D
 var _rain: AudioStreamPlayer
-var _thunder: AudioStreamPlayer
+var _thunder: Array[AudioStreamPlayer] = []  # one per rumble: level/pitch are per player
 # Doors: [name, player, last position, moving direction -1/0/1].
 var _doors: Array = []
 # Lamps that click the relay: [output name, lit].
@@ -138,12 +138,13 @@ func setup(bus: Node3D) -> void:
 	_rain.bus = AudioMix.SURROUNDINGS
 	_rain.stream = effect("rain")
 	add_child(_rain)
-	_thunder = AudioStreamPlayer.new()
-	_thunder.name = "Thunder"
-	_thunder.bus = AudioMix.SURROUNDINGS
-	_thunder.stream = effect("thunder")
-	_thunder.max_polyphony = 3
-	add_child(_thunder)
+	for i in 3:
+		var t := AudioStreamPlayer.new()
+		t.name = "Thunder" if i == 0 else "Thunder%d" % (i + 1)
+		t.bus = AudioMix.SURROUNDINGS
+		t.stream = effect("thunder")
+		add_child(t)
+		_thunder.append(t)
 
 	_drivetrain_db = linear_to_db(maxf(float(cfg.get("drivetrain_volume", 1.0)), 0.0001))
 	# Every effect now, not on first use inside a physics tick (parking_brake_on takes ~10 ms).
@@ -332,9 +333,16 @@ func _weather_tick(delta: float) -> void:
 		if _thunder_in[i] >= 0.0:
 			_thunder_in[i] -= delta
 			if _thunder_in[i] < 0.0:
-				_thunder.volume_db = _thunder_db[i]
-				_thunder.pitch_scale = _rng.randf_range(0.8, 1.15)
-				_thunder.play()
+				var player := _thunder[0]  # a free one, else the one that has played longest
+				for t in _thunder:
+					if not t.playing:
+						player = t
+						break
+					if t.get_playback_position() > player.get_playback_position():
+						player = t
+				player.volume_db = _thunder_db[i]
+				player.pitch_scale = _rng.randf_range(0.8, 1.15)
+				player.play()
 
 
 func _on_thunder(delay: float, strength: float) -> void:

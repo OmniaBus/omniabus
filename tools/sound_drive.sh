@@ -21,7 +21,7 @@ for cam in "$@"; do
 	CAMERA_ENV=""
 	[ "$cam" = driver ] && CAMERA_ENV=driver
 	# Movie Maker mixes the audio in lockstep with the frames (deterministic, no sound card).
-	OMNIABUS_CAMERA="$CAMERA_ENV" DISPLAY="${DISPLAY:-:0}" timeout 900 flock /tmp/omnia-gpu.lock \
+	OMNIABUS_CAMERA="$CAMERA_ENV" DISPLAY="${DISPLAY:-:0}" timeout 900 flock /tmp/omniabus-gpu.lock \
 		"$GODOT" --path game --resolution 640x360 --write-movie "$OUT/mix_$cam.avi" \
 		--script res://tests/sound_drive.gd -- "--camera=$cam"
 	"$PYTHON" tools/sound_report.py --extract "$OUT/mix_$cam.avi" "$OUT/mix_$cam.wav"

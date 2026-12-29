@@ -92,7 +92,9 @@ void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 		const float rpm = rpm_.step(target_rpm);
 		const float load = load_.step(target_load);
 		const float running = running_.step(p.running > 0.5f ? 1.0f : 0.0f);
-		if (block_++ % BLOCK == 0) {
+		const bool refresh = block_ == 0;
+		block_ = (block_ + 1) % BLOCK; // wraps: a free-running int would overflow after ~12 h
+		if (refresh) {
 			update_filters(load, rpm);
 		}
 		const float r = clamp01((rpm - c_.idle_rpm) / rpm_span);
@@ -196,7 +198,9 @@ void RoadVoice::render(const RoadParams &p, float *out, int frames) {
 		const float slip = slip_.step(clamp01(p.slip));
 		const float wind_extra = wind_.step(std::clamp(p.wind, 0.0f, 30.0f));
 		const float air = v + wind_extra;
-		if (block_++ % BLOCK == 0) {
+		const bool refresh = block_ == 0;
+		block_ = (block_ + 1) % BLOCK; // wraps: a free-running int would overflow after ~12 h
+		if (refresh) {
 			tyre_bp_.bandpass(650.0f + 18.0f * v, 0.7f, rate_);
 			wind_bp_.bandpass(180.0f + 22.0f * air, 0.5f, rate_);
 		}
@@ -341,6 +345,7 @@ const std::vector<std::pair<std::string, bool>> &effect_names() {
 }
 
 std::vector<float> render_effect(const std::string &name, float rate, uint32_t seed) {
+	const DenormalGuard denormals; // decaying tails: ~45 ms -> ~27 ms for all effects
 	Noise n(seed * 2654435761u + static_cast<uint32_t>(name.size()) * 97u + 13u);
 	auto done = [](Effect &e, float peak, float fade) {
 		fade_out(e, fade);

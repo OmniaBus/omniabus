@@ -242,7 +242,7 @@ func test_rain_and_thunder_from_the_weather() -> void:
 	clock.weather.thunder.emit(0.3, 0.5)
 	assert_eq(bus.sound.thunder_pending(), 2, "two rumbles on their way, none dropped")
 	await _frames(60)
-	assert_true(bus.sound.is_playing("Thunder"), "thunder after its delay")
+	assert_true(bus.sound.is_playing("Thunder") and bus.sound.is_playing("Thunder2"), "both rumbles play, each on its own player")
 	assert_eq(bus.sound.thunder_pending(), 0)
 	clock.weather.conditions = {"rain": 0.0}
 	await _frames(2)

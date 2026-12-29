@@ -158,7 +158,7 @@ static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
 	for key in ["engine_position", "air_position", "signals_position"]:
 		if cfg.has(key):
 			var p: Vector3 = cfg[key]
-			if absf(p.x) > half.x or absf(p.z) > half.z or p.y < -1.0 or p.y > body.size.y + 1.0:
+			if absf(p.x) > half.x or absf(p.z) > half.z or p.y < -1.0 or p.y > body.ground_clearance + body.size.y + 1.0:
 				r.warnings.append("vehicle.toml: sound.%s: %s is more than 1 m off the body" % [key.trim_suffix("_position") , p])
 	var engine := cfg
 	var stream := VehicleSoundStream.new()
