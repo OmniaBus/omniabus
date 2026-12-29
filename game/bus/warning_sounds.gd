@@ -36,6 +36,9 @@ func setup(bus: Node3D, defs: Array, recordings := {}) -> void:
 		player.unit_size = UNIT_SIZE
 		player.volume_db = BUZZER_DB if d.kind == "buzzer" else CHIME_DB
 		player.max_db = BUZZER_EAR_DB if d.kind == "buzzer" else CHIME_EAR_DB
+		if d.kind == "buzzer":
+			# Godot's distance filter works on any level below 0 dB: at the driver's ear it would dull the tone.
+			player.attenuation_filter_cutoff_hz = 20500.0  # off, as in BusSound._player()
 		player.bus = AudioMix.SIGNALS
 		var node: Node3D = bus.model.find_child(d.node) as Node3D if not d.node.is_empty() and bus.model else null
 		if not d.node.is_empty() and node == null:
