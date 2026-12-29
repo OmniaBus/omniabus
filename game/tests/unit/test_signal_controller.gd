@@ -200,10 +200,7 @@ func test_traffic_signals_stay_right_when_tiles_join_and_leave() -> void:
 func test_groups_switching_in_step_are_spread_over_frames() -> void:
 	# 200 junctions with the same program: all flash and switch at the same moment. No update after
 	# the first may do them all, and none may lag more than SPREAD_S (plus slot and frame).
-	var list := []
-	for i in 200:
-		list.append({"id": "j%d" % i, "position": [0, 0, 0], "offset_s": 0, "groups": {
-			"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}})
+	var list := _in_step(200)
 	for fps: float in [60.0, 24.0]:
 		var sig := TrafficSignals.new()
 		sig.add_controllers("t", list, Transform3D())
@@ -235,6 +232,59 @@ func test_groups_switching_in_step_are_spread_over_frames() -> void:
 			"%d changes in one update at %d fps" % [most, fps])
 		assert_true(worst <= TrafficSignals.SPREAD_S + 0.1 + 2.0 / fps, "%.2f s late at %d fps" % [worst, fps])
 		sig.free()
+
+
+func _in_step(count: int) -> Array:
+	return range(count).map(func(i: int) -> Dictionary: return {"id": "j%d" % i, "position": [0, 0, 0], "offset_s": 0,
+		"groups": {"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}})
+
+
+func test_blinking_in_step_is_spread_and_refreshed_once() -> void:
+	# group_changed says nothing about blinks: count lamp changes and refreshes (a new due slot).
+	var sig := TrafficSignals.new()
+	sig.add_controllers("t", _in_step(200), Transform3D())
+	var day := 1000.0
+	sig.update(day)
+	var most := 0
+	var lamp_changes := 0
+	var refreshes := 0
+	for f in int(60.0 * 24.0):  # one cycle and a bit: every group flashes
+		var lamps := sig._lamps.duplicate()
+		var due := sig._due.duplicate()
+		day += 1.0 / 24.0
+		sig.update(day)
+		var n := 0
+		for key: String in lamps:
+			n += 1 if sig._lamps[key] != lamps[key] else 0
+			refreshes += 1 if sig._due[key] != due[key] else 0
+		most = maxi(most, n)
+		lamp_changes += n
+	assert_true(lamp_changes >= 400 * 8, "the lamps blinked (%d changes)" % lamp_changes)
+	assert_true(most <= ceili(400.0 / 24.0 / TrafficSignals.SPREAD_S), "%d lamp changes in one update" % most)
+	assert_true(refreshes < lamp_changes * 1.3, "%d refreshes for %d lamp changes" % [refreshes, lamp_changes])
+	sig.free()
+
+
+func test_a_tile_leaves_and_returns_while_its_groups_are_queued() -> void:
+	var sig := TrafficSignals.new()
+	sig.update(1000.0)  # empty world: the first update is over
+	sig.add_controllers("b", _in_step(100), Transform3D())
+	var day := 1000.01
+	sig.update(day)
+	assert_true(sig._queue.size() > 100, "a big tile is not computed in one update (%d queued)" % sig._queue.size())
+	sig.remove_tile("b")
+	assert_true(sig._queue.is_empty(), "an unloaded tile leaves nothing queued")
+	day += 0.01
+	sig.update(day)
+	sig.add_controllers("b", _in_step(100), Transform3D())
+	for f in ceili((TrafficSignals.SPREAD_S + 0.05) * 60.0):
+		day += 1.0 / 60.0
+		sig.update(day)
+	assert_true(sig._queue.is_empty(), "worked off")
+	for key: String in ["b:j0.e", "b:j99.n"]:
+		var sc: SignalController = sig.controllers[key.get_slice(".", 0)]
+		assert_eq(sig.state_of(key), sc.state(key.get_slice(".", 1), day), key)
+	sig.free()
 
 
 func test_next_change_is_bounded_for_groups_that_never_change() -> void:

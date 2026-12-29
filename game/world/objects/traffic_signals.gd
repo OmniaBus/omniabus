@@ -116,7 +116,9 @@ func _process(delta: float) -> void:
 ## when scanned, ~0.1 ms with the wheel); many due at once are spread over SPREAD_S. A jump back in
 ## time (midnight, clock set) or far ahead recomputes everything.
 func update(day_s: float) -> void:
-	var now := ceili(day_s * SLOTS_PER_S)
+	# The last slot that has begun: rounded up, a group was refreshed just before its lamps change,
+	# found nothing new and came due again right after (every blink cost two refreshes).
+	var now := floori(day_s * SLOTS_PER_S)
 	if _slot_done == NO_SLOT or now < _slot_done or now - _slot_done > MAX_CATCH_UP:
 		_slots.clear()
 		_due.clear()
