@@ -16,6 +16,7 @@ const RAY_UP := 3.0  # m above the route: below the next deck or the tunnel's ce
 const RAY_DOWN := 8.0
 const RAY_TRIES := 4  # bodies skipped per ray
 const RETRY := 1.0  # s between look-ups (new places ahead, and those without collision so far)
+const UNSETTLED := 30.0  # m at an open end where the route may still bend a little when it grows
 const SMOOTH := 2  # samples on either side averaged: no kerbs and joints, no zigzag where the lane jumps aside
 
 var track: RouteTrack
@@ -24,6 +25,7 @@ var _world: Node3D  # TileWorld
 var _bus: CollisionObject3D
 var _service: PassengerService  # follows the bus on the route; without one the line does it itself
 var _ground := PackedFloat32Array()  # per STEP m of the route: height of the road, NAN = not known yet
+var _spots := PackedVector3Array()  # the same places on the route, INF = not looked up yet
 var _cursor := -1  # sample the running look-up is at, -1 = none is running
 var _wait := 0.0  # s until the next look-up
 var _new := false  # heights the mesh does not show yet
@@ -100,8 +102,10 @@ func _sample() -> void:
 	if _ground.size() < n:
 		var old := _ground.size()
 		_ground.resize(n)
+		_spots.resize(n)
 		for i in range(old, n):
 			_ground[i] = NAN
+			_spots[i] = Vector3.INF
 	var last := mini(int((front + VISIBLE + SHIFT) / STEP) + SMOOTH + 1, n - 1)
 	_cursor = maxi(_cursor, maxi(int(front / STEP) - SMOOTH, 0))
 	var rays := 0
@@ -110,7 +114,7 @@ func _sample() -> void:
 			if rays == RAYS:
 				return  # goes on in the next step
 			rays += 1
-			var y := _road_height(track.at(_cursor * STEP).position)
+			var y := _road_height(_spot(_cursor))
 			if not is_nan(y):
 				_ground[_cursor] = y
 				_new = true
@@ -140,15 +144,20 @@ func _road_height(p: Vector3) -> float:
 	return NAN
 
 
-## The line at sample `i`: HEIGHT above the mean of its neighbours on the road.
-func _point(i: int) -> Vector3:
-	var sum := Vector3.ZERO
-	for k in range(i - SMOOTH, i + SMOOTH + 1):
-		var p: Vector3 = track.at(k * STEP).position
-		if k >= 0 and k < _ground.size() and not is_nan(_ground[k]):
-			p.y = _ground[k]
-		sum += p
-	return sum / (2 * SMOOTH + 1) + Vector3.UP * HEIGHT
+## The route at sample `i`, at the height of the road if that is known.
+func _spot(i: int) -> Vector3:
+	var known := i >= 0 and i < _spots.size()
+	if known and _spots[i].is_finite():
+		var p := _spots[i]
+		if not is_nan(_ground[i]):
+			p.y = _ground[i]
+		return p
+	var at: Vector3 = track.at(i * STEP).position
+	if known and i * STEP < track.length - (UNSETTLED if track.open_end else 0.0):
+		_spots[i] = at
+	if known and not is_nan(_ground[i]):
+		at.y = _ground[i]
+	return at
 
 
 func _build() -> void:
@@ -161,9 +170,16 @@ func _build() -> void:
 	var last := mini(int((front + VISIBLE + SHIFT) / STEP) + 1, int(track.length / STEP))
 	if last <= first:
 		return
-	var line := PackedVector3Array()  # one more at either end, for the direction
-	for i in range(first - 1, last + 2):
-		line.append(_point(i))
+	# HEIGHT above the mean of each sample's neighbours; one more at either end, for the direction.
+	var line := PackedVector3Array()
+	var sum := Vector3.ZERO
+	var spots := PackedVector3Array()
+	for i in range(first - 1 - SMOOTH, last + 2 + SMOOTH):
+		spots.append(_spot(i))
+		sum += spots[-1]
+		if spots.size() > 2 * SMOOTH:
+			line.append(sum / (2 * SMOOTH + 1) + Vector3.UP * HEIGHT)
+			sum -= spots[-1 - 2 * SMOOTH]
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	for i in range(1, line.size() - 1):
