@@ -36,7 +36,10 @@ tile route (WP-S1); without them: the linked pole if it stands on the right of t
 direction, else 3 m to the right of the stop point (right-hand traffic).
 
 **Served** = standstill (|v| < 0.3 m/s) **and** front-door centre −8…+3 m from the stop point
-along the route (Einfach −15…+6 m) **and** ≤ 1.2 m from the lane centre **and** ≥ 1 door on the
+along the route (Einfach −15…+6 m), widened to 3 m (Einfach 6 m) around the stop pole where it
+stands up to 25 m from the stop point (amended 2026-12-29: on line 38 most poles stand 7–16 m
+before the OSM stop point, and the pole is what the driver sees; the waiting area and the HUD
+distance use the pole too) **and** ≤ 1.2 m from the lane centre **and** ≥ 1 door on the
 platform side opened — if the bus has no door on that side (e.g. a `left` stop with a
 right-door bus), any open door counts and the case is logged as a data issue. What is
 **missed** and what it costs depends on the level (§4): Einfach and Normal demand a stop only with

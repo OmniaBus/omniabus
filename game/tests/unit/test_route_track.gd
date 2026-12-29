@@ -227,6 +227,36 @@ func test_zone_limits() -> void:
 	assert_eq(start.at_stop, 0, "no route behind the first stop: its zone reaches the bus")
 
 
+func test_zone_covers_the_pole() -> void:
+	for c: Array in [[-15.5, -18.4, -18.6, 2.9, 3.1], [12.0, -7.9, -8.1, 14.9, 15.1], [-2.0, -7.9, -8.1, 2.9, 3.1]]:
+		for k in [0, 1, 2, 3, 4]:  # at the pole; inside, outside of both ends
+			var s := _service([100.0, 400.0])
+			s.pole_m[0] = 100.0 + c[0]
+			s.update(100.0 + c[k], 0.0, 0.0, RIGHT, RIGHT)
+			assert_eq(s.at_stop == 0, k in [0, 1, 3], "pole %+.1f, door %+.1f" % [c[0], c[k]])
+			assert_eq(s.in_any_zone(), k in [0, 1, 3], "no penalty in the zone")
+	var s := _service([100.0])
+	s.pole_m[0] = 90.0
+	s.update(50.0, 0.0, 5.0, [], RIGHT)
+	assert_near(s.distance_to_next(), 40.0, 1e-3, "counts down to the pole")
+
+
+func test_zones_of_neighbouring_stops_do_not_overlap() -> void:
+	for easy in [false, true]:
+		var s := _service([100.0, 120.0, 128.0])
+		if easy:
+			s.zone = Vector2(-15.0, 6.0)
+			s.pole_margin = 6.0
+		s.pole_m = PackedFloat32Array([108.0, 111.0, NAN])
+		for i in 2:
+			assert_true(s.zone_of(i).y < s.zone_of(i + 1).x, "stop %d: %s %s" % [i, s.zone_of(i), s.zone_of(i + 1)])
+		for i in 2:
+			assert_true(s.zone_of(i).x < s.pole_m[i] and s.pole_m[i] < s.zone_of(i).y, "its own pole stays inside")
+	var close := _service([100.0, 115.0])
+	close.update(109.0, 0.0, 5.0, [], RIGHT)
+	assert_eq([close.next, close.states[1]], [1, S.IN_ZONE], "given up once in the next one's zone")
+
+
 func test_moving_or_wrong_side_is_not_served() -> void:
 	var s := _service([100.0])
 	s.update(100.0, 0.0, 0.5, RIGHT, RIGHT)

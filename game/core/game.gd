@@ -63,6 +63,7 @@ const CHOICES := {
 	"msaa": [0, 2, 4], "aa_post": ["off", "fxaa", "taa"], "upscaler": ["bilinear", "fsr1", "fsr2"],
 	"renderer": ["forward_plus", "mobile"], "window_mode": ["windowed", "fullscreen", "borderless"],
 	"time_mode": ["real", "fixed"],
+	"service_realism": ServiceLevel.NAMES,
 	"world_cache_gb": [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 0.0],
 }
 
@@ -90,6 +91,7 @@ var settings := {
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
+	"service_realism": ServiceLevel.DEFAULT,  # rules of the passenger service (ServiceLevel.NAMES, ADR 0020 §4)
 	"master_volume": 0.8,
 	"vehicle": "",  # package id of the bus (VehicleCatalog), "" = automatic
 	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages

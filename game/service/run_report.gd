@@ -23,6 +23,7 @@ var complete := false  # driven to the last stop, not left before
 var stops: Array[Dictionary] = []
 var doors_outside := 0
 var comfort_events := 0
+var clock_offset := 0.0  # s to add to the times above: what the game clock showed
 
 
 func add_stop(name: String, scheduled: float) -> void:
