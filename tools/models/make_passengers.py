@@ -41,7 +41,8 @@ BUDGET = {"head": (760, 100), "hands": (250, 24), "eyes": (24, 0), "suit": (720,
 # and shin; legs_in, arms_in = what is left of the clip's sideways spread; stride = the same for the legs'
 # way ahead and back, swing = for the arms'; upright = how much back, neck and head go to the upright stance; bow = head down,
 # look = head turned (rad); palm = right hand turned palm up (rad); clear = where a hand moves if it touches
-# the body: "side" (rests there), "front", "up" (see clear_hands()).
+# the body: "side" (rests there), "front", "up" (lies on the thigh; see clear_hands()); arms_of = clip whose
+# first frame the arms take (the gestures of sitting people hang in the air on wider bodies).
 HANG = ((0.07, -1.0, 0.02), (0.0, -1.0, 0.20))
 STAND = {"L": ((-0.025, -1.0, 0.01), (-0.01, -1.0, -0.05)), "R": ((-0.025, -1.0, 0.01), (-0.01, -1.0, -0.05))}
 # The weight on the left leg, the other one relaxed a little ahead.
@@ -58,7 +59,7 @@ CLIPS = {
     "talk": ("Idle_Talking_Loop", 10, {"calm": 0.96, "legs": LEAN, "arms_in": 0.5, "clear": {"L": "front", "R": "front"}}),
     "walk": ("Walk_Loop", 18, {"legs_in": 0.55, "arms_in": 0.45, "stride": 0.9, "swing": 0.65, "upright": 0.6, "clear": {"L": "side", "R": "side"}}),
     "sit": ("Sitting_Idle_Loop", 6, {"legs_in": 0.3, "arms_in": 0.6, "upright": 0.5, "clear": {"L": "up", "R": "up"}}),
-    "sit_talk": ("Sitting_Talking_Loop", 8, {"legs_in": 0.3, "arms_in": 0.5, "upright": 0.5, "clear": {"L": "up", "R": "up"}}),
+    "sit_talk": ("Sitting_Talking_Loop", 8, {"legs_in": 0.3, "arms_in": 0.6, "upright": 0.5, "arms_of": "Sitting_Idle_Loop", "clear": {"L": "up", "R": "up"}}),
 }
 
 # Who rides the bus. targets: MakeHuman macro targets with weights; dye: what the instance colour
@@ -376,7 +377,7 @@ class Rig:
         return turn_between(now, now * [share, 1.0, ahead] - [lean * sign, 0.0, 0.0]) @ turn
 
     def play(self, clip, times, calm=0.0, arm_share=0.0, bow=0.0, look=0.0, legs=None, legs_in=1.0, arms_in=1.0,
-             stride=1.0, swing=1.0, upright=0.0, palm=0.0, knees=None, clear=None, **arms):
+             stride=1.0, swing=1.0, upright=0.0, palm=0.0, knees=None, clear=None, arms_of=None, **arms):
         """-> rotations [t, bone, 3, 3], offsets [t, bone, 3]: posed = R v + offset
 
         The bones take the clip's directions, not its turns: the rest poses differ (T-pose there, A-pose
@@ -384,6 +385,9 @@ class Rig:
         else every step and stance comes out wide. knees = their distance from the middle (m) when sitting.
         """
         pose = self.lib.pose(clip, times)
+        if arms_of:
+            still = self.lib.pose(arms_of, np.zeros(len(times)))
+            pose.update({b: still[b] for b in self.bones if b[4:].split(".")[0] in ("upper_arm", "forearm", "hand", *FINGERS)})
         size = self.bones["DEF-thigh.L"][1][1] / self.rest["DEF-thigh.L"][1][0][1]
         turns, places, free = {}, {}, {}
         hip = self.bones["DEF-thigh.L"][1]
@@ -426,6 +430,16 @@ class Rig:
         r = np.stack([turns[n] for n in self.order], 1)
         o = np.stack([places[n] - turns[n] @ self.bones[n][1] for n in self.order], 1)
         return r, o
+
+    def turn_hand(self, r, o, side, turn):
+        """Turns the hand with its fingers around the wrist, the same way in all frames."""
+        mine = [i for i, b in enumerate(self.order) if b.endswith(side) and b[4:].split(".")[0] in ("hand", *FINGERS)]
+        wrist = self.order.index(f"DEF-hand.{side}")
+        for k in range(len(r)):
+            at = r[k, wrist] @ self.bones[self.order[wrist]][1] + o[k, wrist]
+            for i in mine:
+                r[k, i] = turn @ r[k, i]
+                o[k, i] = turn @ (o[k, i] - at) + at
 
     def move_hand(self, r, o, side, way):
         """Shifts the hand in place; shoulder and elbow follow (the elbow stays in its plane)."""
@@ -895,6 +909,8 @@ def build(p, args, lib, base):
     for kind, c in (("eyes", eyes), ("suit", suit), ("hair", hair), ("shoes", shoes)):
         parts.append(Part(kind, c.fit(v), c.uv, c.faces, c.carry(rig.weights), opaque(c.texture)))
     trim_see_through(parts[3], hair.texture)
+    if p.get("skirt"):
+        skirt_weights(parts[2], rig)
     head = [rig.order.index("DEF-head")]
     for part in parts:
         if part.name in ("hair", "eyes"):  # no bending with the neck
@@ -970,41 +986,59 @@ def clear_hands(parts, rig, r, o, clear):
         flat = [k for k in range(3) if k != axis]
         body = group("hips", "thigh", "shin") if way == "up" else [i for i in range(len(rig.order)) if i not in arm]
         mine = [i for i in group("hand", "forearm", *FINGERS) if rig.order[i].endswith(side) and not (way == "up" and "forearm" in rig.order[i])]
-        need = []
-        for k in range(0, len(r), max(1, len(r) // 12)):
+
+        def gaps(k):
+            """-> points of the hand in frame k, how far each is outside the body (inf: nothing there)"""
             wall, hand = np.full((400, 400), -np.inf), []
             for q in solid:
                 v = skinned(q, r[k], o[k])[0]
-                tris = q.tris[q.w[q.tris[:, 0]][:, body].sum(1) > 0.6]
+                tris = q.tris[(q.w[:, body].sum(1) > 0.6)[q.tris].all(1)]
                 if len(tris):
                     t, b = surface_points(v, tris, 0.008)
                     at = (v[tris[t]] * b[:, :, None]).sum(1)
                     np.maximum.at(wall, tuple((at[:, flat] * 100 + 200).astype(int).clip(0, 399).T), at[:, axis] * sign)
-                hand.append(v[q.w[:, mine].sum(1) > 0.6])
+                tris = q.tris[(q.w[:, mine].sum(1) > 0.6)[q.tris].all(1)]
+                if len(tris):
+                    t, b = surface_points(v, tris, 0.006)
+                    hand.append((v[tris[t]] * b[:, :, None]).sum(1))
             hand = np.concatenate(hand)
-            need.append((wall[tuple((hand[:, flat] * 100 + 200).astype(int).clip(0, 399).T)] - hand[:, axis] * sign).max() + gap)
-        move = max(need)
-        if way != "side":  # only as far as it touches; at the side it rests
+            return hand, hand[:, axis] * sign - wall[tuple((hand[:, flat] * 100 + 200).astype(int).clip(0, 399).T)]
+
+        if way == "up":  # flat on the thigh: heel of the hand and finger tips equally high above it
+            wrist, tip = rig.order.index(f"DEF-hand.{side}"), rig.order.index(f"DEF-f_middle.03.{side}")
+            for _ in range(4):
+                hand, d = gaps(0)
+                start = r[0, wrist] @ rig.bones[rig.order[wrist]][1] + o[0, wrist]
+                along = (r[0, tip] @ rig.bones[rig.order[tip]][2] + o[0, tip] - start) * [1.0, 0.0, 1.0]
+                far = np.linalg.norm(along)
+                share = (hand - start) @ along / far ** 2
+                heel, tips = d[share < 0.45].min(), d[share > 0.65].min()
+                if not np.isfinite(heel - tips):
+                    break
+                angle = float(np.clip((tips - heel) / (0.6 * far), -0.3, 0.3))
+                rig.turn_hand(r, o, side, about(np.cross([0.0, 1.0, 0.0], along / far), angle))
+        move = max(-gaps(k)[1].min() for k in range(0, len(r), max(1, len(r) // 12))) + gap
+        if way == "front":  # only as far as it touches; elsewhere it rests on the body
             move = max(move, 0.0)
         if np.isfinite(move):
-            rig.move_hand(r, o, side, np.eye(3)[axis] * sign * max(move, -0.08))
+            rig.move_hand(r, o, side, np.eye(3)[axis] * sign * max(move, -0.12))
 
 
-def close_mouth(skin, rig):
-    """Closes the holes that are left of mouth and nostrils once their insides are gone."""
-    spot = welded(skin.v)
-    label = skin.islands()
-    ahead = {(a, b) for t in spot[skin.tris] for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
+def rims(part, tris):
+    """The open edges of these triangles -> closed lines of vertices, around the holes against the triangles."""
+    spot = welded(part.v)
+    label = part.islands()
+    ahead = {(a, b) for t in spot[tris] for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
     follow = {}
     for a, b in ahead:
         if (b, a) not in ahead and a != b:
-            follow.setdefault(b, []).append(a)  # around the hole, against the triangles
+            follow.setdefault(b, []).append(a)
     corner = {}
-    main = np.bincount(label[skin.tris[:, 0]]).argmax()
-    for x in np.unique(skin.tris):
+    main = np.bincount(label[tris[:, 0]]).argmax()
+    for x in np.unique(tris):
         if spot[x] not in corner or label[x] == main:
             corner[spot[x]] = x
-    new, holes = [], []
+    out = []
     while follow:
         start = next(iter(follow))
         loop, x = [], start
@@ -1018,14 +1052,42 @@ def close_mouth(skin, rig):
             follow[y].pop()
             if not follow[y]:
                 del follow[y]
-        at = np.array([skin.v[corner[y]] for y in ring])
-        if x in ring and 3 <= len(ring) <= 90 and (np.linalg.norm(at - rig.lips, axis=1) < 0.055).all():
-            holes.append(len(ring))
-            new += [[corner[ring[i]] for i in t] for t in span_hole(at)]
+        if x in ring and len(ring) >= 3:
+            out.append([corner[y] for y in ring])
+    return out
+
+
+def skirt_weights(suit, rig):
+    """A skirt goes with the thighs, not with shins and hips: its back would hang down behind the knees of who sits."""
+    w, hip = suit.w, rig.bones["DEF-thigh.L"][1][1]
+    low = np.clip((hip - 0.05 - suit.v[:, 1]) / 0.15, 0.0, 1.0)  # 0 at the hips, 1 well below
+    trunk = rig.order.index("DEF-hips")
+    down = w[:, trunk] * low
+    w[:, trunk] -= down
+    left = np.clip(0.5 + suit.v[:, 0] / 0.1, 0.0, 1.0)
+    for side, share in (("L", left), ("R", 1.0 - left)):
+        thigh, shin = (rig.order.index(f"DEF-{b}.{side}") for b in ("thigh", "shin"))
+        w[:, thigh] += w[:, shin] + down * share
+        w[:, shin] = 0.0
+
+
+def close_hem(suit, tris):
+    """Cloth across the lower opening of a skirt: nobody looks into it when she sits, the legs go through."""
+    length = lambda ring: np.linalg.norm(suit.v[ring] - suit.v[np.roll(ring, 1)], axis=1).sum()
+    hem = min((ring for ring in rims(suit, tris) if length(ring) > 0.5), key=lambda ring: suit.v[ring][:, 1].mean())
+    return np.array([[hem[i] for i in t] for t in span_hole(suit.v[hem])])
+
+
+def close_mouth(skin, rig):
+    """Closes the holes that are left of mouth and nostrils once their insides are gone."""
+    new = []
+    for ring in rims(skin, skin.tris):
+        at = skin.v[ring]
+        if len(ring) <= 90 and (np.linalg.norm(at - rig.lips, axis=1) < 0.055).all():
+            new += [[ring[i] for i in t] for t in span_hole(at)]
     if new:
         skin.tris = np.concatenate([skin.tris, np.array(new)])
         skin.label = None
-    return holes
 
 
 PHONE = np.array([0.036, 0.074, 0.005])  # m, half sizes: across, along, thick
@@ -1228,6 +1290,9 @@ def finish(name, parts, rig, lib, out):
         part.tris = np.concatenate([near[-1], far[-1]])
         if part.name not in ("hair", "phone"):  # the simplified shape has its own creases; the face keeps its smooth ones
             renew_normals(part, near[-1], part.w[:, head_bones].sum(1) < 0.3 if part.name == "skin" else np.ones(len(part.v), bool))
+        if part.name == "suit" and PEOPLE[name].get("skirt"):
+            near[-1], far[-1] = (np.concatenate([t, close_hem(part, t)]) for t in (near[-1], far[-1]))
+            part.tris = np.concatenate([near[-1], far[-1]])
     atlas = pack(parts, [q.texture for q in parts], {"skin": 1.5, "eyes": 0.2, "suit": 1.0, "hair": 0.55, "shoes": 0.35, "phone": 0.03})
     # One vertex list.
     sub, count, near_all, far_all = [], 0, [], []

@@ -152,6 +152,10 @@ func test_baked_people_have_their_hands_outside_the_body() -> void:
 				for row in _rows(body, clip, 3):
 					var deep := _depth(image, row, body.marks["hand_" + "LR"[side]], index, body.marks["legs" if way == "up" else "trunk"], out)
 					assert_true(deep < 0.012, "%s %s row %d: hand %s %.3f m inside" % [n, clip, row, "LR"[side], deep])
+					if way == "up":  # it lies there: the lowest point touches, the highest is the back of the hand
+						var over := _above(image, row, body.marks["hand_" + "LR"[side]], index, body.marks.legs)
+						assert_between(over.x, -0.012, 0.02, "%s %s row %d: hand %s above the thigh" % [n, clip, row, "LR"[side]])
+						assert_true(over.y < 0.10, "%s %s row %d: hand %s stands up %.3f m" % [n, clip, row, "LR"[side], over.y])
 
 
 func _rows(body: PassengerBody, clip: String, count: int) -> Array:
@@ -184,3 +188,23 @@ func _depth(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt
 			if hit != null:
 				deep = maxf(deep, (hit as Vector3 - p).dot(out))
 	return deep
+
+
+# Lowest and highest of these vertices above the thighs (m).
+func _above(image: Image, row: int, vertices: PackedInt32Array, index: PackedInt32Array, triangles: PackedInt32Array) -> Vector2:
+	var faces: Array[PackedVector3Array] = []
+	for t in triangles:
+		faces.append(PackedVector3Array([_at_row(image, index[3 * t], row), _at_row(image, index[3 * t + 1], row), _at_row(image, index[3 * t + 2], row)]))
+	var out := Vector2(INF, -INF)
+	for k in range(0, vertices.size(), 4):
+		var p := _at_row(image, vertices[k], row)
+		var top := -INF
+		for f in faces:
+			if minf(minf(f[0].x, f[1].x), f[2].x) > p.x or maxf(maxf(f[0].x, f[1].x), f[2].x) < p.x:
+				continue
+			var hit: Variant = Geometry3D.ray_intersects_triangle(p + Vector3.UP, Vector3.DOWN, f[0], f[1], f[2])
+			if hit != null:
+				top = maxf(top, (hit as Vector3).y)
+		if top > -INF:
+			out = Vector2(minf(out.x, p.y - top), maxf(out.y, p.y - top))
+	return out
