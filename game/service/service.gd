@@ -56,8 +56,9 @@ var _stop_table: Array = []
 var _areas := {}  # stop index -> {position, heading}
 var _boarding := {}  # stop index -> BoardingRules rule of its region
 var _bound := PackedFloat32Array()
+var _missing := 0  # tiles that could not be had at the last binding
 var _in_zone := false
-var _bound_to := []  # [route points, end] the stops were last placed on
+var _bound_to := []  # [route points, end, missing tiles] the stops were last placed on
 var _seen_tiles := {}  # tile id -> true: loaded at some binding so far
 var _exchange: PassengerExchange
 var _request := StopRequest.new()
@@ -132,9 +133,10 @@ func waiting_area(i: int) -> Dictionary:
 	return _areas.get(i, {})
 
 
-## Whether the exchange at the current stop is over.
+## Whether the exchange at the current stop is over (people may still want to get off when it turns
+## out only now that the line ends here).
 func exchange_finished() -> bool:
-	return _exchange != null and _exchange.finished
+	return _exchange != null and _exchange.finished and (at_stop < 0 or flow.alighting(at_stop) == 0)
 
 
 ## Scheduled time of stop `i` as the game clock shows it (local seconds, NAN: no timetable).
@@ -170,7 +172,7 @@ func _physics_process(delta: float) -> void:
 	_pending += delta
 	if finished or _pending < STEP - 0.0001:
 		return
-	if _route_grew:
+	if _route_grew or _world.missing.size() != _missing:
 		_route_grew = false
 		_bind_stops()
 	_step(_pending)
@@ -332,7 +334,7 @@ func _run_exchange(delta: float, open: Array) -> void:
 				walk = Vector2(door.x - area.position.x, door.z - area.position.z).length()
 			usable[d] = {"walk": walk, "boards": BoardingRules.boards_at(rule, _door_rank[d])}
 	_exchange.update(delta, usable)
-	if _exchange.finished and stops.is_last(i):
+	if exchange_finished() and stops.is_last(i):
 		_close_stop(i)
 		if _rules.auto_doors and _bus.has_method("request_doors"):
 			_bus.request_doors(false)
@@ -354,7 +356,7 @@ func _auto_doors(delta: float, speed: float) -> void:
 		return
 	var i := next_stop
 	if at_stop >= 0:
-		if _exchange.finished and _was_open and not now < timetable.scheduled(at_stop):
+		if exchange_finished() and _was_open and not now < timetable.scheduled(at_stop):
 			_bus.request_doors(false)
 			_door_wait = DOOR_RETRY
 	elif not _was_open and stops.in_zone(i) and absf(speed) < StopService.STANDSTILL and (flow.demanded(i) or stops.is_last(i)):
@@ -368,9 +370,9 @@ func _announce() -> void:
 		_bus.set_next_stop(stop_name(next_stop), next_stop if not stops.finished() else -1)
 
 
-## Whether the bus is inside a stop's zone, for the same displays; on change only.
+## Whether the bus is inside the zone of the announced stop, for the same displays; on change only.
 func _announce_zone() -> void:
-	var inside := stops.in_any_zone()
+	var inside := not finished and (at_stop >= 0 or stops.in_zone(next_stop))
 	if inside != _in_zone and _bus.has_method("set_at_stop"):
 		_bus.set_at_stop(inside)
 	_in_zone = inside
@@ -384,6 +386,7 @@ func _finish(complete: bool) -> void:
 		_close_stop(at_stop)
 	for i in stop_count():
 		report.stops[i].state = stops.states[i]
+	_announce_zone()
 	report.complete = complete
 	report.clock_offset = _clock_offset
 	report.comfort_events = comfort.events
@@ -438,7 +441,8 @@ func _bind_stops() -> void:
 	var first := track.is_empty()
 	# Tiles that left, or came without a longer route, change nothing: skip the search (long lines: ms).
 	var tiles: Array = _world.joined_tiles()
-	var ends := [route.points.size(), str(route.get("end", "end"))]
+	_missing = _world.missing.size()
+	var ends := [route.points.size(), str(route.get("end", "end")), _missing]
 	if not first and ends == _bound_to and tiles.all(func(id: String) -> bool: return _seen_tiles.has(id)):
 		return
 	_bound_to = ends
@@ -481,14 +485,20 @@ func _bind_stops() -> void:
 			_locate(i, _world.tile.stops[found[i]], links, i in moved)
 	if first and not is_nan(_bound[0]):
 		track.start_at(_bound[0])
-	stops.bind(_bound, str(route.get("end", "end")) == "end")
+	# A stop still without a place is missing in the data only once its tile is there (or cannot be had).
+	stops.bind(_bound, str(route.get("end", "end")) == "end" and range(from, _bound.size()).all(
+		func(i: int) -> bool: return not is_nan(_bound[i]) or _tile_loaded(i) or _tile_of(i) in _world.missing))
 	_end_at_last_stop()
 
 
 ## Whether the tile stop `i` lies in (by the catalogue's position) is loaded.
 func _tile_loaded(i: int) -> bool:
+	return _tile_of(i) in _world.joined_tiles()
+
+
+func _tile_of(i: int) -> String:
 	var s: Dictionary = _stop_table[_variant.stops[i]]
-	return NeededSet.id(StoreStart.lonlat_tile(s.lon, s.lat)) in _world.joined_tiles()
+	return NeededSet.id(StoreStart.lonlat_tile(s.lon, s.lat))
 
 
 ## [platform, side] of stop `i` from the tile's route (WP-S1), [] if it has none.

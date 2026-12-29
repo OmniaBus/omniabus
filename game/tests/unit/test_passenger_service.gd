@@ -26,6 +26,7 @@ class FakeWorld:
 	var anchor := "a"
 	var poles := {}
 	var joined := []
+	var missing := []
 
 	func joined_tiles() -> Array:
 		return joined
@@ -252,6 +253,44 @@ func test_at_stop_for_the_displays() -> void:
 	bus.log.clear()
 	_drive(1)
 	assert_eq(bus.log.filter(func(e: Array) -> bool: return e[0] == "at"), [["at", true]], "in the zone, doors still closed")
+	bus.open = true
+	_wait(5.0)
+	bus.open = false
+	bus.speed = 2.0
+	bus.log.clear()
+	_wait(0.05)
+	assert_eq(bus.log, [["next", "Halt 2", 2], ["at", false]], "the next stop is announced: not in its zone")
+	_drive(2)
+	bus.open = true
+	bus.log.clear()
+	_wait(10.0)
+	assert_true(service.finished)
+	assert_eq(bus.log.back(), ["at", false], "the run is over")
+
+
+func test_line_turns_out_to_end_here() -> void:
+	_start(3, PackedInt32Array())
+	service.flow._aboard[1] = 1
+	service.flow._aboard[2] = 5
+	service.flow.total = 6
+	_drive(1)
+	bus.open = true
+	_wait(10.0)
+	assert_true(service.exchange_finished())
+	world.region.found[2] = -1
+	world.tile.routes[0].points[-1][2] -= 1.0
+	service._bound[2] = NAN
+	_tile_joins()
+	_wait(0.05)
+	assert_eq(service.stops.states[2], StopService.State.AHEAD, "its tile is not there yet")
+	assert_eq(service.alighting_at(1), 0)
+	world.missing.append(service._tile_of(2))
+	_wait(0.1)
+	assert_eq(service.stops.states[2], StopService.State.UNAVAILABLE, "its tile cannot be had")
+	assert_false(service.exchange_finished() or service.finished, "five more want to get off")
+	_wait(15.0)
+	assert_eq([service.aboard(), service.finished, service.report.stops[1].alighted], [0, true, 6])
+	assert_eq(events.count(["done", 1]), 1)
 
 
 func test_abort() -> void:
