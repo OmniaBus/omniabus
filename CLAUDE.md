@@ -254,6 +254,13 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `menu/run_summary_screen.gd`, opened by the pause menu once the bus stands after the last stop, and before leaving a run
   under way (saved as incomplete; tool runs save nothing). `tools/route_drive_test.sh` with `OMNIABUS_START=line:…` serves every
   wanted stop and fails on a missed one (`ROUTE_SERVE=0`: drive through); it uses the cached catalogue, only the menu syncs.
+- Driving screen (HUD section of `docs/ui/menu-guidelines.md`; `test_hud_layout.gd`): `ui/driver_panel.gd`, `ui/service_panel.gd`,
+  help `menu/help_screen.gd` (F1 = pause menu's stack with the help on top; new keys get a row there and go into
+  `Bus.RESERVED_KEYS`), F2 = setting `perf_overlay` (off by default), F3 engine/wheel table.
+  Route guidance (setting `route_guidance` off/arrow/line): `service/route_guide.gd` (`RouteGuide`: turns from the route's
+  geometry, a change of ≥ 40° within ~18 m; bends above ~25 m radius are none; right-left-right = roundabout),
+  `PassengerService.guidance()` (next manoeuvre up to 100 m past the next stop, off the route, wrong way) → `ui/turn_arrow.gd`;
+  `service/stop_marker.gd`; `world/route_line.gd` (`RouteLine`: 1 m above the collision below the route, rays, 400 m ahead).
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps

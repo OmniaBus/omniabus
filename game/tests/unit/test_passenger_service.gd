@@ -661,3 +661,60 @@ func test_moved_game_clock_makes_nobody_late() -> void:
 	_wait(0.05)
 	assert_near(service.deviation(), before, 0.1)
 	assert_near(service.scheduled(1), shown + 3600.0, 1e-3, "the shown times move along")
+
+
+func test_guidance_to_the_next_stop() -> void:
+	var K := RouteGuide.Kind
+	_start()
+	service.track.set_route({"points": [[0, 0, 0], [0, 0, -200], [100, 0, -200], [100, 0, -700]], "lane_offsets": [], "end": "end"})
+	service.guide = RouteGuide.new()
+	service.guide.update(service.track)
+	service._bound = PackedFloat32Array([20.0, 250.0, 700.0])
+	bus.position = Vector3(0, 0, -100.0 + 5.2)
+	service._step(0.05)
+	assert_eq(service.next_stop, 1)
+	var g := service.guidance()
+	assert_eq(g.kind, K.TURN)
+	assert_near(g.distance, 100.0, 1.0)
+	assert_near(rad_to_deg(g.angle), 90.0, 2.0, "right")
+	service._bound[1] = 180.0  # the stop comes shortly before the turn: nobody may want it
+	assert_near(service.guidance().distance, 100.0, 1.0)
+	service.guide.turns[0].m = 290.0
+	service.guide.turns[0].end = 290.0
+	assert_eq(service.guidance().kind, K.STRAIGHT, "far past the stop: later")
+	service.guide.turns.clear()
+	bus.rotation.y = PI
+	bus.position = Vector3(0, 0, -100.0 - 5.2)
+	service._step(0.05)
+	assert_eq(service.guidance().kind, K.WRONG_WAY)
+	bus.rotation.y = 0.0
+	bus.position = Vector3(-25, 0, -100.0 + 5.2)
+	service._step(0.05)
+	g = service.guidance()
+	assert_eq(g.kind, K.OFF_ROUTE)
+	assert_near(rad_to_deg(g.angle), 90.0, 2.0, "the route is to the right")
+	assert_near(g.distance, 25.0, 0.5)
+	bus.position.x = -15.0
+	service._step(0.05)
+	assert_eq(service.guidance().kind, K.OFF_ROUTE, "not back yet")
+	bus.position.x = -5.0
+	service._step(0.05)
+	assert_eq(service.guidance().kind, K.STRAIGHT)
+	service.finished = true
+	assert_eq(service.guidance(), {})
+
+
+func test_stop_marker_only_near_the_next_stop() -> void:
+	_start()
+	assert_false(StopMarker.shown(service), "standing in the zone of the first stop")
+	_place(1, -200.0)
+	service._step(0.05)
+	assert_false(StopMarker.shown(service), "too far")
+	_place(1, -100.0)
+	service._step(0.05)
+	assert_true(StopMarker.shown(service))
+	game().settings.route_guidance = "arrow"
+	assert_true(StopMarker.shown(service))
+	game().settings.route_guidance = "off"
+	assert_false(StopMarker.shown(service))
+	game().settings.route_guidance = "line"

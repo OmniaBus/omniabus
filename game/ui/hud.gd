@@ -1,30 +1,26 @@
 extends CanvasLayer
-## Driver display: speed, engine speed, gear, pedals. F3 toggles wheel debug data. In fly mode
-## (world/fly_mode.gd) it shows the ghost's speed and height and the fly keys instead.
+## The driving screen (docs/ui/menu-guidelines.md, HUD): the bus (DriverPanel) and the line drive
+## (ServicePanel) top left, notices in the middle, map data bottom right. F3 toggles a table of engine and wheel
+## data. In fly mode (world/fly_mode.gd) it shows the ghost's speed and height instead. The keys are on
+## the F1 screen (menu/help_screen.gd).
 
 @export var bus_path: NodePath
 
 const GearSelector := preload("res://bus/gear_selector.gd")
+const NOTICE_WIDTH := 480.0  # px at most; less where the panels leave less room in the middle
 const NOTICE_TIME := 2.5  # s
-const FLY_HELP := "WASD fliegen  E/Leertaste hoch  Q/Strg runter  rechte Maustaste umsehen (Klick: bleibt an)  Mausrad Tempo  Umschalt schnell  Alt langsam  H zum Bus  T nächste Haltestelle  G zurück in den Bus\nF2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer  L Licht  Esc Menü\nPad: Sticks fliegen/umsehen, RT/LT hoch/runter, LB/RB Tempo, Y Bus, X Haltestelle, Back zurück"
-
-const DRIVE_HELP := "W/S Gas/Bremse  A/D Lenken  1/F D  2 N  3/R R (Pad: Kreuz oben/links/unten)  Leertaste Feststellbremse  L Licht  Esc Menü\nC Kamera  rechte Maustaste umsehen (Klick: bleibt an)  mittlere Maustaste zentrieren  Mausrad Abstand  G Flugmodus  F2 FPS  F3 Debug  F4 Kantenglättung  F6/F7 Uhrzeit  F8 Zeitraffer"
-
-const SWITCH_LABELS := { "doors": "Türen", "door_front": "Vordertür", "stop_request": "Halt", "kneel": "Absenken",
-	"destination": "Ziel" }
+const HINT_TIME := 10.0  # s of driving the "F1 Hilfe" shows
+const MARGIN := 16.0  # px from the edges of the screen
+const MAP_REFRESH := 0.5  # s
 
 var _bus: BusVehicle
-var _panel: PanelContainer
-var _help: Label
-var _drive_help := ""
+var _panel := DriverPanel.new()
+var _hint: Label  # "F1 Hilfe" at the start of a drive
+var _hint_left := HINT_TIME
 var _fly: Node  # world/fly_mode.gd, null in scenes without it
+var _fly_panel: PanelContainer
 var _fly_status: Label
-var _speed: Label
-var _status: Label
 var _debug: Label
-var _rpm_bar: ProgressBar
-var _throttle_bar: ProgressBar
-var _brake_bar: ProgressBar
 var _notice: Label  # transient message, e.g. a refused gear selection
 var _notice_left := 0.0
 var _service_panel: ServicePanel  # next stop, timetable, doors (line drives)
@@ -35,62 +31,37 @@ var _map_t := 0.0
 
 func _ready() -> void:
 	_bus = get_node(bus_path)
-	_panel = PanelContainer.new()
-	_panel.position = Vector2(16, 16)
+	_panel.bus = _bus
+	_panel.position = Vector2(MARGIN, MARGIN)
 	add_child(_panel)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(260, 0)
-	_panel.add_child(box)
 
-	_speed = Label.new()
-	_speed.add_theme_font_size_override("font_size", 44)
-	box.add_child(_speed)
-	_status = Label.new()
-	_status.add_theme_font_size_override("font_size", 20)
-	box.add_child(_status)
-	_rpm_bar = _bar(box, "rpm", 2500.0, Color(0.3, 0.7, 1.0))
-	_throttle_bar = _bar(box, "Gas", 1.0, Color(0.3, 0.85, 0.3))
-	_brake_bar = _bar(box, "Bremse", 1.0, Color(0.95, 0.3, 0.2))
+	_hint = _outlined(16)
+	_hint.text = "F1  Hilfe"
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint.offset_left = MARGIN
+	_hint.offset_bottom = -8.0
 
-	var help := Label.new()
-	_help = help
-	_drive_help = DRIVE_HELP
-	help.text = _drive_help
-	# The bus may load its package after the HUD is ready.
-	(func() -> void:
-		_drive_help = _drive_help.replace("L Licht", "L Licht" + _switch_help())
-		_on_fly_toggled(_fly != null and _fly.active)).call_deferred()
-	help.add_theme_font_size_override("font_size", 16)
-	help.add_theme_color_override("font_outline_color", Color.BLACK)
-	help.add_theme_constant_override("outline_size", 6)
-	help.anchor_top = 1.0
-	help.anchor_bottom = 1.0
-	help.offset_left = 16
-	help.offset_top = -36
-	add_child(help)
-
-	_notice = Label.new()
-	_notice.add_theme_font_size_override("font_size", 28)
-	_notice.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
-	_notice.add_theme_color_override("font_outline_color", Color.BLACK)
-	_notice.add_theme_constant_override("outline_size", 8)
-	_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_notice.offset_top = 90
+	_notice = _outlined(28, UiStyle.AMBER)
+	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_notice.offset_top = 90.0
+	_notice.offset_bottom = 90.0
 	_notice.visible = false
-	add_child(_notice)
 	if _bus.has_signal("selector_refused"):
 		_bus.selector_refused.connect(_on_selector_refused)
 	if _bus.has_signal("driver_notice"):
 		_bus.driver_notice.connect(show_notice)
 
+	_fly_panel = PanelContainer.new()
+	_fly_panel.theme = UiStyle.theme()
+	_fly_panel.add_theme_stylebox_override("panel", UiStyle.hud_panel())
+	_fly_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_panel.position = Vector2(MARGIN, MARGIN)
+	_fly_panel.visible = false
+	add_child(_fly_panel)
 	_fly_status = Label.new()
-	_fly_status.position = Vector2(16, 16)
-	_fly_status.add_theme_font_size_override("font_size", 22)
-	_fly_status.add_theme_color_override("font_outline_color", Color.BLACK)
-	_fly_status.add_theme_constant_override("outline_size", 6)
-	_fly_status.visible = false
-	add_child(_fly_status)
+	_fly_status.custom_minimum_size = Vector2(ServicePanel.WIDTH, 0)
+	_fly_panel.add_child(_fly_status)
 	_fly = get_tree().get_first_node_in_group("fly_mode")
 	if _fly:
 		_fly.toggled.connect(_on_fly_toggled)
@@ -100,35 +71,46 @@ func _ready() -> void:
 	_service_panel.missed.connect(func(stop: String) -> void: show_notice("Haltestelle %s ausgelassen" % stop))
 	add_child(_service_panel)
 
-	_map_status = Label.new()
-	_map_status.add_theme_font_size_override("font_size", 16)
-	_map_status.add_theme_color_override("font_outline_color", Color.BLACK)
-	_map_status.add_theme_constant_override("outline_size", 6)
-	_map_status.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_map_status = _outlined(16)
+	_map_status.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	_map_status.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_map_status.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_map_status.offset_right = -16
-	_map_status.offset_bottom = -40
+	_map_status.offset_bottom = -40.0
 	_map_status.visible = false
-	add_child(_map_status)
-	_map_warning = Label.new()
-	_map_warning.add_theme_font_size_override("font_size", 22)
-	_map_warning.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
-	_map_warning.add_theme_color_override("font_outline_color", Color.BLACK)
-	_map_warning.add_theme_constant_override("outline_size", 8)
-	_map_warning.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_map_warning.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_map_warning.offset_top = 130
+	_map_warning = _outlined(22, UiStyle.AMBER)
+	_map_warning.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_map_warning.offset_top = MARGIN
+	_map_warning.offset_bottom = MARGIN
 	_map_warning.visible = false
-	add_child(_map_warning)
+	for l: Label in [_notice, _map_warning]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	get_viewport().size_changed.connect(_fit_notices)
+	_fit_notices()
 
-	_debug = Label.new()
-	_debug.position = Vector2(16, 260)
-	_debug.add_theme_font_size_override("font_size", 14)
-	_debug.add_theme_color_override("font_outline_color", Color.BLACK)
-	_debug.add_theme_constant_override("outline_size", 6)
+	_debug = _outlined(14)
 	_debug.visible = false
-	add_child(_debug)
+
+
+## The texts in the middle top stay between the panels and, in a small window, wrap.
+func _fit_notices() -> void:
+	var beside := MARGIN + _panel.get_combined_minimum_size().x + UiStyle.GAP
+	var half := clampf(_panel.get_viewport_rect().size.x * 0.5 - beside, 100.0, NOTICE_WIDTH * 0.5)
+	for l: Label in [_notice, _map_warning]:
+		l.offset_left = -half
+		l.offset_right = half
+
+
+## A label over the world, readable on any background.
+func _outlined(font_size: int, color := UiStyle.TEXT) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	add_child(l)
+	return l
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -139,9 +121,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_fly_toggled(flying: bool) -> void:
 	_panel.visible = not flying
 	_service_panel.hidden_by_fly_mode = flying
-	_fly_status.visible = flying
-	_help.text = FLY_HELP if flying else _drive_help
-	_help.offset_top = -36 - 22 * _help.text.count("\n")
+	_fly_panel.visible = flying
 
 
 func _on_selector_refused(target: int, reason: int) -> void:
@@ -159,38 +139,34 @@ func _process(delta: float) -> void:
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.visible = _notice_left > 0.0
-	if _fly_status.visible:
+	if _hint.visible and not Game.loading:
+		_hint_left -= delta
+		_hint.visible = _hint_left > 0.0
+	if _fly_panel.visible:
 		_fly_status.text = _fly_text()
-	_speed.text = "%3d km/h" % roundi(absf(_bus.get_speed()) * 3.6)
-	var rpm := _bus.get_engine_rpm()
-	_status.text = "%s   %4d rpm%s%s" % [
-		_gear_text(), roundi(rpm),
-		"   WÜ" if _bus.is_lockup_engaged() else "",
-		"   (P)" if _bus.parking_brake else "",
-	]
-	var telltales := _telltales()
-	if not telltales.is_empty():
-		_status.text += "\n" + telltales
-	var clock := get_tree().get_first_node_in_group("game_clock")
-	if clock:
-		_status.text += "\n" + clock.local_time_text()
-	_rpm_bar.value = rpm
-	_throttle_bar.value = _bus.throttle
-	_brake_bar.value = _bus.brake
 	# Below each other: the bus, the service panel of a line drive, the debug table.
-	_service_panel.position = Vector2(16, _panel.position.y + _panel.size.y + 12)
+	_service_panel.position = Vector2(MARGIN, _panel.position.y + _panel.size.y + UiStyle.GAP)
 	if _debug.visible:
 		_debug.text = _debug_text()
-		_debug.position.y = maxf(260.0, _service_panel.position.y + (_service_panel.size.y + 12 if _service_panel.visible else 0.0))
+		var above: Control = _service_panel if _service_panel.visible else (_fly_panel if _fly_panel.visible else _panel)
+		_debug.position = Vector2(MARGIN, above.position.y + above.size.y + UiStyle.GAP)
 	_map_t -= delta
 	if _map_t <= 0.0:
-		_map_t = 0.5
-		var world := get_tree().get_first_node_in_group("tile_world")
-		var texts := map_texts(world.stream_status() if world and world.get("streaming") else {})
-		_map_status.text = texts[0]
-		_map_status.visible = not texts[0].is_empty()
-		_map_warning.text = texts[1]
-		_map_warning.visible = not texts[1].is_empty()
+		_map_t = MAP_REFRESH
+		_update_map()
+
+
+func _update_map() -> void:
+	var world := get_tree().get_first_node_in_group("tile_world")
+	var texts := map_texts(world.stream_status() if world and world.get("streaming") else {})
+	_map_status.text = texts[0]
+	_map_status.visible = not texts[0].is_empty()
+	_map_warning.text = texts[1]
+	_map_warning.visible = not texts[1].is_empty()
+	# Nothing covers the attribution of the map data (ODbL, CC BY).
+	var attribution := get_tree().get_first_node_in_group("attribution") as Label
+	if attribution and not attribution.text.is_empty():
+		_map_status.offset_bottom = -8.0 - attribution.size.y
 
 
 ## [corner indicator, early warning] for TileWorld.stream_status() ("" = hidden).
@@ -226,44 +202,10 @@ func _fly_text() -> String:
 	return text
 
 
-## Keys of the bus package's switches, e.g. "  O Doors  B Stop request".
-func _switch_help() -> String:
-	if not _bus.has_method("switch_key_help"):
-		return ""
-	var text := ""
-	for entry in _bus.switch_key_help():  # only keys the bus accepted
-		text += "  %s %s" % [entry[0], SWITCH_LABELS.get(entry[1], entry[1].capitalize())]
-	return text
-
-
-## Dashboard lamps switched by the bus package's scripts.
-func _telltales() -> String:
-	if not _bus.has_method("lamp"):
-		return ""
-	var lit := PackedStringArray()
-	if _bus.lamp("stop_request") > 0.5:
-		lit.append("HALT")
-	if _bus.lamp("door_open") > 0.5:
-		lit.append("TÜR")
-	if _bus.lamp("door_warning") > 0.5:
-		lit.append("⚠")
-	if _bus.lamp("kneel") > 0.5:
-		lit.append("ABGESENKT")
-	return "   ".join(lit)
-
-
-func _gear_text() -> String:
-	var gear := _bus.get_gear()
-	if gear < 0:
-		return "R"
-	if gear == 0:
-		return "N"
-	return "D%d" % gear
-
-
 func _debug_text() -> String:
 	var names := ["VL", "VR", "HL", "HR"]
-	var lines := ["Rad   Last kN  Schlupf  Winkel   Fx kN   Fy kN"]
+	var lines := ["%d rpm   %s" % [roundi(_bus.get_engine_rpm()), DriverPanel.gear_text(_bus.get_gear())],
+		"Rad   Last kN  Schlupf  Winkel   Fx kN   Fy kN"]
 	for i in _bus.get_wheel_count():
 		var w: Dictionary = _bus.get_wheel_info(i)
 		lines.append("%s   %7.1f  %6.1f%%  %5.1f°  %6.1f  %6.1f" % [
@@ -274,21 +216,3 @@ func _debug_text() -> String:
 		_bus.steering * 100.0, "zu" if _bus.is_lockup_engaged() else "offen"])
 	return "\n".join(lines)
 
-
-func _bar(parent: Control, caption: String, max_value: float, color: Color) -> ProgressBar:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var l := Label.new()
-	l.text = caption
-	l.custom_minimum_size = Vector2(70, 0)
-	row.add_child(l)
-	var bar := ProgressBar.new()
-	bar.max_value = max_value
-	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(170, 14)
-	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = color
-	bar.add_theme_stylebox_override("fill", fill)
-	row.add_child(bar)
-	return bar

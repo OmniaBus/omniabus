@@ -306,7 +306,7 @@ func test_masks_follow_the_ghost_collision_stays_with_the_bus() -> void:
 		"and the bus again")
 
 
-func test_hud_shows_the_fly_status_and_keys() -> void:
+func test_hud_shows_the_fly_status() -> void:
 	# The real bus and HUD (no TileWorld, like the test track): the HUD swaps to fly mode and back.
 	var root := Node3D.new()
 	var bus := (preload("res://bus/bus.tscn").instantiate()) as Node3D
@@ -329,12 +329,10 @@ func test_hud_shows_the_fly_status_and_keys() -> void:
 	add_to_tree(root)
 	await tree.process_frame
 	assert_true(hud._panel.visible, "driving: the bus panel")
-	assert_true(hud._help.text.contains("G Flugmodus"), "the drive help names the fly key")
 	fly.enter()
 	assert_true(bus.external_control, "the real bus is held")
 	assert_false(hud._panel.visible, "flying: no bus panel")
-	assert_true(hud._fly_status.visible, "flying: the fly status")
-	assert_eq(hud._help.text, hud.FLY_HELP, "flying: the fly keys")
+	assert_true(hud._fly_panel.visible, "flying: the fly status")
 	hud._process(0.016)
 	assert_true(hud._fly_status.text.begins_with("Flugmodus   15 m/s"), "status: %s" % hud._fly_status.text)
 	fly.speed = FLY.MIN_SPEED
@@ -343,8 +341,7 @@ func test_hud_shows_the_fly_status_and_keys() -> void:
 	fly.leave()
 	assert_false(bus.external_control, "the driver has the bus again")
 	assert_true(hud._panel.visible, "back: the bus panel")
-	assert_false(hud._fly_status.visible, "back: no fly status")
-	assert_true(hud._help.text.contains("W/S Gas/Bremse"), "back: the drive help")
+	assert_false(hud._fly_panel.visible, "back: no fly status")
 
 
 func test_mouse_look_survives_keys_and_ends_with_the_flight() -> void:

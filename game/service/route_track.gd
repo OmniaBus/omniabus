@@ -123,6 +123,15 @@ func at(m: float) -> Dictionary:
 	return {"position": _pts[i].lerp(_pts[i + 1], t), "forward": fwd, "right": fwd.cross(Vector3.UP)}
 
 
+## Distances (from `from` m on) of the route points where the direction changes by more than `least` rad.
+func kinks(from: float, least: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in range(maxi(_segment(from), 1), _plan.size() - 1):
+		if absf((_plan[i] - _plan[i - 1]).angle_to(_plan[i + 1] - _plan[i])) > least:
+			out.append(_cum[i])
+	return out
+
+
 ## Distances of the stops along the route, in stop order; NAN for a stop that is not (yet) on the
 ## loaded route. `positions`, one per stop: Vector3; null = its tile is not loaded; false = its tile
 ## is loaded and lacks it. A street driven twice offers one candidate per pass; the combination with

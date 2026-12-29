@@ -28,7 +28,7 @@ const BODY_BOTTOM := 0.35  # m above ground at nominal ride height
 # Fixed game keys that package switches cannot take (driving, camera, fly mode, HUD, menu).
 const RESERVED_KEYS: Array[Key] = [
 	KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_1, KEY_2, KEY_3, KEY_F, KEY_R,
-	KEY_SPACE, KEY_C, KEY_G, KEY_L, KEY_ESCAPE, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
+	KEY_SPACE, KEY_C, KEY_G, KEY_L, KEY_ESCAPE, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8,
 ]
 const GearSelector := preload("res://bus/gear_selector.gd")
 
@@ -112,6 +112,7 @@ var _toggles := {}  # toggle switch name -> current position
 
 
 func _ready() -> void:
+	add_to_group("bus")
 	_load_package()
 	_build_body()
 	_build_model()

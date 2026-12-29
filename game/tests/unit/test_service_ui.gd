@@ -63,12 +63,17 @@ func _service() -> PassengerService:
 
 
 func test_panel_texts() -> void:
-	assert_eq(ServicePanel.where_text(347.0, 7.0 * 3600.0, false), "350 m · 07:00")
-	assert_eq(ServicePanel.where_text(NAN, 7.0 * 3600.0, true), "Abfahrt 07:00")
-	assert_eq(ServicePanel.where_text(12.4, NAN, false), "12 m", "no timetable")
-	assert_eq(ServicePanel.where_text(NAN, NAN, true), "")
-	assert_eq(ServicePanel.distance_text(-3.6), "−4 m", "past the pole")
-	assert_eq(ServicePanel.distance_text(-0.3), "0 m")
+	assert_eq(ServicePanel.where_text("350 m", 7.0 * 3600.0, false), "350 m · 07:00")
+	assert_eq(ServicePanel.where_text("", 7.0 * 3600.0, true), "Abfahrt 07:00")
+	assert_eq(ServicePanel.where_text("12 m", NAN, false), "12 m", "no timetable")
+	assert_eq(ServicePanel.where_text("", NAN, true), "")
+	assert_eq(ServicePanel.distance_text(347.0), "350 m")
+	assert_eq(ServicePanel.distance_text(12.4), "12 m")
+	assert_eq(ServicePanel.place_text(12.4, false), "12 m")
+	assert_eq(ServicePanel.place_text(3.0, true), "erreicht")
+	assert_eq(ServicePanel.place_text(-11.3, true), "erreicht", "never a negative distance")
+	assert_eq(ServicePanel.place_text(-11.3, false), "schon vorbei")
+	assert_eq(ServicePanel.place_text(NAN, false), "")
 	assert_eq(ServicePanel.distance_text(1240.0), "1,2 km")
 	assert_eq(ServicePanel.deviation_color(NAN), UiStyle.MUTED)
 	assert_eq(ServicePanel.deviation_color(60.0), UiStyle.STOP_GREEN)
@@ -301,3 +306,15 @@ func test_level_in_the_settings() -> void:
 	level.item_selected.emit(0)
 	assert_eq(game().settings.service_realism, "easy")
 	assert_true(screen._rows.service_hint.text.contains("keine Punkte"))
+
+
+func test_arrow_directions() -> void:
+	var K := RouteGuide.Kind
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(97.0)), PI / 2.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(-58.0)), -PI / 4.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(20.0)), PI / 4.0, 0.001, "a turn never looks like straight on")
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(159.0)), PI, 0.001, "a loop to the right")
+	assert_near(TurnArrow.shown_angle(K.TURN, deg_to_rad(-250.0)), -PI, 0.001, "a loop to the left")
+	assert_near(TurnArrow.shown_angle(K.ROUNDABOUT, deg_to_rad(175.0)), -PI, 0.001, "around a roundabout: to the left")
+	assert_near(TurnArrow.shown_angle(K.ROUNDABOUT, 0.0), 0.0, 0.001)
+	assert_near(TurnArrow.shown_angle(K.OFF_ROUTE, deg_to_rad(33.0)), deg_to_rad(30.0), 0.001)

@@ -1,13 +1,15 @@
 class_name ServicePanel
 extends PanelContainer
 ## HUD panel of a line drive (ADR 0020 §1): line, next stop, distance to its pole, scheduled time
-## and deviation; at the stop what the driver waits for. Hidden while the scene has no `Service`.
+## and deviation; at the stop what the driver waits for; on the left the next manoeuvre on the way there. Hidden while the scene has no `Service`.
 ## How many people wait is not shown: the driver has to look.
 
 signal missed(stop: String)
 
 const REFRESH := 0.2  # s
-const WIDTH := 320.0
+const WIDTH := 340.0
+const GUIDANCE_WIDTH := 64.0
+const WAY_HINTS := {RouteGuide.Kind.OFF_ROUTE: "Zurück zur Route", RouteGuide.Kind.WRONG_WAY: "Falsche Richtung: bitte wenden"}
 const EARLY := UiStyle.WARN
 const LATE := UiStyle.AMBER
 
@@ -21,23 +23,33 @@ var _stop: Label
 var _where: Label
 var _deviation: Label
 var _hint: Label
+var _guidance: VBoxContainer  # the way to the stop (setting `route_guidance`)
+var _arrow := TurnArrow.new()
+var _arrow_text: Label
 
 
 func _init() -> void:
 	theme = UiStyle.theme()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(UiStyle.ASPHALT, 0.82)
-	style.set_corner_radius_all(UiStyle.RADIUS)
-	style.border_color = UiStyle.AMBER
-	style.border_width_left = 3
-	style.set_content_margin_all(UiStyle.GAP)
-	add_theme_stylebox_override("panel", style)
+	add_theme_stylebox_override("panel", UiStyle.hud_panel())
+	var split := HBoxContainer.new()
+	split.custom_minimum_size = Vector2(WIDTH, 0)
+	split.add_theme_constant_override("separation", UiStyle.GAP)
+	add_child(split)
+	_guidance = VBoxContainer.new()
+	_guidance.custom_minimum_size = Vector2(GUIDANCE_WIDTH, 0)
+	_guidance.alignment = BoxContainer.ALIGNMENT_CENTER
+	split.add_child(_guidance)
+	_arrow.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_guidance.add_child(_arrow)
+	_arrow_text = _label(_guidance, "")
+	_arrow_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(WIDTH, 0)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 2)
-	add_child(box)
+	split.add_child(box)
 	_line = _label(box, "SmallLabel")
+	_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_caption = _label(box, "MutedLabel")
 	_stop = _label(box, "HeadingLabel")
 	_stop.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -45,6 +57,7 @@ func _init() -> void:
 	box.add_child(row)
 	_where = _label(row, "")
 	_where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_where.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_deviation = _label(row, "")
 	_hint = _label(box, "")
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -68,7 +81,16 @@ func _process(delta: float) -> void:
 
 func refresh(s: PassengerService) -> void:
 	_line.text = ("%s  %s" % [s.report.ref, s.report.towards]).strip_edges()
+	var way: Dictionary = s.guidance() if Game.settings.route_guidance != "off" else {}
+	_guidance.visible = not way.is_empty()
+	if not way.is_empty():
+		_arrow.show_guidance(way)
+		_arrow_text.visible = is_finite(way.distance)
+		if _arrow_text.visible:
+			_arrow_text.text = distance_text(way.distance)
 	_hint.text = _hint_text(s)
+	if _hint.text.is_empty():
+		_hint.text = WAY_HINTS.get(way.get("kind"), "")
 	_hint.visible = not _hint.text.is_empty()
 	reset_size.call_deferred()  # a container does not shrink by itself
 	_where.get_parent().visible = not s.finished
@@ -80,28 +102,38 @@ func refresh(s: PassengerService) -> void:
 	var i := at if at >= 0 else s.next_stop
 	_caption.text = "Haltestelle" if at >= 0 else ("Endstation" if s.stops.is_last(i) else "Nächste Haltestelle")
 	_stop.text = s.stop_name(i)
-	_where.text = where_text(NAN if at >= 0 else s.stops.distance_to_next(), s.scheduled(i), at >= 0 and not s.stops.is_last(i))
+	var where := "" if at >= 0 else place_text(s.stops.distance_to_next(), s.stops.in_zone(i))
+	_where.text = where_text(where, s.scheduled(i), at >= 0 and not s.stops.is_last(i))
 	var dev := s.deviation()
 	_deviation.text = Timetable.deviation_text(dev) if s.timetable.available() else "ohne Fahrplan"
 	_deviation.add_theme_color_override("font_color", shown_color(dev, at >= 0))
 
 
 ## "350 m · 14:07"; at a stop "Abfahrt 14:07".
-static func where_text(distance: float, scheduled: float, departing: bool) -> String:
+static func where_text(place: String, scheduled: float, departing: bool) -> String:
 	var parts := PackedStringArray()
-	if is_finite(distance):
-		parts.append(distance_text(distance))
+	if not place.is_empty():
+		parts.append(place)
 	if not is_nan(scheduled):
 		parts.append(("Abfahrt %s" if departing else "%s") % Timetable.clock_text(scheduled))
 	return " · ".join(parts)
 
 
-## Steps the driver can use: 1 m close to the pole, 10 m, then 50 m. Past the pole negative.
+## Where the next stop is: "" (unknown), the metres to its pole, at it (the doors may open here), or passed.
+static func place_text(distance: float, in_zone: bool) -> String:
+	if in_zone:
+		return "erreicht"
+	if not is_finite(distance):
+		return ""
+	return distance_text(distance) if distance >= 0.0 else "schon vorbei"
+
+
+## Steps the driver can use: 1 m close to the pole, 10 m, then 50 m.
 static func distance_text(m: float) -> String:
 	if m >= 995.0:
 		return ("%.1f km" % (m / 1000.0)).replace(".", ",")
-	var step := 1.0 if absf(m) < 30.0 else (10.0 if absf(m) < 200.0 else 50.0)
-	return ("%d m" % roundi(snappedf(m, step))).replace("-", "−")
+	var step := 1.0 if m < 30.0 else (10.0 if m < 200.0 else 50.0)
+	return "%d m" % roundi(snappedf(m, step))
 
 
 static func deviation_color(dev: float) -> Color:
