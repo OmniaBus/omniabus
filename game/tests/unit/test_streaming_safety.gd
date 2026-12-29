@@ -187,3 +187,31 @@ func test_a_tile_that_failed_to_join_counts_as_missing() -> void:
 	world._failed_joins["14/1/1"] = true
 	world._tile_joined("14/1/1")
 	assert_false(world._failed_joins.has("14/1/1"), "joined after all")
+
+
+func test_a_new_version_promoted_by_an_unload_is_tried_at_once() -> void:
+	# A load-set tile failed to join; its new version waits in pending/. Unloading another tile
+	# promotes it: the failure must be forgotten and the tile queued to join (the ids of
+	# promote_pending were dropped there, so it stayed "missing" until the next tile change).
+	set_env("OMNIABUS_TILE", fixture_tile_dir("mini-region"))
+	var world := _world()
+	world.store_start = {"kind": "tile"}
+	var id := "14/1/1"
+	world._needed = {"load": [id], "prefetch": [], "corridor_rest": []}
+	world._failed_joins[id] = true
+	var store: TileStore = tree.root.get_node("WorldSync").store()
+	var pending := ProjectSettings.globalize_path(store.tile_dir("pending", id))
+	var live := ProjectSettings.globalize_path(store.tile_dir("tiles", id))
+	DirAccess.make_dir_recursive_absolute(pending)
+	store._pending[id] = {"v": 2, "bytes": 0, "entry": {"v": 2, "fmt": "0.9", "min_game": "0.1.0", "parts": {}}}
+	assert_true(world._scene_tiles.size() > 0, "a loaded tile to unload")
+	world._bus_tile = Vector2i(100, 100)  # far from every loaded tile
+	world._focus_tile = world._bus_tile
+	world._unload_far()
+	assert_false(world._failed_joins.has(id), "the failure of the old version is forgotten")
+	assert_true(id in world._build_queue, "queued to join")
+	store._installed.erase(id)
+	store._pending.erase(id)
+	store.set_scene_set([])
+	PackageArchive.remove_tree(pending)
+	PackageArchive.remove_tree(live)
