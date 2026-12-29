@@ -188,7 +188,7 @@ the game animates the leaves from the position.
 **Door interlock** (ADR 0020 §1, every package, no key): while any door position is above 0 the
 game cuts the throttle and brakes all wheels (30 % of the service brake). If the script that last
 wrote a door output is disabled by an error while the door is open, the game closes that door
-itself. 10 s of steady full throttle override the interlock until all doors are closed, so a
+itself. 10 s of steady full throttle override the interlock (with a driver notice) until all doors are closed, so a
 script that never closes its doors cannot hold the bus for good — but do not build on it: close
 the doors on the driver's switch, not above some speed.
 

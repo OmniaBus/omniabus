@@ -214,6 +214,8 @@ function on_tick() if vehicle.get('speed') > 1 then vehicle.set('door.front', fa
 	assert_true(await _drive(bus, 1.0) < 0.1, "lifting the pedal restarts the clock")
 	await _seconds(0.05)
 	assert_true(await _drive(bus, 2.0 + 2.5) > 1.0, "released")
+	assert_eq(notices.size(), 2, "and a notice when the override triggers: %s" % [notices])
+	assert_true(String(notices.back()).contains("überbrückt"), str(notices.back()))
 	await _seconds(0.5)
 	assert_eq(bus.door_position("front"), 0.0, "the script closed the door")
 	bus.brake = 1.0
