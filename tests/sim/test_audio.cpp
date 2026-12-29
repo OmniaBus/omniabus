@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/bus_diesel_voice.h"
 #include "audio/diesel_voice.h"
 #include "audio/vehicle_synth.h"
 
@@ -285,9 +286,66 @@ void test_diesel_voice() {
 			"diesel: deterministic");
 }
 
+// The city-bus voice: the firing order is a tone in soft noise (DieselVoice has no tone at all,
+// the first procedural voice was nothing but tone), nothing hammers, and the 600 rpm step of the
+// lock-up clutch is heard as a glide.
+void test_bus_diesel_voice() {
+	auto steady = [](const BusDieselConfig &c, float rpm, float pedal, float fuel, float seconds, float rate) {
+		BusDieselVoice v;
+		v.configure(c, rate);
+		DieselParams p;
+		p.rpm = rpm;
+		p.pedal = pedal;
+		p.fuel = fuel;
+		p.gear = 1;
+		std::vector<float> out(static_cast<std::size_t>(seconds * rate));
+		v.render(p, out.data(), static_cast<int>(out.size()));
+		return out;
+	};
+	const std::size_t settle = 48000;
+	for (const bool calm : { true, false }) {
+		const std::string n = calm ? "bus diesel calm: " : "bus diesel character: ";
+		const BusDieselConfig c = calm ? BusDieselConfig::calm() : BusDieselConfig::character();
+		const auto idle = steady(c, 600.0f, 0.0f, 0.3f, 4.0f, RATE);
+		const auto full = steady(c, 1800.0f, 1.0f, 1.0f, 4.0f, RATE);
+		const auto coast = steady(c, 1200.0f, 0.0f, 0.0f, 4.0f, RATE);
+		const auto part = steady(c, 1200.0f, 0.35f, 0.35f, 4.0f, RATE);
+		check(finite(idle) && finite(full) && finite(coast), n + "finite");
+		check(peak(full, settle) < 0.95f, n + "no clipping at full load");
+		check(rms(full, settle) > 1.8 * rms(idle, settle), n + "full load clearly louder than idle");
+		check(rms(coast, settle) < 0.6 * rms(part, settle), n + "coasting is quiet");
+		// Average over windows: tone against the noise beside it.
+		double on = 0.0, off = 0.0;
+		for (std::size_t w = 0; w < 5; ++w) {
+			const std::size_t from = settle + w * 24000;
+			on += std::pow(tone(part, 60.0, from, 48000), 2.0);
+			off += 0.5 * (std::pow(tone(part, 52.0, from, 48000), 2.0) + std::pow(tone(part, 69.0, from, 48000), 2.0));
+		}
+		const double db = 10.0 * std::log10(on / off);
+		check(db > 8.0 && db < 35.0, n + "firing order stands " + std::to_string(db) + " dB out of the noise");
+		const auto slow = steady(c, 1200.0f, 0.35f, 0.35f, 4.0f, 22050.0f);
+		const double d = 20.0 * std::log10(rms(slow, 22050) / rms(part, settle));
+		check(std::abs(d) < 1.5, n + "same level at 22.05 kHz (" + std::to_string(d) + " dB)");
+		BusDieselVoice v;
+		v.configure(c, RATE);
+		DieselParams p;
+		p.pedal = p.fuel = 1.0f;
+		std::vector<float> out(static_cast<std::size_t>(3.0f * RATE));
+		for (std::size_t i = 0; i < out.size(); i += 400) {
+			const bool late = i > out.size() / 2;
+			p.gear = late ? 2 : 1;
+			p.rpm = late ? 1350.0f : 2000.0f; // one-tick step, as the lock-up makes it
+			v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(400, out.size() - i)));
+		}
+		const double cr = click_ratio(out);
+		check(cr < 14.0, n + "no click at a 650 rpm step (" + std::to_string(cr) + ")");
+	}
+}
+
 } // namespace
 
 void run_audio_tests() {
+	test_bus_diesel_voice();
 	test_diesel_voice();
 	test_engine_levels_and_pitch();
 	test_engine_no_clicks();

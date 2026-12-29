@@ -25,6 +25,9 @@ const DOOR_MUFFLE := 0.55  # open doors take this much of the cab muffling away 
 ## Lamp kinds whose switching clicks the indicator relay.
 const RELAY_KINDS := ["indicator_left", "indicator_right", "hazard"]
 
+## Cab filter of the engine for the city-bus voices: ten metres of saloon and a bulkhead away.
+const ENGINE_CAB := {"bus_calm": [330.0, -6.0], "bus_character": [480.0, -5.0]}
+
 static var _effects := {}
 
 var engine_stream: VehicleSoundStream
@@ -80,6 +83,7 @@ func setup(bus: Node3D) -> void:
 	_bus = bus
 	_rng.seed = 7
 	AudioMix.ensure()
+	AudioMix.cab_filter[AudioMix.ENGINE] = ENGINE_CAB.get(engine_model(), [AudioMix.CAB_CUTOFF, AudioMix.CAB_DB])
 	var package: BusPackage = bus.package
 	var cfg: Dictionary = package.get_sound_config() if package else {}
 	var size: Vector3 = bus.body_size
@@ -161,10 +165,11 @@ func setup(bus: Node3D) -> void:
 
 
 ## Engine sound model: "procedural" (default), "diesel_original" (the maintainer's diesel synth,
-## original tuning) or "diesel" (that synth adapted to the bus); OMNIABUS_ENGINE_MODEL picks one.
+## original tuning), "diesel" (that synth adapted to the bus), "bus_calm" or "bus_character" (its
+## city-bus version, silenced and with an order hum); OMNIABUS_ENGINE_MODEL picks one.
 static func engine_model() -> String:
 	var m := OS.get_environment("OMNIABUS_ENGINE_MODEL")
-	return m if m in ["procedural", "diesel_original", "diesel"] else "procedural"
+	return m if m in ["procedural", "diesel_original", "diesel", "bus_calm", "bus_character"] else "procedural"
 
 
 ## Effect `name` (VehicleSoundStream.render_effect), rendered once per run and shared.

@@ -26,8 +26,8 @@ float num(const Dictionary &d, const char *key, float fallback) {
 }
 
 // Engine inputs from 10 floats (VehicleSoundShared::params order) into the chosen model.
-void render_engine(int model, omnia::audio::EngineVoice &engine, omnia::audio::DieselVoice &diesel, const float *q,
-		float *out, int frames) {
+void render_engine(int model, omnia::audio::EngineVoice &engine, omnia::audio::DieselVoice &diesel,
+		omnia::audio::BusDieselVoice &bus_diesel, const float *q, float *out, int frames) {
 	if (model == 0) {
 		const omnia::audio::EngineParams p{ q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7] };
 		engine.render(p, out, frames);
@@ -44,7 +44,11 @@ void render_engine(int model, omnia::audio::EngineVoice &engine, omnia::audio::D
 	p.compressor = q[7];
 	p.gear = static_cast<int>(std::lround(q[8]));
 	p.pedal = q[9];
-	diesel.render(p, out, frames);
+	if (model >= 3) {
+		bus_diesel.render(p, out, frames);
+	} else {
+		diesel.render(p, out, frames);
+	}
 }
 
 float mix_rate() {
@@ -87,7 +91,16 @@ void VehicleSoundStream::configure(const String &p_voice, const Dictionary &p_co
 	e.drivetrain_gain = std::clamp(num(p_config, "drivetrain_gain", 1.0f), 0.0f, 4.0f);
 	e.seed = static_cast<uint32_t>(num(p_config, "seed", 1.0f));
 	const String model = p_config.get("model", "procedural");
-	s->engine_model = model == "diesel_original" ? 1 : (model == "diesel" ? 2 : 0);
+	s->engine_model = model == "diesel_original" ? 1 : (model == "diesel" ? 2
+			: model == "bus_calm" ? 3 : model == "bus_character" ? 4 : 0);
+	s->bus_diesel = s->engine_model == 4 ? omnia::audio::BusDieselConfig::character() : omnia::audio::BusDieselConfig::calm();
+	s->bus_diesel.cylinders = e.cylinders;
+	s->bus_diesel.idle_rpm = e.idle_rpm;
+	s->bus_diesel.max_rpm = e.max_rpm;
+	s->bus_diesel.gain = e.engine_gain;
+	s->bus_diesel.turbo_volume = e.turbo_gain;
+	s->bus_diesel.drivetrain_gain = e.drivetrain_gain;
+	s->bus_diesel.seed = e.seed;
 	omnia::audio::DieselConfig &d = s->diesel;
 	d.adapted = s->engine_model == 2;
 	d.cylinders = e.cylinders;
@@ -210,8 +223,10 @@ PackedFloat32Array VehicleSoundStream::render_offline(const PackedFloat32Array &
 		auto diesel = std::make_unique<omnia::audio::DieselVoice>();
 		engine->configure(shared_->engine, rate);
 		diesel->configure(shared_->diesel, rate);
+		auto bus_diesel = std::make_unique<omnia::audio::BusDieselVoice>();
+		bus_diesel->configure(shared_->bus_diesel, rate);
 		for (int64_t b = 0; b < blocks; ++b) {
-			render_engine(shared_->engine_model, *engine, *diesel, in + b * stride, w + b * block, block);
+			render_engine(shared_->engine_model, *engine, *diesel, *bus_diesel, in + b * stride, w + b * block, block);
 		}
 	}
 	return out;
@@ -224,6 +239,7 @@ void VehicleSoundPlayback::setup(const std::shared_ptr<VehicleSoundShared> &p_sh
 	} else {
 		engine_.configure(shared_->engine, p_rate);
 		diesel_.configure(shared_->diesel, p_rate);
+		bus_diesel_.configure(shared_->bus_diesel, p_rate);
 	}
 }
 
@@ -248,7 +264,7 @@ int32_t VehicleSoundPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 			for (int k = 0; k < VehicleSoundShared::ENGINE_PARAMS; ++k) {
 				q[k] = get(k);
 			}
-			render_engine(shared_->engine_model, engine_, diesel_, q, buf_, n);
+			render_engine(shared_->engine_model, engine_, diesel_, bus_diesel_, q, buf_, n);
 		}
 		for (int i = 0; i < n; ++i) {
 			p_buffer[done + i].left = buf_[i];

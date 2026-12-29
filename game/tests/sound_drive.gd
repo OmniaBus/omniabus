@@ -6,7 +6,7 @@
 #   stem_engine.wav, stem_road.wav  the engine and road voices rendered offline from the
 #                   telemetry (same synthesis code, without Godot's 3D mixer)
 # Under Movie Maker (--write-movie) the real mix of the run is recorded as well.
-# --camera=chase|driver|roadside picks the listener.
+# --camera=chase|driver|roadside picks the listener; --until=<phase> ends the run when it starts.
 extends SceneTree
 
 const DT := 1.0 / 120.0
@@ -17,6 +17,7 @@ const PHASES := ["idle", "release", "pull", "overrun", "part_load", "brake", "st
 var _bus: BusVehicle
 var _out := ""
 var _camera := "chase"
+var _until := ""
 var _phase := 0
 var _phase_t := 0.0
 var _t := 0.0
@@ -33,6 +34,8 @@ func _initialize() -> void:
 			_out = a.substr(6)
 		elif a.begins_with("--camera="):
 			_camera = a.substr(9)
+		elif a.begins_with("--until="):
+			_until = a.substr(8)
 	change_scene_to_file("res://main.tscn")
 
 
@@ -141,6 +144,8 @@ func _next() -> void:
 	_marks.append([snappedf(_t, 0.001), PHASES[_phase]])
 	print("%6.2f s  %s  (%.0f km/h, %.0f rpm, D%d)" % [_t, PHASES[_phase], absf(_bus.get_speed()) * 3.6,
 		_bus.get_engine_rpm(), _bus.get_gear()])
+	if PHASES[_phase] == _until:
+		_finish()
 
 
 func _record() -> void:
@@ -171,7 +176,7 @@ func _finish() -> void:
 		# stem per model (stem_engine_<model>.wav) for comparisons.
 		var stems := {"stem_engine.wav": ["engine", BusSound.engine_model()], "stem_road.wav": ["road", ""]}
 		if OS.get_cmdline_user_args().has("--all-engines"):
-			for m in ["procedural", "diesel_original", "diesel"]:
+			for m in ["procedural", "diesel_original", "diesel", "bus_calm", "bus_character"]:
 				stems["stem_engine_%s.wav" % m] = ["engine", m]
 		for file in stems:
 			var cfg := _voice_config()

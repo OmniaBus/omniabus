@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 
+#include "audio/bus_diesel_voice.h"
 #include "audio/diesel_voice.h"
 #include "audio/vehicle_synth.h"
 
@@ -27,9 +28,11 @@ struct VehicleSoundShared {
 	omnia::audio::EngineConfig engine;
 	omnia::audio::RoadConfig road;
 	// 0 = procedural EngineVoice, 1 = the maintainer's diesel with its original tuning,
-	// 2 = that diesel adapted to the bus (DieselConfig::adapted).
+	// 2 = that diesel adapted to the bus (DieselConfig::adapted), 3 / 4 = its city-bus version, calm /
+	// with more character (BusDieselConfig).
 	int engine_model = 0;
 	omnia::audio::DieselConfig diesel;
+	omnia::audio::BusDieselConfig bus_diesel;
 	VehicleSoundShared() {
 		for (auto &p : params) {
 			p.store(0.0f, std::memory_order_relaxed);
@@ -103,6 +106,7 @@ private:
 	std::shared_ptr<VehicleSoundShared> shared_;
 	omnia::audio::EngineVoice engine_;
 	omnia::audio::DieselVoice diesel_;
+	omnia::audio::BusDieselVoice bus_diesel_;
 	omnia::audio::RoadVoice road_;
 	bool active_ = false;
 	static constexpr int CHUNK = 256;

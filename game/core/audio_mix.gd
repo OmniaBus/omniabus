@@ -16,6 +16,8 @@ const OPEN_CUTOFF := 20000.0  # Hz: filter bypassed outside the bus
 const CAB_CUTOFF := 700.0  # Hz: closed cab (doors and windows shut)
 const CAB_DB := -2.0  # the body also takes some level away at every frequency
 
+## Closed cab per bus: [low-pass Hz, dB]. BusSound may set another one for the engine (rear engine).
+static var cab_filter := {ENGINE: [CAB_CUTOFF, CAB_DB], SURROUNDINGS: [CAB_CUTOFF, CAB_DB]}
 static var _muffle := -1.0
 static var _base_db := {}  # bus -> volume from the settings (dB)
 
@@ -56,7 +58,7 @@ static func apply_volumes(settings: Dictionary) -> void:
 		var v := clampf(float(settings.get(SETTINGS[bus_name], 1.0)), 0.0, 1.0)
 		_base_db[bus_name] = linear_to_db(maxf(v, 0.0001))
 		AudioServer.set_bus_mute(index, v <= 0.0)
-		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (CAB_DB * cab() if bus_name in MUFFLED else 0.0))
+		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (float(cab_filter[bus_name][1]) * cab() if bus_name in MUFFLED else 0.0))
 
 
 ## How much the bus body muffles the outside world for the listener: 0 = outside (no filter),
@@ -66,17 +68,16 @@ static func set_cab(muffle: float) -> void:
 	if absf(muffle - _muffle) < 0.01 and not (muffle == 0.0 and _muffle != 0.0):
 		return
 	_muffle = muffle
-	# Log-domain blend: 20 kHz .. 700 Hz.
-	var cutoff := exp(lerpf(log(OPEN_CUTOFF), log(CAB_CUTOFF), muffle))
 	for bus_name in MUFFLED:
 		var index := AudioServer.get_bus_index(bus_name)
 		if index < 0:
 			continue
 		var lp := AudioServer.get_bus_effect(index, 0) as AudioEffectLowPassFilter
 		if lp:
-			lp.cutoff_hz = cutoff
+			# Log-domain blend: 20 kHz .. the cab cut-off.
+			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(float(cab_filter[bus_name][0])), muffle))
 			AudioServer.set_bus_effect_enabled(index, 0, muffle > 0.0)
-		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + CAB_DB * muffle)
+		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + float(cab_filter[bus_name][1]) * muffle)
 
 
 ## The current muffle amount (tests).
