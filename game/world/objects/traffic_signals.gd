@@ -18,6 +18,8 @@ const MAX_CATCH_UP := 36000  # slots (1 h): a bigger jump recomputes every group
 const NO_SLOT := -2147483648
 var _slots := {}  # slot (local time x SLOTS_PER_S, rounded up) -> group keys to recompute then
 var _slot_done := NO_SLOT  # last slot processed
+var _due := {}  # group key -> the slot it waits in (stale entries in _slots are skipped)
+var _added: Array[String] = []  # group keys added since the last update (computed then, not all groups)
 var _own_time := 0.0  # without a game clock (tests, test track): seconds since start
 ## >= 0: use this local time of day instead of the clock (tests, screenshots).
 var fixed_day_s := -1.0
@@ -25,6 +27,10 @@ var fixed_day_s := -1.0
 
 func _ready() -> void:
 	add_to_group("traffic_signals")
+
+
+func _exit_tree() -> void:
+	MultiMeshBuffer.flush()  # heads registered since the last update: no MultiMesh stays referenced
 
 
 ## Adds the controllers of a tile; `xf` = tile frame -> scene frame.
@@ -35,7 +41,7 @@ func add_controllers(tile_id: String, list: Array, xf: Transform3D) -> void:
 		controllers[sc.id] = sc
 		for g: String in sc.groups:
 			_groups[sc.id + "." + g] = [sc, g]
-	_slot_done = NO_SLOT  # new groups: recompute everything on the next update
+			_added.append(sc.id + "." + g)  # computed on the next update (a full pass costs ~15 ms)
 
 
 ## Drops the controllers of tile `tile_id` and their groups and heads (the tile was unloaded).
@@ -44,11 +50,11 @@ func remove_tile(tile_id: String) -> void:
 	for key: String in controllers.keys():
 		if key.begins_with(prefix):
 			controllers.erase(key)
-	for d: Dictionary in [_groups, _heads, _states, _lamps]:
+	for d: Dictionary in [_groups, _heads, _states, _lamps, _due]:
 		for key: String in d.keys():
 			if key.begins_with(prefix):
 				d.erase(key)
-	_slot_done = NO_SLOT  # rebuild the timing wheel without them
+	# Their keys left in the timing wheel are skipped when due (update); no full recompute.
 
 
 ## Whether `group_key` names a group of a loaded controller.
@@ -62,7 +68,7 @@ func register_head(group_key: String, mm: MultiMesh, index: int) -> void:
 	list.append([mm, index])
 	if _lamps.has(group_key):
 		var l: Vector3 = _lamps[group_key]
-		mm.set_instance_custom_data(index, Color(l.x, l.y, l.z, 0.0))
+		MultiMeshBuffer.set_custom(mm, index, Color(l.x, l.y, l.z, 0.0))
 
 
 ## Current state of a group (DARK if unknown).
@@ -104,16 +110,25 @@ func update(day_s: float) -> void:
 	var now := ceili(day_s * SLOTS_PER_S)
 	if _slot_done == NO_SLOT or now < _slot_done or now - _slot_done > MAX_CATCH_UP:
 		_slots.clear()
+		_due.clear()
+		_added.clear()
 		_slot_done = now
 		for key: String in _groups:
 			_refresh(key, day_s, now)
+		MultiMeshBuffer.flush()  # the heads that changed, one upload each
 		return
+	for key: String in _added:
+		if _groups.has(key):
+			_refresh(key, day_s, now)
+	_added.clear()
 	for slot in range(_slot_done + 1, now + 1):
 		var due: Array = _slots.get(slot, [])
 		_slots.erase(slot)
 		for key: String in due:
-			_refresh(key, day_s, now)
+			if _groups.has(key) and _due.get(key) == slot:  # else unloaded, or due elsewhere (re-added)
+				_refresh(key, day_s, now)
 	_slot_done = now
+	MultiMeshBuffer.flush()  # the heads that changed, one upload each
 
 
 func _refresh(key: String, day_s: float, now: int) -> void:
@@ -122,6 +137,7 @@ func _refresh(key: String, day_s: float, now: int) -> void:
 	var s := sc.state(entry[1], day_s)
 	var slot := maxi(ceili((day_s + sc.next_change(entry[1], day_s)) * SLOTS_PER_S), now + 1)
 	(_slots.get_or_add(slot, []) as Array).append(key)
+	_due[key] = slot
 	if _states.get(key, -1) != s:
 		_states[key] = s
 		group_changed.emit(key, s)
@@ -129,4 +145,4 @@ func _refresh(key: String, day_s: float, now: int) -> void:
 	if _lamps.get(key, Vector3(-1, -1, -1)) != l:
 		_lamps[key] = l
 		for h: Array in _heads.get(key, []):
-			(h[0] as MultiMesh).set_instance_custom_data(h[1], Color(l.x, l.y, l.z, 0.0))
+			MultiMeshBuffer.set_custom(h[0], h[1], Color(l.x, l.y, l.z, 0.0))

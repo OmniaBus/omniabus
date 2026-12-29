@@ -186,13 +186,11 @@ func test_traffic_signals_run_and_light_heads() -> void:
 	assert_false(heads.has(WEST + ":c9.p1"), "a head linked to a missing controller stays dark")
 	var near := signals.controllers_near(Vector3.ZERO, 100.0)
 	assert_eq(near.size(), 1, "controller near the west origin")
-	if headless():
-		return  # the dummy renderer keeps no MultiMesh custom data
-	var west := _layer(world, WEST)
+	var west := _layer(world, WEST)  # the CPU copy of the heads (MultiMeshBuffer): also headless
 	var lit := 0
 	for mmi: MultiMeshInstance3D in west.find_children("head_vehicle_*", "MultiMeshInstance3D", false, false):
 		for n in mmi.multimesh.instance_count:
-			var c := mmi.multimesh.get_instance_custom_data(n)
+			var c := MultiMeshBuffer.custom_of(mmi.multimesh, n)  # what was uploaded (never read back)
 			assert_eq(Vector3(c.r, c.g, c.b), Vector3(0, 1, 0), "amber lit on every vehicle head")
 			lit += 1
 	assert_eq(lit, 2)

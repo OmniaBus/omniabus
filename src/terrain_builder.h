@@ -1,6 +1,7 @@
 #pragma once
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -55,6 +56,14 @@ public:
 	// keeps the normal of the last one; degenerate triangles give (0, 1, 0). Front faces are
 	// clockwise (Godot), so the normals point out of them.
 	static PackedVector3Array flat_normals(const PackedVector3Array &vertices, const PackedInt32Array &indices);
+
+	// The triangles of a mesh as a plain list (3 vertices each, the order of `indices`; empty =
+	// `vertices` already is one), e.g. for a ConcavePolygonShape3D. Triangles with an index out
+	// of range are skipped; a trailing incomplete triangle is dropped.
+	static PackedVector3Array indexed_faces(const PackedVector3Array &vertices, const PackedInt32Array &indices);
+
+	// Bounding box of `points` (empty: a zero box at the origin), e.g. of a collision piece.
+	static AABB faces_aabb(const PackedVector3Array &points);
 
 	// Coverage texels of the hard ground surfaces (src/terrain/surface_cover.h): `cells` = the
 	// surface raster (palette indices), `types` = surface type per palette index. RGBA8 bytes,

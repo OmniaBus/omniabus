@@ -49,20 +49,29 @@ var _mask_running := false
 var _masks_done := false  # ground_masks_done sent since the last mask started
 const MASK_REACH := 300.0  # m: tiles this close to the bus get a mask (verges fade out by ~260 m)
 var _collision_tiles: Array = []  # [rect in this node's x/z, mesh root, tile node] without road/building collision yet
-var _collision_jobs: Array = []  # [MeshInstance3D, body, tile node] waiting for their shape
+var _collision_jobs: Array = []  # [faces, body, tile node, transform in the tile, scene x/z Rect2, name, kind] waiting for their shape
+enum {COL_BUILDING, COL_ROAD, COL_STRUCTURE}  # kinds of _collision_jobs: roads and decks are urgent near the bus
 var _collision_tick := 0
-var _lamp_cells := {}  # lamp_cells() of the region's lamps in the scene frame
+var _collision_frame := -1  # process frame of the last streaming collision/ground step (once per frame)
+var _ground_due := false  # a ground update is due (every 5 physics steps), run in the next frame's first step
+var ground_updates := 0  # count of _ground_update() calls from the physics step (tests)
+var _lamp_view: Array = []  # [[records, lamp_cells(records)], …] per tile with lamps (scene frame); replaced, never changed in place, so workers can keep a reference
 const LAMP_CELL := 200.0  # m, grid for finding the lamps near a tile
 const LAMP_REACH := 40.0  # m around a tile whose lamps light its ground (mesher reach 30 m)
-const COLLISION_BUDGET_USEC := 3000  # per physics frame
+const COLLISION_BUDGET_USEC := 3000  # main-thread collision building per frame (all physics steps of it together)
+## Jolt builds a trimesh shape on the main thread when its body enters the tree, ~1.3 ms per 1000
+## triangles: shapes are cut into pieces of at most this many triangles, so one piece stays
+## within the frame budget and the pieces nearest to the bus come first.
+const COLLISION_PIECE_TRIS := 2000
+## m: ground collision this close to the bus is built at once, whatever the budget.
+const COLLISION_URGENT_REACH := 60.0
 var _ms := {}  # load time per step, summed over the tiles
 var structures: StructureLayer  # bridges and tunnels of all tiles
 var rail: RailLayer  # tracks, crossings and overhead wires of all tiles (part rail.bin)
 ## Traffic-light controllers of all tiles (world/objects/traffic_signals.gd).
 var signals: TrafficSignals
-var _lamps := PackedFloat32Array()  # lamp records of all tiles in the scene frame
-var _lamp_tiles := 0  # tiles with lamps
 var _tile_lamps := {}  # tile id -> its lamp records in the scene frame
+var _tile_lamp_cells := {}  # tile id -> lamp_cells() of them
 var _tree_models: Array = []  # [broadleaf, conifer] x TREE_LODS ArrayMesh, shared by all tiles
 var _water_quality := 1
 var _t0 := 0  # usec, start of the region load
@@ -94,7 +103,8 @@ const PREPARE_SHARE := 0.6  # progress share of a tile's worker part (the rest: 
 const COLLISION_PIECE := 257  # samples per side of a terrain collision piece
 const TEXTURE_DIR := "res://assets/textures"
 var _was_paused := false  # the tree's pause state before the background load
-var _task := -1  # WorkerThreadPool task preparing a tile
+var _task := -1  # WorkerThreadPool task preparing a tile (TASK_INLINE: prepared on the main thread)
+const TASK_INLINE := -2
 var _prepared := {}  # its result (_prepare_tile), read once the task is done
 var _pending_nodes: Array[Node] = []  # prepared tile nodes waiting for their turn to enter the tree
 var _step_lock := Mutex.new()
@@ -157,11 +167,15 @@ func _exit_tree() -> void:
 	if _ground_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_ground_task)
 		_ground_task = -1
+	if _view_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_view_task)
+		_view_task = -1
 	for path in _texture_requests:  # a threaded request keeps its token until it is collected
 		ResourceLoader.load_threaded_get(path)
 	_texture_requests = PackedStringArray()
-	# Prepared tiles that never made it into the tree.
-	for node: Node in _pending_nodes + ([_prepared.node] if _prepared.get("node") else []):
+	# Prepared tiles (and their street lights) that never made it into the tree.
+	for node: Node in _pending_nodes + ([_prepared.node] if _prepared.get("node") else []) \
+			+ ([_prepared.light_holder] if _prepared.get("light_holder") else []):
 		if is_instance_valid(node) and not node.is_inside_tree():
 			node.free()
 	_pending_nodes.clear()
@@ -376,8 +390,18 @@ func _start_prepare(id: String) -> void:
 	# What _finish_jobs sees if the task dies on a script error before it assigns its result.
 	_prepared = {"error": ERR_BUG, "id": id, "ms": {}}
 	var focus := _ground_focus.duplicate(true)  # the worker gets its own copy
+	var lamps := _lamp_view
+	var join := streaming
+	if streaming and DisplayServer.get_name() == "headless":
+		# The dummy renderer cannot create resources from two threads at once (the background load
+		# takes turns for the same reason) and nobody plays headless: prepare on this thread.
+		var p := _prepare_tile(id, focus, lamps, join)
+		if p.has("error"):
+			_prepared = p
+		_task = TASK_INLINE
+		return
 	_task = WorkerThreadPool.add_task(func() -> void:
-		var p := _prepare_tile(id, focus)
+		var p := _prepare_tile(id, focus, lamps, join)
 		if p.has("error"):  # a function aborted by a script error returns an empty Dictionary
 			_prepared = p, false, "prepare tile " + id)
 
@@ -475,21 +499,22 @@ func _read_lamps() -> void:
 	# Lamps of all tiles in the scene frame: one set of street lights, and the glow on a tile's
 	# ground also comes from its neighbours' lamps near the edge.
 	_tile_lamps = {}
+	_tile_lamp_cells = {}
 	for id in region.tile_ids():
 		var records := _lamp_records(id)
 		if records.size() > 0:
 			_tile_lamps[id] = transform_lamps(records, region.transform(anchor, id))
+			_tile_lamp_cells[id] = lamp_cells(_tile_lamps[id])
 	_rebuild_lamps()
 
 
-## _lamps, _lamp_cells and _lamp_tiles from the per-tile lamps (main thread, or before any worker
-## reads them).
+## _lamp_view from the per-tile lamps (main thread, or before any worker reads it). Cheap: the
+## grids are per tile, made once when the tile's lamps arrive.
 func _rebuild_lamps() -> void:
-	_lamps = PackedFloat32Array()
+	var view := []
 	for id: String in _tile_lamps:
-		_lamps.append_array(_tile_lamps[id])
-	_lamp_tiles = _tile_lamps.size()
-	_lamp_cells = lamp_cells(_lamps)
+		view.append([_tile_lamps[id], _tile_lamp_cells[id]])
+	_lamp_view = view
 
 
 ## What all tiles share and the layers below this node (main thread: textures, the tree).
@@ -530,11 +555,14 @@ func _end_region() -> void:
 		add_child(_street_lights)
 		for id: String in _tile_lamps:
 			_street_lights.add_tile(id, _tile_lamps[id])
-	elif _lamp_tiles > 0:
+	elif not _tile_lamps.is_empty():
+		var all := PackedFloat32Array()
+		for id: String in _tile_lamps:
+			all.append_array(_tile_lamps[id])
 		var lights := preload("res://world/street_lights.gd").new()
 		lights.name = "StreetLights"
 		add_child(lights)
-		lights.setup(_lamps)
+		lights.setup(all)
 	_build_stops()
 	_build_route_line()
 	_update_ground_masks.call_deferred()  # once the bus stands at its start: masks begin there
@@ -552,6 +580,7 @@ func _end_region() -> void:
 
 static func _time(ms: Dictionary, step: String, since: int) -> int:
 	var now := Time.get_ticks_usec()
+	FrameSteps.add("(tile) " + step, now - since)  # mostly worker steps: shows when their render calls land
 	ms[step] = ms.get(step, 0.0) + (now - since) / 1000.0
 	return now
 
@@ -562,7 +591,11 @@ static func _time(ms: Dictionary, step: String, since: int) -> int:
 ## load, so it must only read shared state (region, materials, layers, lamps). Returns what
 ## _finish_jobs needs: {error, id, node, meta, built, collision, surface, ms}.
 ## `focus`: where the ground's LOD 0 is wanted now (_ground_points; empty: nowhere yet).
-func _prepare_tile(id: String, focus: Array = []) -> Dictionary:
+## `lamps`: the lamp view to use (_lamp_view, the main thread's snapshot for a worker); `join`: the
+## tile joins a streaming scene and brings its own lamps (p.tile_lamps, p.tile_lamp_cells,
+## p.light_holder for the street lights).
+func _prepare_tile(id: String, focus: Array = [], lamps: Variant = null, join := false) -> Dictionary:
+	var view: Array = _lamp_view if lamps == null else lamps
 	var ms := {}
 	var p := {"error": OK, "id": id, "ms": ms, "collision": [], "ground_collision": [], "surface": {}}
 	var t := Time.get_ticks_usec()
@@ -602,12 +635,22 @@ func _prepare_tile(id: String, focus: Array = []) -> Dictionary:
 			return p
 		_flatten_building_normals(state)  # before the meshes exist (reading them back waits for the renderer)
 		scene = doc.generate_scene(state)
+		_keep_collision_faces(state, scene)
 	scene.name = "Meshes"
 	node.add_child(scene)
 	t = _time(ms, "meshes", t)
 	_set_worker_step(0.45, "Gelände")
 	# Lamp heads near this tile (its own and its neighbours' near the edge), in its frame.
-	var heads := lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse())
+	if join:
+		var records := _lamp_records(id)
+		if records.size() > 0:
+			p.tile_lamps = transform_lamps(records, xf)
+			p.tile_lamp_cells = lamp_cells(p.tile_lamps)
+			view = view + [[p.tile_lamps, p.tile_lamp_cells]]
+			if _street_lights:
+				p.light_holder = _street_lights.build_tile(id, p.tile_lamps)
+		t = _time(ms, "lamps", t)
+	var heads := lamp_heads_in_view(view, _scene_rect(meta, xf), xf.affine_inverse())
 	var ground := _build_ground(id, meta, heights, heads, scene, ms, focus)
 	if ground.is_empty():
 		p.collision = terrain_collision_pieces(meta.terrain,
@@ -643,7 +686,10 @@ func _prepare_tile(id: String, focus: Array = []) -> Dictionary:
 	t = _time(ms, "trees", t)
 	_set_worker_step(0.85, "Schienen")
 	rail.load_tile(region, id, node)
-	_time(ms, "rail", t)
+	t = _time(ms, "rail", t)
+	_set_worker_step(0.95, "Objekte")
+	p.objects = _prepare_objects(id, meta, node)
+	_time(ms, "objects", t)
 	return p
 
 
@@ -662,16 +708,22 @@ func _finish_tile(p: Dictionary) -> Error:
 ## terrain collision piece by piece, then its placed objects.
 func _finish_jobs(p: Dictionary) -> Array:
 	var node: Node3D = p.get("node")
+	var lights: Node3D = p.get("light_holder")
 	if p.get("error", ERR_BUG) != OK:
 		if node:
 			node.free()
+		if lights:
+			lights.free()
 		return [[func() -> Error: return p.get("error", ERR_BUG), ""]]
 	var id: String = p.id
 	var meta: Dictionary = p.meta
 	_pending_nodes.append(node)
+	if lights:
+		_pending_nodes.append(lights)
 	var jobs := [[func() -> Error:
 		var t := Time.get_ticks_usec()
 		_pending_nodes.erase(node)
+		_pending_nodes.erase(lights)
 		add_child(node)
 		_scene_tiles[id] = node
 		_apply_surface_map(node, p.surface)
@@ -679,11 +731,21 @@ func _finish_jobs(p: Dictionary) -> Array:
 		body.name = "TerrainCollision"
 		node.add_child(body)
 		if p.built:
-			structures.register_tile(node, p.built, node.global_transform)
+			structures.register_tile(node, p.built, node.global_transform,
+				func(faces: PackedVector3Array, deck_body: StaticBody3D, col_name: String) -> void:
+					_queue_faces(faces, deck_body, node, Transform3D.IDENTITY, col_name, COL_STRUCTURE))
 		_add_collision_bodies(node)
 		if p.has("ground_state"):
 			p.ground_state.node = node
 			_ground[id] = p.ground_state
+		if p.has("tile_lamps"):  # a joining tile's lamps (prepared on the worker)
+			_tile_lamps[id] = p.tile_lamps
+			_tile_lamp_cells[id] = p.tile_lamp_cells
+			_rebuild_lamps()
+			if _street_lights and lights:
+				_street_lights.add_built(id, p.tile_lamps, lights)
+		elif lights:
+			lights.free()
 		_collision_tiles.append([_scene_rect(meta, node.transform), node.get_node("Meshes"), node])
 		if DisplayServer.get_name() != "headless":
 			_mask_tiles.append([node, _scene_rect(meta, node.global_transform).grow(GROUND_MASK_MARGIN), null])
@@ -695,16 +757,23 @@ func _finish_jobs(p: Dictionary) -> Array:
 			_add_terrain_piece(node.get_node("TerrainCollision"), piece)
 			_time(p.ms, "terrain collision", t)
 			return OK, "Gelände"])
-	for piece: Dictionary in p.ground_collision:
+	if loading:  # around the start: before the drive starts, as jobs of the load
+		for piece: Dictionary in p.ground_collision:
+			for part: Dictionary in split_piece(piece, COLLISION_PIECE_TRIS):
+				jobs.append([func() -> Error:
+					var t := Time.get_ticks_usec()
+					_ground_add_collision(p.ground_state, Vector2i(part.col, part.row), part)
+					_time(p.ms, "ground collision", t)
+					return OK, "Gelände"])
+	else:  # streaming: queued with the rest, nearest to the bus first (_build_collision_budget)
 		jobs.append([func() -> Error:
-			var t := Time.get_ticks_usec()
-			_ground_add_collision(p.ground_state, Vector2i(piece.col, piece.row), piece)
-			_time(p.ms, "ground collision", t)
+			for piece: Dictionary in p.ground_collision:
+				_queue_ground_piece(p.ground_state, piece)
 			return OK, "Gelände"])
 	jobs.append([func() -> Error:
 		var t := Time.get_ticks_usec()
-		_load_objects(id, meta, node)
-		_time(p.ms, "objects", t)
+		_link_objects(id, node, p.get("objects"))
+		_time(p.ms, "objects link", t)
 		if loading:
 			_queue_near_collision()  # the tile is complete: its road/building collision if near the start
 		for k: String in p.ms:
@@ -713,28 +782,38 @@ func _finish_jobs(p: Dictionary) -> Array:
 	return jobs
 
 
-## Placed objects of a tile (part objects.bin): traffic lights, signs, stop furniture. A broken
-## part is reported and skipped; the tile still loads.
-func _load_objects(id: String, meta: Dictionary, node: Node3D) -> void:
+## Placed objects of a tile (part objects.bin): traffic lights, signs, stop furniture, built
+## below `node` (ObjectLayer.create_offline). A broken part is reported and skipped; the tile
+## still loads. Returns the decoded objects for _link_objects (null: none). Worker-thread safe.
+func _prepare_objects(id: String, meta: Dictionary, node: Node3D) -> PlacedObjects:
 	if region.legacy or not region.has_part(id, "objects.bin"):
-		return
+		return null
 	var header: Variant = meta.get("objects")
 	var bytes := region.part(id, "objects.bin")
 	if bytes.is_empty() or not header is Dictionary or header.get("encoding") != "omniabus-objects-v1":
 		push_error("tile %s: objects.bin missing, damaged or without an omniabus-objects-v1 header in tile.json" % id)
-		return
+		return null
 	var objects := PlacedObjects.decode(bytes)
 	if objects == null:
 		push_error("tile %s: objects.bin refused" % id)
-		return
+		return null
 	if objects.count != int(header.get("count", -1)) or objects.controllers.size() != int(header.get("controllers", 0)):
 		push_error("tile %s: objects.bin holds %d objects / %d controllers, tile.json says %s / %s"
 			% [id, objects.count, objects.controllers.size(), header.get("count"), header.get("controllers", 0)])
+		return null
+	var keys: Variant = meta.get("region_keys", [])
+	node.add_child(ObjectLayer.create_offline(objects, keys if keys is Array else [], id))
+	return objects
+
+
+## Main-thread rest of the tile's objects (_prepare_objects): its signal controllers, labels and
+## lit heads, the stops whose poles it places.
+func _link_objects(id: String, node: Node3D, objects: PlacedObjects) -> void:
+	var layer := node.get_node_or_null("Objects") as ObjectLayer
+	if objects == null or layer == null:
 		return
 	signals.add_controllers(id, objects.controllers, node.transform)
-	var keys: Variant = meta.get("region_keys", [])
-	var layer := ObjectLayer.create(objects, keys if keys is Array else [], id, signals)
-	node.add_child(layer)
+	layer.finish(signals, not streaming)  # joining a drive: its labels follow over the next frames
 	var poles := {}
 	for osm: int in layer.linked_stops:
 		poles[osm] = layer.linked_stops[osm].map(func(foot: Vector3) -> Vector3: return node.transform * foot)
@@ -771,18 +850,27 @@ func _update_ground_masks() -> void:
 		return
 	_mask_running = true
 	_masks_done = false
+	var t := Time.get_ticks_usec()
 	var job: Array = _mask_tiles[plan.start]
 	var ground: Array[ShaderMaterial] = []
 	ground.append(_terrain_material_of(job[0]).duplicate())
 	ground.append((_materials.roads as ShaderMaterial).duplicate())
 	_set_ground_materials(job[0], ground)
-	var mask := GroundMask.new(self, job[1], ground, structures.cover_world())
+	t = _hitch("ground mask: materials", t)
+	var near: Array[Node] = []  # the tiles whose roads can reach into the mask (not every tile's meshes)
+	for j: Array in _mask_tiles:
+		if (j[1] as Rect2).intersects(job[1]):
+			near.append(j[0])
+	t = _hitch("ground mask: near tiles", t)
+	var mask := GroundMask.new(near, job[1], ground, structures.cover_world())
+	t = _hitch("ground mask: scene", t)
 	mask.name = "GroundMask"
 	mask.finished.connect(func(_tex: ImageTexture) -> void:
 		job[2] = ground
 		_mask_running = false
 		_update_ground_masks.call_deferred(), CONNECT_ONE_SHOT)
 	add_child(mask)
+	_hitch("ground mask: into the tree", t)
 
 
 ## The tile's terrain material: its own copy if it has a surface raster, else the shared one.
@@ -870,6 +958,14 @@ static func lamp_cells(lamps: PackedFloat32Array) -> Dictionary:
 			cells[key] = PackedInt32Array()
 		cells[key].append(i)
 	return cells
+
+
+## lamp_heads_near over a lamp view ([[records, cells], …], _lamp_view).
+static func lamp_heads_in_view(view: Array, rect: Rect2, xf: Transform3D) -> PackedFloat32Array:
+	var heads := PackedFloat32Array()
+	for v: Array in view:
+		heads.append_array(lamp_heads_near(v[0], v[1], rect, xf))
+	return heads
 
 
 ## Heads (x, y, z, moved by `xf`) of the lamps within LAMP_REACH of `rect` (scene x/z).
@@ -1203,8 +1299,7 @@ func _ground_update(sync := false) -> void:
 					var keys: Array[Vector2i] = []
 					keys.assign(urgent[id])
 					_ground_take(_ground_job(id, _ground[id].builder, keys))
-				while not _ground_col_jobs.is_empty():
-					_ground_collision_job()
+				_build_collision_budget(0)  # only the urgent pieces (near the bus); the rest within the budget
 				continue
 		wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		var id: String = wanted[0][1]
@@ -1216,8 +1311,9 @@ func _ground_update(sync := false) -> void:
 		var builder: GroundBuilder = g.builder
 		if not sync:
 			var threads := maxi(1, OS.get_processor_count() / 2)  # beside the renderer and Godot's pool
+			var lamps := _lamp_view
 			_ground_task = WorkerThreadPool.add_task(func() -> void:
-				_ground_result = _ground_job(id, builder, keys, threads), false, "ground LOD 0 " + id)
+				_ground_result = _ground_job(id, builder, keys, threads, lamps), false, "ground LOD 0 " + id)
 			return
 		_ground_take(_ground_job(id, builder, keys))
 	if sync:
@@ -1244,7 +1340,8 @@ func _ground_urgent(wanted: Array) -> Dictionary:
 
 ## Worker part of a streaming step: LOD 0 (with collision) of `keys` of tile `id`, the tile's
 ## ground prepared again first if it was released. Touches no scene state.
-func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i], threads := 0) -> Dictionary:
+func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i], threads := 0, lamps: Variant = null) -> Dictionary:
+	var view: Array = _lamp_view if lamps == null else lamps  # a worker gets the main thread's snapshot
 	var t := Time.get_ticks_usec()
 	if builder == null or not builder.is_prepared():
 		var meta := region.meta(id)
@@ -1252,7 +1349,7 @@ func _ground_job(id: String, builder: GroundBuilder, keys: Array[Vector2i], thre
 		var xf := region.transform(anchor, id)
 		if _decode_terrain(meta, region.part(id, "terrain.bin", false), heights) == OK:
 			builder = _ground_builder(id, meta, heights,
-				lamp_heads_near(_lamps, _lamp_cells, _scene_rect(meta, xf), xf.affine_inverse()))
+				lamp_heads_in_view(view, _scene_rect(meta, xf), xf.affine_inverse()))
 	var jobs := PackedInt32Array()
 	for key in keys:
 		jobs.append_array([key.x, key.y, 0])
@@ -1281,8 +1378,9 @@ func _ground_take(r: Dictionary) -> void:
 			push_error("tile %s: ground LOD 0 of chunk %s failed to triangulate; LOD 1 stands in" % [r.id, key])
 			g.failed[key] = true
 			for mi: MeshInstance3D in g.lod1.get(key, []):
-				_ground_col_jobs.append([g, key, g.gen.get(key, 0), {"name": "groundcol_lod1_" + mi.name,
-					"position": mi.position, "faces": mi.mesh.get_faces()}])
+				for part: Dictionary in split_piece({"name": "groundcol_lod1_" + mi.name, "position": mi.position,
+						"faces": mi.mesh.get_faces()}, COLLISION_PIECE_TRIS):
+					_ground_col_jobs.append([g, key, g.gen.get(key, 0), part])
 		else:
 			g.lod0[key] = []
 	for c: Dictionary in built.meshes:
@@ -1301,7 +1399,30 @@ func _ground_take(r: Dictionary) -> void:
 		if not failed.has(key):
 			_set_lod0_present(g, key, true)
 	for piece: Dictionary in built.collision:
-		_ground_col_jobs.append([g, Vector2i(piece.col, piece.row), g.gen.get(Vector2i(piece.col, piece.row), 0), piece])
+		_queue_ground_piece(g, piece)
+
+
+## Queues a GroundBuilder collision piece in parts of COLLISION_PIECE_TRIS (_build_collision_budget).
+func _queue_ground_piece(g: Dictionary, piece: Dictionary) -> void:
+	var key := Vector2i(piece.col, piece.row)
+	for part: Dictionary in split_piece(piece, COLLISION_PIECE_TRIS):
+		_ground_col_jobs.append([g, key, g.gen.get(key, 0), part])
+
+
+## A collision piece {name, position, faces, …} cut into pieces of at most `max_tris` triangles
+## (names get _1, _2, … from the second on).
+static func split_piece(piece: Dictionary, max_tris: int) -> Array:
+	var parts := split_faces(piece.faces, max_tris)
+	if parts.size() <= 1:
+		return [piece]
+	var out := []
+	for k in parts.size():
+		var part := piece.duplicate()
+		part.faces = parts[k]
+		if k > 0:
+			part.name = "%s_%d" % [piece.name, k]
+		out.append(part)
+	return out
 
 
 ## The material a streamed ground mesh `name` takes: that of a mesh of the same kind already in
@@ -1337,9 +1458,10 @@ func _ground_evict(g: Dictionary, key: Vector2i) -> void:
 	g.gen[key] = int(g.gen.get(key, 0)) + 1
 
 
-## Builds one queued ground collision piece (main thread).
-func _ground_collision_job() -> void:
-	var job: Array = _ground_col_jobs.pop_front()
+## Builds queued ground collision piece `i` (main thread).
+func _ground_collision_job(i := 0) -> void:
+	var job: Array = _ground_col_jobs[i]
+	_ground_col_jobs.remove_at(i)
 	var g: Dictionary = job[0]
 	var key: Vector2i = job[1]
 	if int(g.gen.get(key, 0)) != int(job[2]) or not is_instance_valid(g.get("node")):
@@ -1476,22 +1598,211 @@ func _physics_process(_delta: float) -> void:
 		t = _hitch("queue near collision", t)
 		_update_ground_masks()
 		t = _hitch("ground masks", t)
-	if _collision_tick % 5 == 0 and not loading:
+	# After a slow frame several physics steps run in a row: the streaming work below runs in the
+	# first of them only, so the frame does not grow with each catch-up step.
+	_ground_guard()
+	if _collision_tick % 5 == 0:
+		_ground_due = true  # noted before the gate: at 24 fps every first step of a frame has the same tick % 5
+	var frame := Engine.get_process_frames()
+	if frame == _collision_frame:
+		return
+	_collision_frame = frame
+	if _ground_due and not loading:
+		_ground_due = false
 		_ground_update()
+		ground_updates += 1
 		t = _hitch("ground update", t)
+	_build_collision_budget(COLLISION_BUDGET_USEC)
+
+
+## Seconds the bus has been held because nothing collides below it (0 = not held).
+var ground_hold_s := 0.0
+var ground_guard := false  ## _ground_guard on (a store start; tests set it)
+var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until _check_no_data ends it)
+var _ground_trail: Array[Transform3D] = []  # recent bus poses with ground below, one per GROUND_TRAIL_STEP m
+var _no_data_from := ""  # id of the tile the bus was held over when it was put back ("" = none)
+var _no_data_at := Vector3.ZERO  # where it was put back (this node's frame)
+const NO_DATA_CLEAR_M := 100.0  # m from the put-back pose: the driver has turned away
+const HOLD_BACK_S := 2.0  # s held over a tile that cannot be had before the bus is put back
+const GROUND_TRAIL_STEP := 2.0  # m between trail poses
+const GROUND_TRAIL_LEN := 20  # poses kept
+const PUT_BACK_M := 15.0  # m back along the trail from the last pose with ground (the whole bus on ground)
+var _hold_velocity := [Vector3.ZERO, Vector3.ZERO]  # linear, angular velocity when the hold began
+const GUARD_RAY_UP := 1.5  # m above the bus origin the guard ray starts (inside the bus: excluded)
+const GUARD_RAY_DOWN := 300.0  # m below it: an airborne bus still finds ground
+
+
+## Streaming safety net: a tile, or the collision below the bus, can be late (slow download,
+## offline, the bus far faster than the streaming). If nothing collides below the bus it is held
+## where it is (frozen, its velocity kept) until there is ground again, instead of falling
+## through the world; stream_status().holding tells the HUD. Only a store start, only a rigid
+## bus that nobody else froze.
+func _ground_guard() -> void:
+	if not ground_guard or loading:
+		return
+	var bus := get_node_or_null(bus_path) as RigidBody3D if not bus_path.is_empty() else null
+	if bus == null or not bus.is_inside_tree() or (bus.freeze and ground_hold_s <= 0.0):
+		return
+	var from := bus.global_position + Vector3.UP * GUARD_RAY_UP
+	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * (GUARD_RAY_UP + GUARD_RAY_DOWN))
+	q.exclude = [bus.get_rid()]
+	var ground := not bus.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+	if ground and ground_hold_s <= 0.0:
+		_remember_ground_pose(bus.global_transform)
+		return
+	if not ground and ground_hold_s > HOLD_BACK_S and not _ground_trail.is_empty() and _bus_tile_missing(bus):
+		# Nothing will come here (edge of the built map, offline, a failed download): back to where
+		# there was ground under the whole bus, upright and standing, so the driver can turn away.
+		push_warning("streaming: no map data where the bus is, put back %.0f m to ground" % PUT_BACK_M)
+		var held := scene_tile(to_local(bus.global_position))
+		_no_data_from = NeededSet.id(held) if held != Vector2i(-1, -1) else ""
+		bus.global_transform = put_back_pose(_ground_trail, PUT_BACK_M)
+		_hold_velocity = [Vector3.ZERO, Vector3.ZERO]
+		no_data_back = true
+		_no_data_at = to_local(bus.global_position)
+		ground = true
+	if not ground and ground_hold_s <= 0.0:
+		_hold_velocity = [bus.linear_velocity, bus.angular_velocity]
+		bus.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		bus.freeze = true
+		ground_hold_s = get_physics_process_delta_time()
+		push_warning("streaming: no ground below the bus at %s, holding it until its collision is there" % bus.global_position)
+		stream_changed.emit()
+	elif not ground:
+		ground_hold_s += get_physics_process_delta_time()
+	elif ground_hold_s > 0.0:
+		print("streaming: ground below the bus again after %.1f s, released" % ground_hold_s)
+		ground_hold_s = 0.0
+		bus.freeze = false
+		bus.linear_velocity = _hold_velocity[0]
+		bus.angular_velocity = _hold_velocity[1]
+		stream_changed.emit()
+
+
+func _remember_ground_pose(xf: Transform3D) -> void:
+	if _ground_trail.is_empty() or _ground_trail[-1].origin.distance_to(xf.origin) >= GROUND_TRAIL_STEP:
+		_ground_trail.append(xf)
+		if _ground_trail.size() > GROUND_TRAIL_LEN:
+			_ground_trail.pop_front()
+
+
+## The pose `back_m` back along `trail` (oldest first) from its newest pose (the oldest if the trail
+## is shorter), upright (yaw only) and 0.3 m up: the whole bus stands on ground there, not only
+## its origin (the front axle is 3.3 m ahead of it).
+static func put_back_pose(trail: Array[Transform3D], back_m: float) -> Transform3D:
+	var newest: Vector3 = trail[-1].origin
+	var pick: Transform3D = trail[0]
+	for i in range(trail.size() - 1, -1, -1):
+		if trail[i].origin.distance_to(newest) >= back_m:
+			pick = trail[i]
+			break
+	var fwd := -pick.basis.z
+	var yaw := atan2(-fwd.x, -fwd.z)
+	return Transform3D(Basis(Vector3.UP, yaw), pick.origin + Vector3.UP * 0.3)
+
+
+## Ends no_data_back once its reason is gone: the tile the bus was held over can be had after all
+## (not in `missing` any more), or the bus is NO_DATA_CLEAR_M away from where it was put back.
+## `bus` in this node's frame.
+func _check_no_data(bus: Vector3) -> void:
+	if not no_data_back:
+		return
+	if (not _no_data_from.is_empty() and not _no_data_from in missing) or bus.distance_to(_no_data_at) > NO_DATA_CLEAR_M:
+		no_data_back = false
+		stream_changed.emit()
+
+
+## Whether the tile under the bus is one that cannot be had now (TileWorld.missing) or has no
+## frame to speak of (no tile origin).
+func _bus_tile_missing(bus: Node3D) -> bool:
+	var t := scene_tile(to_local(bus.global_position))
+	return t == Vector2i(-1, -1) or NeededSet.id(t) in missing
+
+
+## Builds queued collision pieces within `budget_usec`: ground first (nearest to the bus first,
+## those within COLLISION_URGENT_REACH whatever the budget), then roads and buildings (nearest
+## first). A piece is started only while the budget lasts; one piece is a few ms at most.
+func _build_collision_budget(budget_usec: int) -> void:
 	var t0 := Time.get_ticks_usec()
-	while not _ground_col_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
-		_ground_collision_job()
+	var t := t0
+	while not _ground_col_jobs.is_empty():
+		var i := _nearest_ground_job()
+		var urgent: bool = _ground_jobs_d[i] <= COLLISION_URGENT_REACH
+		if not urgent and Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+		_ground_collision_job(i)
 		t = _hitch("ground collision job", t)
-	while not _collision_jobs.is_empty() and Time.get_ticks_usec() - t0 < COLLISION_BUDGET_USEC:
-		_build_collision_job()
+	while not _collision_jobs.is_empty():
+		var over := Time.get_ticks_usec() - t0 >= budget_usec
+		var i := _nearest_collision_job(over)  # over the budget: only drivable pieces can be urgent
+		if i < 0 or over and _collision_job_d > COLLISION_URGENT_REACH:
+			break
+		_build_collision_job(i)
 		t = _hitch("road/building collision job", t)
+
+
+var _ground_jobs_d := PackedFloat32Array()  # distance to the bus per ground job (_nearest_ground_job)
+
+
+## Index of the queued ground collision job nearest to the bus (x/z of its chunk centre); fills
+## _ground_jobs_d. 0 without a bus.
+func _nearest_ground_job() -> int:
+	_ground_jobs_d.resize(_ground_col_jobs.size())
+	var at: Variant = _bus_xz()
+	var best := 0
+	for i in _ground_col_jobs.size():
+		var job: Array = _ground_col_jobs[i]
+		var g: Dictionary = job[0]
+		var c: Variant = g.centres.get(job[1])
+		# To the chunk's extent (half diagonal, as ground_need), not its centre: a 256 m chunk under
+		# the bus is far more than COLLISION_URGENT_REACH from its centre.
+		var d: float = maxf(0.0, (c as Vector2).distance_to(at) - float(g.chunk) * 0.7072) \
+			if at != null and c != null else INF
+		_ground_jobs_d[i] = d
+		if d < _ground_jobs_d[best]:
+			best = i
+	return best
+
+
+var _collision_job_d := INF  # distance of the piece _nearest_collision_job returned
+
+
+## Index of the queued road/building/structure collision piece nearest to the bus (0 without a
+## bus; `drivable`: roads and structures only, -1 if there is none); its distance in
+## _collision_job_d.
+func _nearest_collision_job(drivable := false) -> int:
+	var at: Variant = _bus_xz()
+	_collision_job_d = INF
+	if at == null:
+		return -1 if drivable else 0
+	var best := -1
+	var best_d := INF
+	for i in _collision_jobs.size():
+		if drivable and _collision_jobs[i][6] == COL_BUILDING:
+			continue
+		var r: Rect2 = _collision_jobs[i][4]
+		var d: float = ((at as Vector2).clamp(r.position, r.end) - at).length_squared()
+		if d < best_d:
+			best_d = d
+			best = i
+	_collision_job_d = sqrt(best_d)
+	return best
+
+
+## The bus's x/z in this node's frame (null without a bus).
+func _bus_xz() -> Variant:
+	var bus := get_node_or_null(bus_path) as Node3D if not bus_path.is_empty() else null
+	if bus == null or not bus.is_inside_tree():
+		return null
+	var p := to_local(bus.global_position)
+	return Vector2(p.x, p.z)
 
 
 ## OMNIABUS_HITCH_LOG: prints `what` when it took longer than HITCH_MS since `since` (usec);
 ## returns now, for the next step.
 static func _hitch(what: String, since: int) -> int:
 	var now := Time.get_ticks_usec()
+	FrameSteps.add(what, now - since)
 	if _hitch_log and now - since > HITCH_MS * 1000.0:
 		print("hitch: %s %.0f ms" % [what, (now - since) / 1000.0])
 	return now
@@ -1516,25 +1827,85 @@ func _queue_near_collision() -> void:
 		var node: Node3D = job[2]
 		for n in (job[1] as Node).find_children("*", "MeshInstance3D", true, false):
 			var name := String(n.name)
+			var body: Node
+			var kind := COL_ROAD
 			if name.begins_with("buildings"):
 				if not OS.has_environment("OMNIABUS_DEBUG_NO_BUILDING_COLLISION"):
-					_collision_jobs.append([n, node.get_node("BuildingCollision"), node])
+					body = node.get_node("BuildingCollision")
+					kind = COL_BUILDING
 			elif n.has_meta("ground_lod"):
 				continue  # the constrained ground collides through TerrainCollision
 			elif name.begins_with("roads") or name.begins_with("sidewalks") or name.begins_with("kerbs"):
-				_collision_jobs.append([n, node.get_node("RoadCollision"), node])
+				body = node.get_node("RoadCollision")
+			if body:
+				_queue_mesh_collision(n as MeshInstance3D, body, node, kind)
 
 
-func _build_collision_job() -> void:
-	var job: Array = _collision_jobs.pop_front()
-	var mi: MeshInstance3D = job[0]
-	if not is_instance_valid(mi):
-		return
+## Queues the collision of `mi` (below tile `node`) in pieces of COLLISION_PIECE_TRIS. Its faces
+## come from the glTF data on the worker (meta collision_faces, _prepare_tile); reading them from
+## the mesh would read the vertex buffers back from the GPU on the main thread.
+func _queue_mesh_collision(mi: MeshInstance3D, body: Node, node: Node3D, kind: int) -> void:
+	var faces: PackedVector3Array = mi.get_meta("collision_faces") if mi.has_meta("collision_faces") else mi.mesh.get_faces()
+	mi.remove_meta("collision_faces")
+	_queue_faces(faces, body, node, node.global_transform.affine_inverse() * mi.global_transform, "col_" + mi.name, kind)
+
+
+## Queues `faces` (frame `xf` within tile `node`) as collision below `body`, in pieces of
+## COLLISION_PIECE_TRIS; "nearest first" and the urgent reach use each piece's x/z bounds.
+func _queue_faces(faces: PackedVector3Array, body: Node, node: Node3D, xf: Transform3D, col_name: String, kind: int) -> void:
+	var pieces := split_faces(faces, COLLISION_PIECE_TRIS)
+	var to_scene := transform.affine_inverse() * node.global_transform * xf
+	for k in pieces.size():
+		var box := to_scene * TerrainBuilder.faces_aabb(pieces[k])
+		_collision_jobs.append([pieces[k], body, node, xf, Rect2(box.position.x, box.position.z, box.size.x, box.size.z),
+			col_name if k == 0 else "%s_%d" % [col_name, k], kind])
+
+
+## `faces` (3 vertices per triangle) in pieces of at most `max_tris` triangles each, in order.
+static func split_faces(faces: PackedVector3Array, max_tris: int) -> Array[PackedVector3Array]:
+	var out: Array[PackedVector3Array] = []
+	var tris := faces.size() / 3
+	if tris <= max_tris:
+		if tris > 0:
+			out.append(faces)
+		return out
+	var n := ceili(float(tris) / max_tris)
+	var per := ceili(float(tris) / n)  # even pieces
+	for k in n:
+		out.append(faces.slice(k * per * 3, mini((k + 1) * per, tris) * 3))
+	return out
+
+
+## Triangles (3 vertices each, in the mesh frame) of every triangle surface of `im`. Worker-thread
+## safe (the glTF data lives on the CPU; ArrayMesh.get_faces would read the GPU buffers back).
+static func importer_faces(im: ImporterMesh) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for s in im.get_surface_count():
+		if im.get_surface_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arrays := im.get_surface_arrays(s)
+		var v: Variant = arrays[Mesh.ARRAY_VERTEX]
+		if v == null:
+			continue
+		var idx: Variant = arrays[Mesh.ARRAY_INDEX]
+		out.append_array(TerrainBuilder.indexed_faces(v, idx if idx != null else PackedInt32Array()))
+	return out
+
+
+## Builds queued road/building collision piece `i` (main thread).
+func _build_collision_job(i := 0) -> void:
+	var job: Array = _collision_jobs[i]
+	_collision_jobs.remove_at(i)
 	var node: Node3D = job[2]
+	if not is_instance_valid(node) or not is_instance_valid(job[1]):
+		return
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = job[6] == COL_STRUCTURE  # thin parapets and walls: solid from both sides
+	shape.set_faces(job[0])
 	var col := CollisionShape3D.new()
-	col.name = "col_" + mi.name
-	col.shape = mi.mesh.create_trimesh_shape()
-	col.transform = node.global_transform.affine_inverse() * mi.global_transform
+	col.name = job[5]
+	col.shape = shape
+	col.transform = job[3]
 	(job[1] as Node).add_child(col)
 
 
@@ -1623,9 +1994,11 @@ func _load_trees(bytes: PackedByteArray, count: int, parent: Node3D) -> void:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
+			# The mesh before the instances: setting it on a filled MultiMesh makes the renderer
+			# read the buffer back from the GPU for the new AABB (a GPU stall per MultiMesh).
+			mm.mesh = models[key.z][lod]
 			mm.instance_count = idx.size()
 			mm.buffer = buf
-			mm.mesh = models[key.z][lod]
 			var inst := MultiMeshInstance3D.new()
 			inst.multimesh = mm
 			inst.position = centre
@@ -1957,6 +2330,23 @@ static func _flatten_building_normals(state: GLTFState) -> void:
 			im.add_surface(surface[0], surface[1], [], {}, surface[2], surface[3])
 
 
+## The collision triangles of the road and building meshes of a generated glTF scene, kept on
+## their MeshInstance3D as meta collision_faces (taken by _queue_mesh_collision). Matched by node
+## name (the scene's nodes are new ones, not those of the state). Worker thread.
+static func _keep_collision_faces(state: GLTFState, scene: Node) -> void:
+	var meshes := state.get_meshes()
+	var by_name := {}  # node name -> mesh index
+	for gn: GLTFNode in state.get_nodes():
+		var name := gn.resource_name
+		if gn.mesh >= 0 and (name.begins_with("buildings") or name.begins_with("roads")
+				or name.begins_with("sidewalks") or name.begins_with("kerbs")):
+			by_name[name.validate_node_name()] = gn.mesh
+	for mi: Node in scene.find_children("*", "MeshInstance3D", true, false):
+		var m: Variant = by_name.get(String(mi.name))
+		if m != null:
+			mi.set_meta("collision_faces", importer_faces(meshes[m].mesh))
+
+
 ## Stop poles stand at the right-hand road edge, next to the stop position on the route.
 func _stop_pole_positions() -> Dictionary:
 	var result := {}
@@ -1983,19 +2373,32 @@ func _stop_pole_positions() -> Dictionary:
 	return result
 
 
+var _stop_nodes := {}  # store start: stop key -> {at: pole position, nodes: [pole, sign, name]} (_build_stops)
+var _stop_pole_mesh: CylinderMesh
+var _stop_pole_mat: StandardMaterial3D
+
+
+## Debug stop poles ("H" sign + name) where the tiles place no real pole. A store start re-runs
+## this after every join or leave: it keeps the poles that stay, adds the new ones and frees
+## those that went (rebuilding all ~600 stops with their labels cost ~10 ms per join, freeing
+## them as much again).
 func _build_stops() -> void:
+	if _stop_pole_mesh == null:
+		_stop_pole_mesh = CylinderMesh.new()
+		_stop_pole_mesh.top_radius = 0.04
+		_stop_pole_mesh.bottom_radius = 0.04
+		_stop_pole_mesh.height = 2.6
+		_stop_pole_mat = StandardMaterial3D.new()
+		_stop_pole_mat.albedo_color = Color(0.55, 0.55, 0.55)
 	var holder: Node3D = self
-	if not store_start.is_empty():  # a store start re-stitches: its stops are rebuilt as a group
-		var old := get_node_or_null("Stops")
-		if old:
-			old.name = "StopsOld"
-			old.queue_free()
-		holder = Node3D.new()
-		holder.name = "Stops"
-		add_child(holder)
-	var pole_mat := StandardMaterial3D.new()
-	pole_mat.albedo_color = Color(0.55, 0.55, 0.55)
+	if not store_start.is_empty():
+		holder = get_node_or_null("Stops")
+		if holder == null:
+			holder = Node3D.new()
+			holder.name = "Stops"
+			add_child(holder)
 	var poles := _stop_pole_positions()
+	var wanted := {}
 	for i in tile.stops.size():
 		var stop: Dictionary = tile.stops[i]
 		if not stop_poles(int(stop.get("osm_id", -1))).is_empty():
@@ -2003,33 +2406,47 @@ func _build_stops() -> void:
 		if str(stop.get("role", "stop")) == "platform":
 			continue  # a platform (way or area) is no pole position
 		var p: Vector3 = poles.get(i, Vector3(stop.position[0], stop.position[1], stop.position[2]))
-		var pole := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = 0.04
-		mesh.bottom_radius = 0.04
-		mesh.height = 2.6
-		pole.mesh = mesh
-		pole.material_override = pole_mat
-		pole.position = p + Vector3(0, 1.3, 0)
-		holder.add_child(pole)
-		var sign_label := Label3D.new()
-		sign_label.text = "H"
-		sign_label.font_size = 140
-		sign_label.pixel_size = 0.004
-		sign_label.modulate = Color(0.1, 0.55, 0.2)
-		sign_label.outline_modulate = Color(1.0, 0.85, 0.1)
-		sign_label.outline_size = 36
-		sign_label.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-		sign_label.position = p + Vector3(0, 2.75, 0)
-		holder.add_child(sign_label)
-		var name_label := Label3D.new()
-		name_label.text = stop.name
-		name_label.font_size = 48
-		name_label.pixel_size = 0.006
-		name_label.outline_size = 10
-		name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		name_label.position = p + Vector3(0, 3.4, 0)
-		holder.add_child(name_label)
+		var key := "%s|%s|%.2f,%.2f,%.2f" % [stop.get("osm_id", ""), stop.name, p.x, p.y, p.z]
+		if wanted.has(key):
+			continue
+		wanted[key] = true
+		if holder != self and _stop_nodes.has(key):
+			continue  # stays as it is
+		var nodes := _stop_pole(stop, p)
+		for n: Node3D in nodes:
+			holder.add_child(n)
+		if holder != self:
+			_stop_nodes[key] = nodes
+	for key: String in _stop_nodes.keys():
+		if not wanted.has(key):
+			for n: Node in _stop_nodes[key]:
+				n.queue_free()
+			_stop_nodes.erase(key)
+
+
+## Pole, "H" sign and name label of one stop at `p` (scene frame, foot of the pole).
+func _stop_pole(stop: Dictionary, p: Vector3) -> Array:
+	var pole := MeshInstance3D.new()
+	pole.mesh = _stop_pole_mesh
+	pole.material_override = _stop_pole_mat
+	pole.position = p + Vector3(0, 1.3, 0)
+	var sign_label := Label3D.new()
+	sign_label.text = "H"
+	sign_label.font_size = 140
+	sign_label.pixel_size = 0.004
+	sign_label.modulate = Color(0.1, 0.55, 0.2)
+	sign_label.outline_modulate = Color(1.0, 0.85, 0.1)
+	sign_label.outline_size = 36
+	sign_label.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	sign_label.position = p + Vector3(0, 2.75, 0)
+	var name_label := Label3D.new()
+	name_label.text = stop.name
+	name_label.font_size = 48
+	name_label.pixel_size = 0.006
+	name_label.outline_size = 10
+	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_label.position = p + Vector3(0, 3.4, 0)
+	return [pole, sign_label, name_label]
 
 
 func _build_route_line() -> void:
@@ -2150,6 +2567,13 @@ var _progress: DriveProgress  # line starts: counts the drive for LineHistory (A
 var _unload_pending := false
 var _join_failed := false  # the tile being built had a failing job
 var _cleanup: Array[String] = []  # failed joins to take out again once no worker runs
+var _failed_joins := {}  # tile id -> true: installed but failed to join (in `missing` until a new version arrives)
+var _view_task := -1  # worker computing the view after a join or leave (_compute_view)
+var _view_result := {}
+var _view_waiting := {}  # ids joined since the last applied view: not in joined_tiles() yet
+var _view_wanted := 0  # 0 = no, 1 = after tiles left, 2 = after a join (extend the route)
+var _free_queue: Array[Node] = []  # nodes of unloaded tiles, freed over several frames
+const FREE_BUDGET_USEC := 1500  # per frame
 
 
 ## The route's line number as shown on the displays ("38"); tolerates numeric refs in the JSON.
@@ -2165,13 +2589,15 @@ func scene_set() -> Array:
 	return _scene_tiles.keys()
 
 
-## The tiles whose objects, stops and route pieces are all there: the scene set without the one being built.
+## The tiles whose objects, stops and route pieces are all there: the scene set without the one being
+## built and without those whose stops and route the view worker has not delivered yet.
 func joined_tiles() -> Array:
-	return _scene_tiles.keys().filter(func(id: String) -> bool: return id != _building)
+	return _scene_tiles.keys().filter(func(id: String) -> bool: return id != _building and not _view_waiting.has(id))
 
 
 func _start_streaming() -> void:
 	streaming = true
+	ground_guard = true
 	var d: TileDownloader = get_node("/root/WorldSync").downloader()
 	d.tile_ready.connect(_on_tile_ready)
 	d.tile_failed.connect(_on_tile_failed)
@@ -2198,8 +2624,12 @@ func _process(delta: float) -> void:
 	var t := Time.get_ticks_usec()
 	_stream_build_step()
 	t = _hitch("stream build step", t)
+	if not _free_queue.is_empty():
+		_free_some(FREE_BUDGET_USEC)
+		t = _hitch("free unloaded", t)
 	_stream_t += delta
-	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0):
+	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0
+			and _view_task < 0 and _view_wanted == 0):
 		_stream_check(maxf(_stream_t, 0.001))
 		_stream_t = 0.0
 		_hitch("stream check", t)  # t = the end of the build step
@@ -2243,6 +2673,7 @@ func _stream_check(dt: float) -> void:
 	if bus == null or f == null:
 		return
 	check_drive(to_local(bus.global_position))
+	_check_no_data(to_local(bus.global_position))  # every check, not only on a tile change
 	var bus_tile := scene_tile(to_local(bus.global_position))
 	var fp := to_local(f.global_position)
 	var focus_tile := scene_tile(fp)
@@ -2284,6 +2715,7 @@ func _queue_build(id: String) -> void:
 
 func _on_tile_ready(id: String) -> void:
 	_failed.erase(id)
+	_failed_joins.erase(id)  # a new version: may join now
 	if id in _needed.load:
 		_queue_build(id)
 	_update_missing()
@@ -2300,19 +2732,20 @@ func _on_tile_failed(id: String, reason: String) -> void:
 func _stream_build_step() -> void:
 	var t0 := Time.get_ticks_usec()
 	if not _building.is_empty() and _build_jobs.is_empty():
-		if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
+		if _task == -1 or (_task >= 0 and not WorkerThreadPool.is_task_completed(_task)):
 			return
-		WorkerThreadPool.wait_for_task_completion(_task)
+		if _task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
 		_build_jobs = _finish_jobs(_prepared)
 		_prepared = {}
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			_hitch("finish jobs " + _building, t0)
 	while not _build_jobs.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_USEC:
 		var job: Array = _build_jobs.pop_front()
 		var tj := Time.get_ticks_usec()
 		var err: Error = (job[0] as Callable).call()
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			_hitch("join job '%s' %s" % [job[1], _building], tj)
 		if err != OK:
 			push_error("streaming: tile %s failed to load (%s)" % [_building, error_string(err)])
@@ -2324,14 +2757,16 @@ func _stream_build_step() -> void:
 		if _join_failed or not _scene_tiles.has(joined):
 			_join_failed = false
 			_cleanup.append(joined)  # taken out once no worker reads the region
+			_failed_joins[joined] = true  # installed but unusable: counts as missing until a new version
+			_update_missing()
 		else:
 			var tj := Time.get_ticks_usec()
 			_tile_joined(joined)
-			if _hitch_log:
+			if _hitch_log or FrameSteps.enabled:
 				_hitch("tile joined " + joined, tj)
 		return
 	# Failed joins are taken out again only while no worker reads the region (tile list, lamps).
-	if not _cleanup.is_empty() and _task < 0 and _ground_task < 0:
+	if not _cleanup.is_empty() and _task < 0 and _ground_task < 0 and _view_task < 0:
 		for id: String in _cleanup:
 			if _scene_tiles.has(id):
 				_unload_tile(id)
@@ -2339,9 +2774,32 @@ func _stream_build_step() -> void:
 				region.remove_tiles([id])
 				_drop_tile_lamps(id)
 		_cleanup.clear()
-		get_node("/root/WorldSync").store().set_scene_set(_scene_tiles.keys())
+		# A new version that arrived (into pending/) while the damaged one was joining: promote it now
+		# and try it, instead of waiting until some other tile is unloaded.
+		_promote_pending()
 		return
-	# A ground job on the worker reads _lamps/_lamp_cells, which a joining tile rebuilds: wait.
+	# The view of the scene set after a join or leave, on a worker: nothing joins or leaves meanwhile.
+	if _view_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_view_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_view_task)
+		_view_task = -1
+		var r := _view_result
+		_view_result = {}
+		_view_waiting.clear()  # nothing joined while the task ran; before route_changed (Service reads joined_tiles)
+		_apply_view(r)
+		_update_missing()
+		if _hitch_log or FrameSteps.enabled:
+			_hitch("view applied", t0)
+		return
+	if _view_wanted > 0 and _building.is_empty() and _task < 0:
+		var joined := _view_wanted == 2
+		_view_wanted = 0
+		var route := _route
+		_view_task = WorkerThreadPool.add_task(func() -> void:
+			_view_result = _compute_view(joined, route.duplicate(true)), false, "tile world view")
+		return
+	# A ground job on the worker reads the region (meta, parts), which add_tiles changes: wait.
 	if _building.is_empty() and not _build_queue.is_empty() and _task < 0 and _ground_task < 0:
 		var id: String = _build_queue.pop_front()
 		if not id in _needed.load:
@@ -2350,26 +2808,22 @@ func _stream_build_step() -> void:
 		var store: TileStore = sync.store()
 		var ta := Time.get_ticks_usec()
 		if region.add_tiles(store, [id]).is_empty():
+			_failed_joins[id] = true
+			_update_missing()
 			return
-		if _hitch_log:
+		if _hitch_log or FrameSteps.enabled:
 			ta = _hitch("region add tile " + id, ta)
 		store.set_scene_set(_scene_tiles.keys() + [id])
 		store.used(id)
-		var records := _lamp_records(id)
-		if records.size() > 0:
-			_tile_lamps[id] = transform_lamps(records, region.transform(anchor, id))
-			_rebuild_lamps()
-			if _street_lights:
-				_street_lights.add_tile(id, _tile_lamps[id])
-			if _hitch_log:
-				_hitch("lamps " + id, ta)
-		_building = id
+		_building = id  # its lamps come from the worker (_prepare_tile, join)
 		_ground_focus = _ground_points()
 		_start_prepare(id)
 
 
 func _tile_joined(id: String) -> void:
-	_refresh_view(true)
+	_failed_joins.erase(id)
+	_view_waiting[id] = true
+	_request_view(true)  # route and stops on a worker (_stream_build_step)
 	_update_missing()
 
 
@@ -2388,22 +2842,23 @@ func _unload_far() -> void:
 	if far.is_empty():
 		return
 	_unload_pending = true
-	if not _building.is_empty() or _ground_task >= 0:
+	if not _building.is_empty() or _ground_task >= 0 or _view_task >= 0 or _view_wanted > 0:
 		return  # the next timer tick
 	var t := Time.get_ticks_usec()
 	_unload_tile(far[0])
-	if _hitch_log:
+	if _hitch_log or FrameSteps.enabled:
 		_hitch("unload " + far[0], t)
 	_unload_pending = far.size() > 1
-	var store: TileStore = get_node("/root/WorldSync").store()
-	store.promote_pending(_scene_tiles.keys())
+	_promote_pending()
 	if not _unload_pending:  # stops and route line once the backlog is gone, not per tile
-		_refresh_view(false)
+		_request_view(false)
 
 
 func _unload_tile(id: String) -> void:
+	var t := Time.get_ticks_usec()
 	var node: Node3D = _scene_tiles[id]
 	_scene_tiles.erase(id)
+	_view_waiting.erase(id)
 	if _ground.has(id):
 		var g: Dictionary = _ground[id]
 		if g.get("builder") != null:
@@ -2413,17 +2868,44 @@ func _unload_tile(id: String) -> void:
 	_collision_tiles = _collision_tiles.filter(func(j: Array) -> bool: return j[2] != node)
 	_collision_jobs = _collision_jobs.filter(func(j: Array) -> bool: return j[2] != node)
 	_mask_tiles = _mask_tiles.filter(func(j: Array) -> bool: return j[0] != node)
+	t = _hitch("unload: ground + queues", t)
 	if structures:
 		structures.unregister_tile(node)
+	t = _hitch("unload: structures", t)
 	if signals:
 		signals.remove_tile(id)
+	t = _hitch("unload: signals", t)
 	_tile_object_stops.erase(id)
 	_drop_tile_lamps(id)
-	node.queue_free()
+	t = _hitch("unload: lamps", t)
+	# Freed a few nodes per frame (_free_some): a tile has ~1000-2000 nodes, freeing them at once
+	# took 20-40 ms. Hidden and renamed now (a returning tile gets its name).
+	node.visible = false
+	node.name = "Unloading_%s_%d" % [node.name, node.get_instance_id()]
+	t = _hitch("unload: hide", t)
+	_free_queue.append(node)
 	region.remove_tiles([id])
+	_hitch("unload: region", t)
+
+
+## Frees nodes of unloaded tiles (_free_queue), leaves first, for up to `budget_usec`.
+func _free_some(budget_usec: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	while not _free_queue.is_empty() and Time.get_ticks_usec() - t0 < budget_usec:
+		var root: Node = _free_queue[0]
+		if not is_instance_valid(root):
+			_free_queue.pop_front()
+			continue
+		var n := root
+		while n.get_child_count() > 0:
+			n = n.get_child(n.get_child_count() - 1)
+		if n == root:
+			_free_queue.pop_front()
+		n.free()
 
 
 func _drop_tile_lamps(id: String) -> void:
+	_tile_lamp_cells.erase(id)
 	if _tile_lamps.erase(id):
 		_rebuild_lamps()
 	if _street_lights:
@@ -2434,30 +2916,60 @@ func _drop_tile_lamps(id: String) -> void:
 ## grows into joined tiles from its open end (extend_variant), so its start and the distance
 ## driven stay valid after the start tile is unloaded. Stops of the route that left stay listed.
 func _refresh_view(joined: bool) -> void:
-	var view := region.view(anchor, _route.is_empty())
+	_apply_view(_compute_view(joined, _route))
+
+
+## Asks for _refresh_view on a worker (_stream_build_step); a join (extend the route) wins.
+func _request_view(joined: bool) -> void:
+	_view_wanted = maxi(_view_wanted, 2 if joined else 1)
+
+
+## The stitched view of the loaded tiles and the session route grown into joined tiles, with its
+## stops matched: {view, route} ({} if the region has no view now). `route` is changed (the
+## worker gets a copy). Reads only the region and _route_stops: worker-thread safe while no tile
+## joins or leaves (TileWorld starts neither while a view task runs).
+func _compute_view(joined: bool, route: Dictionary) -> Dictionary:
+	var t := Time.get_ticks_usec()
+	var view := region.view(anchor, route.is_empty())
+	t = _hitch("view: stitch", t)
 	if view.is_empty():
-		return
-	if not _route.is_empty():
+		return {}
+	if not route.is_empty():
 		if joined:
-			region.extend_variant(_route, anchor)
+			region.extend_variant(route, anchor)
 		var loaded := {}
 		for st: Dictionary in view.stops:
 			loaded[int(st.osm_id)] = true
 		for osm: int in _route_stops:
 			if not loaded.has(osm):
 				view.stops.append(_route_stops[osm])
-		_route.stops = region.match_variant_stops(anchor, view.stops)
-		view.routes = [_route]
-		tile = view
+		route.stops = region.match_variant_stops(anchor, view.stops)
+		view.routes = [route]
+	_hitch("view: route", t)
+	return {"view": view, "route": route}
+
+
+## Main-thread part of the view refresh: the new view and route, stop poles, route line.
+func _apply_view(r: Dictionary) -> void:
+	if r.is_empty():
+		return
+	var t := Time.get_ticks_usec()
+	if not _route.is_empty():
+		if not is_same(r.route, _route):
+			_route.merge(r.route, true)  # the same dict: tile.routes[0] stays the session route
+		r.view.routes = [_route]
+		tile = r.view
 		_remember_route_stops()
 	else:
-		tile = view
+		tile = r.view
 	_build_stops()
+	t = _hitch("view: stops", t)
 	_build_route_line()
+	_hitch("view: route line", t)
 	if route_inconsistent():  # neighbours from different snapshots: their updates first (§4.8)
-		var r: Dictionary = tile.routes[0]
+		var rt: Dictionary = tile.routes[0]
 		var store: TileStore = get_node("/root/WorldSync").store()
-		var ids := [r.end_tile, r.next_tile].filter(func(id: String) -> bool:
+		var ids := [rt.end_tile, rt.next_tile].filter(func(id: String) -> bool:
 			return store.status(id) == TileStore.Status.OUTDATED)
 		get_node("/root/WorldSync").downloader().want(ids, TileDownloader.PRIO_LOAD)
 	route_changed.emit()
@@ -2487,7 +2999,10 @@ func _update_missing() -> void:
 			check.append(NeededSet.id(t))
 	var out := []
 	for id: String in check:
-		if id in out or store.is_local(id):
+		if id in out or usable_local(id, store, _failed_joins):
+			continue
+		if _failed_joins.has(id):  # installed, but it failed to join (damaged part, refused by the region)
+			out.append(id)
 			continue
 		var st := store.status(id)
 		if st in [TileStore.Status.UNAVAILABLE, TileStore.Status.TOO_NEW] \
@@ -2498,16 +3013,29 @@ func _update_missing() -> void:
 		stream_changed.emit()
 
 
+## Promotes the waiting versions of tiles outside the scene set and tries each one (a failed
+## join of the old version is forgotten; a load-set tile is queued to join).
+func _promote_pending() -> void:
+	for id: String in get_node("/root/WorldSync").store().promote_pending(_scene_tiles.keys()):
+		_on_tile_ready(id)
+
+
+## Whether tile `id` is installed (`store.is_local`) and did not fail to join (`failed_joins`).
+static func usable_local(id: String, store: Object, failed_joins: Dictionary) -> bool:
+	return not failed_joins.has(id) and store.is_local(id)
+
+
 ## True while streamed tiles are being built, joined or taken out (tools wait for it to settle).
 func stream_busy() -> bool:
-	return streaming and (not _building.is_empty() or not _build_queue.is_empty() or _ground_task >= 0 or _unload_pending)
+	return streaming and (not _building.is_empty() or not _build_queue.is_empty() or _ground_task >= 0 or _unload_pending
+		or not _free_queue.is_empty() or _view_task >= 0 or _view_wanted > 0)
 
 
 ## For the HUD (ADR 0019 §4.5): {downloading: bool, tiles, bytes, total_bytes, missing: int,
 ## missing_m: distance from the bus to the nearest missing tile (m, INF if none), inconsistent}.
 func stream_status() -> Dictionary:
 	var out := {"downloading": false, "tiles": 0, "bytes": 0, "total_bytes": 0, "missing": missing.size(), "missing_m": INF,
-		"inconsistent": route_inconsistent()}
+		"inconsistent": route_inconsistent(), "holding": ground_hold_s > 0.0, "no_data": no_data_back}
 	if not streaming:
 		return out
 	var p: Dictionary = get_node("/root/WorldSync").downloader().progress()
