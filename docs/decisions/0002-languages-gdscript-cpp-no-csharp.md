@@ -1,6 +1,7 @@
 # ADR 0002: Languages — GDScript + C++ via GDExtension, no C#
 
-- **Status:** Accepted
+- **Status:** Accepted, **amended by [ADR 0020](0020-stops-and-passenger-service.md)**
+  (the phase-1 passenger simulation is GDScript, until phase 3)
 - **Date:** 2026-12-02
 
 ## Context
