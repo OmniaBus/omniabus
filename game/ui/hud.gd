@@ -27,6 +27,7 @@ var _throttle_bar: ProgressBar
 var _brake_bar: ProgressBar
 var _notice: Label  # transient message, e.g. a refused gear selection
 var _notice_left := 0.0
+var _service_panel: ServicePanel  # next stop, timetable, doors (line drives)
 var _map_status: Label  # corner indicator: tiles downloading (ADR 0019 §4.5)
 var _map_warning: Label  # early warning: map data ahead missing
 var _map_t := 0.0
@@ -94,6 +95,11 @@ func _ready() -> void:
 	if _fly:
 		_fly.toggled.connect(_on_fly_toggled)
 
+	_service_panel = ServicePanel.new()
+	_service_panel.bus = _bus
+	_service_panel.missed.connect(func(stop: String) -> void: show_notice("Haltestelle %s ausgelassen" % stop))
+	add_child(_service_panel)
+
 	_map_status = Label.new()
 	_map_status.add_theme_font_size_override("font_size", 16)
 	_map_status.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -132,6 +138,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _on_fly_toggled(flying: bool) -> void:
 	_panel.visible = not flying
+	_service_panel.hidden_by_fly_mode = flying
 	_fly_status.visible = flying
 	_help.text = FLY_HELP if flying else _drive_help
 	_help.offset_top = -36 - 22 * _help.text.count("\n")
@@ -170,8 +177,11 @@ func _process(delta: float) -> void:
 	_rpm_bar.value = rpm
 	_throttle_bar.value = _bus.throttle
 	_brake_bar.value = _bus.brake
+	# Below each other: the bus, the service panel of a line drive, the debug table.
+	_service_panel.position = Vector2(16, _panel.position.y + _panel.size.y + 12)
 	if _debug.visible:
 		_debug.text = _debug_text()
+		_debug.position.y = maxf(260.0, _service_panel.position.y + (_service_panel.size.y + 12 if _service_panel.visible else 0.0))
 	_map_t -= delta
 	if _map_t <= 0.0:
 		_map_t = 0.5

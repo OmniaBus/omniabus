@@ -394,6 +394,21 @@ func test_comfort_events() -> void:
 	assert_false(off.update(0.01, 0.0, 0.0) or off.update(0.01, -0.1, 0.0), "Einfach: off")
 
 
+## Keys know only full throttle: pulling away with it (peak 3.1 m/s² with the default bus) must not
+## cost a point at every stop.
+func test_comfort_limits_fit_the_pedals() -> void:
+	for spec in [["normal", 3.1, 0], ["normal", -2.9, 0], ["normal", -3.4, 1], ["realistic", 3.1, 1],
+			["realistic", -1.7, 0]]:
+		var c := ComfortMeter.new()
+		c.limit_long = ServiceLevel.rules(spec[0]).comfort_long
+		c.limit_lat = ServiceLevel.rules(spec[0]).comfort_lat
+		var v := 12.0
+		for k in 300:
+			c.update(0.01, v, 0.0)
+			v += spec[1] * 0.01
+		assert_eq(c.events, spec[2], "%s, %.1f m/s²" % [spec[0], spec[1]])
+
+
 # --- Report ------------------------------------------------------------------------------------
 
 func _report(level := "normal", deviations := [0.0, 60.0, 240.0, 300.0]) -> RunReport:

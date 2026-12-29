@@ -97,7 +97,9 @@ framework): per stop
 arrival/departure/deviation, served/missed, boarded/alighted; totals: passengers, comfort events,
 doors opened outside a stop zone, score. First formula (WP-S2 tunes it): 100 − 2 per minute late
 beyond the band − 4 per minute early − 10 per missed demanded stop (×2 Realistisch) − 5 per door opened outside a zone −
-1 per comfort event (|a_long| > 1.5 m/s² or |a_lat| > 2.0 m/s², Realistisch 1.2/1.6), floor 0.
+1 per comfort event (|a_long| > 3.2 m/s² or |a_lat| > 2.0 m/s², Realistisch 2.0/1.6), floor 0
+(tuned 2026-12-29, |a_long| was 1.5/1.2: the default bus peaks at 3.1 m/s² pulling away at full throttle, all a
+key can do, and at 1.7 with 20 % brake, so every stop would have cost points).
 `LineHistory.record_drive` keeps its rule; one line per run in `user://profile/runs.cfg`.
 
 ### 2. Passengers: look, movement, numbers

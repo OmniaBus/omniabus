@@ -15,11 +15,23 @@ var _v := NAN
 var _a := Vector2.ZERO  # (longitudinal, lateral), smoothed
 var _calm := 0.0  # s below REARM
 var _armed := true
+var _settle := 0.0
+
+
+## The bus was held or moved by the game: what comes next is not compared with what was before.
+## `settle`: seconds that do not count yet (wheels and suspension come to rest).
+func interrupt(settle := 0.0) -> void:
+	_settle = settle
+	_v = NAN
+	_a = Vector2.ZERO
 
 
 ## `speed` (m/s, forward) and `yaw_rate` (rad/s) of this step; true when a new event starts.
 func update(dt: float, speed: float, yaw_rate: float) -> bool:
 	if dt <= 0.0 or limit_long <= 0.0 or limit_lat <= 0.0:
+		return false
+	if _settle > 0.0:
+		_settle -= dt
 		return false
 	var along := 0.0 if is_nan(_v) else (speed - _v) / dt
 	_v = speed
