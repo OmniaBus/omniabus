@@ -70,7 +70,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   in one more draw call, dissolving people in a shader of their own. Figures = vertex animation textures
   (`shaders/passenger.gdshaderinc`), baked by `tools/models/make_passengers.py` (sources, licences, how to bake again:
   `assets/passengers/CREDITS.md`; never edit the `.res`). The clips' rig has other rest poses and narrower hips: `Rig.play` takes
-  bone directions, leans the legs in and gives waiting people poses. Measure with `tools/crowd_probe.sh` (budget 1 ms GPU),
+  bone directions, leans the legs in and gives waiting people poses. Elbows are hinges (`hinge`), `clear_hands` moves hands out of
+  body and thighs; the `.res` carries `marks` for the unit test that guards both. Figures are lit per vertex (budget). Measure with `tools/crowd_probe.sh` (budget 1 ms GPU),
   look with `tools/passenger_views.sh <dir>`. SceneTree scripts must `load()` `passenger_crowd.gd` at run time (autoload `Game`).
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.

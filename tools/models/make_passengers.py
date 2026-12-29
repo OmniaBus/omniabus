@@ -33,7 +33,7 @@ ATLAS = 1024
 GUTTER = 4
 CELL = 4  # px: grid of the packing
 # Triangles of the parts (near, far). Heads and hands are what one looks at.
-BUDGET = {"head": (760, 100), "hands": (170, 24), "eyes": (24, 0), "suit": (720, 184), "hair": (220, 60), "shoes": (100, 28), "phone": (12, 0)}
+BUDGET = {"head": (760, 100), "hands": (250, 24), "eyes": (24, 0), "suit": (720, 184), "hair": (220, 60), "shoes": (100, 28), "phone": (12, 0)}
 
 # clip name -> (source clip, rows per second, pose). The library's idle stands ready to fight, so
 # waiting people get a pose: calm = how much legs and back go to the upright stance; L, R = directions of
@@ -915,7 +915,7 @@ def build(p, args, lib, base):
         for side in "LR":  # enough vertices to bend at
             for a, b in joints:
                 both = np.minimum(*(part.w[:, rig.order.index(f"DEF-{x}.{side}")] for x in (a, b)))
-                part.care[both > 0.15] = 10.0
+                part.care[both > 0.15] = 10.0 if b == "forearm" else 4.0
     for part in parts:
         fill_unused(part)
     paint_scalp(skin, scalp, parts[3])
