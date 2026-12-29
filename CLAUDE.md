@@ -59,19 +59,25 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   withdrawn versions listed in `user://mods/withdrawn.cfg` are skipped by `VehicleCatalog`). Installs go
   to `user://vehicles/<id>/` (one version per id), not ADR 0015's `user://packages/<id>/<version>/`
   (agreed with the mod-index contract). Settings `mods_allow_network`, `mods_prerelease`, `mods_index_url`.
+  Passenger service, bus side (ADR 0020): `Bus.request_doors(open)` (events `service.doors_open/close`), `set_next_stop(name, index)`
+  / `set_at_stop(bool)` (inputs `route.*`), `door_portal(name)`, `request_stop()`, signal `driver_notice(text)` (HUD). Door interlock
+  `BusVehicle.door_hold` while any door is not closed; never for good: a door whose script failed (`is_output_orphaned`) is
+  closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
 - Sound (all synthesized, no recordings; format 0.3 `[sound]` only places/weights it): `src/audio/` (pure C++:
-  `dsp.h`, `vehicle_synth.*` = `EngineVoice` diesel by rpm + fuel load with lope, clatter, turbo, compressor, gearbox/
-  final-drive whine, converter churn; `RoadVoice` tyres/wet/squeal/wind; `render_effect` one-shots + seamless loops;
-  tests `tests/sim/test_audio.cpp`: clipping, clicks, loop seams, pitch follows rpm) behind `VehicleSoundStream`
+  `dsp.h`; `engine_voice.*` = `EngineVoice`, derived from Peter Buchegger's diesel_synth (CREDITS.md): hum of engine
+  orders in soft noise, silencer, turbo with lag, compressor, gearbox/final-drive whine, converter churn, rpm glide over
+  the lock-up step; all tuning in `EngineCharacter`, picked by ear by the maintainer: do not retune without a listening
+  comparison; `vehicle_synth.*` = `RoadVoice` tyres/wet/squeal/wind, `render_effect` one-shots + seamless loops;
+  tests `tests/sim/test_audio.cpp`: clipping, clicks, loop seams, hum against noise) behind `VehicleSoundStream`
   (AudioStream synthesized on the audio thread, parameters as atomics: main-thread stalls never starve it).
   `bus/bus_sound.gd` (`BusSound`, node `Sound` of the bus, `tick()` from the physics step, no allocation): players,
   air model (governor cut-in/out, dryer purge), brake/parking brake/door/kneel/relay/selector/shift events, reversing
   beeper, rain + thunder from `game_clock.weather`, built-in buzzer/chime from lamps `door_warning`/`stop_request` for
   packages without `[[sounds]]`. `core/audio_mix.gd` (`AudioMix`): buses Engine/Surroundings/Signals (settings
-  `engine_volume`, `surroundings_volume`, `signals_volume` + `master_volume`), cab low-pass while the camera is inside
-  the body (open doors lift it). Doppler off (not judged by ear). `OMNIABUS_SOUND=0` = no bus sound.
+  `engine_volume`, `surroundings_volume`, `signals_volume` + `master_volume`), cab low-pass per bus (`CAB_FILTER`) while the camera is
+  inside the body (open doors lift it). Doppler off (not judged by ear). `OMNIABUS_SOUND=0` = no bus sound.
   `tools/sound_drive.sh <dir> [chase driver roadside]` renders a scripted drive (stems offline + Movie Maker mixes on
   `:0`) and `tools/sound_report.py` measures peaks/clipping/clicks/LUFS/spectrogram vs rpm. Retarder, horn,
   indicator control and engine start/stop do not exist in the game yet (no sounds for them).
@@ -216,6 +222,17 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   No stop picker, no all-stops list. Catalogue format `docs/formats/line-catalogue-v0.md`, parser
   `catalogue/line_catalogue.gd` (strict; optional variant `climb_m`). Test `tests/unit/test_line_picker.gd`
   (Testland catalogue `tests/unit/fixtures/catalogue_fixture.gd`).
+- Passenger service (ADR 0020, `game/service/`, tests `test_service_logic.gd`, `test_route_track.gd`, `test_passenger_service.gd`):
+  node `Service` (`service.gd`, group `service`, created by `TileWorld` for line starts only) steps the pure classes at 30 Hz,
+  emits the signals the visuals and the HUD listen to and talks to the bus through optional methods (`request_doors`,
+  `request_stop`, `set_next_stop`, `set_at_stop`). The stop zone is widened to cover the pole (`StopService.zone_of`: in Linz
+  the poles stand up to 16 m before the OSM stop point); line starts put the front door at the first stop (`StoreStart.pose_at_stop`).
+  Level = setting `service_realism`;
+  stops are indices of the catalogue variant. `RouteTrack` = metres on the stitched route's lane + stops bound in order
+  (`stop_m` of the catalogue only tells two passes of a street apart), `StopService` = state per stop (`passed` = nobody
+  wanted it, `unavailable` = not in the map data), `Timetable` (`run_s`; without it "ohne Fahrplan"), `PassengerFlow`
+  (seeded counts), `PassengerExchange` (ALL boarding times, per door), `BoardingRules` (by `region_keys`), `StopRequest`,
+  `ComfortMeter`, `RunReport` (score, `user://profile/runs.cfg`), `ServiceLevel` (rules per level).
 - Textures: `game/assets/textures/<material>/{color,normal,roughness}.jpg` (CC0, see CREDITS.md).
   Import as VRAM-compressed **with mipmaps** (`compress/mode=2`, `mipmaps/generate=true`, normal
   maps `compress/normal_map=1`) — headless import defaults to uncompressed without mipmaps
@@ -325,6 +342,26 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   (`OMNIABUS_START=line:r1147453/70224` = Linz Hbf, line 77); `SPOT_GLIDE=<m/s>` then moves the bus along the route
   (streaming hitches); `OMNIABUS_HITCH_LOG=1` prints main-thread streaming/collision steps over 20 ms. Water SSR only
   within 450/900 m (`water.gd` QUALITY `ssr_range`): one far SSR chunk in the frustum costs a screen + depth copy.
+- Streaming joins/leaves without main-thread stalls (join-stutter, measured with `tools/join_probe.sh`):
+  a joining tile is prepared on a worker incl. its lamps (`_lamp_view` = immutable per-tile lamp grids handed to workers),
+  placed objects (`ObjectLayer.create_offline` + `finish`, labels LABELS_PER_FRAME per frame) and the faces of its road/
+  building meshes (glTF `ImporterMesh`, meta `collision_faces` — `ArrayMesh.get_faces()` reads the GPU back); the view
+  (stops, route) after a join/leave is computed on a worker (`_compute_view`), nothing joins or leaves meanwhile. Collision
+  (ground, roads, buildings, structures) is queued in pieces of `COLLISION_PIECE_TRIS` (Jolt builds a trimesh shape on the
+  main thread when it enters the tree, ~1.3 ms per 1000 triangles) and built nearest to the bus first within
+  `COLLISION_BUDGET_USEC` per frame (once per frame, not per catch-up physics step); ground/roads/decks within
+  `COLLISION_URGENT_REACH` at once. Safety net `_ground_guard`: no collision below the bus → it is held (frozen, velocity
+  kept), HUD "Gelände wird geladen – der Bus wartet" (`stream_status().holding`). Unloaded tiles are hidden and freed a few
+  nodes per frame (`_free_queue`). On the headless dummy renderer a streaming prepare runs inline (resources from two
+  threads break it). MultiMeshes: fill them with `MultiMeshBuffer.fill` (one buffer; `set_instance_*` and setting `mesh`
+  on a filled MultiMesh read the buffer back from the GPU = a full stall each), change custom data via
+  `MultiMeshBuffer.set_custom` + `flush()`. Ground masks read back asynchronously (`texture_get_data_async`) and assemble
+  on a worker; the structures' cover map is rasterized on a worker and redrawn on joins/leaves only if they touch it.
+- `tools/join_probe.sh` — stutter from tiles joining/leaving: glides the bus along a line (`JOIN_SPEED`, `JOIN_LEGS`
+  there and back, `JOIN_LEAVE=<n>` leaves to the menu during the n-th join), logs every frame split into node process /
+  flush (deferred, freeing) / draw / physics nodes / rest with the main-thread streaming steps in it (`FrameSteps`,
+  `JOIN_OUT=<csv>`), prints worst / p99 / frames >33 ms and memory per leg; `tools/join_report.py <csv>…` sums runs.
+  Run it on a fixed copy of the CDN (`tools/cdn_mirror.py <dir>`, then `OMNIABUS_WORLD_SOURCE=file://<dir>`): same tiles, offline.
 - `tools/perf_probe.sh [tile_dir]` — triangles, draw calls, GPU time at 5 route positions (no VSync;
   `OMNIABUS_PERF_SPOTS=0.72,0.735` = other route fractions, 0.735 = spruce group).
 - `tools/perf_breakdown.sh` (`RENDERER=mobile` optional) — GPU cost per feature (shadows, MSAA,

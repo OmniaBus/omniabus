@@ -53,6 +53,8 @@ struct Limits {
 	std::size_t max_log_line_bytes = 200;
 };
 
+class LuaScript;
+
 // Signals shared by all scripts of one vehicle. The host writes inputs (vehicle state) and
 // declares the outputs scripts may set (lamps, door commands, displays …) with their type.
 class ScriptIO {
@@ -67,6 +69,13 @@ public:
 	const Map &outputs() const { return outputs_; }
 	Map &mutable_outputs() { return outputs_; }
 
+	// Who wrote an output last. Orphaned = that script is disabled or gone, so the value is
+	// frozen and the host should not follow it any more (doors). No allocation: called from Lua
+	// C functions.
+	void written(std::string_view name, const LuaScript *by);
+	void release(const LuaScript *by);
+	bool orphaned(std::string_view name) const;
+
 	void log(std::string line);
 	// Returns and clears the collected log lines (script prints and errors).
 	std::vector<std::string> drain_log();
@@ -74,6 +83,11 @@ public:
 private:
 	Map inputs_;
 	Map outputs_;
+	struct Writer {
+		const LuaScript *script = nullptr;
+		bool orphaned = false;
+	};
+	std::map<std::string, Writer, std::less<>> writers_; // one per declared output
 	std::vector<std::string> log_;
 };
 

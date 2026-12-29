@@ -8,8 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "audio/bus_diesel_voice.h"
-#include "audio/diesel_voice.h"
+#include "audio/engine_voice.h"
 #include "audio/vehicle_synth.h"
 
 #include "check.h"
@@ -85,42 +84,96 @@ double tone(const std::vector<float> &x, double hz, std::size_t from, std::size_
 	return std::sqrt(s1 * s1 + s2 * s2 - c * s1 * s2) / static_cast<double>(len);
 }
 
-std::vector<float> engine_steady(float rpm, float load, float seconds, uint32_t seed = 1) {
+std::vector<float> engine_steady(float rpm, float pedal, float fuel, float seconds, const EngineConfig &c = {},
+		float rate = RATE) {
 	EngineVoice v;
-	EngineConfig c;
-	c.seed = seed;
-	v.configure(c, RATE);
+	v.configure(c, rate);
 	EngineParams p;
 	p.rpm = rpm;
-	p.load = load;
-	std::vector<float> out(static_cast<std::size_t>(seconds * RATE));
+	p.pedal = pedal;
+	p.fuel = fuel;
+	p.gear = 1;
+	std::vector<float> out(static_cast<std::size_t>(seconds * rate));
 	v.render(p, out.data(), static_cast<int>(out.size()));
 	return out;
 }
 
-void test_engine_levels_and_pitch() {
-	const std::size_t settle = static_cast<std::size_t>(0.5f * RATE); // smoothing and filters
-	const auto idle = engine_steady(600.0f, 0.3f, 2.0f);
-	const auto pull = engine_steady(1500.0f, 1.0f, 2.0f);
-	const auto overrun = engine_steady(1500.0f, 0.0f, 2.0f);
-	const auto part = engine_steady(1500.0f, 0.3f, 2.0f);
-	check(finite(idle) && finite(pull) && finite(overrun), "engine: finite output");
-	const double r_pull = rms(pull, settle), r_part = rms(part, settle), r_over = rms(overrun, settle);
-	std::printf("         rms idle %.3f, 1500 rpm: full %.3f part %.3f overrun %.3f\n", rms(idle, settle), r_pull,
-			r_part, r_over);
-	check(r_pull > 1.4 * r_part && r_part > 1.2 * r_over, "engine: louder with load (full > part > overrun)");
-	check(rms(idle, settle) > 0.03, "engine: idle is audible");
-	check(peak(pull) < 0.95f, "engine: full load stays below clipping");
-
-	// The firing frequency dominates its neighbourhood: pitch follows the rpm.
-	for (float rpm : { 600.0f, 1200.0f, 2100.0f }) {
-		const auto x = engine_steady(rpm, 0.6f, 2.0f);
-		const double f = rpm / 60.0 * 3.0;
-		const double at = tone(x, f, settle, 48000);
-		const double off = std::max(tone(x, f * 1.37, settle, 48000), tone(x, f * 0.71, settle, 48000));
-		check(at > 2.0 * off, "engine: firing frequency " + std::to_string(static_cast<int>(f)) + " Hz stands out at " +
-				std::to_string(static_cast<int>(rpm)) + " rpm");
+// How far a tone stands out of the noise on both sides, dB (mean of five overlapping seconds).
+double tone_over_noise(const std::vector<float> &x, double hz) {
+	double on = 0.0, off = 0.0;
+	for (std::size_t from = 48000; from <= 48000 + 4 * 24000; from += 24000) {
+		on += std::pow(tone(x, hz, from, 48000), 2.0);
+		off += 0.5 * (std::pow(tone(x, hz * 0.87, from, 48000), 2.0) + std::pow(tone(x, hz * 1.15, from, 48000), 2.0));
 	}
+	return 10.0 * std::log10(on / off);
+}
+
+void test_engine_levels() {
+	const std::size_t settle = 48000; // smoothing, turbo lag
+	const auto idle = engine_steady(600.0f, 0.0f, 0.3f, 4.0f);
+	const auto pull = engine_steady(1500.0f, 1.0f, 1.0f, 4.0f);
+	const auto part = engine_steady(1500.0f, 0.3f, 0.3f, 4.0f);
+	const auto coast = engine_steady(1500.0f, 0.0f, 0.0f, 4.0f);
+	check(finite(idle) && finite(pull) && finite(coast), "engine: finite output");
+	const double r_pull = rms(pull, settle), r_part = rms(part, settle), r_coast = rms(coast, settle);
+	std::printf("         rms idle %.3f, 1500 rpm: full %.3f part %.3f coasting %.3f\n", rms(idle, settle), r_pull,
+			r_part, r_coast);
+	check(r_pull > 1.25 * r_part && r_part > 1.4 * r_coast, "engine: louder with load (full > part > coasting)");
+	check(r_pull > 1.8 * rms(idle, settle) && rms(idle, settle) > 0.03, "engine: calm but audible idle");
+	check(peak(pull) < 0.95f, "engine: full load stays below clipping");
+	const auto low = engine_steady(1500.0f, 0.3f, 0.3f, 4.0f, EngineConfig(), 22050.0f);
+	const double d = 20.0 * std::log10(rms(low, 22050) / r_part);
+	check(std::abs(d) < 1.5, "engine: same level at 22.05 kHz (" + std::to_string(d) + " dB)");
+}
+
+// The firing order is a tone in soft noise. Less than ~8 dB and the engine is only noise chopped at
+// the firing rate (an excavator); far more and it is an organ. The pitch follows the rpm.
+void test_engine_hum() {
+	for (float rpm : { 600.0f, 1200.0f, 1800.0f }) {
+		const double db = tone_over_noise(engine_steady(rpm, 0.35f, 0.35f, 4.0f), rpm / 20.0);
+		check(db > 8.0 && db < 35.0, "engine: firing order at " + std::to_string(static_cast<int>(rpm)) + " rpm stands " +
+				std::to_string(db) + " dB out of the noise");
+	}
+}
+
+// What a package sets in [sound.engine] / [sound.drivetrain] and [engine].
+void test_engine_config() {
+	EngineConfig four;
+	four.cylinders = 4;
+	const auto x = engine_steady(1200.0f, 0.35f, 0.35f, 4.0f, four);
+	check(tone_over_noise(x, 40.0) > 8.0, "engine: four cylinders fire at 40 Hz at 1200 rpm");
+	// 60 Hz is only a weak half order now (order 3 = 1.5 x the firing order).
+	const double weak = tone(x, 60.0, 48000, 96000) / tone(x, 40.0, 48000, 96000);
+	check(weak < 0.6, "engine: and clearly less at 60 Hz (" + std::to_string(weak) + " of it)");
+	for (int n : { 1, 5, 12, 16 }) {
+		EngineConfig c;
+		c.cylinders = n;
+		const auto y = engine_steady(2000.0f, 1.0f, 1.0f, 2.0f, c);
+		check(finite(y) && peak(y) < 1.0f && rms(y, 48000) > 0.02, "engine: " + std::to_string(n) + " cylinders render");
+	}
+	const auto normal = engine_steady(1500.0f, 1.0f, 1.0f, 3.0f);
+	EngineConfig half, quiet, loud;
+	half.engine_gain = 0.5f;
+	quiet.engine_gain = 0.0f;
+	loud.engine_gain = 4.0f;
+	const double ratio = rms(engine_steady(1500.0f, 1.0f, 1.0f, 3.0f, half), 48000) / rms(normal, 48000);
+	check(ratio > 0.45 && ratio < 0.6, "engine: volume 0.5 halves the level");
+	check(peak(engine_steady(1500.0f, 1.0f, 1.0f, 1.0f, quiet)) == 0.0f, "engine: volume 0 is silence");
+	check(peak(engine_steady(1500.0f, 1.0f, 1.0f, 3.0f, loud)) <= 1.0f, "engine: volume 4 stays in range");
+	// The whistle settles near 3.7 kHz at 1500 rpm and full load.
+	auto whistle = [&](float gain) {
+		EngineConfig c;
+		c.turbo_gain = gain;
+		const auto y = engine_steady(1500.0f, 1.0f, 1.0f, 5.0f, c);
+		double best = 0.0;
+		for (double hz = 3500.0; hz < 3900.0; hz += 1.0) {
+			best = std::max(best, tone(y, hz, 192000, 48000));
+		}
+		return best;
+	};
+	const double off = whistle(0.0f), normal_turbo = whistle(1.0f), strong = whistle(4.0f);
+	check(normal_turbo > 1.4 * off && strong > 3.0 * normal_turbo, "engine: turbo gain scales the whistle (" +
+			std::to_string(normal_turbo / off) + "x, " + std::to_string(strong / off) + "x)");
 }
 
 void test_engine_no_clicks() {
@@ -132,11 +185,13 @@ void test_engine_no_clicks() {
 	EngineParams p;
 	for (std::size_t i = 0; i < out.size(); i += step) {
 		const float t = static_cast<float>(i) / RATE;
-		p.load = t < 1.0f ? 0.3f : (t < 7.0f ? 1.0f : (t < 9.0f ? 0.0f : 0.3f));
+		p.fuel = t < 1.0f ? 0.3f : (t < 7.0f ? 1.0f : (t < 9.0f ? 0.0f : 0.3f));
+		p.pedal = t >= 1.0f && t < 7.0f ? 1.0f : 0.0f;
+		p.gear = t < 1.0f ? 1 : 1 + static_cast<int>((t - 1.0f) * 900.0f / 1300.0f); // shifts at the rpm drops
 		p.rpm = t < 1.0f ? 600.0f : (t < 7.0f ? 900.0f + std::fmod((t - 1.0f) * 900.0f, 1300.0f) : 1400.0f - 300.0f * (t - 7.0f));
 		p.turbine_rpm = std::max(0.0f, p.rpm - 300.0f);
 		p.axle_rpm = p.turbine_rpm / 6.0f;
-		p.drive_torque = p.load;
+		p.drive_torque = p.fuel;
 		p.converter_slip = t < 3.0f ? 0.8f : 0.0f;
 		p.compressor = t > 4.0f && t < 10.0f ? 1.0f : 0.0f;
 		p.running = t < 11.0f ? 1.0f : 0.0f;
@@ -160,9 +215,12 @@ void test_smoothing_arrives() {
 }
 
 void test_engine_deterministic() {
-	const auto a = engine_steady(1000.0f, 0.5f, 0.5f, 3);
-	const auto b = engine_steady(1000.0f, 0.5f, 0.5f, 3);
-	const auto c = engine_steady(1000.0f, 0.5f, 0.5f, 4);
+	EngineConfig three, other;
+	three.seed = 3;
+	other.seed = 4;
+	const auto a = engine_steady(1000.0f, 0.5f, 0.5f, 0.5f, three);
+	const auto b = engine_steady(1000.0f, 0.5f, 0.5f, 0.5f, three);
+	const auto c = engine_steady(1000.0f, 0.5f, 0.5f, 0.5f, other);
 	check(a == b, "engine: same seed, same sound");
 	check(a != c, "engine: another seed, another engine");
 }
@@ -230,124 +288,12 @@ void test_effects() {
 	check(render_effect("door_closed", RATE, 5) == render_effect("door_closed", RATE, 5), "effect: deterministic");
 }
 
-std::vector<float> diesel_steady(float rpm, float pedal, int gear, float fuel, bool adapted, float rate, float seconds) {
-	DieselVoice v;
-	DieselConfig c;
-	c.adapted = adapted;
-	v.configure(c, rate);
-	DieselParams p;
-	p.rpm = rpm;
-	p.pedal = pedal;
-	p.gear = gear;
-	p.fuel = fuel;
-	std::vector<float> out(static_cast<std::size_t>(seconds * rate));
-	for (std::size_t i = 0; i < out.size(); i += 256) {
-		v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(256, out.size() - i)));
-	}
-	return out;
-}
-
-void test_diesel_voice() {
-	const std::size_t settle = static_cast<std::size_t>(0.5f * RATE);
-	const auto idle = diesel_steady(600.0f, 0.0f, 1, 0.3f, false, RATE, 2.0f);
-	const auto full = diesel_steady(2000.0f, 1.0f, 3, 1.0f, false, RATE, 2.0f);
-	check(finite(idle) && finite(full), "diesel: finite output");
-	check(rms(full, settle) > 2.0 * rms(idle, settle), "diesel: full load louder than idle");
-	check(peak(full) <= 0.892f, "diesel: limiter ceiling -1 dBFS holds");
-	// Same character at 22.05 and 48 kHz: RMS within 1 dB (noise scaled by sqrt(rate)).
-	const auto lo = diesel_steady(1500.0f, 0.53f, 2, 0.5f, false, 22050.0f, 4.0f);
-	const auto hi = diesel_steady(1500.0f, 0.53f, 2, 0.5f, false, 48000.0f, 4.0f);
-	const double d = 20.0 * std::log10(rms(hi, 48000) / rms(lo, 22050));
-	check(std::abs(d) < 1.0, "diesel: level at 48 kHz within 1 dB of 22.05 kHz (" + std::to_string(d) + " dB)");
-	// Adapted: overrun at speed (no fuel) is quieter than the original, which sounds like idle.
-	const auto orig_over = diesel_steady(1600.0f, 0.0f, 4, 0.0f, false, RATE, 2.0f);
-	const auto adap_over = diesel_steady(1600.0f, 0.0f, 4, 0.0f, true, RATE, 2.0f);
-	check(rms(adap_over, settle) < 0.6 * rms(orig_over, settle), "diesel adapted: overrun quieter than the original");
-	// No clicks through gear changes, pedal steps and fuel cut.
-	DieselVoice v;
-	DieselConfig c;
-	c.adapted = true;
-	v.configure(c, RATE);
-	std::vector<float> out(static_cast<std::size_t>(8.0f * RATE));
-	DieselParams p;
-	for (std::size_t i = 0; i < out.size(); i += 480) {
-		const float t = static_cast<float>(i) / RATE;
-		p.pedal = t < 1.0f ? 0.0f : (t < 5.0f ? 1.0f : 0.0f);
-		p.fuel = p.pedal > 0.0f ? 1.0f : (t < 1.0f ? 0.3f : 0.0f);
-		p.gear = t < 1.0f ? 1 : 1 + static_cast<int>((t - 1.0f) / 1.3f) % 5;
-		p.rpm = t < 1.0f ? 600.0f : 900.0f + std::fmod((t - 1.0f) * 900.0f, 1200.0f);
-		p.compressor = t > 3.0f ? 1.0f : 0.0f;
-		v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(480, out.size() - i)));
-	}
-	check(finite(out), "diesel drive: finite");
-	const double cr = click_ratio(out);
-	check(cr < 16.0, "diesel drive: no clicks (worst " + std::to_string(cr) + "x local rms)");
-	check(diesel_steady(900.0f, 0.4f, 1, 0.4f, true, RATE, 0.5f) == diesel_steady(900.0f, 0.4f, 1, 0.4f, true, RATE, 0.5f),
-			"diesel: deterministic");
-}
-
-// The city-bus voice: the firing order is a tone in soft noise (DieselVoice has no tone at all,
-// the first procedural voice was nothing but tone), nothing hammers, and the 600 rpm step of the
-// lock-up clutch is heard as a glide.
-void test_bus_diesel_voice() {
-	auto steady = [](const BusDieselConfig &c, float rpm, float pedal, float fuel, float seconds, float rate) {
-		BusDieselVoice v;
-		v.configure(c, rate);
-		DieselParams p;
-		p.rpm = rpm;
-		p.pedal = pedal;
-		p.fuel = fuel;
-		p.gear = 1;
-		std::vector<float> out(static_cast<std::size_t>(seconds * rate));
-		v.render(p, out.data(), static_cast<int>(out.size()));
-		return out;
-	};
-	const std::size_t settle = 48000;
-	for (const bool calm : { true, false }) {
-		const std::string n = calm ? "bus diesel calm: " : "bus diesel character: ";
-		const BusDieselConfig c = calm ? BusDieselConfig::calm() : BusDieselConfig::character();
-		const auto idle = steady(c, 600.0f, 0.0f, 0.3f, 4.0f, RATE);
-		const auto full = steady(c, 1800.0f, 1.0f, 1.0f, 4.0f, RATE);
-		const auto coast = steady(c, 1200.0f, 0.0f, 0.0f, 4.0f, RATE);
-		const auto part = steady(c, 1200.0f, 0.35f, 0.35f, 4.0f, RATE);
-		check(finite(idle) && finite(full) && finite(coast), n + "finite");
-		check(peak(full, settle) < 0.95f, n + "no clipping at full load");
-		check(rms(full, settle) > 1.8 * rms(idle, settle), n + "full load clearly louder than idle");
-		check(rms(coast, settle) < 0.6 * rms(part, settle), n + "coasting is quiet");
-		// Average over windows: tone against the noise beside it.
-		double on = 0.0, off = 0.0;
-		for (std::size_t w = 0; w < 5; ++w) {
-			const std::size_t from = settle + w * 24000;
-			on += std::pow(tone(part, 60.0, from, 48000), 2.0);
-			off += 0.5 * (std::pow(tone(part, 52.0, from, 48000), 2.0) + std::pow(tone(part, 69.0, from, 48000), 2.0));
-		}
-		const double db = 10.0 * std::log10(on / off);
-		check(db > 8.0 && db < 35.0, n + "firing order stands " + std::to_string(db) + " dB out of the noise");
-		const auto slow = steady(c, 1200.0f, 0.35f, 0.35f, 4.0f, 22050.0f);
-		const double d = 20.0 * std::log10(rms(slow, 22050) / rms(part, settle));
-		check(std::abs(d) < 1.5, n + "same level at 22.05 kHz (" + std::to_string(d) + " dB)");
-		BusDieselVoice v;
-		v.configure(c, RATE);
-		DieselParams p;
-		p.pedal = p.fuel = 1.0f;
-		std::vector<float> out(static_cast<std::size_t>(3.0f * RATE));
-		for (std::size_t i = 0; i < out.size(); i += 400) {
-			const bool late = i > out.size() / 2;
-			p.gear = late ? 2 : 1;
-			p.rpm = late ? 1350.0f : 2000.0f; // one-tick step, as the lock-up makes it
-			v.render(p, out.data() + i, static_cast<int>(std::min<std::size_t>(400, out.size() - i)));
-		}
-		const double cr = click_ratio(out);
-		check(cr < 14.0, n + "no click at a 650 rpm step (" + std::to_string(cr) + ")");
-	}
-}
-
 } // namespace
 
 void run_audio_tests() {
-	test_bus_diesel_voice();
-	test_diesel_voice();
-	test_engine_levels_and_pitch();
+	test_engine_levels();
+	test_engine_hum();
+	test_engine_config();
 	test_engine_no_clicks();
 	test_engine_deterministic();
 	test_smoothing_arrives();

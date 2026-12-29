@@ -1,6 +1,6 @@
 // Derived from "diesel_synth" by Peter Buchegger, GPL-3.0-or-later with the author's permission
-// (see diesel_voice.h and CREDITS.md).
-#include "audio/bus_diesel_voice.h"
+// (see engine_voice.h and CREDITS.md).
+#include "audio/engine_voice.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,26 +41,12 @@ void fill(float *t, int n, const Partial (&partials)[N], float order_scale, Nois
 
 } // namespace
 
-BusDieselConfig BusDieselConfig::character() {
-	BusDieselConfig c;
-	c.growl = 0.26f;
-	c.combustion = 0.12f;
-	c.combustion_lp = 650.0f;
-	c.mech = 0.034f;
-	c.fan = 0.11f;
-	c.turbo = 0.018f;
-	c.whine = 0.013f;
-	c.drive = 1.8f;
-	c.top_lp = 4200.0f;
-	c.level = 0.645f;
-	return c;
-}
-
-void BusDieselVoice::configure(const BusDieselConfig &config, float rate) {
-	*this = BusDieselVoice();
+void EngineVoice::configure(const EngineConfig &config, float rate) {
+	*this = EngineVoice();
 	c_ = config;
 	c_.cylinders = std::clamp(c_.cylinders, 1, 16);
 	c_.max_rpm = std::max(c_.max_rpm, c_.idle_rpm + 100.0f);
+	const EngineCharacter &k = c_.character;
 	rate_ = rate;
 	noise_scale_ = std::sqrt(rate / 22050.0f);
 	comb_noise_ = Noise(c_.seed * 2654435761u + 0xDE5E11u);
@@ -98,10 +84,10 @@ void BusDieselVoice::configure(const BusDieselConfig &config, float rate) {
 	jitter_gain_ = std::sqrt(std::pow(1.0f - jb * jb, 3.0f) / (std::pow(ja, 4.0f) * (1.0f + jb * jb)));
 	comb_attack_.set(45.0f, rate); // ~3.5 ms: a swell, not a hit
 	comb_decay_ = std::exp(-1.0f / (0.045f * rate));
-	comb_lp_[0].lowpass(c_.combustion_lp, 0.6f, rate);
-	comb_lp_[1].lowpass(c_.combustion_lp * 1.6f, 0.6f, rate);
+	comb_lp_[0].lowpass(k.combustion_lp, 0.6f, rate);
+	comb_lp_[1].lowpass(k.combustion_lp * 1.6f, 0.6f, rate);
 	mech_bp_.bandpass(900.0f, 0.6f, rate);
-	top_lp_.lowpass(c_.top_lp, 0.6f, rate);
+	top_lp_.lowpass(k.top_lp, 0.6f, rate);
 	silencer_.lowpass(260.0f, 0.7f, rate);
 	body_[0].bandpass(82.0f, 1.6f, rate);
 	body_[1].bandpass(150.0f, 1.8f, rate);
@@ -115,23 +101,25 @@ void BusDieselVoice::configure(const BusDieselConfig &config, float rate) {
 	dc_.set(18.0f, rate);
 }
 
-float BusDieselVoice::table(const float *t, float phase) const {
+float EngineVoice::table(const float *t, float phase) {
 	const float x = phase * static_cast<float>(TABLE);
 	const int i = std::min(static_cast<int>(x), TABLE - 1);
 	return t[i] + (x - static_cast<float>(i)) * (t[i + 1] - t[i]);
 }
 
-float BusDieselVoice::gauss_unit(Noise &n) {
+float EngineVoice::gauss_unit(Noise &n) {
 	return (n.next() + n.next() + n.next() + n.next()) * 0.8660254f;
 }
 
-// Level-true at every rate once it is band-limited (see DieselVoice).
-float BusDieselVoice::gauss(Noise &n) {
+// Level-true at every rate once it is band-limited (white noise power per Hz falls with
+// the rate; the levels were tuned at 22.05 kHz).
+float EngineVoice::gauss(Noise &n) const {
 	return gauss_unit(n) * noise_scale_;
 }
 
-void BusDieselVoice::render(const DieselParams &p, float *out, int frames) {
+void EngineVoice::render(const EngineParams &p, float *out, int frames) {
 	const DenormalGuard denormals;
+	const EngineCharacter &k = c_.character;
 	const float inv_rate = 1.0f / rate_;
 	const float cyl = static_cast<float>(c_.cylinders);
 	if (p.gear != last_gear_) {
@@ -176,33 +164,33 @@ void BusDieselVoice::render(const DieselParams &p, float *out, int frames) {
 		// Combustion never repeats exactly: timing and strength drift by a few percent, which
 		// spreads each order into a narrow band (a perfectly periodic note sounds like an organ).
 		const float wander = 1.0f + 0.10f * wander_.run(gauss_unit(var_noise_)) * wander_gain_;
-		float pos = cycle_ + c_.jitter / cyl * jitter_[1].run(jitter_[0].run(gauss_unit(jitter_noise_))) * jitter_gain_;
+		float pos = cycle_ + k.jitter / cyl * jitter_[1].run(jitter_[0].run(gauss_unit(jitter_noise_))) * jitter_gain_;
 		pos -= std::floor(pos);
 		float hum = table(hum_table_, pos) * (0.32f + 0.68f * load) * (1.0f - 0.25f * r);
-		hum += table(growl_table_, pos) * (c_.growl / c_.hum) * load * (0.5f + 0.5f * r) * 2.0f;
+		hum += table(growl_table_, pos) * (k.growl / k.hum) * load * (0.5f + 0.5f * r) * 2.0f;
 		hum *= fire * wander * burn;
-		const float d = 1.0f + (c_.drive - 1.0f) * load;
+		const float d = 1.0f + (k.drive - 1.0f) * load;
 		hum = soft_clip(hum * d) / std::sqrt(d);
-		float x = c_.hum * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
+		float x = k.hum * (silencer_.run(hum) + 0.5f * body_[0].run(hum) + 0.35f * body_[1].run(hum));
 
 		// Combustion noise: overlapping swells, level independent of the firing rate.
 		comb_env_ *= comb_decay_;
 		const float per_fire = rpm * cyl / 120.0f * 0.045f; // mean of the envelope
 		const float env = comb_attack_.run(comb_env_) / std::max(per_fire, 0.3f);
 		const float comb = comb_lp_[1].run(comb_lp_[0].run(gauss(comb_noise_)));
-		x += c_.combustion * comb * env * (0.5f + 0.9f * load) * (0.8f + 0.5f * r) * burn * 4.0f;
+		x += k.combustion * comb * env * (0.5f + 0.9f * load) * (0.8f + 0.5f * r) * burn * 4.0f;
 
 		// Mechanical rustle, steady; fan and intake grow with the rpm.
-		x += c_.mech * mech_bp_.run(gauss(mech_noise_)) * (0.6f + 0.8f * r + 0.6f * load) * 2.0f;
+		x += k.mech * mech_bp_.run(gauss(mech_noise_)) * (0.6f + 0.8f * r + 0.6f * load) * 2.0f;
 		const float fan = fan_lp_.run(gauss(fan_noise_));
-		x += c_.fan * (fan - fan_hi_.run(fan)) * (0.35f + 0.65f * r * r + 0.5f * load * r) * 2.0f;
-		x += c_.rumble * rumble_lp_.run(gauss(low_noise_) * 0.05f) * (0.4f + 0.8f * load) * burn;
+		x += k.fan * (fan - fan_hi_.run(fan)) * (0.35f + 0.65f * r * r + 0.5f * load * r) * 2.0f;
+		x += k.rumble * rumble_lp_.run(gauss(low_noise_)) * (0.4f + 0.8f * load) * burn;
 
 		// Turbo: a breathy whistle, spooling with exhaust flow.
 		const float boost = boost_.step(load * (0.3f + 0.7f * r));
 		turbo_phase_ += (1900.0f + 1900.0f * std::sqrt(boost) + 500.0f * r) * inv_rate;
 		turbo_phase_ -= std::floor(turbo_phase_);
-		x += c_.turbo * c_.turbo_volume * boost *
+		x += k.turbo * c_.turbo_gain * boost *
 				(0.6f * std::sin(TWO_PI * turbo_phase_) + 1.6f * turbo_bp_.run(gauss(fan_noise_)));
 
 		// Gearbox and final drive, converter, air compressor.
@@ -214,8 +202,8 @@ void BusDieselVoice::render(const DieselParams &p, float *out, int frames) {
 		axle_phase_ += ah * inv_rate;
 		axle_phase_ -= std::floor(axle_phase_);
 		const float slip = slip_.step(clamp01(p.converter_slip));
-		float g = c_.whine * smoothstep(200.0f, 900.0f, wh) * (0.35f + torque) * std::sin(TWO_PI * whine_phase_);
-		g += 1.3f * c_.whine * smoothstep(60.0f, 300.0f, ah) * (0.35f + torque) * std::sin(TWO_PI * axle_phase_);
+		float g = k.whine * smoothstep(200.0f, 900.0f, wh) * (0.35f + torque) * std::sin(TWO_PI * whine_phase_);
+		g += 1.3f * k.whine * smoothstep(60.0f, 300.0f, ah) * (0.35f + torque) * std::sin(TWO_PI * axle_phase_);
 		g += 0.10f * slip * churn_lp_.run(low_noise_.next()) * noise_scale_;
 		x += c_.drivetrain_gain * g;
 		const float comp = comp_.step(clamp01(p.compressor));
@@ -228,7 +216,7 @@ void BusDieselVoice::render(const DieselParams &p, float *out, int frames) {
 		x += 0.05f * comp * comp_bp_.run(comp_env_);
 
 		x = top_lp_.run(dc_.run(x)) * running;
-		out[i] = soft_clip(x * c_.gain * c_.level);
+		out[i] = soft_clip(x * c_.engine_gain * k.level);
 	}
 }
 

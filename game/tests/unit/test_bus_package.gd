@@ -33,7 +33,7 @@ func _default() -> BusPackage:
 func test_default_package_manifest() -> void:
 	var m: Dictionary = _default().get_manifest()
 	assert_eq(m.id, "omniabus.default-bus")
-	assert_eq(m.format_version, "0.1")
+	assert_eq(m.format_version, "0.2")
 	assert_eq(m.type, "vehicle")
 	assert_eq(m.kind, "bus")
 	assert_eq(m.model, "", "no glTF model: placeholder box")

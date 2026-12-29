@@ -80,6 +80,8 @@ func _ready() -> void:
 	add_child(_notice)
 	if _bus.has_signal("selector_refused"):
 		_bus.selector_refused.connect(_on_selector_refused)
+	if _bus.has_signal("driver_notice"):
+		_bus.driver_notice.connect(show_notice)
 
 	_fly_status = Label.new()
 	_fly_status.position = Vector2(16, 16)
@@ -188,7 +190,11 @@ static func map_texts(st: Dictionary) -> Array[String]:
 	if st.get("downloading", false):
 		corner = "Karte ↓ %d %s · %s" % [st.tiles, "Kachel" if st.tiles == 1 else "Kacheln",
 			WorldData.size_text(maxi(0, int(st.total_bytes) - int(st.bytes)))]
-	if st.get("inconsistent", false):
+	if st.get("holding", false):  # TileWorld._ground_guard: no collision below the bus yet
+		warning = "Gelände wird geladen – der Bus wartet"
+	elif st.get("no_data", false):  # the guard put the bus back: nothing to drive on ahead
+		warning = "Hier gibt es keine Kartendaten – bitte umkehren"
+	elif st.get("inconsistent", false):
 		warning = "Routendaten voraus inkonsistent"
 	elif int(st.get("missing", 0)) > 0:
 		var m: float = st.get("missing_m", INF)

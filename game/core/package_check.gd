@@ -13,7 +13,8 @@ const EXIT_USAGE := 2
 ## Nodes bus.gd needs in every model (wheels without axles.wheel_nodes).
 const REQUIRED_NODES: Array[String] = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]
 const TICK := 1.0 / 120.0
-const GAME_EVENTS := [["route.changed", "38"], ["passenger.stop_request", true]]
+const GAME_EVENTS := [["route.changed", "38"], ["passenger.stop_request", true],
+	["service.doors_open", true], ["service.doors_close", true]]
 
 
 ## The package directory after FLAG in the command line ("" = not a check run, null = FLAG
@@ -192,6 +193,9 @@ static func _inputs(host: VehicleScriptHost, pkg: BusPackage, speed: float) -> v
 	host.set_input("kneel.position", 0.0)
 	host.set_input("route.line", "38")
 	host.set_input("route.destination", "Jäger im Tal")
+	host.set_input("route.next_stop", "Biegung" if speed != 0.0 else "Rudolfstraße")
+	host.set_input("route.next_stop_index", 1 if speed != 0.0 else 0)
+	host.set_input("route.at_stop", speed == 0.0)
 	for d in pkg.get_doors():
 		host.set_input("door.%s.position" % d.name, 1.0 if bool(host.get_output("door." + d.name)) else 0.0)
 

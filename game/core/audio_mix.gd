@@ -13,11 +13,10 @@ const SETTINGS := {&"Master": "master_volume", ENGINE: "engine_volume", SURROUND
 	SIGNALS: "signals_volume"}
 const MUFFLED := [ENGINE, SURROUNDINGS]
 const OPEN_CUTOFF := 20000.0  # Hz: filter bypassed outside the bus
-const CAB_CUTOFF := 700.0  # Hz: closed cab (doors and windows shut)
-const CAB_DB := -2.0  # the body also takes some level away at every frequency
+## Closed cab (doors and windows shut) per bus: [low-pass Hz, dB]. The engine sits ten metres of
+## saloon and a bulkhead behind the driver, so it loses more than tyres, air and rain.
+const CAB_FILTER := {ENGINE: [480.0, -5.0], SURROUNDINGS: [700.0, -2.0]}
 
-## Closed cab per bus: [low-pass Hz, dB]. BusSound may set another one for the engine (rear engine).
-static var cab_filter := {ENGINE: [CAB_CUTOFF, CAB_DB], SURROUNDINGS: [CAB_CUTOFF, CAB_DB]}
 static var _muffle := -1.0
 static var _base_db := {}  # bus -> volume from the settings (dB)
 
@@ -58,7 +57,7 @@ static func apply_volumes(settings: Dictionary) -> void:
 		var v := clampf(float(settings.get(SETTINGS[bus_name], 1.0)), 0.0, 1.0)
 		_base_db[bus_name] = linear_to_db(maxf(v, 0.0001))
 		AudioServer.set_bus_mute(index, v <= 0.0)
-		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (float(cab_filter[bus_name][1]) * cab() if bus_name in MUFFLED else 0.0))
+		AudioServer.set_bus_volume_db(index, _base_db[bus_name] + (float(CAB_FILTER[bus_name][1]) * cab() if bus_name in MUFFLED else 0.0))
 
 
 ## How much the bus body muffles the outside world for the listener: 0 = outside (no filter),
@@ -75,9 +74,9 @@ static func set_cab(muffle: float) -> void:
 		var lp := AudioServer.get_bus_effect(index, 0) as AudioEffectLowPassFilter
 		if lp:
 			# Log-domain blend: 20 kHz .. the cab cut-off.
-			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(float(cab_filter[bus_name][0])), muffle))
+			lp.cutoff_hz = exp(lerpf(log(OPEN_CUTOFF), log(float(CAB_FILTER[bus_name][0])), muffle))
 			AudioServer.set_bus_effect_enabled(index, 0, muffle > 0.0)
-		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + float(cab_filter[bus_name][1]) * muffle)
+		AudioServer.set_bus_volume_db(index, float(_base_db.get(bus_name, 0.0)) + float(CAB_FILTER[bus_name][1]) * muffle)
 
 
 ## The current muffle amount (tests).

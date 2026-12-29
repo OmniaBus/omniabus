@@ -159,6 +159,134 @@ func test_traffic_signals_follow_the_controllers_frame_by_frame() -> void:
 	sig.free()
 
 
+func test_traffic_signals_stay_right_when_tiles_join_and_leave() -> void:
+	# A tile joining or leaving touches only its own groups (a full pass over ~900 groups cost
+	# 10-20 ms in the frame of every join); the others keep their place in the timing wheel.
+	# Joined groups show their state at once, unloaded ones drop out, re-added ones don't pile up.
+	var sig := TrafficSignals.new()
+	var ctrl := func(id: String) -> Dictionary:
+		return {"id": id, "position": [0, 0, 0], "offset_s": 3, "groups": {
+			"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}}
+	sig.add_controllers("a", [ctrl.call("j")], Transform3D())
+	var refreshed := {}
+	sig.group_changed.connect(func(k: String, _s: SignalController.State) -> void: refreshed[k] = true)
+	var day := 1000.0
+	sig.update(day)
+	assert_true(refreshed.has("a:j.e") and refreshed.has("a:j.n"), "first update computes every group")
+	refreshed.clear()
+	sig.add_controllers("b", [ctrl.call("k")], Transform3D())
+	day += 0.05
+	sig.update(day)
+	assert_true(refreshed.has("b:k.e") and refreshed.has("b:k.n"), "the joined tile's groups are computed at once")
+	assert_eq(sig.state_of("b:k.e"), (sig.controllers["b:k"] as SignalController).state("e", day))
+	sig.remove_tile("a")
+	sig.add_controllers("a", [ctrl.call("j")], Transform3D())  # the same tile back
+	for f in range(0, 30 * 130):
+		day += 1.0 / 30.0
+		sig.update(day)
+		for key: String in ["a:j.e", "b:k.n"]:
+			var sc: SignalController = sig.controllers[key.get_slice(".", 0)]
+			var g := key.get_slice(".", 1)
+			var shown := sig.state_of(key)
+			assert_true(shown == sc.state(g, day) or shown == sc.state(g, day - 0.1), "%s at %.2f s" % [key, day])
+	var waiting := 0
+	for slot: int in sig._slots:
+		for key: String in sig._slots[slot]:
+			waiting += 1 if key == "a:j.e" else 0
+	assert_true(waiting <= 2, "a re-added group does not pile up in the timing wheel (%d entries)" % waiting)
+	sig.free()
+
+
+func test_groups_switching_in_step_are_spread_over_frames() -> void:
+	# 200 junctions with the same program: all flash and switch at the same moment. No update after
+	# the first may do them all, and none may lag more than SPREAD_S (plus slot and frame).
+	var list := _in_step(200)
+	for fps: float in [60.0, 24.0]:
+		var sig := TrafficSignals.new()
+		sig.add_controllers("t", list, Transform3D())
+		var per_update := [0]
+		sig.group_changed.connect(func(_k: String, _s: SignalController.State) -> void: per_update[0] += 1)
+		var sc: SignalController = sig.controllers["t:j0"]
+		var day := 1000.0
+		sig.update(day)
+		assert_eq(per_update[0], 400, "the first update computes everything")
+		var most := 0
+		var changes := 0
+		var late := {}  # group -> s the last junctions have shown an old state
+		var worst := 0.0
+		for f in int(60.0 * fps):
+			day += 1.0 / fps
+			per_update[0] = 0
+			sig.update(day)
+			most = maxi(most, per_update[0])
+			changes += per_update[0]
+			for g: String in ["e", "n"]:
+				var now := sc.state(g, day)
+				var behind := false
+				for i in [0, 100, 199]:
+					behind = behind or sig.state_of("t:j%d.%s" % [i, g]) != now
+				late[g] = late.get(g, 0.0) + 1.0 / fps if behind else 0.0
+				worst = maxf(worst, late[g])
+		assert_true(changes >= 400 * 4, "every group switched several times (%d)" % changes)
+		assert_true(most <= maxi(TrafficSignals.MIN_PER_UPDATE, ceili(400.0 / fps / TrafficSignals.SPREAD_S)),
+			"%d changes in one update at %d fps" % [most, fps])
+		assert_true(worst <= TrafficSignals.SPREAD_S + 0.1 + 2.0 / fps, "%.2f s late at %d fps" % [worst, fps])
+		sig.free()
+
+
+func _in_step(count: int) -> Array:
+	return range(count).map(func(i: int) -> Dictionary: return {"id": "j%d" % i, "position": [0, 0, 0], "offset_s": 0,
+		"groups": {"e": {"kind": "vehicle", "heading": WEST}, "n": {"kind": "vehicle", "heading": SOUTH}}})
+
+
+func test_blinking_in_step_is_spread_and_refreshed_once() -> void:
+	# group_changed says nothing about blinks: count lamp changes and refreshes (a new due slot).
+	var sig := TrafficSignals.new()
+	sig.add_controllers("t", _in_step(200), Transform3D())
+	var day := 1000.0
+	sig.update(day)
+	var most := 0
+	var lamp_changes := 0
+	var refreshes := 0
+	for f in int(60.0 * 24.0):  # one cycle and a bit: every group flashes
+		var lamps := sig._lamps.duplicate()
+		var due := sig._due.duplicate()
+		day += 1.0 / 24.0
+		sig.update(day)
+		var n := 0
+		for key: String in lamps:
+			n += 1 if sig._lamps[key] != lamps[key] else 0
+			refreshes += 1 if sig._due[key] != due[key] else 0
+		most = maxi(most, n)
+		lamp_changes += n
+	assert_true(lamp_changes >= 400 * 8, "the lamps blinked (%d changes)" % lamp_changes)
+	assert_true(most <= ceili(400.0 / 24.0 / TrafficSignals.SPREAD_S), "%d lamp changes in one update" % most)
+	assert_true(refreshes < lamp_changes * 1.3, "%d refreshes for %d lamp changes" % [refreshes, lamp_changes])
+	sig.free()
+
+
+func test_a_tile_leaves_and_returns_while_its_groups_are_queued() -> void:
+	var sig := TrafficSignals.new()
+	sig.update(1000.0)  # empty world: the first update is over
+	sig.add_controllers("b", _in_step(100), Transform3D())
+	var day := 1000.01
+	sig.update(day)
+	assert_true(sig._queue.size() > 100, "a big tile is not computed in one update (%d queued)" % sig._queue.size())
+	sig.remove_tile("b")
+	assert_true(sig._queue.is_empty(), "an unloaded tile leaves nothing queued")
+	day += 0.01
+	sig.update(day)
+	sig.add_controllers("b", _in_step(100), Transform3D())
+	for f in ceili((TrafficSignals.SPREAD_S + 0.05) * 60.0):
+		day += 1.0 / 60.0
+		sig.update(day)
+	assert_true(sig._queue.is_empty(), "worked off")
+	for key: String in ["b:j0.e", "b:j99.n"]:
+		var sc: SignalController = sig.controllers[key.get_slice(".", 0)]
+		assert_eq(sig.state_of(key), sc.state(key.get_slice(".", 1), day), key)
+	sig.free()
+
+
 func test_next_change_is_bounded_for_groups_that_never_change() -> void:
 	var c := SignalController.from_json({"id": "x", "position": [0, 0, 0], "groups": {
 		"g1": {"kind": "vehicle", "heading": 0.0}, "g2": {"kind": "vehicle", "heading": 0.3}},

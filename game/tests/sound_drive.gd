@@ -172,19 +172,11 @@ func _finish() -> void:
 			"brake", "kneel", "air_bar"], "rows": _log}))
 		f.close()
 		var block := int(RATE * DT)
-		# stem_engine.wav = the model the game runs (OMNIABUS_ENGINE_MODEL); --all-engines adds one
-		# stem per model (stem_engine_<model>.wav) for comparisons.
-		var stems := {"stem_engine.wav": ["engine", BusSound.engine_model()], "stem_road.wav": ["road", ""]}
-		if OS.get_cmdline_user_args().has("--all-engines"):
-			for m in ["procedural", "diesel_original", "diesel", "bus_calm", "bus_character"]:
-				stems["stem_engine_%s.wav" % m] = ["engine", m]
-		for file in stems:
-			var cfg := _voice_config()
-			cfg.model = stems[file][1]
+		for voice in ["engine", "road"]:
 			var stream := VehicleSoundStream.new()
-			stream.configure(stems[file][0], cfg)
-			var samples := stream.render_offline(_engine if stems[file][0] == "engine" else _road, block, RATE)
-			_write_wav(_out.path_join(file), samples)
+			stream.configure(voice, _voice_config())
+			var samples := stream.render_offline(_engine if voice == "engine" else _road, block, RATE)
+			_write_wav(_out.path_join("stem_%s.wav" % voice), samples)
 		print("sound drive: %.1f s written to %s" % [_t, _out])
 	quit(0)
 

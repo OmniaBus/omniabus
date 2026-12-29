@@ -24,11 +24,14 @@ void BusVehicle::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_steering"), &BusVehicle::get_steering);
 	ClassDB::bind_method(D_METHOD("set_parking_brake", "value"), &BusVehicle::set_parking_brake);
 	ClassDB::bind_method(D_METHOD("get_parking_brake"), &BusVehicle::get_parking_brake);
+	ClassDB::bind_method(D_METHOD("set_door_hold", "value"), &BusVehicle::set_door_hold);
+	ClassDB::bind_method(D_METHOD("get_door_hold"), &BusVehicle::get_door_hold);
 	ClassDB::bind_method(D_METHOD("set_selector", "value"), &BusVehicle::set_selector);
 	ClassDB::bind_method(D_METHOD("get_selector"), &BusVehicle::get_selector);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "throttle", PROPERTY_HINT_RANGE, "0,1,0.01", PROPERTY_USAGE_NONE), "set_throttle", "get_throttle");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "brake", PROPERTY_HINT_RANGE, "0,1,0.01", PROPERTY_USAGE_NONE), "set_brake", "get_brake");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "steering", PROPERTY_HINT_RANGE, "-1,1,0.01", PROPERTY_USAGE_NONE), "set_steering", "get_steering");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "door_hold", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_door_hold", "get_door_hold");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "parking_brake", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_parking_brake", "get_parking_brake");
 	ClassDB::bind_method(D_METHOD("set_kneel", "value"), &BusVehicle::set_kneel);
 	ClassDB::bind_method(D_METHOD("get_kneel"), &BusVehicle::get_kneel);

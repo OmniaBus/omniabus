@@ -38,6 +38,21 @@ signal selector_refused(target: int, reason: int)
 signal reversing_changed(active: bool)
 
 
+## A message for the driver (HUD notice), e.g. a failed door control.
+signal driver_notice(text: String)
+
+## Door position from which passengers can pass (0 closed .. 1 open).
+const DOOR_PASSABLE := 0.9
+## door_portal(): the queue point outside and the point inside, m from the body side.
+const PORTAL_OUTSIDE := 1.0
+const PORTAL_INSIDE := 0.6
+## Floor of a low-floor bus above the ground at nominal ride height (make_bus.py CAB_FLOOR).
+const FLOOR_HEIGHT := 0.37
+## Pedal travel and time after which a driver held by the door interlock is told why.
+const HOLD_NOTICE_THROTTLE := 0.5
+const HOLD_NOTICE_TIME := 1.0
+const HOLD_OVERRIDE_THROTTLE := 0.95
+
 const STEER_SPEED := 0.9  # steering input units per second (full lock in ~1.1 s)
 const STEER_RETURN_SPEED := 1.6
 const PEDAL_SPEED := 2.5  # pedal travel per second
@@ -59,6 +74,9 @@ var body_bottom := BODY_BOTTOM
 var model: Node3D
 ## Driver's eye in the vehicle frame (model node DriverEye, else DEFAULT_DRIVER_EYE).
 var driver_eye := DEFAULT_DRIVER_EYE
+## Seconds of steady full throttle that override the door interlock until the doors are closed: a
+## way out if a package's script never closes them (e.g. only above some speed).
+var hold_override_time := 10.0
 ## Warning sounds of the package (bus/warning_sounds.gd), null without [[sounds]].
 var sounds: Node
 ## Engine, road, air and signal sounds (bus/bus_sound.gd); null with OMNIABUS_SOUND=0.
@@ -77,7 +95,17 @@ var _script_displays: Array[Dictionary] = []
 # Lamps on model nodes: [output name, [mesh state, …], lit material, lit?, kind]. Kind "reverse" also lights in R. Mesh state (shared
 # by all lamps on that mesh): {mesh, original: material before any lamp lit it, lit: {material: true}}
 var _lamp_nodes: Array = []
-# Doors: name, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
+# The next stop for the scripts (set_next_stop, set_at_stop).
+var _next_stop := ""
+var _next_stop_index := -1
+var _at_stop := false
+var _hold_time := 0.0  # s the driver has pressed the throttle against the door interlock
+var _override_time := 0.0  # s of that at full throttle
+var _hold_overridden := false
+var _hold_noticed := false
+var _door_fault := false  # the driver knows that the door script failed
+var _failed_scripts := {}  # index of a script the driver was told about -> true
+# Doors: name, side, z, open_time, close_time, position (0..1), leaves [[node, rest basis, open angle], …]
 var _doors: Array[Dictionary] = []
 var _switch_keys := {}  # physical keycode -> switch name
 var _toggles := {}  # toggle switch name -> current position
@@ -121,6 +149,7 @@ func _physics_process(delta: float) -> void:
 	if not scripts:
 		_update_lamp_nodes()
 	_update_doors(delta)
+	_update_door_hold(delta)
 	if scripts:
 		_run_scripts(delta)
 		_apply_script_outputs()
@@ -226,6 +255,56 @@ func request_stop() -> void:
 		scripts.send_event("passenger.stop_request", true)
 
 
+## Asks the package to open or close the doors (events "service.doors_open" / "service.doors_close";
+## a package without a handler ignores them).
+func request_doors(open: bool) -> void:
+	if scripts:
+		scripts.send_event("service.doors_open" if open else "service.doors_close", true)
+
+
+## The next stop of the service for the scripts (inputs route.next_stop, route.next_stop_index =
+## index in the line variant's stop list from 0); "" and -1 = none.
+func set_next_stop(stop_name: String, index: int) -> void:
+	_next_stop = stop_name
+	_next_stop_index = index
+	_send_stop_inputs()
+
+
+## Whether the bus stands or rolls inside the next stop's zone (input route.at_stop).
+func set_at_stop(at_stop: bool) -> void:
+	_at_stop = at_stop
+	_send_stop_inputs()
+
+
+func _send_stop_inputs() -> void:
+	if scripts:
+		scripts.set_input("route.next_stop", _next_stop)
+		scripts.set_input("route.next_stop_index", _next_stop_index)
+		scripts.set_input("route.at_stop", _at_stop)
+
+
+## Where passengers pass the door, in world space: `outside` = queue point 1 m from the body on
+## the ground, `inside` = on the floor behind the door, `open` = passable. {} = no such door.
+func door_portal(name: String) -> Dictionary:
+	for door in _doors:
+		if door.name == name:
+			var side := -1.0 if door.side == "left" else 1.0
+			var x := body_size.x * 0.5
+			return { "outside": _on_ground(global_transform * Vector3(side * (x + PORTAL_OUTSIDE), 0.0, door.z)),
+					"inside": global_transform * Vector3(side * (x - PORTAL_INSIDE), FLOOR_HEIGHT, door.z),
+					"open": door.position >= DOOR_PASSABLE }
+	return {}
+
+
+## `at` moved onto the ground there (kerb, or road below a kneeling bus); unchanged without ground.
+func _on_ground(at: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return at
+	var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP, at + Vector3.DOWN, 0xFFFFFFFF, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.position if not hit.is_empty() else at
+
+
 ## Door opening 0 (closed) .. 1 (open).
 func door_position(name: String) -> float:
 	for door in _doors:
@@ -287,6 +366,7 @@ func _run_scripts(delta: float) -> void:
 	for door in _doors:
 		scripts.set_input("door.%s.position" % door.name, door.position)
 	scripts.set_input("kneel.position", get_kneel_position())
+	_send_stop_inputs()
 	scripts.tick(delta)
 	_print_script_log()
 
@@ -482,17 +562,63 @@ func _build_doors() -> void:
 			if not (angle is float or angle is int):
 				continue
 			leaves.append([leaf, leaf.basis, float(angle)])
-		_doors.append({ "name": d.name, "open_time": d.open_time, "close_time": d.close_time,
+		_doors.append({ "name": d.name, "side": d.side, "z": d.z, "open_time": d.open_time, "close_time": d.close_time,
 				"position": 0.0, "leaves": leaves })
 
 
 func _update_doors(delta: float) -> void:
+	_report_failed_scripts()
 	for door in _doors:
-		var open := scripts != null and bool(scripts.get_output("door." + door.name))
+		var output: String = "door." + door.name
+		var open := scripts != null and bool(scripts.get_output(output))
+		if open and scripts.is_output_orphaned(output):
+			# The script failed and left the door open: nobody would ever close it.
+			open = false
 		var time: float = door.open_time if open else door.close_time
 		door.position = move_toward(door.position, 1.0 if open else 0.0, delta / time)
 		for leaf in door.leaves:
 			leaf[0].basis = leaf[1] * Basis(Vector3.UP, leaf[2] * door.position)
+
+
+## Tells the driver once about each script an error has disabled: that nobody works the doors any
+## more, else the script's name. At most one notice at a time (the HUD shows the last one).
+func _report_failed_scripts() -> void:
+	if scripts == null:
+		return
+	var failed := PackedStringArray()
+	for i in scripts.get_script_count():
+		if not scripts.is_script_enabled(i) and not _failed_scripts.has(i):
+			_failed_scripts[i] = true
+			failed.append(scripts.get_script_name(i).get_file())
+	if failed.is_empty():
+		return
+	if not _door_fault and _doors.any(func(d: Dictionary) -> bool: return scripts.is_output_orphaned("door." + d.name)):
+		_door_fault = true
+		var any_open := _doors.any(func(d: Dictionary) -> bool: return d.position > 0.0)
+		driver_notice.emit("Türsteuerung ausgefallen" + (" – Türen werden geschlossen" if any_open else ""))
+	else:
+		driver_notice.emit("Fahrzeugskript ausgefallen: %s" % ", ".join(failed))
+
+
+## The door interlock (ADR 0020 §1): holds the bus while any door is not fully closed, for every
+## package. Steady full throttle overrides it, so no package can hold the bus for good.
+func _update_door_hold(delta: float) -> void:
+	var any_open := false
+	for door in _doors:
+		any_open = any_open or door.position > 0.0
+	if not any_open:
+		_hold_overridden = false
+		_hold_noticed = false
+	door_hold = any_open and not _hold_overridden
+	_hold_time = _hold_time + delta if door_hold and throttle > HOLD_NOTICE_THROTTLE else 0.0
+	_override_time = _override_time + delta if door_hold and throttle >= HOLD_OVERRIDE_THROTTLE else 0.0
+	if _hold_time >= HOLD_NOTICE_TIME and not _hold_noticed:
+		_hold_noticed = true
+		driver_notice.emit("Türbremse aktiv: Tür offen")
+	if _override_time >= hold_override_time:
+		_hold_overridden = true
+		door_hold = false
+		driver_notice.emit("Türbremse überbrückt – Tür offen!")
 
 
 func _read_keyboard(delta: float) -> void:

@@ -297,6 +297,7 @@ void test_sound_accessors() {
 	check_near(d.fuel(), 0.0, 1e-12, "no throttle at idle speed: no extra fuel");
 	d.axle_torque(0.6, 0.0);
 	check_near(d.fuel(), 0.6, 1e-12, "fuel = throttle below the governed speed");
+	check_near(d.pedal(), 0.6, 1e-12, "pedal = throttle below the governed speed");
 	check_near(d.turbine_rpm(10.0), 10.0 * gear_ratio(1) / RPM, 1e-9, "turbine rpm in 1st");
 	double peak = 0.0;
 	for (const auto &pt : P.engine.full_load) {

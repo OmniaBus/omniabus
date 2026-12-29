@@ -10,8 +10,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 
-#include "audio/bus_diesel_voice.h"
-#include "audio/diesel_voice.h"
+#include "audio/engine_voice.h"
 #include "audio/vehicle_synth.h"
 
 namespace godot {
@@ -19,7 +18,7 @@ namespace godot {
 // Live state shared by a VehicleSoundStream (main thread writes) and its playbacks (the audio
 // thread reads): parameters as atomics, so neither side waits for the other.
 struct VehicleSoundShared {
-	// Engine: rpm, load (fuel), running, turbine_rpm, axle_rpm, drive_torque, converter_slip,
+	// Engine: rpm, fuel, running, turbine_rpm, axle_rpm, drive_torque, converter_slip,
 	// compressor, gear, pedal. Road: speed, wet, slip, wind.
 	static constexpr int PARAMS = 10;
 	static constexpr int ENGINE_PARAMS = 10;
@@ -27,12 +26,6 @@ struct VehicleSoundShared {
 	int voice = 0; // 0 engine, 1 road; fixed once a playback exists
 	omnia::audio::EngineConfig engine;
 	omnia::audio::RoadConfig road;
-	// 0 = procedural EngineVoice, 1 = the maintainer's diesel with its original tuning,
-	// 2 = that diesel adapted to the bus (DieselConfig::adapted), 3 / 4 = its city-bus version, calm /
-	// with more character (BusDieselConfig).
-	int engine_model = 0;
-	omnia::audio::DieselConfig diesel;
-	omnia::audio::BusDieselConfig bus_diesel;
 	VehicleSoundShared() {
 		for (auto &p : params) {
 			p.store(0.0f, std::memory_order_relaxed);
@@ -60,10 +53,8 @@ public:
 	String get_voice() const;
 
 	// Engine voice inputs (see omnia::audio::EngineParams).
-	void set_engine(double p_rpm, double p_load, double p_running, double p_turbine_rpm, double p_axle_rpm,
-			double p_drive_torque, double p_converter_slip, double p_compressor);
-	// Gear (0 = neutral) and accelerator after limiter/governor, for the diesel engine models.
-	void set_engine_drive(int64_t p_gear, double p_pedal);
+	void set_engine(double p_rpm, double p_fuel, double p_running, double p_turbine_rpm, double p_axle_rpm,
+			double p_drive_torque, double p_converter_slip, double p_compressor, int64_t p_gear, double p_pedal);
 	// Road voice inputs (see omnia::audio::RoadParams).
 	void set_road(double p_speed, double p_wet, double p_slip, double p_wind);
 
@@ -105,8 +96,6 @@ public:
 private:
 	std::shared_ptr<VehicleSoundShared> shared_;
 	omnia::audio::EngineVoice engine_;
-	omnia::audio::DieselVoice diesel_;
-	omnia::audio::BusDieselVoice bus_diesel_;
 	omnia::audio::RoadVoice road_;
 	bool active_ = false;
 	static constexpr int CHUNK = 256;

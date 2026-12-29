@@ -1,6 +1,6 @@
 #pragma once
-// Procedural vehicle sounds (no recordings): a diesel engine + drivetrain voice and a road voice
-// that run continuously from live parameters, and one-shot / loop effects rendered once.
+// Procedural vehicle sounds besides the engine (audio/engine_voice.h), no recordings: a road voice
+// that runs continuously from live parameters, and one-shot / loop effects rendered once.
 // Pure C++ without Godot includes (tests/sim/test_audio.cpp). Voices never allocate while
 // rendering; parameters are targets that the voice approaches smoothly (no zipper noise, no
 // clicks when the simulation jumps, e.g. at a gear change).
@@ -12,59 +12,6 @@
 #include "audio/dsp.h"
 
 namespace omnia::audio {
-
-// Fixed per-vehicle character of the engine voice ([sound.engine] / [sound.drivetrain]).
-struct EngineConfig {
-	int cylinders = 6; // 4-stroke, even firing
-	float idle_rpm = 600.0f; // only shapes the sound (clatter/lope are strongest near idle)
-	float max_rpm = 2300.0f; // governed speed: scales the rpm-dependent parts
-	float engine_gain = 1.0f;
-	float turbo_gain = 1.0f;
-	float drivetrain_gain = 1.0f;
-	uint32_t seed = 1;
-};
-
-// Live inputs of the engine voice (targets, set every physics tick).
-struct EngineParams {
-	float rpm = 600.0f; // crankshaft
-	float load = 0.1f; // fuel 0 (overrun, fuel cut) .. 1 (full load)
-	float running = 1.0f; // 0 = engine off (fades out), 1 = running
-	float turbine_rpm = 0.0f; // gearbox input (converter turbine), signed
-	float axle_rpm = 0.0f; // driven axle, signed (final-drive whine)
-	float drive_torque = 0.0f; // |axle torque| / its rough maximum, 0..1 (gear whine level)
-	float converter_slip = 0.0f; // 0 locked/coupled .. 1 stalled, weighted by pump load
-	float compressor = 0.0f; // 0 off .. 1 air compressor pumping
-};
-
-class EngineVoice {
-public:
-	void configure(const EngineConfig &config, float rate);
-	// Adds nothing, overwrites `out` with `frames` mono samples in [-1, 1].
-	void render(const EngineParams &p, float *out, int frames);
-	float rate() const { return rate_; }
-
-private:
-	void fire(float load, float rpm);
-	void update_filters(float load, float rpm);
-
-	EngineConfig c_;
-	float rate_ = 48000.0f;
-	Noise noise_{ 1 }, noise2_{ 2 }, noise3_{ 3 };
-	float cyl_gain_[16] = {};
-	int cyl_ = 0;
-	float phase_ = 0.0f, interval_ = 1.0f;
-	// Exhaust pulse: an impulse into two leaky integrators (difference = smooth pulse).
-	float pulse_d_ = 0.0f, pulse_r_ = 0.0f, decay_d_ = 0.0f, decay_r_ = 0.0f;
-	float knock_ = 0.0f, knock_decay_ = 0.0f;
-	Smoothed rpm_, load_, running_, boost_, comp_, slip_, torque_, whine_hz_, axle_hz_;
-	float boost_up_k_ = 0.0f, boost_down_k_ = 0.0f;
-	Biquad res_[3], direct_, knock_bp_, mech_bp_, hiss_hp_, comp_bp_;
-	OnePole fan_lp_, churn_lp_;
-	HighPass1 dc_;
-	float turbo_phase_ = 0.0f, whine_phase_ = 0.0f, axle_phase_ = 0.0f, comp_phase_ = 0.0f;
-	float comp_env_ = 0.0f, comp_decay_ = 0.0f;
-	int block_ = 0;
-};
 
 // Live inputs of the road voice.
 struct RoadParams {

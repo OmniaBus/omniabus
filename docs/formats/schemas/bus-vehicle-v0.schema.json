@@ -731,7 +731,7 @@
             },
             "turbo": {
               "type": "number",
-              "description": "Turbocharger whistle and intake hiss. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "description": "Turbocharger whistle (1 = barely audible, 2 and more = clearly). Linear gain on top of the player's volume setting, 0..4 (default 1).",
               "minimum": 0.0,
               "maximum": 4.0
             }

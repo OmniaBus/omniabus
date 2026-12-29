@@ -67,6 +67,7 @@ func test_a_shared_pole_links_every_stop_it_lists() -> void:
 	var layer := ObjectLayer.create(o, [], "t", null)
 	add_to_tree(layer)
 	assert_eq(layer.linked_stops.keys(), [101, 102, 103], "no fallback pole for any of its stops; junk skipped")
+	assert_eq(layer.linked_stops[102], [Vector3(0.0, 300.0, 0.0)], "where it stands, once per stop")
 	var labels := layer.find_children("*", "Label3D", false, false)
 	assert_eq(labels.size(), 1, "the end sign shows the name")
 	var plates := _instances(layer, "sign_plate")
@@ -185,13 +186,11 @@ func test_traffic_signals_run_and_light_heads() -> void:
 	assert_false(heads.has(WEST + ":c9.p1"), "a head linked to a missing controller stays dark")
 	var near := signals.controllers_near(Vector3.ZERO, 100.0)
 	assert_eq(near.size(), 1, "controller near the west origin")
-	if headless():
-		return  # the dummy renderer keeps no MultiMesh custom data
-	var west := _layer(world, WEST)
+	var west := _layer(world, WEST)  # the CPU copy of the heads (MultiMeshBuffer): also headless
 	var lit := 0
 	for mmi: MultiMeshInstance3D in west.find_children("head_vehicle_*", "MultiMeshInstance3D", false, false):
 		for n in mmi.multimesh.instance_count:
-			var c := mmi.multimesh.get_instance_custom_data(n)
+			var c := MultiMeshBuffer.custom_of(mmi.multimesh, n)  # what was uploaded (never read back)
 			assert_eq(Vector3(c.r, c.g, c.b), Vector3(0, 1, 0), "amber lit on every vehicle head")
 			lit += 1
 	assert_eq(lit, 2)
@@ -202,6 +201,14 @@ func test_object_poles_replace_the_debug_stop_poles() -> void:
 	var cylinders := world.get_children().filter(func(n: Node) -> bool:
 		return n is MeshInstance3D and (n as MeshInstance3D).mesh is CylinderMesh)
 	assert_eq(cylinders.size(), 0, "both fixture stops have a real pole from objects.bin")
+	for stop: Dictionary in world.tile.stops:  # one of them in a tile that is not the anchor
+		var feet: Array = world.stop_poles(int(stop.osm_id))
+		assert_eq(feet.size(), 1)
+		var p: Array = stop.position
+		assert_true(Vector2(feet[0].x - p[0], feet[0].z - p[2]).length() < 30.0, "in the scene frame, near the stop")
+	world._tile_object_stops = {"a": {5: [Vector3.ONE]}, "b": {5: [Vector3.ZERO]}}
+	assert_eq(world.stop_poles(5), [Vector3.ONE, Vector3.ZERO], "poles from two tiles")
+	assert_eq(world.stop_poles(6), [])
 
 
 func test_damaged_objects_part_skips_only_the_objects() -> void:

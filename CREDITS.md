@@ -7,7 +7,7 @@ Third-party and contributed material in this repository besides the vendored lib
 
 | What | Origin | Licence |
 |------|--------|---------|
-| `src/audio/diesel_voice.*` and its city-bus version `src/audio/bus_diesel_voice.*` (engine sound: firing, knock, exhaust resonator, mechanical noise, body rumble, turbo, shift dip, mixer and their tuning) | Derived from "diesel_synth" by Peter Buchegger (C++ port of his Python reference, v7.8 tuning). Not copied wholesale: re-implemented on the game's DSP helpers. | GPL-3.0-or-later, with the author's permission (2026-12-29) |
+| `src/audio/engine_voice.*` (engine sound: firing clock, combustion and mechanical noise, body rumble, turbo, torque dip at the shifts) | Derived from "diesel_synth" by Peter Buchegger (C++ port of his Python reference, v7.8 tuning). Not copied wholesale: re-implemented on the game's DSP helpers and retuned for a city bus. | GPL-3.0-or-later, with the author's permission (2026-12-29) |
 
 ## Sounds
 

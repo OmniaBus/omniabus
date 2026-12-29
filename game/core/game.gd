@@ -64,6 +64,7 @@ const CHOICES := {
 	"msaa": [0, 2, 4], "aa_post": ["off", "fxaa", "taa"], "upscaler": ["bilinear", "fsr1", "fsr2"],
 	"renderer": ["forward_plus", "mobile"], "window_mode": ["windowed", "fullscreen", "borderless"],
 	"time_mode": ["real", "fixed"],
+	"service_realism": ServiceLevel.NAMES,
 	"world_cache_gb": [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 0.0],
 }
 
@@ -91,6 +92,7 @@ var settings := {
 	"fixed_time": "2026-06-21T08:00:00",  # local Austrian time
 	"weather_mode": "random",  # random | one of Weather.NAMES (fixed weather)
 	"lightning": true,  # lightning flashes in thunderstorms (off for photosensitive players)
+	"service_realism": ServiceLevel.DEFAULT,  # rules of the passenger service (ServiceLevel.NAMES, ADR 0020 §4)
 	"master_volume": 0.8,
 	"engine_volume": 1.0,  # audio bus Engine (core/audio_mix.gd): engine + drivetrain
 	"surroundings_volume": 1.0,  # bus Surroundings: tyres, wind, air, doors, reversing beeper, rain, thunder

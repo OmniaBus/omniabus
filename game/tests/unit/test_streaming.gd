@@ -33,12 +33,13 @@ func _sync() -> Node:
 	return tree.root.get_node("WorldSync")
 
 
-func _start(tree_name: String) -> Node3D:
+func _start(tree_name: String, bus: Node3D = null) -> Node3D:
 	_sync().configure({"url": "file://%s/" % dir.path_join(tree_name), "dev": true, "root": ROOT, "note": ""})
 	_sync().set_backoff(0.01)
 	game().start_place = {"kind": "line", "line": info.line.id, "variant": int(info.line.variants[0])}
 	var root := Node3D.new()
-	var bus := Node3D.new()
+	if bus == null:
+		bus = Node3D.new()
 	bus.name = "Bus"
 	root.add_child(bus)
 	var world: Node3D = TILE_WORLD.new()
@@ -71,13 +72,22 @@ func test_moving_the_bus_streams_tiles_and_extends_the_route() -> void:
 	var east := NeededSet.tile_size_m(start.y) * 3.0
 	bus.global_position = Vector3(east, bus.global_position.y, bus.global_position.z)
 	var target := NeededSet.id(start + Vector2i(3, 0))
+	var early := 0
 	var frames := 0
 	while frames < 1500 and (not target in world.scene_set() or world.anchor in world.scene_set()
 			or far_west in world.scene_set()):
 		assert_false(tree.paused, "streaming never pauses")
+		# joined_tiles() promises (Service): the stops of these tiles are in the view already.
+		var listed := {}
+		for s: Dictionary in world.tile.stops:
+			listed[int(s.osm_id)] = true
+		for id: String in world.joined_tiles():
+			for s: Dictionary in world.region.meta(id).get("stops", []):
+				early += 0 if listed.has(int(s.osm_id)) else 1
 		await tree.process_frame
 		frames += 1
 	assert_true(target in world.scene_set(), "the tile ahead joined (%d frames)" % frames)
+	assert_eq(early, 0, "no tile counts as joined before its stops are there")
 	assert_false(far_west in world.scene_set(), "the tile behind left")
 	assert_false(world.anchor in world.scene_set(), "the start tile left too")
 	assert_false(world.region.tile_ids().has(far_west))
@@ -142,6 +152,44 @@ func test_map_texts() -> void:
 	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 970.0})[1], "Kartendaten voraus fehlen (~1 km)")
 	assert_eq(HUD.map_texts({"missing": 1, "missing_m": 30.0})[1], "Kartendaten voraus fehlen", "adjacent: no distance")
 	assert_eq(HUD.map_texts({"inconsistent": true})[1], "Routendaten voraus inkonsistent")
+	assert_eq(HUD.map_texts({"holding": true, "missing": 1, "missing_m": 0.0})[1], "Gelände wird geladen – der Bus wartet",
+		"a held bus says why it waits")
+	assert_eq(HUD.map_texts({"no_data": true, "missing": 1, "missing_m": 0.0})[1], "Hier gibt es keine Kartendaten – bitte umkehren",
+		"put back at the edge of the map data")
+
+
+func test_bus_is_held_where_its_ground_is_missing() -> void:
+	# A tile (or the collision below the bus) can be late: the bus must never fall through the
+	# world. Over the unbuilt column of g2 it is held in place, over ground it drives on.
+	if info.is_empty():
+		print("  (OMNIABUS_CDN_FIXTURE not set: skipped)")
+		return
+	var bus := RigidBody3D.new()
+	var col := CollisionShape3D.new()
+	col.shape = BoxShape3D.new()
+	bus.add_child(col)
+	var world := _start("g2", bus)
+	assert_eq(await world.load_finished, OK, world.load_error_text)
+	await tree.process_frame
+	var start := NeededSet.tile(world.anchor)
+	var size := NeededSet.tile_size_m(start.y)
+	# Four tiles east (nothing built there), moving east: held at once, velocity kept.
+	bus.global_position = Vector3(size * 4.0, 50.0, 0.0)
+	bus.linear_velocity = Vector3(10.0, 0.0, 0.0)
+	for i in 20:  # well within STREAM_INTERVAL: the start tile is not unloaded meanwhile
+		await tree.physics_frame
+	assert_true(world.ground_hold_s > 0.0, "held")
+	assert_true(bus.freeze, "frozen in place")
+	assert_near(bus.global_position.y, 50.0, 0.01, "did not fall")
+	assert_true(world.stream_status().holding)
+	# Back above the start tile's ground: released with its velocity.
+	bus.global_position = Vector3(0.0, 400.0, 0.0)
+	for i in 10:
+		await tree.physics_frame
+	assert_false(bus.freeze, "released over ground")
+	assert_eq(world.ground_hold_s, 0.0)
+	assert_true(bus.linear_velocity.x > 5.0, "keeps the speed it had")
+	assert_false(world.stream_status().holding)
 
 
 func test_failed_join_and_unload_retry() -> void:
@@ -187,4 +235,18 @@ func test_failed_join_and_unload_retry() -> void:
 	# The damaged tile failed to join and left nothing behind.
 	assert_false(target in world.scene_set(), "a tile whose part is damaged does not join")
 	assert_false(world.region.tile_ids().has(target))
+	assert_true(target in world.missing, "the damaged tile is warned about (and the guard's put-back applies)")
 	assert_true(world.get_node_or_null("Tile_" + target.replace("/", "_")) == null)
+
+
+func test_the_tile_being_built_has_not_joined() -> void:
+	var world: Node3D = preload("res://world/tile_world.gd").new()
+	world._scene_tiles = {"14/1/1": null, "14/1/2": null}
+	world._building = "14/1/2"
+	assert_eq(world.joined_tiles(), ["14/1/1"])
+	world._building = ""
+	world._view_waiting["14/1/2"] = true
+	assert_eq(world.joined_tiles(), ["14/1/1"], "nor has one whose stops and route the view worker still computes")
+	world._view_waiting.clear()
+	assert_eq(world.joined_tiles(), ["14/1/1", "14/1/2"])
+	world.free()
