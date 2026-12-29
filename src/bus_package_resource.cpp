@@ -44,6 +44,7 @@ void BusPackage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_switches"), &BusPackage::get_switches);
 	ClassDB::bind_method(D_METHOD("get_instruments"), &BusPackage::get_instruments);
 	ClassDB::bind_method(D_METHOD("get_sounds"), &BusPackage::get_sounds);
+	ClassDB::bind_method(D_METHOD("get_sound_config"), &BusPackage::get_sound_config);
 	ClassDB::bind_method(D_METHOD("get_kneeling"), &BusPackage::get_kneeling);
 	ClassDB::bind_method(D_METHOD("get_node_bindings"), &BusPackage::get_node_bindings);
 	ClassDB::bind_method(D_METHOD("get_script_paths"), &BusPackage::get_script_paths);
@@ -330,6 +331,34 @@ Array BusPackage::get_instruments() const {
 		out.push_back(d);
 	}
 	return out;
+}
+
+Dictionary BusPackage::get_sound_config() const {
+	const omnia::package::SoundConfig &x = definition_.sound;
+	auto vec = [](const omnia::package::Vec3 &v) {
+		return Vector3(static_cast<real_t>(v.x), static_cast<real_t>(v.y), static_cast<real_t>(v.z));
+	};
+	Dictionary d;
+	d["cylinders"] = x.cylinders;
+	d["engine_volume"] = x.engine_volume;
+	d["turbo"] = x.turbo;
+	d["drivetrain_volume"] = x.drivetrain_volume;
+	d["tyres"] = x.tyres;
+	d["wind"] = x.wind;
+	d["air_volume"] = x.air_volume;
+	d["signals_volume"] = x.signals_volume;
+	d["idle_rpm"] = definition_.sim.engine.idle_rpm; // from [engine]: the sound's rpm range
+	d["governor_rpm"] = definition_.sim.engine.governor_rpm;
+	if (x.has_engine_position) {
+		d["engine_position"] = vec(x.engine_position);
+	}
+	if (x.has_air_position) {
+		d["air_position"] = vec(x.air_position);
+	}
+	if (x.has_signals_position) {
+		d["signals_position"] = vec(x.signals_position);
+	}
+	return d;
 }
 
 Array BusPackage::get_sounds() const {

@@ -29,11 +29,23 @@ public:
 	bool lockup() const { return lockup_; }
 	double speed_ratio() const { return speed_ratio_; }
 	double engine_torque() const { return engine_torque_; }
+	// Fuel 0..1 after the idle and rated-speed governors (0 = overrun, fuel cut): engine load
+	// for the sound.
+	double fuel() const { return fuel_; }
+	// Accelerator after the speed limiter, 0 above the governed speed (the driver's demand).
+	double pedal() const { return pedal_; }
+	double pump_torque() const { return pump_torque_; } // N*m the converter takes from the engine
+	double last_axle_torque() const { return axle_torque_; } // N*m, of the last axle_torque()
+	// Gearbox input (turbine) speed, signed rpm, for an axle speed.
+	double turbine_rpm(double axle_omega) const;
+	// Largest full-load torque of the engine (N*m).
+	double peak_torque() const;
 
 private:
 	double total_ratio() const; // gearbox * final drive, signed (negative in reverse)
 	double full_load_torque(double rpm) const;
 	double engine_torque_at(double throttle, double omega) const;
+	double fuel_at(double throttle, double omega) const;
 	void update_shifting(double dt, double throttle, Selector requested, double axle_omega);
 
 	BusParams p_;
@@ -45,6 +57,9 @@ private:
 	double engine_torque_ = 0.0;
 	double pump_torque_ = 0.0;
 	double throttle_ = 0.0;
+	double fuel_ = 0.0;
+	double pedal_ = 0.0;
+	double axle_torque_ = 0.0;
 };
 
 } // namespace omnia::sim

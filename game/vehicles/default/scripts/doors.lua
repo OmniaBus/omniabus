@@ -1,7 +1,7 @@
 -- Door control and stop request of the default bus (script API 0, docs/formats/bus-package-v0.md).
 --
 -- O (switch "doors") opens all doors at a standstill; pressing it again flashes the door
--- warning lamp for a second, then closes them. The game asks for the same with the events
+-- warning lamp and beeps for a second, then closes them. The game asks for the same with the events
 -- "service.doors_open" / "service.doors_close" (automatic doors, autopilot).
 -- A stop request (a passenger, or B = switch "stop_request") rings the chime once and lights the
 -- stop request lamp until the doors open.
@@ -26,19 +26,24 @@ local function set_stop_request(on)
 	vehicle.set("sound.stop_chime", on) -- rings when it turns true
 end
 
+local function set_warning(on)
+	warning_on = on
+	vehicle.set("lamp.door_warning", on and 1 or 0)
+	vehicle.set("sound.door_warning", on)
+end
+
 local function start_closing()
 	if doors_open and not timer.active("close") then
 		timer.start("close", WARNING_TIME)
 		timer.start("blink", BLINK, true)
-		warning_on = true
-		vehicle.set("lamp.door_warning", 1)
+		set_warning(true)
 	end
 end
 
 local function stop_warning()
 	timer.stop("close")
 	timer.stop("blink")
-	vehicle.set("lamp.door_warning", 0)
+	set_warning(false)
 end
 
 local function open_doors()
@@ -71,8 +76,7 @@ end
 
 function on_timer(name)
 	if name == "blink" then
-		warning_on = not warning_on
-		vehicle.set("lamp.door_warning", warning_on and 1 or 0)
+		set_warning(not warning_on)
 	elseif name == "close" then
 		stop_warning()
 		command_doors(false)

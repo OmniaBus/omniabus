@@ -14,7 +14,7 @@
 namespace omnia::package {
 
 constexpr int FORMAT_MAJOR = 0;
-constexpr int FORMAT_MINOR = 2; // 0.2 = 0.1 + [[sounds]]
+constexpr int FORMAT_MINOR = 3; // 0.2 = 0.1 + [[sounds]]; 0.3 = 0.2 + [sound]
 
 struct Vec3 {
 	double x = 0.0, y = 0.0, z = 0.0;
@@ -78,6 +78,18 @@ struct Sound {
 	std::string name, kind, node;
 };
 
+// Vehicle sound character (format 0.3, optional [sound]): the game synthesizes engine, drivetrain,
+// road, air and signal sounds; these keys place and weight them. Without [sound] every value
+// keeps its default (positions then follow from the body).
+struct SoundConfig {
+	bool present = false;
+	bool has_engine_position = false, has_air_position = false, has_signals_position = false;
+	Vec3 engine_position, air_position, signals_position; // vehicle frame
+	int cylinders = 6;
+	double engine_volume = 1.0, turbo = 1.0, drivetrain_volume = 1.0;
+	double tyres = 1.0, wind = 1.0, air_volume = 1.0, signals_volume = 1.0;
+};
+
 struct Instrument {
 	std::string name, node, source, axis;
 	double input_min = 0.0, input_max = 1.0, angle_min = 0.0, angle_max = 0.0;
@@ -96,6 +108,7 @@ struct VehicleDefinition {
 	std::vector<Display> displays;
 	std::vector<Switch> switches;
 	std::vector<Sound> sounds;
+	SoundConfig sound;
 	std::vector<Instrument> instruments;
 	int script_api = 0;
 	std::vector<std::string> scripts; // relative paths

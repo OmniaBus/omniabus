@@ -1,3 +1,4 @@
+class_name WarningSounds
 extends Node3D
 ## Warning sounds of a vehicle package ([[sounds]], format 0.2): output "sound.<name>" (bool).
 ## A buzzer sounds while its output is true, a chime rings once when it turns true. The tones
@@ -6,6 +7,10 @@ extends Node3D
 const MIX_RATE := 22050
 const BUZZER_HZ := 1150.0  # door buzzer: harsh square-ish tone
 const CHIME_HZ := [1318.5, 1046.5]  # stop request "ding-dong" (E6, C6)
+## Levels (dB) at the source, measured with tools/sound_drive.sh: -6 dB put the buzzer ~24 dB above
+## the idling engine in the cab; a real door buzzer is ~15 dB above it.
+const BUZZER_DB := -24.0
+const CHIME_DB := -16.0
 
 static var _buzzer: AudioStreamWAV
 static var _chime: AudioStreamWAV
@@ -21,7 +26,9 @@ func setup(bus: Node3D, defs: Array) -> void:
 		player.name = "Sound_" + d.name
 		player.stream = buzzer_stream() if d.kind == "buzzer" else chime_stream()
 		player.unit_size = 4.0
-		player.volume_db = -6.0
+		player.volume_db = BUZZER_DB if d.kind == "buzzer" else CHIME_DB
+		player.max_db = 0.0  # no boost at the driver's ear
+		player.bus = AudioMix.SIGNALS
 		var node: Node3D = bus.model.find_child(d.node) as Node3D if not d.node.is_empty() and bus.model else null
 		if not d.node.is_empty() and node == null:
 			push_warning("Bus package: sound %s: model has no node %s" % [d.name, d.node])

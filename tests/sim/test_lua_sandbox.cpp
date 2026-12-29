@@ -550,6 +550,7 @@ void test_example_script_cost() {
 		io.set_input(std::string("door.") + door + ".position", 0.0);
 	}
 	io.declare_output("sound.stop_chime", false);
+	io.declare_output("sound.door_warning", false);
 	for (const char *lamp : { "lamp.stop_request", "lamp.door_warning", "lamp.door_open" }) {
 		io.declare_output(lamp, 0.0);
 	}

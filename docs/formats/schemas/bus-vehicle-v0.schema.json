@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/OmniaBus/omniabus/docs/formats/schemas/bus-vehicle-v0.schema.json",
-  "title": "OmniaBus vehicle definition (vehicle.toml), package format 0.1 and 0.2",
+  "title": "OmniaBus vehicle definition (vehicle.toml), package format 0.1 to 0.3",
   "description": "Vehicle definition of a bus package (docs/formats/bus-package-v0.md). SI units everywhere; engine and turbine speeds in rpm. Positions in the vehicle frame, the same as the bus model (\"Model node names\" in docs/formats/bus-package-v0.md): +X right, +Y up, -Z forward, origin on the ground below the middle of the body at nominal ride height. Authoritative validator: src/package/bus_package.cpp (parse_vehicle).",
-  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: engine.full_load rpm must strictly increase; engine.governor_rpm must be above engine.idle_rpm; axles must be listed from front to rear (axles[1].z - axles[0].z > 0.5 m); axles[0].tyre must name a table in [tyres] and axles[1].tyre must be the same (one tyre model in format 0.1); names must be unique among doors, lights, displays, switches, sounds and instruments (per list); instruments.input_range needs two different values; every scripts.files entry must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262). 'errorMessage' is a non-standard annotation with the game's error text; transmission.shifting.upshift_rpm[i] must be above downshift_rpm[i]; doors.open_angles needs one entry per doors.nodes entry; [[sounds]] needs format_version 0.2 in package.toml. suspension.kneeling.lowering must be less than suspension.nominal_length.",
+  "$comment": "Rules this schema cannot express, checked by tools/validate_bus_package.py and the game: engine.full_load rpm must strictly increase; engine.governor_rpm must be above engine.idle_rpm; axles must be listed from front to rear (axles[1].z - axles[0].z > 0.5 m); axles[0].tyre must name a table in [tyres] and axles[1].tyre must be the same (one tyre model in format 0.1); names must be unique among doors, lights, displays, switches, sounds and instruments (per list); instruments.input_range needs two different values; every scripts.files entry must exist in the package; maxLength counts UTF-8 bytes (JSON Schema counts code points); 'integer' means a TOML integer (2.0 is not an integer); TOML inf/nan are never valid numbers; regex '$' means end of string (as in ECMA-262). 'errorMessage' is a non-standard annotation with the game's error text; transmission.shifting.upshift_rpm[i] must be above downshift_rpm[i]; doors.open_angles needs one entry per doors.nodes entry; [[sounds]] needs format_version 0.2 in package.toml; [sound] needs format_version 0.3. suspension.kneeling.lowering must be less than suspension.nominal_length.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -695,6 +695,129 @@
         "$ref": "#/$defs/sound"
       },
       "errorMessage": "must be an array of at most 16 tables (at least one)"
+    },
+    "sound": {
+      "type": "object",
+      "description": "Vehicle sound character (format 0.3 and later). The game synthesizes the sounds; every key is optional and packages without [sound] get the defaults.",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "object",
+          "description": "Diesel engine (with turbocharger and air compressor).",
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "type": "array",
+              "description": "Where the engine sounds from (default: centre line, 0.9 m ahead of the rear end of the body, 0.6 m above its underside). [x, y, z] in the vehicle frame. Unit: m.",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -50.0,
+                "maximum": 50.0
+              }
+            },
+            "cylinders": {
+              "type": "integer",
+              "description": "Number of cylinders, even firing (default 6).",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "volume": {
+              "type": "number",
+              "description": "Engine level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "turbo": {
+              "type": "number",
+              "description": "Turbocharger whistle (1 = barely audible, 2 and more = clearly). Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            }
+          }
+        },
+        "drivetrain": {
+          "type": "object",
+          "description": "Gearbox and final-drive whine, torque converter churn (sounds from the engine position).",
+          "additionalProperties": false,
+          "properties": {
+            "volume": {
+              "type": "number",
+              "description": "Drivetrain level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            }
+          }
+        },
+        "road": {
+          "type": "object",
+          "description": "Tyres on the road and wind.",
+          "additionalProperties": false,
+          "properties": {
+            "tyres": {
+              "type": "number",
+              "description": "Tyre roar, rumble, wet hiss and squeal. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "wind": {
+              "type": "number",
+              "description": "Wind noise. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            }
+          }
+        },
+        "air": {
+          "type": "object",
+          "description": "Compressed air: brakes, parking brake, air dryer, doors, kneeling.",
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "type": "array",
+              "description": "Where brake and dryer air sounds from (default: rear axle, 0.4 m up); door valves sound at their doors. [x, y, z] in the vehicle frame. Unit: m.",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -50.0,
+                "maximum": 50.0
+              }
+            },
+            "volume": {
+              "type": "number",
+              "description": "Air sound level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            }
+          }
+        },
+        "signals": {
+          "type": "object",
+          "description": "Indicator relay, gear selector clicks, built-in door warning and stop chime.",
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "type": "array",
+              "description": "Where they sound from (default: the dashboard, in front of the driver). [x, y, z] in the vehicle frame. Unit: m.",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -50.0,
+                "maximum": 50.0
+              }
+            },
+            "volume": {
+              "type": "number",
+              "description": "Signal level. Linear gain on top of the player's volume setting, 0..4 (default 1).",
+              "minimum": 0.0,
+              "maximum": 4.0
+            }
+          }
+        }
+      }
     },
     "instruments": {
       "type": "array",

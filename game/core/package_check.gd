@@ -55,6 +55,7 @@ static func run(dir: String) -> Dictionary:
 	r.version = m.version
 	_check_model(pkg, r)
 	_check_scripts(pkg, r)
+	_check_sound(pkg, r)
 	if not r.errors.is_empty():
 		r.code = EXIT_INVALID
 	return r
@@ -147,6 +148,37 @@ static func _check_scripts(pkg: BusPackage, r: Dictionary) -> void:
 	for i in host.get_script_count():
 		if not host.is_script_enabled(i):
 			r.errors.append("%s: %s" % [host.get_script_name(i), host.get_script_error(i)])
+
+
+## [sound] (format 0.3): positions should lie on the bus (warning), and the engine voice with the
+## package's character must render finite and unclipped from idle to full load at the governor.
+static func _check_sound(pkg: BusPackage, r: Dictionary) -> void:
+	var cfg := pkg.get_sound_config()
+	var body: Dictionary = pkg.get_body()
+	var half: Vector3 = body.size * 0.5 + Vector3.ONE
+	for key in ["engine_position", "air_position", "signals_position"]:
+		if cfg.has(key):
+			var p: Vector3 = cfg[key]
+			if absf(p.x) > half.x or absf(p.z) > half.z or p.y < -1.0 or p.y > body.ground_clearance + body.size.y + 1.0:
+				r.warnings.append("vehicle.toml: sound.%s: %s is more than 1 m off the body" % [key.trim_suffix("_position") , p])
+	var engine := cfg
+	var stream := VehicleSoundStream.new()
+	stream.configure("engine", { "cylinders": cfg.cylinders, "idle_rpm": engine.idle_rpm,
+		"max_rpm": engine.governor_rpm, "engine_gain": cfg.engine_volume, "turbo_gain": cfg.turbo,
+		"drivetrain_gain": cfg.drivetrain_volume })
+	var params := PackedFloat32Array()
+	for state in [[engine.idle_rpm, 0.3], [engine.governor_rpm, 1.0], [engine.governor_rpm, 0.0]]:
+		for i in 60:  # 0.5 s per state at 120 Hz
+			params.append_array([state[0], state[1], 1.0, state[0], state[0] / 6.0, state[1], 0.0, 1.0, 1, state[1]])
+	var out := stream.render_offline(params, 200, 24000)
+	var peak := 0.0
+	for x in out:
+		if not is_finite(x):
+			r.errors.append("sound: the engine voice renders non-finite samples")
+			return
+		peak = maxf(peak, absf(x))
+	if peak >= 0.999:
+		r.warnings.append("sound: the engine voice clips (engine.volume %.2f too high?)" % cfg.engine_volume)
 
 
 static func _inputs(host: VehicleScriptHost, pkg: BusPackage, speed: float) -> void:
