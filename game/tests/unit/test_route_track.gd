@@ -122,6 +122,13 @@ func test_catalogue_distances_of_a_route_that_starts_later() -> void:
 	assert_true(is_nan(m[1]), "still to come")
 	m = open.project_stops([_p(0, 0), _p(0, -700), _p(0, -1400)], PackedInt32Array([0, 1200, 1500]))
 	assert_true(is_nan(m[1]) and is_nan(m[2]), "nothing binds behind a stop still to come")
+	open = _track([[0, 0], [0, -1500], [6, -1500], [6, 0]], 0.0, "open")
+	m = open.project_stops([_p(-5, -15), _p(4, -500)], PackedInt32Array([15, 500]))
+	assert_eq([roundi(m[0]), roundi(m[1])], [15, 500], "an offset that gives up the rest never wins")
+	var after := 300.1 + 1e-7
+	for k in 50:
+		assert_true(is_nan(open.project_stops([_p(-5, -280)], PackedInt32Array(), [], after + k / 7.0)[0]) \
+			or open.project_stops([_p(-5, -280)], PackedInt32Array(), [], after + k / 7.0)[0] > 1000.0, "never at `after` itself")
 
 
 func test_loop_line_starts_at_its_start() -> void:
@@ -260,10 +267,13 @@ func test_unbound_stops() -> void:
 	assert_eq([lost.next, lost.states[1]], [2, S.UNAVAILABLE], "lost its place on the approach")
 	var back := _service([5.0, NAN, 2000.0])
 	back.update(5.0, 0.0, 0.0, RIGHT, RIGHT)
+	var changes := []
+	back.next_changed.connect(func(i: int) -> void: changes.append(i))
 	back.update(6.0, 0.0, 1.0, [], RIGHT)
 	assert_eq([back.next, back.first_open()], [2, 1])
 	back.bind(PackedFloat32Array([5.0, 2350.0, 2500.0]), false)
 	assert_eq([back.next, back.states[1]], [1, S.AHEAD], "the route grew to the stop skipped before")
+	assert_eq(changes, [2, 1], "and says so")
 	back = _service([5.0, NAN, 2000.0], [false, false, false])
 	back.update(500.0, 0.0, 10.0, [], RIGHT)
 	back.bind(PackedFloat32Array([5.0, 400.0, 2000.0]), false)

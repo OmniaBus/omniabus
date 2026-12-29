@@ -238,6 +238,8 @@ func _candidates(pos: Vector3, after: float, first: bool) -> Array[Vector2]:
 		var d := near[i].y
 		if is_inf(d) or d > least + SAME_PASS or (i > 0 and near[i - 1].y <= d) or (i + 1 < near.size() and near[i + 1].y < d):
 			continue
+		if after >= 0.0 and near[i].x <= after + 0.01:  # behind: only clamped to `after`
+			continue
 		if open_end and near[i].x > length - 0.5 and d > OPEN_END_REACH:
 			continue
 		out.append(near[i])
