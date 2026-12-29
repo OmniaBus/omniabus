@@ -517,7 +517,10 @@ As 0.7 with these differences in `tile.json` (the importer's `route_pieces.py` i
   platform's id by the same convention, `0` if none is known (a stop that only has a platform
   repeats its key); `side` = `"right"` or `"left"` of the travel direction, always given (`"right"`
   when no platform is known). The piece is the one the bus passes the stop on, so the stop's own
-  entry (`stops` of a `tile.json`) can lie in the neighbouring tile. Older tiles do not have it.
+  entry (`stops` of a `tile.json`) can lie in the neighbouring tile. A stop more than 150 m from the
+  relation's ways is on no piece, although the variant lists it: match by stop key, not by position
+  in the variant. A key can occur more than once (a loop that ends at its first stop): take the
+  entries in order. Left out when the piece has no stop; older tiles never have it.
 - `stops`: every stop and platform of those relations inside the tile, `{ osm_id, name, position,
   role }` with `role` `"stop"` or `"platform"`; platform ways have a negative `osm_id` (as in the
   line catalogue).
