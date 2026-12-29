@@ -20,7 +20,6 @@ const LOOK_FROM := 70.0  # m: people look towards the bus from here on
 const LOOK_TURN := 0.6  # rad at most
 const TICK := 0.4  # s: who is shown, who looks where
 const TURN_SPEED := 5.0  # rad/s
-const GRACE := 0.25  # s: this close to their time people count as through the door
 const MAX_PLACES := 200  # seats and standing places a model may bring (docs/formats/bus-package-v0.md)
 const CUSHION := 0.45  # m, a seat above the floor in front of it
 const PLATFORM := 0.15  # m: more than this above the door is a raised platform
@@ -72,7 +71,13 @@ var _inside: PassengerRenderer
 var _seats: Array[Place] = []
 var _stops := {}  # stop index -> people waiting there (Array of Person)
 var _batches := {}  # door -> people on their way in who are not through yet
-var _exits := {}  # door -> people on their way out who are not through yet
+var _exits := {}  # door -> people on their way out whom the service has not counted off yet
+var _exit_stop := -1
+var _to_go := 0  # as many as the service last said want to get off at _exit_stop
+## Door -> _clock when its batch was announced. All doors of one sharing are announced in the same step:
+## what was announced just now stands, only older batches may be taken apart for another door.
+var _boarding_since := {}
+var _alighting_since := {}
 var _movers: Array[Person] = []
 var _rng := RandomNumberGenerator.new()
 var _clock := 0.0
@@ -180,6 +185,7 @@ func _first_through(i: int) -> Person:
 func _on_boarding(i: int, door: int, n: int, duration_s: float) -> void:
 	_release(_batches.get(door, []))
 	_batches[door] = []
+	_boarding_since[door] = _clock
 	_show_stop(i)
 	if not _stops.has(i):
 		return
@@ -189,7 +195,7 @@ func _on_boarding(i: int, door: int, n: int, duration_s: float) -> void:
 	var free: Array = _stops[i].filter(func(p: Person) -> bool: return p.state == WAITING)
 	# A closed door's people are shared out again before its own signal says so.
 	for other: int in _batches:
-		if free.size() < n and other != door:
+		if free.size() < n and _boarding_since[other] < _clock:
 			var late: Array = _batches[other].filter(func(p: Person) -> bool: return p in _stops[i])
 			for p: Person in late:
 				_batches[other].erase(p)
@@ -207,16 +213,38 @@ func _on_boarding(i: int, door: int, n: int, duration_s: float) -> void:
 		_start(p)
 
 
+## The service announces nobody by name: it counts off whoever is due first.
+func _count_off() -> void:
+	if _exit_stop < 0:
+		return
+	var left: int = _service.alighting_at(_exit_stop)
+	while _to_go > left:
+		_to_go -= 1
+		var first: Person
+		for door: int in _exits:
+			for p: Person in _exits[door]:
+				if first == null or p.due < first.due:
+					first = p
+		if first != null:
+			_exits[first.door].erase(first)
+
+
 func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
+	if i == _exit_stop:
+		_count_off()
+	_exit_stop = i
+	_to_go = _service.alighting_at(i)
 	for p: Person in _exits.get(door, []).duplicate():
 		_sit_down_again(p)
 	_exits[door] = []
+	_alighting_since[door] = _clock
 	# Shared out anew, a door may get nobody and then no signal either: its people must not get off as well.
 	var others := 0
 	for other: int in _exits:
-		others += _exits[other].filter(func(p: Person) -> bool: return p.due > _clock + GRACE).size()
-	if others + n > _service.alighting_at(i):
-		for other: int in _exits:
+		others += _exits[other].size()
+	var too_many := others + n > _to_go
+	for other: int in _exits:
+		if too_many and _alighting_since[other] < _clock:
 			for p: Person in _exits[other].duplicate():
 				_sit_down_again(p)
 	var portal := _portal(door)
@@ -227,10 +255,10 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 	var people: Array = _seats.filter(func(s: Place) -> bool:
 		return s.who != null and (s.who.state == INSIDE or (s.who.state == TO_PLACE and s.who.leaves)))
 	for other: int in _exits:
-		if people.size() < n and other != door:
+		if people.size() < n and _alighting_since[other] < _clock:
 			for p: Person in _exits[other].duplicate():
 				_sit_down_again(p)
-				if p.seat != null and p.state != TO_EXIT:
+				if p.seat != null:
 					people.append(p.seat)
 	# Near the door, but not strictly: who sits close is not always who gets off.
 	var rank := {}
@@ -260,6 +288,8 @@ func _on_alighting(i: int, door: int, n: int, duration_s: float) -> void:
 func _on_exchange_done(i: int) -> void:
 	for door: int in _batches:
 		_release(_batches[door])
+	_count_off()
+	_exit_stop = -1
 	for door: int in _exits:
 		for p: Person in _exits[door].duplicate():
 			_sit_down_again(p)
@@ -289,6 +319,7 @@ func _process(delta: float) -> void:
 		_choose_stops()
 		_look_at_bus()
 	_portals.clear()
+	_count_off()
 	for p: Person in _movers.duplicate():
 		if held and p.state in [TO_DOOR, TO_EXIT]:
 			_halt(p)
@@ -338,7 +369,7 @@ func _walk_to_door(p: Person, delta: float) -> void:
 	var there: bool = target == portal.inside and p.at.distance_to(target) < 0.08
 	if not there:
 		_go(_outside, p, target, speed, delta, _yaw(-out))
-	elif not _waits(p) or left < -GRACE:  # not before the service has counted them
+	elif not _waits(p):  # not before the service has counted them, however long that takes
 		_enter(p, portal)
 
 
@@ -433,11 +464,12 @@ func _way_out(p: Person, portal: Dictionary) -> Array[Vector3]:
 
 func _walk_out(p: Person, delta: float) -> void:
 	var portal := _portal_now(p.door)
-	if portal.is_empty() or (p.due <= _clock and not portal.open):
-		_leave_unseen(p)
-		return
-	if not portal.open:
-		_sit_down_again(p)
+	var counted: bool = not p in _exits.get(p.door, [])
+	if portal.is_empty() or not portal.open:
+		if counted or portal.is_empty():
+			_leave_unseen(p)
+		else:
+			_sit_down_again(p)
 		return
 	var way: float = 0.0
 	var from: Vector3 = p.at
@@ -452,9 +484,12 @@ func _walk_out(p: Person, delta: float) -> void:
 	if p.hidden:
 		p.hidden = false
 		_inside.fade(p.id, 1.0)
+	var early := p.path.size() == 1 and not counted  # not before the service has counted them off
+	if early and p.at.distance_to(p.path[0]) < 0.08:
+		return
 	if p.seat != null and p.at == p.seat.at.origin:
 		p.at.y = p.path[0].y
-	if _go(_inside, p, p.path[0], clampf(way / maxf(left, 0.05), INSIDE_WALK * 0.6, HURRY), delta, p.yaw):
+	if _go(_inside, p, p.path[0], clampf(way / maxf(left, 0.05), INSIDE_WALK * 0.6, HURRY), delta, p.yaw) and not early:
 		p.path.remove_at(0)
 		if p.path.is_empty():
 			_step_out(p, portal)
@@ -495,11 +530,9 @@ func _leave_unseen(p: Person) -> void:
 		p.seat = null
 
 
-## Not off the bus after all: they go back to their place. Whoever the service has counted off goes on.
+## Not off the bus after all: they go back to their place.
 func _sit_down_again(p: Person) -> void:
 	_exits.get(p.door, []).erase(p)
-	if p.due <= _clock + GRACE:
-		return
 	if p.seat == null:
 		_leave_unseen(p)
 	elif p.at == p.seat.at.origin:  # had not got up yet

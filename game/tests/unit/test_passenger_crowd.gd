@@ -3,6 +3,7 @@ extends "res://tests/framework/test_case.gd"
 ## who is drawn where, in step with the announced times, and that nobody is left over.
 
 const Figures := preload("res://tests/framework/placeholder_figures.gd")
+const THREE_DOORS := [{"name": "front", "side": "right", "z": -4.0}, {"name": "middle", "side": "right", "z": -0.5}, {"name": "rear", "side": "right", "z": 3.0}]
 const DOORS := [{"name": "front", "side": "right", "z": -4.0}, {"name": "rear", "side": "right", "z": 3.0}]
 
 
@@ -17,6 +18,21 @@ class FakeService:
 	var flow: PassengerFlow  # of the real exchange, see _exchange
 	var next_stop := 0
 	var at_stop := 0
+	var clock := 0.0
+	var leaving := 0  # without a flow: who still wants to get off, counted off in the announced times
+	var _leave_at := {}  # door -> their times
+
+	func _init() -> void:
+		alighting.connect(func(_i: int, door: int, n: int, duration_s: float) -> void:
+			leaving += n - _leave_at.get(door, []).size()
+			_leave_at[door] = range(n).map(func(k: int) -> float: return clock + duration_s - (n - 1 - k) * duration_s / n))
+
+	func tick(delta: float) -> void:
+		clock += delta
+		for door: int in _leave_at:
+			while not _leave_at[door].is_empty() and clock >= _leave_at[door][0] - 1e-4:
+				_leave_at[door].pop_front()
+				leaving -= 1
 
 	func stop_count() -> int:
 		return counts.size()
@@ -28,7 +44,7 @@ class FakeService:
 		return counts[i]
 
 	func alighting_at(_i: int) -> int:
-		return flow.alighting(0) if flow else 1000
+		return flow.alighting(0) if flow else leaving
 
 	func waiting_area(i: int) -> Dictionary:
 		return areas.get(i, {})
@@ -44,17 +60,19 @@ class FakeWorld:
 
 
 class FakePackage:
+	var doors := DOORS
+
 	func get_doors() -> Array:
-		return DOORS
+		return doors
 
 
 class FakeBus:
 	extends Node3D
 	var package := FakePackage.new()
-	var open := {"front": true, "rear": true}
+	var open := {"front": true, "middle": true, "rear": true}
 
 	func door_portal(name: String) -> Dictionary:
-		for d: Dictionary in DOORS:
+		for d: Dictionary in package.doors:
 			if d.name == name:
 				return {"outside": global_transform * Vector3(2.27, 0.0, d.z), "inside": global_transform * Vector3(0.9, 0.37, d.z), "open": open[name]}
 		return {}
@@ -70,10 +88,11 @@ func before_each() -> void:
 	game().settings.service_realism = "normal"
 
 
-func _start(seats := 6, stands := 4) -> void:
+func _start(seats := 6, stands := 4, bus_doors := DOORS) -> void:
 	world = FakeWorld.new()
 	add_to_tree(world)
 	bus = FakeBus.new()
+	bus.package.doors = bus_doors
 	var model := Node3D.new()
 	model.position.y = 0.1
 	bus.add_child(model)
@@ -97,6 +116,8 @@ func _start(seats := 6, stands := 4) -> void:
 ## Runs the crowd for `s` seconds; `each` is called with the time after every step.
 func _run(s: float, each := Callable()) -> void:
 	for k in roundi(s / 0.05):
+		if world.ground_hold_s <= 0.0:
+			service.tick(0.05)
 		crowd._process(0.05)
 		if each.is_valid():
 			each.call((k + 1) * 0.05)
@@ -134,8 +155,8 @@ func _exchange(aboard: int) -> PassengerExchange:
 func _serve(x: PassengerExchange, s: float) -> void:
 	for k in roundi(s / 0.05):
 		var doors := {}
-		for d in DOORS.size():
-			if bus.open[DOORS[d].name]:
+		for d in bus.package.doors.size():
+			if bus.open[bus.package.doors[d].name]:
 				doors[d] = {"walk": 3.0, "boards": true}
 		x.update(0.05, doors)
 		crowd._process(0.05)
@@ -206,6 +227,8 @@ func test_one_after_the_other_through_the_door() -> void:
 	var entered := []
 	var last := [0]
 	_run(9.5, func(t: float) -> void:
+		if service.counts[0] > 4 and t >= 4.5 + 1.5 * (8 - service.counts[0]) - 1e-4:
+			service.board(0)
 		if crowd.inside_shown() > last[0]:
 			last[0] = crowd.inside_shown()
 			entered.append(t))
@@ -445,8 +468,12 @@ func test_the_crowd_stands_still_while_the_bus_is_held() -> void:
 	assert_eq(crowd.inside_shown(), 2, "nobody off")
 	assert_eq(crowd.waiting_shown(0), 8, "nobody on")
 	world.ground_hold_s = 0.0
-	_run(8.5)
+	_run(8.5, func(t: float) -> void:
+		if service.counts[0] > 4 and t >= 3.5 + 1.5 * (8 - service.counts[0]) - 1e-4:
+			service.board(0))
 	assert_eq(crowd.waiting_shown(0), 4, "as announced, later by the hold")
+	assert_eq(crowd._outside.count() + crowd.inside_shown(), 2 + 8, "nobody is lost")
+	assert_eq(crowd.inside_shown(), 4, "two off, four on")
 
 
 func test_the_aisle_rises_to_a_platform_only() -> void:
@@ -565,3 +592,70 @@ func test_another_door_opening_lets_nobody_else_off() -> void:
 		_serve(x, 20.0)
 		assert_eq(x.alighted, 1)
 		assert_eq(crowd.inside_shown(), 3, "front door %.1f s later: only one gets off" % gap)
+
+
+func test_a_door_opening_between_two_open_ones() -> void:
+	# Every door is shared out anew in one step; which door comes last must not matter.
+	for late: String in ["front", "middle", "rear"]:
+		for off: int in [1, 2, 4, 6]:
+			_start(8, 0, THREE_DOORS)
+			_seat([0, 1, 2, 3, 4, 5])
+			service.counts[0] = 0
+			service.waiting_changed.emit(0, 0)
+			var x := _exchange(off)
+			x._flow.total = 6
+			bus.open[late] = false
+			_serve(x, 0.6)
+			bus.open[late] = true
+			_serve(x, 20.0)
+			assert_eq(x.alighted, off)
+			assert_eq(crowd.inside_shown(), 6 - off, "%s door last, %d get off" % [late, off])
+		_start(8, 4, THREE_DOORS)
+		var boarding := _exchange(0)
+		bus.open[late] = false
+		_serve(boarding, 0.6)
+		bus.open[late] = true
+		_serve(boarding, 30.0)
+		assert_eq(boarding.boarded, 8)
+		assert_eq(crowd.inside_shown(), 8, "%s door last, 8 get on" % late)
+		assert_eq(crowd._outside.count(), 0)
+
+
+func test_more_getting_off_at_two_doors_than_are_drawn() -> void:
+	_start(2, 0)
+	_seat([0, 1])
+	service.counts[0] = 0
+	service.waiting_changed.emit(0, 0)
+	var x := _exchange(6)
+	_serve(x, 2.0)
+	assert_eq(crowd._exits[0].size() + crowd._exits[1].size(), 6 - x.alighted, "both doors keep their people")
+	_serve(x, 30.0)
+	assert_eq(crowd.inside_shown(), 0)
+
+
+func test_any_order_of_doors_ends_with_the_people_the_service_counts() -> void:
+	for run in 40:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = run
+		_start(14, 6, THREE_DOORS)
+		var aboard := rng.randi_range(0, 8)
+		_seat(range(aboard))
+		service.counts[0] = rng.randi_range(0, 8)
+		service.waiting_changed.emit(0, service.counts[0])
+		var x := _exchange(rng.randi_range(0, aboard))
+		x._flow.total = aboard
+		var story := []
+		for k in 8:
+			var door: String = THREE_DOORS[rng.randi() % 3].name
+			bus.open[door] = not bus.open[door]
+			story.append(door)
+			_serve(x, rng.randf_range(0.1, 2.5))
+		bus.open = {"front": true, "middle": true, "rear": true}
+		_serve(x, 30.0)
+		assert_true(x.finished, "run %d ends" % run)
+		assert_eq(crowd.inside_shown(), x._flow.total, "run %d inside, doors moved: %s" % [run, story])
+		assert_eq(crowd.waiting_shown(0), 0, "run %d: nobody waits any more" % run)
+		_run(15.0)
+		assert_eq(crowd._outside.count(), 0, "run %d: nobody is left outside" % run)
+		assert_eq(crowd.moving(), 0, "run %d: everybody has a place" % run)
+		world.queue_free()
