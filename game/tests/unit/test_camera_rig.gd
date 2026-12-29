@@ -258,3 +258,26 @@ func test_the_ray_ignores_the_bus_itself() -> void:
 	await tree.physics_frame
 	cam._process(0.0)
 	assert_vec_near(cam.global_position, Vector3(0, 6, 20), 1e-4, "not pulled onto the bus's own rear")
+
+
+func test_chase_camera_pulled_onto_the_bus_still_looks_ahead() -> void:
+	# Something right behind the focus (at the start of a drive: a pole, a wall, the ground of a
+	# steep street) pulls the camera all the way in, onto the point it looks at: look_at() must
+	# not be called with both at the same position ("Node origin and target are in the same
+	# position, look_at() failed"); the camera keeps the direction it looked in from the orbit.
+	var cam := _rig()
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(40, 40, 0.2)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = Vector3(0, 0, 0.3)  # closer to the focus than the camera's clearance
+	cam.get_parent().add_child(wall)
+	await tree.physics_frame
+	await tree.physics_frame
+	cam._process(0.0)
+	assert_vec_near(cam.global_position, Vector3(0, 2, 0), 1e-4, "pulled in onto the focus")
+	assert_vec_near(-cam.global_transform.basis.z, (Vector3(0, 2, 0) - Vector3(0, 6, 20)).normalized(), 1e-4,
+		"looks the way it did from behind the bus")
+	wall.queue_free()
