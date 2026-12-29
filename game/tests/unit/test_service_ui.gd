@@ -161,11 +161,11 @@ func test_leaving_a_run_shows_its_report_first() -> void:
 	screen.go_back()
 	assert_true(pause.stack.top_screen() == pause.pause_screen)
 	assert_false(service.finished, "back: the run goes on")
-	var runs := RunReport.load_runs().size()
+	DirAccess.remove_absolute(RunReport.PATH)  # other tests may have filled it to its limit
 	pause.leave("Beenden", go)
 	pause.stack.top_screen().primary_button.pressed.emit()
 	assert_eq([left[0], service.finished, service.report.complete], [1, true, false])
-	assert_eq(RunReport.load_runs().size(), runs + 1)
+	assert_eq(RunReport.load_runs().size(), 1)
 	assert_false(RunReport.load_runs()[-1].complete)
 	pause.leave("Hauptmenü", go)
 	assert_eq(left[0], 2, "the run is over: no second report")
