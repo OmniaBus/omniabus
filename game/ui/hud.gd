@@ -192,6 +192,8 @@ static func map_texts(st: Dictionary) -> Array[String]:
 			WorldData.size_text(maxi(0, int(st.total_bytes) - int(st.bytes)))]
 	if st.get("holding", false):  # TileWorld._ground_guard: no collision below the bus yet
 		warning = "Gelände wird geladen – der Bus wartet"
+	elif st.get("no_data", false):  # the guard put the bus back: nothing to drive on ahead
+		warning = "Hier gibt es keine Kartendaten – bitte umkehren"
 	elif st.get("inconsistent", false):
 		warning = "Routendaten voraus inkonsistent"
 	elif int(st.get("missing", 0)) > 0:

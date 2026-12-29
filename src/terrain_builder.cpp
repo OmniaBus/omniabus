@@ -49,6 +49,7 @@ void TerrainBuilder::_bind_methods() {
 			&TerrainBuilder::flat_normals);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("indexed_faces", "vertices", "indices"),
 			&TerrainBuilder::indexed_faces);
+	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("faces_aabb", "points"), &TerrainBuilder::faces_aabb);
 	ClassDB::bind_static_method("TerrainBuilder", D_METHOD("surface_cover", "cells", "types"),
 			&TerrainBuilder::surface_cover);
 }
@@ -112,6 +113,20 @@ PackedVector3Array TerrainBuilder::indexed_faces(const PackedVector3Array &verti
 	}
 	faces.resize(n);
 	return faces;
+}
+
+AABB TerrainBuilder::faces_aabb(const PackedVector3Array &points) {
+	const int64_t n = points.size();
+	if (n == 0) {
+		return AABB();
+	}
+	const Vector3 *p = points.ptr();
+	Vector3 lo = p[0], hi = p[0];
+	for (int64_t i = 1; i < n; ++i) {
+		lo = lo.min(p[i]);
+		hi = hi.max(p[i]);
+	}
+	return AABB(lo, hi - lo);
 }
 
 bool TerrainBuilder::parse_clip(const Variant &v, ot::ClipQuad &quad) {

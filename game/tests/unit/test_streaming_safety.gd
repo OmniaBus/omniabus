@@ -1,0 +1,128 @@
+extends "res://tests/framework/test_case.gd"
+## The collision queue and the safety net of streaming (tile_world.gd), on the synthetic fixture
+## tile (no CDN fixture needed): pieces nearest to the bus first, ground/roads/decks near the bus
+## at once whatever the budget, ground updates at any frame rate, and a bus without collision
+## below it is held, released over ground, and put back where there is none to come.
+
+const TILE_WORLD := preload("res://world/tile_world.gd")
+
+
+func before_each() -> void:
+	game().start_place = {}
+	set_env("OMNIABUS_TILE", fixture_tile_dir())
+
+
+func after_each() -> void:
+	game().start_place = {}
+
+
+func _world(rigid := false) -> Node3D:
+	var root := Node3D.new()
+	var bus: Node3D = RigidBody3D.new() if rigid else Node3D.new()
+	bus.name = "Bus"
+	if rigid:
+		var col := CollisionShape3D.new()
+		col.shape = BoxShape3D.new()
+		bus.add_child(col)
+	root.add_child(bus)
+	var world: Node3D = TILE_WORLD.new()
+	world.name = "World"
+	world.bus_path = NodePath("../Bus")
+	root.add_child(world)
+	add_to_tree(root)
+	return world
+
+
+func _tile(world: Node3D) -> Node3D:
+	return world.find_children("Tile_*", "Node3D", false, false)[0]
+
+
+## One square triangle piece of 10 m around x/z `at` (scene frame = tile frame here).
+func _job(world: Node3D, body: Node, at: Vector2, name: String, kind: int) -> Array:
+	var f := PackedVector3Array([Vector3(at.x - 5, 0, at.y - 5), Vector3(at.x + 5, 0, at.y - 5), Vector3(at.x, 0, at.y + 5)])
+	return [f, body, _tile(world), Transform3D.IDENTITY, Rect2(at.x - 5, at.y - 5, 10, 10), name, kind]
+
+
+func test_pieces_nearest_first_and_urgent_ones_whatever_the_budget() -> void:
+	var world := _world()
+	var bus := world.get_node("../Bus") as Node3D
+	bus.global_position = world.to_global(Vector3.ZERO)
+	var body := StaticBody3D.new()
+	_tile(world).add_child(body)
+	world._collision_jobs.clear()
+	world._ground_col_jobs.clear()
+	world._collision_jobs.append(_job(world, body, Vector2(300, 0), "far_road", TILE_WORLD.COL_ROAD))
+	world._collision_jobs.append(_job(world, body, Vector2(30, 0), "near_building", TILE_WORLD.COL_BUILDING))
+	world._collision_jobs.append(_job(world, body, Vector2(0, 50), "near_deck", TILE_WORLD.COL_STRUCTURE))
+	world._collision_jobs.append(_job(world, body, Vector2(120, 0), "mid_road", TILE_WORLD.COL_ROAD))
+	world._build_collision_budget(0)
+	assert_eq(body.get_children().map(func(n: Node) -> String: return n.name), ["near_deck"],
+		"no budget: only the deck within reach (a building is never urgent)")
+	assert_true((body.get_child(0) as CollisionShape3D).shape.backface_collision, "decks collide from both sides")
+	world._build_collision_budget(1000000)
+	assert_eq(body.get_children().map(func(n: Node) -> String: return n.name),
+		["near_deck", "near_building", "mid_road", "far_road"], "then nearest first")
+
+
+func test_ground_chunk_under_the_bus_is_urgent_by_its_extent() -> void:
+	# The chunk centre is 150 m away, but a 256 m chunk reaches under the bus.
+	var world := _world()
+	var bus := world.get_node("../Bus") as Node3D
+	bus.global_position = world.to_global(Vector3.ZERO)
+	var tile := _tile(world)
+	var key := Vector2i(0, 0)
+	var g := {"node": tile, "centres": {key: Vector2(150, 0)}, "chunk": 256.0, "gen": {}, "col": {}}
+	var far := {"node": tile, "centres": {key: Vector2(900, 0)}, "chunk": 256.0, "gen": {}, "col": {}}
+	world._ground_col_jobs.clear()
+	world._collision_jobs.clear()
+	var faces := PackedVector3Array([Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1)])
+	world._ground_col_jobs.append([far, key, 0, {"name": "groundcol_far", "position": Vector3.ZERO, "faces": faces}])
+	world._ground_col_jobs.append([g, key, 0, {"name": "groundcol_under", "position": Vector3.ZERO, "faces": faces}])
+	world._build_collision_budget(0)
+	assert_eq(world._ground_col_jobs.size(), 1, "the chunk under the bus is built at once")
+	assert_true(g.col.has(key), "with its collision")
+	assert_false(far.col.has(key), "the far one waits for the budget")
+
+
+func test_ground_updates_at_any_frame_rate() -> void:
+	# 120 Hz physics at 24 fps = 5 steps per frame: the first step of every frame has the same
+	# tick % 5; the update must still come every few frames.
+	var world := _world()
+	world.set_physics_process(false)
+	var before: int = world.ground_updates
+	for frame in 10:
+		for step in 5:
+			world._physics_process(1.0 / 120.0)
+		await tree.process_frame
+	assert_true(world.ground_updates - before >= 9, "an update per 5 steps (%d)" % (world.ground_updates - before))
+
+
+func test_bus_without_ground_is_held_released_and_put_back() -> void:
+	var world := _world(true)
+	world.ground_guard = true
+	var bus := world.get_node("../Bus") as RigidBody3D
+	var on_ground := world.to_global(Vector3(10, 40, 10))
+	bus.global_position = on_ground
+	for i in 3:
+		await tree.physics_frame
+	assert_false(bus.freeze, "ground below: drives")
+	# Off the map, moving: held at once with its velocity kept.
+	bus.global_position = world.to_global(Vector3(50000, 40, 0))
+	bus.linear_velocity = Vector3(8, 0, 0)
+	await tree.physics_frame
+	await tree.physics_frame
+	assert_true(world.ground_hold_s > 0.0 and bus.freeze, "held")
+	assert_true(world.stream_status().get("holding", false) or not world.streaming, "reported")
+	# Nothing will come there (a tile that cannot be had, TileWorld.missing): after HOLD_BACK_S
+	# back to the last place with ground.
+	var here: Vector2i = world.scene_tile(world.to_local(bus.global_position))
+	if here != Vector2i(-1, -1):
+		world.missing = [NeededSet.id(here)]
+	world.ground_hold_s = TILE_WORLD.HOLD_BACK_S + 0.1
+	await tree.physics_frame
+	await tree.physics_frame
+	assert_false(bus.freeze, "released")
+	assert_eq(world.ground_hold_s, 0.0)
+	assert_true(world.no_data_back, "the HUD says there is no map data here")
+	assert_true(bus.global_position.distance_to(on_ground) < 2.0, "back on the ground it came from: %s" % bus.global_position)
+	assert_true(bus.linear_velocity.length() < 1.0, "standing")

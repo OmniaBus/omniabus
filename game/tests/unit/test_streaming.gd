@@ -144,6 +144,8 @@ func test_map_texts() -> void:
 	assert_eq(HUD.map_texts({"inconsistent": true})[1], "Routendaten voraus inkonsistent")
 	assert_eq(HUD.map_texts({"holding": true, "missing": 1, "missing_m": 0.0})[1], "Gelände wird geladen – der Bus wartet",
 		"a held bus says why it waits")
+	assert_eq(HUD.map_texts({"no_data": true, "missing": 1, "missing_m": 0.0})[1], "Hier gibt es keine Kartendaten – bitte umkehren",
+		"put back at the edge of the map data")
 
 
 func test_bus_is_held_where_its_ground_is_missing() -> void:

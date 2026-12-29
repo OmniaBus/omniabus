@@ -49,10 +49,12 @@ var _mask_running := false
 var _masks_done := false  # ground_masks_done sent since the last mask started
 const MASK_REACH := 300.0  # m: tiles this close to the bus get a mask (verges fade out by ~260 m)
 var _collision_tiles: Array = []  # [rect in this node's x/z, mesh root, tile node] without road/building collision yet
-var _collision_jobs: Array = []  # [faces, body, tile node, transform in the tile, scene x/z, name, kind] waiting for their shape
+var _collision_jobs: Array = []  # [faces, body, tile node, transform in the tile, scene x/z Rect2, name, kind] waiting for their shape
 enum {COL_BUILDING, COL_ROAD, COL_STRUCTURE}  # kinds of _collision_jobs: roads and decks are urgent near the bus
 var _collision_tick := 0
 var _collision_frame := -1  # process frame of the last streaming collision/ground step (once per frame)
+var _ground_due := false  # a ground update is due (every 5 physics steps), run in the next frame's first step
+var ground_updates := 0  # count of _ground_update() calls from the physics step (tests)
 var _lamp_view: Array = []  # [[records, lamp_cells(records)], …] per tile with lamps (scene frame); replaced, never changed in place, so workers can keep a reference
 const LAMP_CELL := 200.0  # m, grid for finding the lamps near a tile
 const LAMP_REACH := 40.0  # m around a tile whose lamps light its ground (mesher reach 30 m)
@@ -1296,8 +1298,7 @@ func _ground_update(sync := false) -> void:
 					var keys: Array[Vector2i] = []
 					keys.assign(urgent[id])
 					_ground_take(_ground_job(id, _ground[id].builder, keys))
-				while not _ground_col_jobs.is_empty():
-					_ground_collision_job()
+				_build_collision_budget(0)  # only the urgent pieces (near the bus); the rest within the budget
 				continue
 		wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		var id: String = wanted[0][1]
@@ -1599,18 +1600,26 @@ func _physics_process(_delta: float) -> void:
 	# After a slow frame several physics steps run in a row: the streaming work below runs in the
 	# first of them only, so the frame does not grow with each catch-up step.
 	_ground_guard()
+	if _collision_tick % 5 == 0:
+		_ground_due = true  # noted before the gate: at 24 fps every first step of a frame has the same tick % 5
 	var frame := Engine.get_process_frames()
 	if frame == _collision_frame:
 		return
 	_collision_frame = frame
-	if _collision_tick % 5 == 0 and not loading:
+	if _ground_due and not loading:
+		_ground_due = false
 		_ground_update()
+		ground_updates += 1
 		t = _hitch("ground update", t)
 	_build_collision_budget(COLLISION_BUDGET_USEC)
 
 
 ## Seconds the bus has been held because nothing collides below it (0 = not held).
 var ground_hold_s := 0.0
+var ground_guard := false  ## _ground_guard on (a store start; tests set it)
+var no_data_back := false  ## the guard put the bus back: no map data ahead (HUD, until the next tile change)
+var _last_ground_xf: Variant = null  # the bus's last pose with ground below it
+const HOLD_BACK_S := 2.0  # s held over a tile that cannot be had before the bus is put back
 var _hold_velocity := [Vector3.ZERO, Vector3.ZERO]  # linear, angular velocity when the hold began
 const GUARD_RAY_UP := 1.5  # m above the bus origin the guard ray starts (inside the bus: excluded)
 const GUARD_RAY_DOWN := 300.0  # m below it: an airborne bus still finds ground
@@ -1622,7 +1631,7 @@ const GUARD_RAY_DOWN := 300.0  # m below it: an airborne bus still finds ground
 ## through the world; stream_status().holding tells the HUD. Only a store start, only a rigid
 ## bus that nobody else froze.
 func _ground_guard() -> void:
-	if not streaming or loading:
+	if not ground_guard or loading:
 		return
 	var bus := get_node_or_null(bus_path) as RigidBody3D if not bus_path.is_empty() else null
 	if bus == null or not bus.is_inside_tree() or (bus.freeze and ground_hold_s <= 0.0):
@@ -1631,6 +1640,17 @@ func _ground_guard() -> void:
 	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * (GUARD_RAY_UP + GUARD_RAY_DOWN))
 	q.exclude = [bus.get_rid()]
 	var ground := not bus.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+	if ground and ground_hold_s <= 0.0:
+		_last_ground_xf = bus.global_transform
+		return
+	if not ground and ground_hold_s > HOLD_BACK_S and _last_ground_xf != null and _bus_tile_missing(bus):
+		# Nothing will come here (edge of the built map, offline, a failed download): back to where
+		# there was ground, standing, so the driver can turn away.
+		push_warning("streaming: no map data where the bus is, put back to its last place with ground")
+		bus.global_transform = _last_ground_xf
+		_hold_velocity = [Vector3.ZERO, Vector3.ZERO]
+		no_data_back = true
+		ground = true
 	if not ground and ground_hold_s <= 0.0:
 		_hold_velocity = [bus.linear_velocity, bus.angular_velocity]
 		bus.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
@@ -1642,11 +1662,19 @@ func _ground_guard() -> void:
 		ground_hold_s += get_physics_process_delta_time()
 	elif ground_hold_s > 0.0:
 		print("streaming: ground below the bus again after %.1f s, released" % ground_hold_s)
+		_last_ground_xf = bus.global_transform
 		ground_hold_s = 0.0
 		bus.freeze = false
 		bus.linear_velocity = _hold_velocity[0]
 		bus.angular_velocity = _hold_velocity[1]
 		stream_changed.emit()
+
+
+## Whether the tile under the bus is one that cannot be had now (TileWorld.missing) or has no
+## frame to speak of (no tile origin).
+func _bus_tile_missing(bus: Node3D) -> bool:
+	var t := scene_tile(to_local(bus.global_position))
+	return t == Vector2i(-1, -1) or NeededSet.id(t) in missing
 
 
 ## Builds queued collision pieces within `budget_usec`: ground first (nearest to the bus first,
@@ -1663,10 +1691,9 @@ func _build_collision_budget(budget_usec: int) -> void:
 		_ground_collision_job(i)
 		t = _hitch("ground collision job", t)
 	while not _collision_jobs.is_empty():
-		var i := _nearest_collision_job()
-		var job: Array = _collision_jobs[i]
-		var urgent: bool = job[6] != COL_BUILDING and _collision_job_d <= COLLISION_URGENT_REACH
-		if not urgent and Time.get_ticks_usec() - t0 >= budget_usec:
+		var over := Time.get_ticks_usec() - t0 >= budget_usec
+		var i := _nearest_collision_job(over)  # over the budget: only drivable pieces can be urgent
+		if i < 0 or over and _collision_job_d > COLLISION_URGENT_REACH:
 			break
 		_build_collision_job(i)
 		t = _hitch("road/building collision job", t)
@@ -1683,8 +1710,12 @@ func _nearest_ground_job() -> int:
 	var best := 0
 	for i in _ground_col_jobs.size():
 		var job: Array = _ground_col_jobs[i]
-		var c: Variant = (job[0] as Dictionary).centres.get(job[1])
-		var d: float = (c as Vector2).distance_to(at) if at != null and c != null else INF
+		var g: Dictionary = job[0]
+		var c: Variant = g.centres.get(job[1])
+		# To the chunk's extent (half diagonal, as ground_need), not its centre: a 256 m chunk under
+		# the bus is far more than COLLISION_URGENT_REACH from its centre.
+		var d: float = maxf(0.0, (c as Vector2).distance_to(at) - float(g.chunk) * 0.7072) \
+			if at != null and c != null else INF
 		_ground_jobs_d[i] = d
 		if d < _ground_jobs_d[best]:
 			best = i
@@ -1695,16 +1726,20 @@ var _collision_job_d := INF  # distance of the piece _nearest_collision_job retu
 
 
 ## Index of the queued road/building/structure collision piece nearest to the bus (0 without a
-## bus); its distance in _collision_job_d.
-func _nearest_collision_job() -> int:
+## bus; `drivable`: roads and structures only, -1 if there is none); its distance in
+## _collision_job_d.
+func _nearest_collision_job(drivable := false) -> int:
 	var at: Variant = _bus_xz()
 	_collision_job_d = INF
 	if at == null:
-		return 0
-	var best := 0
+		return -1 if drivable else 0
+	var best := -1
 	var best_d := INF
 	for i in _collision_jobs.size():
-		var d: float = (_collision_jobs[i][4] as Vector2).distance_squared_to(at)
+		if drivable and _collision_jobs[i][6] == COL_BUILDING:
+			continue
+		var r: Rect2 = _collision_jobs[i][4]
+		var d: float = ((at as Vector2).clamp(r.position, r.end) - at).length_squared()
 		if d < best_d:
 			best_d = d
 			best = i
@@ -1774,14 +1809,13 @@ func _queue_mesh_collision(mi: MeshInstance3D, body: Node, node: Node3D, kind: i
 
 
 ## Queues `faces` (frame `xf` within tile `node`) as collision below `body`, in pieces of
-## COLLISION_PIECE_TRIS; each piece is placed at its first vertex for "nearest first" (pieces
-## are small and contiguous).
+## COLLISION_PIECE_TRIS; "nearest first" and the urgent reach use each piece's x/z bounds.
 func _queue_faces(faces: PackedVector3Array, body: Node, node: Node3D, xf: Transform3D, col_name: String, kind: int) -> void:
 	var pieces := split_faces(faces, COLLISION_PIECE_TRIS)
 	var to_scene := transform.affine_inverse() * node.global_transform * xf
 	for k in pieces.size():
-		var at := to_scene * pieces[k][0]
-		_collision_jobs.append([pieces[k], body, node, xf, Vector2(at.x, at.z),
+		var box := to_scene * TerrainBuilder.faces_aabb(pieces[k])
+		_collision_jobs.append([pieces[k], body, node, xf, Rect2(box.position.x, box.position.z, box.size.x, box.size.z),
 			col_name if k == 0 else "%s_%d" % [col_name, k], kind])
 
 
@@ -2509,6 +2543,7 @@ func scene_set() -> Array:
 
 func _start_streaming() -> void:
 	streaming = true
+	ground_guard = true
 	var d: TileDownloader = get_node("/root/WorldSync").downloader()
 	d.tile_ready.connect(_on_tile_ready)
 	d.tile_failed.connect(_on_tile_failed)
@@ -2534,7 +2569,8 @@ func _process(delta: float) -> void:
 		_free_some(FREE_BUDGET_USEC)
 		t = _hitch("free unloaded", t)
 	_stream_t += delta
-	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0):
+	if _stream_t >= STREAM_INTERVAL or (_unload_pending and _building.is_empty() and _ground_task < 0
+			and _view_task < 0 and _view_wanted == 0):
 		_stream_check(maxf(_stream_t, 0.001))
 		_stream_t = 0.0
 		_hitch("stream check", t)  # t = the end of the build step
@@ -2585,6 +2621,9 @@ func _stream_check(dt: float) -> void:
 		if _unload_pending:
 			_unload_far()
 		return
+	if bus_tile != _bus_tile and no_data_back:
+		no_data_back = false
+		stream_changed.emit()
 	if bus_tile != _bus_tile:
 		_route_index = NeededSet.advance_route_index(store_start.corridor, _route_index, bus_tile)
 	_bus_tile = bus_tile
@@ -2689,7 +2728,8 @@ func _stream_build_step() -> void:
 		_view_task = WorkerThreadPool.add_task(func() -> void:
 			_view_result = _compute_view(joined, route.duplicate(true)), false, "tile world view")
 		return
-	if _building.is_empty() and not _build_queue.is_empty() and _task < 0:
+	# A ground job on the worker reads the region (meta, parts), which add_tiles changes: wait.
+	if _building.is_empty() and not _build_queue.is_empty() and _task < 0 and _ground_task < 0:
 		var id: String = _build_queue.pop_front()
 		if not id in _needed.load:
 			return
@@ -2907,7 +2947,7 @@ func stream_busy() -> bool:
 ## missing_m: distance from the bus to the nearest missing tile (m, INF if none), inconsistent}.
 func stream_status() -> Dictionary:
 	var out := {"downloading": false, "tiles": 0, "bytes": 0, "total_bytes": 0, "missing": missing.size(), "missing_m": INF,
-		"inconsistent": route_inconsistent(), "holding": ground_hold_s > 0.0}
+		"inconsistent": route_inconsistent(), "holding": ground_hold_s > 0.0, "no_data": no_data_back}
 	if not streaming:
 		return out
 	var p: Dictionary = get_node("/root/WorldSync").downloader().progress()

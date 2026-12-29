@@ -141,14 +141,18 @@ func _read_strip() -> void:
 	var format := _image_format(rd, tex)
 	if format >= 0:
 		_strip_format = format
-		rd.texture_get_data_async(tex, 0, _relay(weakref(self)))
-		return
+		if rd.texture_get_data_async(tex, 0, _relay(weakref(self))) == OK:
+			return
+		# Refused: the callback would never come (no more masks this session). Read back now.
 	# No RenderingDevice (Compatibility) or an unexpected format: read back synchronously.
 	var img := get_texture().get_image()
 	if img == null or img.is_empty():
 		_fail()
 		return
-	_strip_format = img.get_format()
+	if _strips.is_empty():
+		_strip_format = img.get_format()
+	elif img.get_format() != _strip_format:
+		img.convert(_strip_format)  # every strip in the same format (_assemble)
 	_strip_read(img.get_data())
 
 
