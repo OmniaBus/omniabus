@@ -1,5 +1,6 @@
 # Renders the road mask (world/ground_mask.gd) for a few synthetic road/sidewalk planes and
-# checks orientation, world offset, strips and linear coverage; then loads the fixture tile
+# checks orientation, world offset, strips and linear coverage; compares the asynchronous
+# read-back with the synchronous one on a pattern that differs in every strip; then loads the fixture tile
 # (tests/fixtures/tiles/mini) through tile_world.gd under an offset parent and checks the wiring.
 # Needs a renderer (display :0); on the headless display server it is skipped (the game builds
 # no mask there either).
@@ -10,6 +11,21 @@ const ORIGIN := Vector3(1000.0, 0.0, -500.0)  # parent offset: the mask works in
 var _rect := Rect2(ORIGIN.x - 20.0, ORIGIN.z - 100.0, 40.0, 1200.0)  # > 2 strips of 512 rows
 var _mat := ShaderMaterial.new()
 var _failed := false
+
+
+## Reads back synchronously, as the renderers without a RenderingDevice do.
+class SyncMask extends "res://world/ground_mask.gd":
+	func _read_async() -> bool:
+		return false
+
+
+## Counts the strips read back synchronously (there must be none on this renderer).
+class AsyncMask extends "res://world/ground_mask.gd":
+	var sync_reads := 0
+
+	func _read_sync() -> void:
+		sync_reads += 1
+		super()
 
 
 func _initialize() -> void:
@@ -82,6 +98,35 @@ func _check(tex: ImageTexture) -> void:
 	var r: Vector4 = _mat.get_shader_parameter("road_mask_rect")
 	_expect("material rect x", r.x, _rect.position.x, _rect.position.x)
 	_expect("material rect z", r.y, _rect.position.y, _rect.position.y)
+	_compare_read_backs()
+
+
+## The asynchronous read-back gives the same mask as the synchronous one: four strips (the last
+## one cut short), a road in each at another place and width, a sidewalk across a strip edge.
+func _compare_read_backs() -> void:
+	var rect := Rect2(ORIGIN.x - 40.0, ORIGIN.z, 80.0, 3.0 * 512.0 + 200.0)
+	var parent := Node3D.new()
+	parent.position = ORIGIN
+	root.add_child(parent)
+	for i in 4:
+		_plane(parent, "roads_%d" % i, Vector3(-25.0 + i * 11.0, 0.0, i * 512.0 + 30.0 + i * 25.0),
+			Vector2(4.0 + i * 3.0, 40.0 + i * 10.0))
+	_plane(parent, "sidewalks_0", Vector3(30.0, 0.0, 1020.0), Vector2(3.0, 60.0))
+	var images: Array[Image] = []
+	for mask: Node in [SyncMask.new(parent, rect, []), AsyncMask.new(parent, rect, [])]:
+		root.add_child(mask)
+		var tex: ImageTexture = await mask.finished
+		if tex == null:
+			print("  [FAIL] read-back comparison: no texture")
+			_finish(true)
+			return
+		images.append(tex.get_image())
+		if mask is AsyncMask:
+			_expect("strips read back synchronously", mask.sync_reads, 0, 0)
+	for i in 4:  # both could be wrong in the same way
+		_expect("strip %d road r" % i, images[1].get_pixel(15 + i * 11, i * 512 + 30 + i * 25).r, 0.95, 1.0)
+	var same := images[0].get_size() == images[1].get_size() and images[0].get_data() == images[1].get_data()
+	_expect("asynchronous = synchronous mask", 1.0 if same else 0.0, 1.0, 1.0)
 	_load_tile()
 
 
