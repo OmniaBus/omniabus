@@ -16,7 +16,10 @@ const MAX_MANIFEST := 64 * 1024
 const MAX_NAME_BYTES := 256
 ## File types the game loads (tools/package_archive.py; the index policy follows it).
 const ALLOWED_SUFFIXES: Array[String] = [".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp",
-		".md", ".txt"]
+		".wav", ".md", ".txt"]
+## Sound formats people may try: refused with a hint. Only WAV is read, by our own reader (ADR 0013).
+const FOREIGN_SOUNDS: Array[String] = ["ogg", "oga", "opus", "mp3", "flac", "aif", "aiff", "m4a", "aac", "wma"]
+const ONLY_WAV := "file type not allowed: sounds must be WAV, export as WAV"
 ## Text files without extension (licence, readme, …), as tools/package_archive.py.
 const TEXT_NAME := "^(?i)(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?$"
 ## Licence texts in a top-level LICENSES/ directory (ADR 0015: LICENSES/CC0-1.0, LICENSES/MIT.txt).
@@ -157,7 +160,7 @@ static func inspect(path: String) -> Dictionary:
 			out.error = "%s: compression ratio above %d (zip bomb?)" % [name, MAX_RATIO]
 			return out
 		if not allowed_file(name):
-			out.error = "%s: file type not allowed in packages" % name
+			out.error = "%s: %s" % [name, ONLY_WAV if is_foreign_sound(name) else "file type not allowed in packages"]
 			return out
 		total += usize
 		out.files.append({ "name": name, "size": usize, "csize": csize, "method": method,
@@ -260,6 +263,10 @@ static func path_problem(name: String) -> String:
 		if _reserved_re.search(part.get_slice(".", 0).strip_edges(false, true).to_upper()) != null:
 			return "reserved Windows file name"
 	return ""
+
+
+static func is_foreign_sound(name: String) -> bool:
+	return name.get_extension().to_lower() in FOREIGN_SOUNDS
 
 
 static func allowed_file(name: String) -> bool:

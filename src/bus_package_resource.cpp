@@ -351,6 +351,23 @@ Dictionary BusPackage::get_sound_config() const {
 	d["fan"] = x.fan;
 	d["whine"] = x.whine;
 	d["cab_damping"] = x.cab_damping;
+	d["compressor"] = x.compressor;
+	Array loops;
+	for (const omnia::package::SoundLoop &l : x.loops) {
+		Dictionary e;
+		e["file"] = str(l.file);
+		e["rpm"] = l.rpm;
+		e["load"] = l.load;
+		e["view"] = str(l.view);
+		e["volume"] = l.volume;
+		loops.push_back(e);
+	}
+	d["loops"] = loops;
+	Dictionary files;
+	for (const auto &[name, file] : x.files) {
+		files[str(name)] = str(file);
+	}
+	d["files"] = files;
 	d["tyres"] = x.tyres;
 	d["wind"] = x.wind;
 	d["air_volume"] = x.air_volume;
@@ -376,6 +393,7 @@ Array BusPackage::get_sounds() const {
 		d["name"] = str(x.name);
 		d["kind"] = str(x.kind);
 		d["node"] = str(x.node);
+		d["file"] = str(x.file);
 		out.push_back(d);
 	}
 	return out;

@@ -12,3 +12,4 @@ void run_structures_tests();
 void run_rail_tests();
 void run_ground_tests();
 void run_audio_tests();
+void run_recording_tests();

@@ -2,14 +2,16 @@ class_name AudioMix
 ## The game's audio buses and their volumes. Master carries the setting `master_volume`; below it
 ## Engine (engine + drivetrain), Surroundings (tyres, wind, air, doors, reversing beeper, weather) and Signals
 ## (buzzers, chimes, relay clicks) carry `engine_volume`, `surroundings_volume` and
-## `signals_volume`. Engine and Surroundings end in a low-pass filter that muffles the outside
+## `signals_volume`; EngineCab carries engine recordings taken in the cab (no filter: the cab is
+## already in them). Engine and Surroundings end in a low-pass filter that muffles the outside
 ## world while the listener sits in the closed bus (`set_cab`).
 
 const ENGINE := &"Engine"
+const ENGINE_CAB := &"EngineCab"
 const SURROUNDINGS := &"Surroundings"
 const SIGNALS := &"Signals"
 ## Bus -> volume setting.
-const SETTINGS := {&"Master": "master_volume", ENGINE: "engine_volume", SURROUNDINGS: "surroundings_volume",
+const SETTINGS := {&"Master": "master_volume", ENGINE: "engine_volume", ENGINE_CAB: "engine_volume", SURROUNDINGS: "surroundings_volume",
 	SIGNALS: "signals_volume"}
 const MUFFLED := [ENGINE, SURROUNDINGS]
 const OPEN_CUTOFF := 20000.0  # Hz: filter bypassed outside the bus
@@ -24,7 +26,7 @@ static var _base_db := {}  # bus -> volume from the settings (dB)
 
 ## Creates the buses once (idempotent; the project has no bus layout file).
 static func ensure() -> void:
-	for bus_name in [ENGINE, SURROUNDINGS, SIGNALS]:
+	for bus_name in [ENGINE, ENGINE_CAB, SURROUNDINGS, SIGNALS]:
 		if AudioServer.get_bus_index(bus_name) >= 0:
 			continue
 		AudioServer.add_bus()

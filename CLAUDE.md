@@ -65,7 +65,7 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   closed by the game, 10 s of full throttle override it. Test `test_bus_service.gd`.
   Kneeling: `src/sim/kneeling.h` (spring free length per wheel); warning sounds synthesized in
   `bus/warning_sounds.gd`; driver camera eye = model node `DriverEye`.
-- Sound (all synthesized, no recordings; format 0.3 `[sound]` places/weights/shapes it): `src/audio/` (pure C++:
+- Sound (all synthesized unless a package brings recordings; format 0.3 `[sound]` places/weights/shapes it): `src/audio/` (pure C++:
   `dsp.h`; `engine_voice.*` = `EngineVoice`, derived from Peter Buchegger's diesel_synth (CREDITS.md): hum of engine
   orders in soft noise, silencer, turbo with lag, compressor, gearbox/final-drive whine, converter churn, rpm glide over
   the lock-up step; all tuning in `EngineCharacter`, picked by ear by the maintainer: do not retune without a listening
@@ -81,6 +81,12 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `tools/sound_drive.sh <dir> [chase driver roadside]` renders a scripted drive (stems offline + Movie Maker mixes on
   `:0`) and `tools/sound_report.py` measures peaks/clipping/clicks/LUFS/spectrogram vs rpm. Retarder, horn,
   indicator control and engine start/stop do not exist in the game yet (no sounds for them).
+  Own recordings of a package (`sounds/`, `[[sound.engine.loops]]`, `[sound.files]`, `[[sounds]] file`): `src/audio/sample_file.*`
+  (untrusted WAV, own bounded reader, limits before decoding, loop seam; no other format: never hand package audio to a Godot decoder), `loop_voice.*` (rpm/load crossfade, pitch, octave copies),
+  `VehicleSoundStream.decode_sound` + voice `loops`,
+  `bus/package_sounds.gd` (`PackageSounds`: broken file = synthesized sound + warning; `--check-package` = error; rpm gaps). Cab
+  recordings play on audio bus `EngineCab` (no filter). Limits also in `tools/validate_bus_package.py`. Tests
+  `tests/sim/test_recordings.cpp`, `test_bus_sound.gd`.
 - Mouse look (bus cameras + fly mode): `core/mouse_look.gd` (`MouseLook`) — right button held looks, a click latches it
   (touchpads drop a held button while typing); only a click, pause or leaving the scene end it, never keys.
   `bus/camera_rig.gd`: chase orbit (`look_yaw`/`look_pitch`, wheel `zoom`), cab head turn; middle button recentres (C starts the other view centred); a ray pulls the chase camera in front of
