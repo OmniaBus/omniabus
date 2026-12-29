@@ -228,6 +228,40 @@ func test_the_end_of_a_run_saves_it_and_leaving_at_once_still_shows_it() -> void
 	service.free()
 
 
+func _press(action: String) -> void:
+	for down in [true, false]:
+		var e := InputEventAction.new()
+		e.action = action
+		e.pressed = down
+		tree.root.push_input(e)
+	await tree.process_frame
+
+
+## The summary opens by itself while the driver still works the bus: Space is the parking brake there.
+func test_a_drive_key_does_not_leave_the_summary() -> void:
+	var pause: CanvasLayer = add_to_tree(PAUSE.new())
+	pause._finished = _report()
+	var left := [0]
+	pause.open()
+	pause._show_summary("Hauptmenü", func() -> void: left[0] += 1)
+	await tree.process_frame
+	await tree.process_frame
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_SPACE
+		e.physical_keycode = KEY_SPACE
+		e.pressed = down
+		tree.root.push_input(e)
+	await _press("ui_accept")
+	assert_eq(left[0], 0)
+	assert_eq(pause.stack.top_screen().title, "Fahrt beendet", "still there")
+	for k in 6:  # past the last row the focus goes on to the button (keyboard and gamepad)
+		await _press("ui_down")
+	assert_true(tree.root.gui_get_focus_owner() == pause.stack.top_screen().primary_button)
+	await _press("ui_accept")
+	assert_eq(left[0], 1)
+
+
 func test_doors_closed_too_soon_ask_for_the_doors() -> void:
 	var service := _service()
 	service.timetable = Timetable.new(PackedInt32Array(), 4, 0.0)

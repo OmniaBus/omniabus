@@ -206,6 +206,9 @@ func _physics_process(_delta: float) -> bool:
 	if not _serve_error.is_empty():
 		_finish(false, _serve_error)
 		return false
+	if _t > TIMEOUT:  # before _serve: an exchange that never ends holds the bus there
+		_finish(false, "aborted: not at the end after %.0f s, at %.0f m, at stop %d" % [_t, _cum[_idx], _service.at_stop if _service else -1])
+		return false
 	if _service and _serve(speed):
 		return false
 	var remaining := _cum[_cum.size() - 1] - _cum[_idx]
@@ -217,7 +220,7 @@ func _physics_process(_delta: float) -> bool:
 			_finish(_route_end == "end", "reached the end of the line" if _route_end == "end"
 				else "route data inconsistent ahead")
 		return false
-	if _t > TIMEOUT or best_d > 25.0 or _min_up < 0.7 or pos.y < -100.0:
+	if best_d > 25.0 or _min_up < 0.7 or pos.y < -100.0:
 		_finish(false, "aborted: err %.1f m, up %.2f, y %.1f, t %.0f s" % [best_d, _min_up, pos.y, _t])
 		return false
 

@@ -59,8 +59,10 @@ func _build() -> void:
 	set_primary(action_text, action)
 
 
+## After the last stop the screen opens by itself, maybe under a drive key (Space = parking brake =
+## ui_accept): the focus is on the table then, where it does nothing.
 func default_focus() -> Control:
-	return primary_button
+	return table if drive_on.is_valid() else primary_button
 
 
 func go_back() -> void:
