@@ -795,6 +795,21 @@ func test_people_get_in_where_the_line_starts() -> void:
 				assert_eq([events, service.next_stop], [[["served", 0]], 1], what)
 
 
+func test_the_start_faces_along_the_route_wherever_the_front_door_is() -> void:
+	for turn in [0.0, 90.0, -90.0]:
+		for door_z in [-5.2, -2.0, -0.5, -0.05, 0.0, 0.05, 0.5, 2.5, 4.0]:  # behind the vehicle's origin: a bus with a centre door only
+			var pts := _arc(turn, 30.0, 100.0)
+			var route := {"points": pts, "lane_offsets": pts.map(func(_p: Array) -> float: return LANE)}
+			var pose := StoreStart.pose_at_stop(route, Vector3(0.0, 0.0, -100.0), door_z)
+			var what := "%d°, door at %.2f m" % [turn, door_z]
+			var forward := Vector3.FORWARD.rotated(Vector3.UP, pose.heading)
+			assert_true(forward.dot(Vector3.FORWARD) > 0.9, what + ": looks along the route")
+			var track := RouteTrack.new()
+			track.set_route(route)
+			var q := track.project(pose.position - forward * door_z)
+			assert_near(q.lateral, 0.0, 0.05, what + ": the door is in the lane")
+
+
 func test_a_start_beside_the_zone_still_serves_the_first_stop() -> void:
 	for off: Vector2 in [Vector2(2.5, 0.0), Vector2(-2.5, 0.0), Vector2(0.0, 14.0), Vector2(0.0, -8.0), Vector2(2.0, 9.0)]:
 		_start_on(_arc(0.0, 30.0, 100.0), 1)

@@ -156,7 +156,7 @@ static func pose_at_stop(route: Dictionary, stop_position: Vector3, door_z := -5
 	# In a bend the door, not the middle of the bus, belongs into the lane: the stop's zone is measured there.
 	var origin: Vector3 = track.at(origin_m).position
 	var door: Vector3 = track.at(origin_m - door_z).position
-	var fwd := Vector3(door.x - origin.x, 0.0, door.z - origin.z)
+	var fwd := Vector3(door.x - origin.x, 0.0, door.z - origin.z) * -signf(door_z)  # a door behind the origin: from it to the origin
 	if fwd.length() < 0.1:
 		fwd = track.at(origin_m).forward
 	fwd = fwd.normalized()
