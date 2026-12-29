@@ -360,8 +360,10 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   nodes per frame (`_free_queue`). On the headless dummy renderer a streaming prepare runs inline (resources from two
   threads break it). MultiMeshes: fill them with `MultiMeshBuffer.fill` (one buffer; `set_instance_*` and setting `mesh`
   on a filled MultiMesh read the buffer back from the GPU = a full stall each), change custom data via
-  `MultiMeshBuffer.set_custom` + `flush()`. Ground masks read back asynchronously (`texture_get_data_async`) and assemble
-  on a worker; the structures' cover map is rasterized on a worker and redrawn on joins/leaves only if they touch it.
+  `MultiMeshBuffer.set_custom` + `flush()`. Ground masks read back asynchronously: the callback of
+  `texture_get_data_async` runs on the main thread just before the same frame's `frame_post_draw`, so the next strip
+  must start from `_process`, never from the callback (it was read before it was drawn); after changes run
+  `tests/ground_mask_test.gd` on `:0` (CI has no GPU). The masks assemble on a worker; the structures' cover map is rasterized on a worker and redrawn on joins/leaves only if they touch it.
 - `tools/join_probe.sh` — stutter from tiles joining/leaving: glides the bus along a line (`JOIN_SPEED`, `JOIN_LEGS`
   there and back, `JOIN_LEAVE=<n>` leaves to the menu during the n-th join), logs every frame split into node process /
   flush (deferred, freeing) / draw / physics nodes / rest with the main-thread streaming steps in it (`FrameSteps`,

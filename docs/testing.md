@@ -25,6 +25,7 @@ The GDExtension must be built first (`scons`).
 | `tree-multimesh` | tree MultiMesh buffer layout + per-LOD counts, no engine errors (`tools/tree_multimesh_test.sh` on the fixture tile) | yes | headless Godot |
 | `tree-multimesh-linz` | the same on the Linz tile | `--local-gpu` | Linz tile |
 | `unit-gpu` | the unit tests again on the real renderer | `--local-gpu` | GPU, display `:0` |
+| `ground-mask` | road mask on the real renderer: orientation, strips, asynchronous = synchronous read-back, wiring in `tile_world.gd`; run it after changes to `ground_mask.gd` | `--local-gpu` | GPU, display `:0` |
 | `menu-flow` | Fahren → line → bus page → Losfahren (store start) → pause menu (Esc pauses, Esc resumes) | `--local-gpu` | GPU, `OMNIABUS_WORLD_SOURCE` (line 38) or the mini-CDN fixture (line 99) |
 | `route-drive-service` | autopilot drives the fixture line 99 with passenger service: every wanted stop served, doors, nobody left on board | no (needs the importer) | the mini-CDN fixture (skipped without it) |
 | `route-drive` | autopilot drives line 38 end to end | `--local-gpu` | Linz tile |
