@@ -16,7 +16,14 @@ void fragment() {
 }
 """
 
+signal update_requested
+
 var entries: VBoxContainer
+## The hint about a newer version, below everything else so that nothing moves under the cursor
+## when the answer arrives.
+var update_button: Button
+## Where the hint comes from (Game.updates; null = no hint).
+var updates: UpdateCheck
 ## Map data state line under the entries ("" = hidden).
 var banner: Label
 ## The map data the banner reports (WorldData.current() if unset).
@@ -94,6 +101,19 @@ func _build() -> void:
 	banner.custom_minimum_size = Vector2(420, 0)
 	banner.visible = false
 	column.add_child(banner)
+	update_button = Button.new()
+	update_button.name = "UpdateHint"
+	update_button.theme_type_variation = "PrimaryButton"
+	update_button.custom_minimum_size = Vector2(0, UiStyle.ROW_HEIGHT)
+	update_button.pressed.connect(func(): update_requested.emit())
+	# Off the last entry: "Beenden" must not be hit by mistake.
+	var apart := MarginContainer.new()
+	apart.add_theme_constant_override("margin_top", 16)
+	apart.add_child(update_button)
+	column.add_child(apart)
+	if updates != null:
+		updates.changed.connect(update_hint)
+	update_hint()
 	if data == null:
 		data = WorldData.current()
 	data.synced.connect(update_data_state)
@@ -153,6 +173,14 @@ func update_data_state() -> void:
 	banner.theme_type_variation = "WarnLabel" if b.tone in ["warn", "error"] else "MutedLabel"
 	for e in _needs_data:
 		e.disabled = not st.has_data
+
+
+## A newer version, or one that cannot be checked; everything else stays silent (ADR 0021 §7).
+func update_hint() -> void:
+	var status := updates.shown() if updates != null else UpdateCheck.OFF
+	update_button.visible = status in [UpdateCheck.AVAILABLE, UpdateCheck.UNVERIFIABLE]
+	update_button.text = "Version %s ist da" % updates.latest.version if status == UpdateCheck.AVAILABLE \
+			else "Update kann nicht geprüft werden"
 
 
 func _show_hint(hint: String) -> void:

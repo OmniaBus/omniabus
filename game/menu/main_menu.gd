@@ -13,6 +13,7 @@ const ModBrowser := preload("res://menu/mod_browser.gd")
 const SettingsScreen := preload("res://menu/settings_screen.gd")
 const MapScreen := preload("res://menu/map_screen.gd")
 const WorldErrorScreen := preload("res://menu/world_error_screen.gd")
+const UpdateScreen := preload("res://menu/update_screen.gd")
 const RECHECK_S := 15 * 60
 
 var stack: MenuStack
@@ -37,11 +38,15 @@ func _ready() -> void:
 	home.add_entry("Mods", open_mods, "Busse und Erweiterungen installieren")
 	home.add_entry("Einstellungen", open_settings, "Anzeige, Grafik, Zeit, Wetter und Kartendaten")
 	home.add_entry("Beenden", func(): get_tree().quit())
+	home.updates = Game.updates
+	home.update_requested.connect(open_update)
 	stack.push(home)
 	data.failed.connect(_on_data_failed)
 	data.apply_settings(Game.settings)
 	Game.settings_changed.connect(_on_settings_changed)
 	check_data()
+	if not Game.smoke_mode:  # no network there
+		Game.updates.check_if_due()
 
 
 func _on_settings_changed() -> void:
@@ -104,4 +109,11 @@ func open_mods() -> MenuScreen:
 func open_settings() -> MenuScreen:
 	var s: MenuScreen = SettingsScreen.new()
 	s.data = data
+	return stack.push(s)
+
+
+## "Neue Version": notes and the way to the download page.
+func open_update() -> MenuScreen:
+	var s: MenuScreen = UpdateScreen.new()
+	s.updates = Game.updates
 	return stack.push(s)

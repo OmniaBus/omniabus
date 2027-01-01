@@ -8,10 +8,12 @@ const DateTimeScreen := preload("res://menu/date_time_screen.gd")
 const DateTimePicker := preload("res://menu/date_time_picker.gd")
 const DiagnosticsScreen := preload("res://menu/diagnostics_screen.gd")
 const MapScreen := preload("res://menu/map_screen.gd")
+const UpdateScreen := preload("res://menu/update_screen.gd")
 
-## Categories: [key, caption]. "mods" only in the main menu (the mod browser lives there).
+## Categories: [key, caption]. "mods" and "updates" only in the main menu; updates only in a package.
 const CATEGORIES := [["display", "Anzeige"], ["graphics", "Grafik"], ["time", "Zeit und Wetter"],
-	["service", "Fahrgastbetrieb"], ["world", "Karte"], ["audio", "Audio"], ["mods", "Mods"]]
+	["service", "Fahrgastbetrieb"], ["world", "Karte"], ["audio", "Audio"], ["mods", "Mods"],
+	["updates", "Updates"]]
 ## Cache limits offered (GB, 0 = unlimited; Game.CHOICES.world_cache_gb).
 const CACHE_CHOICES := [[0.5, "0,5 GB"], [1.0, "1 GB"], [2.0, "2 GB"], [5.0, "5 GB (Standard)"], [10.0, "10 GB"],
 	[20.0, "20 GB"], [50.0, "50 GB"], [0.0, "Unbegrenzt"]]
@@ -54,7 +56,9 @@ func _build() -> void:
 
 	var group := ButtonGroup.new()
 	for spec in CATEGORIES:
-		if spec[0] == "mods" and not show_mods:
+		if spec[0] in ["mods", "updates"] and not show_mods:
+			continue
+		if spec[0] == "updates" and not Game.updates.enabled():
 			continue
 		var tab := Button.new()
 		tab.text = spec[1]
@@ -86,6 +90,8 @@ func _build() -> void:
 	_slider(_pages.audio, "signals_volume", "Signale", 0.0, 1.0, 0.05, percent)
 	if _pages.has("mods"):
 		_build_mods(_pages.mods)
+	if _pages.has("updates"):
+		_build_updates(_pages.updates)
 
 	var restart := set_primary("Jetzt neu starten", Game.restart)
 	restart.visible = false
@@ -248,6 +254,50 @@ func _build_mods(box: VBoxContainer) -> void:
 	url.focus_exited.connect(func(): commit.call(url.text))
 	_row(box, "Index-URL (Entwicklung)").add_child(url)
 	_rows["mods_index_url"] = url
+
+
+func _build_updates(box: VBoxContainer) -> void:
+	var updates: UpdateCheck = Game.updates
+	var version := Label.new()
+	version.text = InstallInfo.version_text()
+	_row(box, "Installierte Version").add_child(version)
+	var channel := _option(box, "update_channel", "Kanal", [["stable", "Stabil (fertige Versionen)"], ["test", "Test (jede Nacht, kann Fehler haben)"]])
+	# Until the player chooses, the setting is "": the channel of the package.
+	channel.select(0 if updates.channel() == "stable" else 1)
+	channel.item_selected.connect(func(_i: int): updates.channel_changed())
+	_check(box, "update_check", "Automatisch nachsehen")
+	var row := _row(box, "")
+	var now := Button.new()
+	now.text = "Jetzt nachsehen"
+	now.pressed.connect(updates.check)
+	row.add_child(now)
+	_rows["update_now"] = now
+	var show := Button.new()
+	show.text = "Ansehen"
+	show.pressed.connect(open_update)
+	row.add_child(show)
+	_rows["update_show"] = show
+	var state := Label.new()
+	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(state)
+	_rows["update_state"] = state
+	updates.changed.connect(_refresh_updates)
+	_refresh_updates()
+
+
+func _refresh_updates() -> void:
+	var updates: UpdateCheck = Game.updates
+	var d := updates.describe()
+	(_rows["update_state"] as Label).text = d.text
+	(_rows["update_state"] as Label).theme_type_variation = "WarnLabel" if d.tone == "warn" else "MutedLabel"
+	(_rows["update_now"] as Button).disabled = updates.status == UpdateCheck.CHECKING
+	(_rows["update_show"] as Button).visible = updates.status in [UpdateCheck.AVAILABLE, UpdateCheck.UNVERIFIABLE]
+
+
+func open_update() -> MenuScreen:
+	var s: MenuScreen = UpdateScreen.new()
+	s.updates = Game.updates
+	return stack.push(s)
 
 
 ## Opens the date and time screen; "Übernehmen" there sets a fixed start time.
