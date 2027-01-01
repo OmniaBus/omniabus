@@ -18,6 +18,16 @@
 
 namespace omnia::ground {
 
+// Sign of a * b - c * d, exact for factors up to 2^33 although the products need more than 64
+// bits. (No compiler-specific 128-bit type: MSVC has none.)
+inline int compare_products(int64_t a, int64_t b, int64_t c, int64_t d) {
+	// a = high * 2^16 + low with 0 <= low < 2^16, c alike: the two halves of the difference fit.
+	const auto floor16 = [](int64_t v) { return (v - (v & 0xffff)) / 65536; };
+	const int64_t low = (a & 0xffff) * b - (c & 0xffff) * d;
+	const int64_t high = floor16(a) * b - floor16(c) * d + floor16(low);
+	return high != 0 ? (high > 0 ? 1 : -1) : ((low & 0xffff) != 0 ? 1 : 0);
+}
+
 constexpr uint32_t PART_VERSION = 1;
 constexpr int32_t HEIGHTFIELD = INT32_MIN; // height sentinel: the vertex follows the heightfield
 constexpr double QUANT = 1e-3; // m per unit of coordinates and heights (millimetres)

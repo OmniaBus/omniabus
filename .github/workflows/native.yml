@@ -88,8 +88,9 @@ jobs:
           python-version: "3.13"
       - run: pip install "scons==${SCONS_VERSION}"
       - name: C++ simulation tests
-        run: scons -j4 tests
+        run: scons -k -j4 tests
       - name: Cache godot-cpp build
+        if: ${{ !cancelled() }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -100,13 +101,15 @@ jobs:
           key: native-godot-cpp-${{ matrix.os }}-${{ needs.source.outputs.godot-cpp }}-scons${{ env.SCONS_VERSION }}-${{ hashFiles('SConstruct') }}
           restore-keys: native-godot-cpp-${{ matrix.os }}-${{ needs.source.outputs.godot-cpp }}-scons${{ env.SCONS_VERSION }}-
       - name: Build the GDExtension
+        id: build
         if: ${{ !cancelled() }}
-        run: scons -j4 ${{ matrix.scons }}
+        run: scons -k -j4 ${{ matrix.scons }}
       - name: Cache Godot
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: godot-dist/*.zip
           key: godot-dist-${{ runner.os }}-${{ hashFiles('tools/release/godot.json') }}
       - name: Headless Godot tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python tools/native_tests.py --godot "$(python tools/release/fetch_godot.py editor --dir godot-dist)"
