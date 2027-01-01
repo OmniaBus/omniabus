@@ -101,7 +101,7 @@ func _build() -> void:
 	data.sync_started.connect(update_data_state)  # "werden heruntergeladen", not "fehlen"
 	data.failed.connect(_on_data_failed)
 
-	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % ProjectSettings.get_setting("application/config/version", "")
+	_hint = "Version %s · Kartendaten © OpenStreetMap-Mitwirkende (ODbL)" % InstallInfo.version_text()
 	set_status(_hint)
 
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Downloads the pinned Godot editor for this platform (tools/release/godot.json), checks its
-SHA-512 before unpacking and prints the path of the executable.
+"""Downloads the pinned Godot for this platform (tools/release/godot.json), checks its SHA-512
+before use and prints a path.
 
-  fetch_godot.py editor --dir DIR
+  fetch_godot.py editor --dir DIR      unpacks the editor, prints its executable
+  fetch_godot.py template --dir DIR    the release export template, prints its file
 
-DIR may come from a cache: an archive that is already there is checked again, never trusted.
+DIR may come from a cache: a file that is already there is checked again, never trusted. The
+archive of all templates (1.3 GB) is deleted after the one template was taken out.
 Python standard library only. Keep godot.json in step with tests.yml (ADR 0008).
 """
 
@@ -66,12 +68,28 @@ def editor(cache: Path, platform: str) -> Path:
     return cache / "editor" / pin["run"]
 
 
+def template(cache: Path, platform: str) -> Path:
+    pins = json.loads(PINS.read_text())
+    pin = pins["templates"]
+    member = pin["members"][platform]
+    target = cache / member["file"]
+    if target.exists() and sha512(target) == member["sha512"]:
+        return target
+    archive = fetch(pins["base_url"] + pin["file"], pin["sha512"], cache / pin["file"])
+    with zipfile.ZipFile(archive) as z, z.open("templates/" + member["file"]) as r, target.open("wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    if sha512(target) != member["sha512"]:
+        raise SystemExit(f"{target.name}: SHA-512 differs from godot.json")
+    archive.unlink()
+    return target
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["editor"])
+    p.add_argument("what", choices=["editor", "template"])
     p.add_argument("--dir", type=Path, required=True)
     a = p.parse_args(argv)
-    print(editor(a.dir.resolve(), PLATFORMS[sys.platform]))
+    print((editor if a.what == "editor" else template)(a.dir.resolve(), PLATFORMS[sys.platform]))
     return 0
 
 

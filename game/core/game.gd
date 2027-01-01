@@ -130,6 +130,8 @@ var start_place := {}
 
 ## True when started with --check-package (core/package_check.gd): check, print, quit.
 var check_mode := false
+## True when started with --smoke (core/smoke_run.gd): menu, a short drive, quit.
+var smoke_mode := false
 
 ## A start from the menu is loading behind the loading screen (menu/loading_screen.gd).
 var loading := false
@@ -147,6 +149,9 @@ func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	args.append_array(OS.get_cmdline_args())
 	check_mode = args.has(PackageCheck.FLAG)
+	smoke_mode = args.has(SmokeRun.FLAG)
+	if smoke_mode:
+		WorldData.override = WorldData.new()  # a menu without map data: no network
 
 
 func _ready() -> void:
@@ -164,6 +169,8 @@ func _ready() -> void:
 	apply_display()
 	AudioMix.apply_volumes(settings)
 	get_tree().node_added.connect(_on_node_added)
+	if smoke_mode:
+		add_child(SmokeRun.new())
 
 
 func _run_package_check() -> void:
