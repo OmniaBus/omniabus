@@ -1217,9 +1217,8 @@ private:
 	int64_t iz(uint32_t v) const { return part_.xz[size_t(v) * 2 + 1]; }
 
 	int orient(uint32_t a, uint32_t b, uint32_t c) const {
-		// 128-bit: millimetre differences reach 2^32 and their products overflow 64 bits.
-		const __int128 o = __int128(ix(b) - ix(a)) * (iz(c) - iz(a)) - __int128(iz(b) - iz(a)) * (ix(c) - ix(a));
-		return o > 0 ? 1 : (o < 0 ? -1 : 0);
+		// Millimetre differences reach 2^32: their products overflow 64 bits.
+		return compare_products(ix(b) - ix(a), iz(c) - iz(a), iz(b) - iz(a), ix(c) - ix(a));
 	}
 
 	// c lies on segment a-b (collinear, within its bounds).

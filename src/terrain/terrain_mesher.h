@@ -4,6 +4,7 @@
 // Pure C++ without Godot includes, so it stays unit-testable (scons tests).
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>

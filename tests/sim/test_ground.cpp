@@ -778,9 +778,38 @@ void test_class_info() {
 	check(class_info("lava").role == Role::TERRAIN && class_info("lava").kind == KIND_TERRAIN, "unknown name: terrain");
 }
 
+void test_compare_products() {
+	std::printf("ground: exact comparison of products\n");
+	const int64_t big = (int64_t(1) << 32) - 1; // the largest difference of two int32
+	check(compare_products(big, big, big, big) == 0 && compare_products(big, big, big, big - 1) == 1 &&
+					compare_products(big, big - 1, big, big) == -1,
+			"one apart beyond 64 bits");
+	// (n - 1)(n + 1) = n * n - 1
+	check(compare_products(big - 2, big, big - 1, big - 1) == -1 && compare_products(big - 1, big - 1, big - 2, big) == 1,
+			"difference of exactly 1");
+	check(compare_products(-big, big, big, big) == -1 && compare_products(-big, -big, big, big) == 0 &&
+					compare_products(-big, big, -big, big) == 0 && compare_products(-big, big, big, -(big - 1)) == -1,
+			"signs at the limit");
+	int wrong = 0;
+	uint32_t seed = 1;
+	const auto next = [&seed]() {
+		seed = seed * 1664525u + 1013904223u;
+		return int64_t(seed >> 8) % 2001 - 1000;
+	};
+	for (int i = 0; i < 100000; ++i) {
+		// Small factors times 2^k: the plain difference of the small ones is the truth.
+		const int64_t a = next(), b = next(), c = next(), d = next();
+		const int64_t truth = a * b - c * d, scale = int64_t(1) << (i % 23);
+		const int got = compare_products(a * scale, b * scale, c * scale, d * scale);
+		wrong += got != (truth > 0) - (truth < 0);
+	}
+	check(wrong == 0, "100000 random cases");
+}
+
 } // namespace
 
 void run_ground_tests() {
+	test_compare_products();
 	test_decode();
 	test_mesh();
 	test_stage3();

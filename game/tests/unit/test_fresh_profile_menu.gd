@@ -54,12 +54,13 @@ func test_first_sync_enables_fahren_and_reaches_the_line_picker() -> void:
 	var synced := [false]
 	ws.synced.connect(func(): synced[0] = true)
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
+	# Banner text when the sync starts: a fast sync is over before add_to_tree() returns. Connected after
+	# WorldData.Live, so the home screen has already heard of it.
+	var banners := {}
+	ws.sync_started.connect(func(): banners[menu.home.banner.text] = true)
 	add_to_tree(menu)  # its _ready starts the background sync (main_menu.check_data)
-	var banners := {}  # banner texts seen while the sync runs
 	var until := Time.get_ticks_msec() + 20000
 	while not synced[0] and Time.get_ticks_msec() < until:
-		if ws.state().syncing:
-			banners[menu.home.banner.text] = true
 		await tree.process_frame
 	await tree.process_frame
 	assert_true(synced[0], "the menu's own sync succeeded: %s" % [ws.state()])

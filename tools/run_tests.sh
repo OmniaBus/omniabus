@@ -89,6 +89,7 @@ cdn_tests() {
 }
 run cdn-tools cdn_tests
 run package-archive python3 -B -m unittest discover -s tools -p 'test_package_archive.py'
+run release-tools python3 -B -m unittest discover -s tools/release -p 'test_*.py'
 
 if ! ls game/bin/linux/libomniabus.linux.*.so >/dev/null 2>&1; then
 	echo "GDExtension not built (game/bin/linux): run scons first" >&2
@@ -139,7 +140,8 @@ run route-drive-structures env OMNIABUS_TILE="$(pwd)/tests/fixtures/tiles/struct
 	"$GODOT" --headless --path game --fixed-fps 120 --script res://tests/route_drive_test.gd
 # A line drive with passenger service, every stop served (ADR 0020), on the mini-CDN fixture.
 if [ -n "${OMNIABUS_CDN_FIXTURE:-}" ]; then
-	run route-drive-service env OMNIABUS_WORLD_SOURCE="file://$OMNIABUS_CDN_FIXTURE/g2" OMNIABUS_START=line:r600/500 \
+	# By day: at night hardly anybody waits at the stops.
+	run route-drive-service env OMNIABUS_TIME=2026-12-02T12:00:00 OMNIABUS_WORLD_SOURCE="file://$OMNIABUS_CDN_FIXTURE/g2" OMNIABUS_START=line:r600/500 \
 		timeout 600 "$GODOT" --headless --path game --fixed-fps 120 --script res://tests/route_drive_test.gd
 fi
 

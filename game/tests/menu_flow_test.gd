@@ -27,7 +27,9 @@ func _process(_d: float) -> bool:
 			if _t == 1:
 				_wait_since = Time.get_ticks_msec()
 			var st: Dictionary = WorldData.current().state()
-			var settled: bool = not st.syncing and (st.online or not str(st.error).is_empty()) \
+			# A profile synced a moment ago is not synced again (main_menu.check_data).
+			var recent: bool = st.has_data and int(st.last_sync) > 0
+			var settled: bool = not st.syncing and (st.online or recent or not str(st.error).is_empty()) \
 					and WorldData.current().catalogue_source() != null
 			if _t < 30 or (not settled and not _waited_too_long(120000)):
 				return false
