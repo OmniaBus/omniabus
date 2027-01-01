@@ -1,0 +1,112 @@
+# Builds the GDExtension on Windows and macOS and runs the C++ and headless Godot tests there
+# (ADR 0021). Linux is covered by tests.yml on every change; this one runs when native code
+# changes, and on every push to main.
+name: native
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - src/**
+      - extern/**
+      - tests/sim/**
+      - SConstruct
+      - game/bin/omniabus.gdextension
+      - tools/native_tests.py
+      - tools/release/fetch_godot.py
+      - tools/release/godot.json
+      - .github/workflows/native.yml
+  workflow_dispatch:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  SCONS_VERSION: 4.11.1
+
+jobs:
+  # One checkout with LFS for all platforms: the LFS allowance is ~1 GB per month. The cache is
+  # the one of tests.yml (same key and path), so usually nothing is downloaded at all.
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      godot-cpp: ${{ steps.ids.outputs.godot-cpp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          lfs: false
+          persist-credentials: false
+      - name: Hash LFS object ids
+        id: ids
+        run: |
+          echo "lfs=$(git lfs ls-files --long | cut -d ' ' -f1 | sort | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+          echo "godot-cpp=$(git rev-parse HEAD:extern/godot-cpp)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/lfs/objects
+          key: lfs-${{ steps.ids.outputs.lfs }}
+          restore-keys: lfs-
+      - run: git lfs pull
+      - name: Pack the source
+        run: tar --exclude-vcs -czf "$RUNNER_TEMP/source.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  test:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            scons: platform=windows arch=x86_64
+          - os: macos-15
+            scons: platform=macos arch=universal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+      - run: tar -xzf source.tar.gz && rm source.tar.gz
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install "scons==${SCONS_VERSION}"
+      - name: C++ simulation tests
+        run: scons -j4 tests
+      - name: Cache godot-cpp build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            extern/godot-cpp/bin
+            extern/godot-cpp/gen
+            extern/godot-cpp/src/**/*.o*
+            .sconsign.dblite
+          key: native-godot-cpp-${{ matrix.os }}-${{ needs.source.outputs.godot-cpp }}-scons${{ env.SCONS_VERSION }}-${{ hashFiles('SConstruct') }}
+          restore-keys: native-godot-cpp-${{ matrix.os }}-${{ needs.source.outputs.godot-cpp }}-scons${{ env.SCONS_VERSION }}-
+      - name: Build the GDExtension
+        if: ${{ !cancelled() }}
+        run: scons -j4 ${{ matrix.scons }}
+      - name: Cache Godot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: godot-dist/*.zip
+          key: godot-dist-${{ runner.os }}-${{ hashFiles('tools/release/godot.json') }}
+      - name: Headless Godot tests
+        if: ${{ !cancelled() }}
+        run: python tools/native_tests.py --godot "$(python tools/release/fetch_godot.py editor --dir godot-dist)"

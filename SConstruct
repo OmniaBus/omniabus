@@ -23,8 +23,18 @@ GROUND_FLAGS = ["-fexceptions", "-ffp-contract=off"]
 
 # "scons tests" builds and runs the pure C++ simulation tests without Godot.
 if "tests" in COMMAND_LINE_TARGETS:
-    test_env = Environment(CXXFLAGS=["-std=c++17", "-O2", "-Wall", "-Wextra"], CFLAGS=["-std=gnu99", "-O2"],
-                           CPPPATH=EXTRA_CPPPATH, LIBS=["pthread"])
+    msvc = sys.platform == "win32"
+    if msvc:
+        # /MT like the extension; _USE_MATH_DEFINES for M_PI; /bigobj: toml++ and CDT templates.
+        test_env = Environment(CCFLAGS=["/O2", "/MT", "/utf-8", "/bigobj", "/nologo"],
+                               CXXFLAGS=["/std:c++17", "/EHsc"], LINKFLAGS=["/STACK:8388608"],
+                               CPPDEFINES=["_USE_MATH_DEFINES", "NOMINMAX", "_CRT_SECURE_NO_WARNINGS"],
+                               CPPPATH=EXTRA_CPPPATH, ENV=os.environ)
+        ground_test_flags = ["/fp:precise"]
+    else:
+        test_env = Environment(CXXFLAGS=["-std=c++17", "-O2", "-Wall", "-Wextra"], CFLAGS=["-std=gnu99", "-O2"],
+                               CPPPATH=EXTRA_CPPPATH, LIBS=["pthread"])
+        ground_test_flags = GROUND_FLAGS
     cpp = [f for pattern in OWN_SOURCES + ["tests/sim/*.cpp"] for f in Glob(pattern, strings=True)]
     objs = [
         test_env.Object("build/tests/" + os.path.splitext(str(f))[0] + ".o", f)
@@ -32,7 +42,7 @@ if "tests" in COMMAND_LINE_TARGETS:
     ]
     objs += [
         test_env.Object("build/tests/" + os.path.splitext(f)[0] + ".o", f,
-                        CXXFLAGS=test_env["CXXFLAGS"] + GROUND_FLAGS)
+                        CXXFLAGS=test_env["CXXFLAGS"] + ground_test_flags)
         for pattern in GROUND_SOURCES for f in Glob(pattern, strings=True)
     ]
     runner = test_env.Program("build/tests/sim_tests", objs)
@@ -51,6 +61,8 @@ if not (os.path.isdir("extern/godot-cpp") and os.listdir("extern/godot-cpp")):
 env = SConscript("extern/godot-cpp/SConstruct", {"api_version": GODOT_API_VERSION})
 
 env.Append(CPPPATH=EXTRA_CPPPATH)
+if env.get("is_msvc", False):
+    env.Append(CPPDEFINES=["_USE_MATH_DEFINES", "NOMINMAX"], CCFLAGS=["/bigobj"])
 sources = Glob("src/*.cpp") + [Glob(p) for p in OWN_SOURCES] + LUA_SOURCES
 ground_env = env.Clone()
 if ground_env.get("is_msvc", False):
