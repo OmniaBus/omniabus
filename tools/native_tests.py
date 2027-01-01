@@ -40,9 +40,13 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--godot", required=True)
     godot = p.parse_args().godot
+    with tempfile.TemporaryDirectory(prefix="omniabus-tests.", ignore_cleanup_errors=True) as scratch:
+        return run_steps(godot, scratch)
+
+
+def run_steps(godot: str, scratch: str) -> int:
     # The tests delete in user://, so it must never be the player's own. Where Godot looks for it
     # depends on the platform; XDG_DATA_HOME also satisfies the guard of run_unit_tests.gd.
-    scratch = tempfile.mkdtemp(prefix="omniabus-tests.")
     env = os.environ | {"OMNIABUS_TEST_SCRATCH": "1", "OMNIABUS_BUS": "res://vehicles/default",
                         "XDG_DATA_HOME": scratch} | {"win32": {"APPDATA": scratch}, "darwin": {"HOME": scratch}}.get(sys.platform, {})
     if not user_dir_is_in(godot, env, scratch):
