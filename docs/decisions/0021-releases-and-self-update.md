@@ -1,6 +1,6 @@
 # ADR 0021: Releases and self-update
 
-- **Status:** Proposed (2026-12-29)
+- **Status:** Accepted (2027-01-01, maintainer)
 - **Date:** 2026-12-29
 - **Builds on:** 0008 (toolchain), 0010 (GPL), 0015 (mod index: `game_version`), 0016 (CDN,
   signing as a later phase), 0019 (`min_game` of the world index).

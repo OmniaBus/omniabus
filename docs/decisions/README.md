@@ -25,4 +25,4 @@ A decision is changed only by a new ADR that marks the old one as *Superseded*.
 | [0018](0018-unified-ground-surface.md) | One ground surface: a constrained ground mesh, built on smooth road profiles | Accepted |
 | [0019](0019-dumb-client-all-world-data-from-the-cdn.md) | Dumb client: all world data from the CDN (one global tile index, build areas) | Accepted |
 | [0020](0020-stops-and-passenger-service.md) | Stops and passenger service (phase 1: serve one line) | Accepted |
-| [0021](0021-releases-and-self-update.md) | Releases (channels Test and Stabil) and self-update of the game | Proposed |
+| [0021](0021-releases-and-self-update.md) | Releases (channels Test and Stabil) and self-update of the game | Accepted |
