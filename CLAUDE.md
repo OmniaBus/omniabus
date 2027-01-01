@@ -254,7 +254,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   HUD: `ui/service_panel.gd` (next stop, metres to its pole, timetable, what the driver waits for); summary
   `menu/run_summary_screen.gd`, opened by the pause menu once the bus stands after the last stop, and before leaving a run
   under way (saved as incomplete; tool runs save nothing). `tools/route_drive_test.sh` with `OMNIABUS_START=line:…` serves every
-  wanted stop and fails on a missed one (`ROUTE_SERVE=0`: drive through); it uses the cached catalogue, only the menu syncs.
+  wanted stop and fails on a missed one, which it names while the run goes on
+  (`ROUTE_SERVE=0`: drive through); it uses the cached catalogue, only the menu syncs.
 - Driving screen (HUD section of `docs/ui/menu-guidelines.md`; `test_hud_layout.gd`): `ui/driver_panel.gd`, `ui/service_panel.gd`,
   help `menu/help_screen.gd` (F1 = pause menu's stack with the help on top; new keys get a row there and go into
   `Bus.RESERVED_KEYS`), F2 = setting `perf_overlay` (off by default), F3 engine/wheel table.
