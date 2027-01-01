@@ -17,6 +17,9 @@ The GDExtension must be built first (`scons`).
 headless Godot tests there (`tools/native_tests.py`: smoke, unit, drive, default bus). It runs on pushes to `main` and on
 pull requests that touch native code or the build; a platform problem from GDScript alone first shows on `main`.
 
+`package.yml` builds the packages for all three platforms and starts each with `--smoke` (`tools/release/smoke.py`);
+`release.yml` calls it too. Trying a package here: `docs/releases/README.md`.
+
 ## What runs where
 
 | Suite | What | CI | Needs |
