@@ -74,7 +74,9 @@ sources += [ground_env.SharedObject(f) for p in GROUND_SOURCES for f in Glob(p, 
 
 # ".dev" and ".universal" do not affect compatibility, so keep file names stable.
 suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
-lib_filename = "{}{}{}{}".format(env.subst("$SHLIBPREFIX"), LIBNAME, suffix, env.subst("$SHLIBSUFFIX"))
+# No "lib" on Windows, whatever the toolchain: omniabus.gdextension names one file.
+prefix = "" if env["platform"] == "windows" else env.subst("$SHLIBPREFIX")
+lib_filename = "{}{}{}{}".format(prefix, LIBNAME, suffix, env.subst("$SHLIBSUFFIX"))
 
 library = env.SharedLibrary(
     "{}/bin/{}/{}".format(PROJECT_DIR, env["platform"], lib_filename),

@@ -31,7 +31,8 @@ env:
 
 jobs:
   # One checkout with LFS for all platforms: the LFS allowance is ~1 GB per month. The cache is
-  # the one of tests.yml (same key and path), so usually nothing is downloaded at all.
+  # the one of tests.yml (same key and path), so usually nothing is downloaded at all. Only when an
+  # asset changes together with native code both workflows download (~50 MB each); accepted.
   source:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

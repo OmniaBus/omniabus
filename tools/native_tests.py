@@ -5,7 +5,7 @@ tools/run_tests.sh. The extension must have been built (scons).
 
   native_tests.py --godot PATH
 
-Runs every step even if an earlier one failed. Writes Godot's user data of this computer.
+Runs every step even if an earlier one failed. Godot's user data goes to a scratch directory.
 """
 
 from __future__ import annotations
@@ -27,12 +27,27 @@ STEPS = {
 }
 
 
+def user_dir_is_in(godot: str, env: dict[str, str], scratch: str) -> bool:
+    script = Path(scratch) / "user_dir.gd"
+    script.write_text('extends SceneTree\n\nfunc _init() -> void:\n\tprint("USER_DIR=" + OS.get_user_data_dir())\n\tquit()\n')
+    out = subprocess.run([godot, "--headless", "--script", str(script)], env=env, cwd=scratch, timeout=120,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace").stdout
+    found = [line[len("USER_DIR="):].strip() for line in out.splitlines() if line.startswith("USER_DIR=")]
+    return bool(found) and Path(scratch).resolve() in Path(found[-1]).resolve().parents
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--godot", required=True)
     godot = p.parse_args().godot
+    # The tests delete in user://, so it must never be the player's own. Where Godot looks for it
+    # depends on the platform; XDG_DATA_HOME also satisfies the guard of run_unit_tests.gd.
+    scratch = tempfile.mkdtemp(prefix="omniabus-tests.")
     env = os.environ | {"OMNIABUS_TEST_SCRATCH": "1", "OMNIABUS_BUS": "res://vehicles/default",
-                        "XDG_DATA_HOME": tempfile.mkdtemp(prefix="omniabus-tests.")}
+                        "XDG_DATA_HOME": scratch} | {"win32": {"APPDATA": scratch}, "darwin": {"HOME": scratch}}.get(sys.platform, {})
+    if not user_dir_is_in(godot, env, scratch):
+        print(f"Godot does not keep its user data in {scratch}: refusing to run tests that delete there")
+        return 1
 
     def run(name: str, args: list[str]) -> bool:
         print(f"=== {name}", flush=True)

@@ -13,6 +13,10 @@ tools/run_tests.sh --skip-cpp    # Godot tests only
 data (`settings.cfg`, …) always goes to a fresh scratch `XDG_DATA_HOME`, so real settings stay untouched.
 The GDExtension must be built first (`scons`).
 
+`native.yml` builds the extension on Windows (MSVC) and macOS (universal) and runs the C++ tests and a part of the
+headless Godot tests there (`tools/native_tests.py`: smoke, unit, drive, default bus). It runs on pushes to `main` and on
+pull requests that touch native code or the build; a platform problem from GDScript alone first shows on `main`.
+
 ## What runs where
 
 | Suite | What | CI | Needs |
