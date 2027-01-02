@@ -1,12 +1,17 @@
 # Drives the bus along route 0 of the loaded tile with a simple autopilot
-# (pure-pursuit steering, speed control with curve braking).
+# (steers at a point ahead on the lane, speed control with curve braking).
 # Headless: checks the whole line is drivable. With "--views=<dir>" on a display it
 # instead teleports the bus to a few stops and saves screenshots.
 # VIEW_SEQ=<n> saves n consecutive frames per view while the bus creeps forward by
 # VIEW_STEP metres (default 0.25) per frame — flicker/aliasing shows up best that way.
 # A line start (OMNIABUS_START=line:…) runs the passenger service: the autopilot stops at every stop
 # somebody wants, asks the package for the doors and waits for the exchange and the departure time
-# (at most SERVE_WAIT); at the end no such stop may be missed. ROUTE_SERVE=0: drive through.
+# (at most SERVE_WAIT); at the end no such stop may be missed. Just after a bend the bus may still be
+# too far beside the lane at the pole: it then rolls on to the end of the stop's zone. Not in the zone
+# by then, the stop is reported (name, distance, lateral offset), the run goes on and counts as failed.
+# ROUTE_SERVE=0: drive through.
+# Metres (log, --at, ROUTE_TRACE) are those of the path driven, with its corners rounded: a few metres per
+# kilometre less than along the route.
 # Run via tools/route_drive_test.sh
 extends SceneTree
 
@@ -14,15 +19,28 @@ const DT := 1.0 / 120.0
 const LOOKAHEAD_MIN := 6.0  # m, look closer at low speed so tight bends are not cut
 const LOOKAHEAD_MAX := 14.0
 const CRUISE := 35.0 / 3.6  # m/s
+const FRONT_AXLE := 3.26  # m ahead of the middle of the built-in bus (src/sim/bus_params.h)
+# m. At full lock the front axle, which follows the path, drives a circle of about 9 m; but it heads for a
+# point further along, so it enters a tighter arc early and leaves it a little wide.
+const CORNER_RADIUS := 7.0
+const CORNER_MIN := deg_to_rad(20.0)  # a smaller bend between two points is no corner
+const CORNER_MAX := deg_to_rad(150.0)
+const CORNER_REACH := 12.0  # m before and after a corner at most
+const CORNER_STEP := deg_to_rad(10.0)  # bend between two points of an arc at most
 const LATERAL_ACCEL := 1.6  # m/s^2, comfortable curve speed
+const BEND_STEP := 1.0  # m
 const TIMEOUT := 40.0 * 60.0  # s simulated
 const STUCK_TIME := 60.0  # s at a standstill while it should drive
 const SERVE_WAIT := 60.0  # s after the exchange, for a departure time that is still to come
 const DOORS_TIME := 15.0  # s: doors that take longer to open or close are a failure
 const APPROACH_DECEL := 0.8  # m/s^2 towards a stop
+const CREEP := 0.7  # m/s at a stop's pole, until the bus is in the stop's zone
 
 var _bus: BusVehicle
-var _pts: PackedVector3Array
+var _pts: PackedVector3Array  # the path the autopilot follows: the lane with its corners rounded
+var _lane: PackedVector3Array  # the lane itself, from which the lateral error is measured
+var _lane_idx := 0
+var _max_steer := 0.8  # rad at full lock
 var _cum: PackedFloat32Array  # distance along the route at each point
 var _idx := 0
 var _t := 0.0
@@ -46,6 +64,7 @@ var _stop_t := 0.0  # s at the current stop in the current phase
 var _closing := false  # the run is over, the doors are still open
 var _shut := -1  # stop whose doors were asked to close
 var _serve_error := ""
+var _missed := PackedInt32Array()  # wanted stops whose zone the bus drove past without getting into it
 var _report: RunReport
 var _perf := {}  # ROUTE_PERF=1 with --watch: frame times per 5 s window
 var _perf_last_us := 0
@@ -75,6 +94,7 @@ func _setup() -> bool:
 		quit(2)
 		return false
 	_bus = scene.get_node("Bus")
+	_max_steer = _bus.get_sim_params().max_steer_angle
 	_bus.external_control = true
 	_bus.parking_brake = false
 	if _watch:
@@ -101,6 +121,7 @@ func _setup() -> bool:
 	if OS.get_environment("ROUTE_SERVE") != "0" and _views.is_empty():
 		_service = world.get_node_or_null("Service")
 		if _service:
+			_service.stop_missed.connect(_miss)  # where two zones touch, the service may be first
 			_service.run_finished.connect(func(r: RunReport) -> void: _report = r)
 			_crowd = world.get_node_or_null("PassengerCrowd")
 	if not _views.is_empty():
@@ -121,8 +142,6 @@ func _setup() -> bool:
 ## Lane-shifted route points resampled to <= 2 m into _pts/_cum (rebuilt when the route grows).
 ## Returns the length.
 func _build_path(route: Dictionary) -> float:
-	_pts = PackedVector3Array()
-	_cum = PackedFloat32Array()
 	# OSM route points can be 100 m apart on straight roads: resample to <= 2 m so the
 	# nearest point is a good measure of the lateral error.
 	# Drive in the lane: shift each OSM point by its lane offset (right of the centre line),
@@ -135,22 +154,130 @@ func _build_path(route: Dictionary) -> float:
 		var b: Array = src[mini(i + 1, src.size() - 1)]
 		var fwd := Vector3(b[0] - a[0], 0.0, b[2] - a[2]).normalized()
 		lane.append(Vector3(src[i][0], src[i][1], src[i][2]) + fwd.cross(Vector3.UP) * float(offs[i]))
-	var d := 0.0
-	for i in lane.size():
-		var v := lane[i]
-		if i == 0:
-			_pts.append(v)
-			_cum.append(0.0)
-			continue
-		var prev := _pts[_pts.size() - 1]
-		var seg := Vector2(v.x - prev.x, v.z - prev.z).length()
-		var n := maxi(1, ceili(seg / 2.0))
-		for k in range(1, n + 1):
-			_pts.append(prev.lerp(v, float(k) / n))
-			d += seg / n
-			_cum.append(d)
+	_lane = _resampled(lane)
+	_lane_idx = mini(_lane_idx, _lane.size() - 1)
+	_pts = _resampled(round_corners(lane))
+	_cum = PackedFloat32Array([0.0])
+	for i in range(1, _pts.size()):
+		_cum.append(_cum[i - 1] + Vector2(_pts[i].x - _pts[i - 1].x, _pts[i].z - _pts[i - 1].z).length())
 	_idx = mini(_idx, _pts.size() - 1)
+	return _cum[_cum.size() - 1]
+
+
+static func _resampled(line: PackedVector3Array) -> PackedVector3Array:
+	var out := line.slice(0, 1)
+	for i in range(1, line.size()):
+		var n := maxi(1, ceili(Vector2(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z).length() / 2.0))
+		for k in range(1, n + 1):
+			out.append(line[i - 1].lerp(line[i], float(k) / n))
+	return out
+
+
+## The speed (m/s) at which the bends of `line` in the next `ahead` metres after point `from` stay below
+## LATERAL_ACCEL. A bend is measured between points at least BEND_STEP apart, whatever their spacing.
+static func curve_speed(line: PackedVector3Array, from: int, ahead: float) -> float:
+	var v := INF
+	var at := Vector2(line[from].x, line[from].z)
+	var last := Vector2.ZERO  # the step before
+	var gone := 0.0
+	for k in range(from + 1, line.size()):
+		var step := Vector2(line[k].x, line[k].z) - at
+		if step.length() < BEND_STEP:
+			continue
+		var turn := absf(last.angle_to(step)) if last != Vector2.ZERO else 0.0
+		if turn > 0.01:
+			v = minf(v, sqrt(LATERAL_ACCEL * (last.length() + step.length()) * 0.5 / turn))
+		gone += step.length()
+		if gone > ahead:
+			break
+		last = step
+		at += step
+	return v
+
+
+## (index, distance) of the point of `line` nearest to `pos`, among the next 40 from `from` on.
+static func _nearest(line: PackedVector3Array, from: int, pos: Vector3) -> Vector2:
+	var best := Vector2(from, INF)
+	for i in range(from, mini(from + 40, line.size())):
+		var d := Vector2(line[i].x - pos.x, line[i].z - pos.z).length()
+		if d < best.y:
+			best = Vector2(i, d)
+	return best
+
+
+## `line` with its corners rounded. OSM joins two streets in one point; following that, the bus starts to
+## turn in the middle of the junction and swings over the far kerb. A driver turns in before it: each
+## corner becomes an arc of CORNER_RADIUS between its legs, a tighter one where the legs are short or the
+## next corner is near. A turn back in one point (more than CORNER_MAX) stays one: no bus can drive it.
+static func round_corners(line: PackedVector3Array) -> PackedVector3Array:
+	var out := line.duplicate()
+	var free := 0  # the line up to this point is done
+	var i := 1
+	while i < out.size() - 1:
+		var c := out[i]
+		var turn := _bend(out[i - 1], c, out[i + 1])
+		if turn < CORNER_MIN or turn > CORNER_MAX:
+			i += 1
+			continue
+		var next := i + 1
+		while next < out.size() - 1 and _bend(out[next - 1], out[next], out[next + 1]) < CORNER_MIN:
+			next += 1
+		var room := _length(out, i, next) * (1.0 if next == out.size() - 1 else 0.5)
+		var reach := minf(minf(CORNER_RADIUS * tan(turn / 2.0), CORNER_REACH), minf(room, _length(out, free, i)))
+		var before := i - 1
+		var into := (c - out[i - 1]).normalized()  # the lane's directions where the arc starts and ends
+		var away := (out[i + 1] - c).normalized()
+		var a := c
+		var left := reach
+		while before >= free:  # back along the line by `reach`
+			var leg := a.distance_to(out[before])
+			if leg > 0.01:
+				into = (a - out[before]) / leg
+			if leg > left:
+				a = a.lerp(out[before], left / leg)
+				break
+			left -= leg
+			a = out[before]
+			before -= 1
+		var after := i + 1
+		var b := c
+		left = reach
+		while after < out.size():
+			var leg := b.distance_to(out[after])
+			if leg > 0.01:
+				away = (out[after] - b) / leg
+			if leg > left:
+				b = b.lerp(out[after], left / leg)
+				break
+			left -= leg
+			b = out[after]
+			after += 1
+		# A cubic curve that leaves and joins the lane in its own direction; between two straight legs
+		# this length of its handles makes it a circular arc.
+		turn = _bend(a - into, a, a + away)
+		var handle := a.distance_to(b) * (2.0 / 3.0 * tan(turn / 4.0) / sin(turn / 2.0) if turn > 0.01 else 1.0 / 3.0)
+		var curve := PackedVector3Array()
+		var n := maxi(ceili(2.0 * reach), ceili(turn / CORNER_STEP))
+		for k in n + 1:
+			curve.append(a.bezier_interpolate(a + into * handle, b - away * handle, b, float(k) / n))
+		out = out.slice(0, before + 1) + curve + out.slice(after)
+		free = before + curve.size()
+		i = free + 1
+	return out
+
+
+static func _length(line: PackedVector3Array, from: int, to: int) -> float:
+	var d := 0.0
+	for k in range(from + 1, to + 1):
+		d += line[k].distance_to(line[k - 1])
 	return d
+
+
+## Angle (rad, 0 = straight on) between a-b and b-c seen from above.
+static func _bend(a: Vector3, b: Vector3, c: Vector3) -> float:
+	var u := Vector2(b.x - a.x, b.z - a.z)
+	var v := Vector2(c.x - b.x, c.z - b.z)
+	return 0.0 if u.length() < 0.01 or v.length() < 0.01 else absf(u.angle_to(v))
 
 
 ## ROUTE_PERF=1 (with --watch, real time on a display): every 5 s the mean and worst frame
@@ -191,14 +318,10 @@ func _physics_process(_delta: float) -> bool:
 	_t += DT
 	var pos := _bus.global_position
 	# Advance along the route to the closest point (search a window ahead).
-	var best := _idx
-	var best_d := INF
-	for i in range(_idx, mini(_idx + 40, _pts.size())):
-		var dd := Vector2(_pts[i].x - pos.x, _pts[i].z - pos.z).length()
-		if dd < best_d:
-			best_d = dd
-			best = i
-	_idx = best
+	_idx = int(_nearest(_pts, _idx, pos).x)
+	var on_lane := _nearest(_lane, _lane_idx, pos)
+	_lane_idx = int(on_lane.x)
+	var best_d := on_lane.y
 	_max_err = maxf(_max_err, best_d)
 	if _bus.global_transform.basis.y.y < _min_up:
 		_min_up = _bus.global_transform.basis.y.y
@@ -229,41 +352,34 @@ func _physics_process(_delta: float) -> bool:
 		_finish(false, "aborted: err %.1f m, up %.2f, y %.1f, t %.0f s" % [best_d, _min_up, pos.y, _t])
 		return false
 
+	if to_stop <= 0.5 and _service.at_stop < 0 and not _service.stops.in_zone(_service.next_stop) and is_past(_service.stops._front,
+			_service.stops.zone_of(_service.next_stop).y, _service.track.length if _route_end != "open" else INF):
+		_miss(_service.next_stop)
+		return false
+
 	_stuck_t = _stuck_t + DT if speed < 0.1 else 0.0
 	if _stuck_t > STUCK_TIME:
 		_finish(false, "stuck at %.0f m, at %s: something is in the way (ROUTE_TRACE shows what)" % [_cum[_idx], pos.snapped(Vector3.ONE * 0.1)])
 		return false
 
-	# Pure pursuit on the target point LOOKAHEAD metres ahead.
+	# The front wheels point at the target LOOKAHEAD metres ahead of the bus's middle: so the front end
+	# follows the lane through a tight bend (the door stands right just after it), the rear cuts in.
 	var lookahead := clampf(5.0 + 0.9 * speed, LOOKAHEAD_MIN, LOOKAHEAD_MAX)
 	var target_d := _cum[_idx] + lookahead
 	var j := _idx
 	while j < _pts.size() - 1 and _cum[j] < target_d:
 		j += 1
 	var local := _bus.to_local(_pts[j])
-	var forward_dist := -local.z
+	var forward_dist := -local.z - FRONT_AXLE
 	var alpha := atan2(-local.x, maxf(forward_dist, 0.1))  # positive = target to the left
-	var wheelbase := 5.845
-	var steer_angle := atan(2.0 * wheelbase * sin(alpha) / lookahead)
-	_bus.steering = clampf(steer_angle / 0.8, -1.0, 1.0)
+	_bus.steering = clampf(alpha / _max_steer, -1.0, 1.0)
 
 	# Target speed: cruise, slower in curves ahead, stop at the end.
-	var v_target := CRUISE
-	var k := _idx
-	while k < _pts.size() - 2 and _cum[k] < _cum[_idx] + 40.0:
-		var a2 := Vector2(_pts[k + 1].x - _pts[k].x, _pts[k + 1].z - _pts[k].z)
-		var b2 := Vector2(_pts[k + 2].x - _pts[k + 1].x, _pts[k + 2].z - _pts[k + 1].z)
-		var seg := (a2.length() + b2.length()) * 0.5
-		if seg > 0.5:
-			var turn := absf(a2.angle_to(b2))
-			if turn > 0.01:
-				var radius := seg / turn
-				v_target = minf(v_target, sqrt(LATERAL_ACCEL * radius))
-		k += 1
+	var v_target := minf(CRUISE, curve_speed(_pts, _idx, 40.0))
 	v_target = minf(v_target, sqrt(2.0 * 1.0 * maxf(remaining - 15.0, 0.0)) + 1.0)
 	v_target = maxf(v_target, 3.0)
 	if to_stop < 200.0:
-		v_target = minf(v_target, sqrt(2.0 * APPROACH_DECEL * maxf(to_stop, 0.0)))
+		v_target = minf(v_target, maxf(sqrt(2.0 * APPROACH_DECEL * maxf(to_stop, 0.0)), CREEP))
 	var e := v_target - speed
 	_bus.throttle = clampf(e * 0.5, 0.0, 1.0)
 	_bus.brake = clampf(-e * 0.4, 0.0, 1.0)
@@ -318,7 +434,7 @@ func _distance_to_wanted_stop() -> float:
 	if _service == null or _service.finished or _service.flow == null:
 		return INF
 	var i: int = _service.next_stop
-	if i >= _service.stop_count() or not (_service.flow.demanded(i) or _service.stops.is_last(i)):
+	if i >= _service.stop_count() or i in _missed or not (_service.flow.demanded(i) or _service.stops.is_last(i)):
 		return INF
 	var d: float = _service.stops.distance_to_next()
 	return INF if is_nan(d) else d
@@ -368,6 +484,23 @@ func _serve(speed: float) -> bool:
 	return true
 
 
+## Whether the front door, `front` m along the route, has left a stop's zone behind: it is past the zone's
+## end, or at the end of the route, beyond which `front` does not grow.
+static func is_past(front: float, zone_end: float, route_end: float) -> bool:
+	return front > minf(zone_end, route_end - 0.05)
+
+
+## A wanted stop that cannot be served: reported, and the run goes on (it fails at the end).
+func _miss(i: int) -> void:
+	if i in _missed:
+		return
+	_missed.append(i)
+	var stops: StopService = _service.stops
+	var d: float = (stops.stop_m[i] if is_nan(stops.pole_m[i]) else stops.pole_m[i]) - stops._front
+	print("  stop %2d %-24s at %5.0f m: NOT SERVED, the bus did not get into its zone (%+.1f m along the road, %+.2f m beside the lane, at most %.1f)" % [
+		i, _service.stop_name(i), _cum[_idx], -d, _service.stops._lateral, StopService.MAX_LATERAL])
+
+
 func _any_door_open() -> bool:
 	return _service._doors.any(func(door: Dictionary) -> bool: return _bus.door_position(door.name) > 0.01)
 
@@ -397,7 +530,9 @@ func _finish(ok: bool, msg: String) -> void:
 	print("physics process time (last frame): %.2f ms" % (Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0))
 	print("time %.0f s (%.1f min), max lateral error %.1f m, max speed %.1f km/h, min up %.3f at %.0f m" % [
 		_t, _t / 60.0, _max_err, _max_speed * 3.6, _min_up, _min_up_at])
-	var pass_ := ok and _max_err < 6.0 and _min_up > 0.9
+	if not _missed.is_empty():
+		print("service: %d stop(s) not reached: %s" % [_missed.size(), ", ".join(Array(_missed).map(func(i: int) -> String: return _service.stop_name(i)))])
+	var pass_ := ok and _missed.is_empty() and _max_err < 6.0 and _min_up > 0.9
 	if _service:
 		pass_ = _check_report() and pass_
 	print("ROUTE DRIVE TEST ", "PASSED" if pass_ else "FAILED")
