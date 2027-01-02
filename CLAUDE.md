@@ -352,6 +352,16 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   `OMNIABUS_DEBUG_NO_GROUND=1` for before/after. Fixture `tests/fixtures/tiles/ground-region` (`make_ground_region.py`,
   after `make_mini_region.py`), test `game/tests/unit/test_ground_mesh.gd`. `tools/offroad_test.sh` swerves the bus off the
   carriageway (roll, step under the wheels; `OFFROAD_RUNS`, `OFFROAD_TRACE`).
+- Releases (ADR 0021, step 1 = packages + hint; `docs/releases/README.md`): `tools/release/` — `package.py` (export with the
+  engine pinned in `godot.json` + launcher + licences), `smoke.py` (starts a package with `--smoke`, `core/smoke_run.gd`),
+  `plan.py` (channel + version of a run), `feed.py`/`keys.py` (signed feed, key list), `publish.py`; `launcher/` (pure C++, never
+  writes). Workflows `native.yml`, `package.yml`, `release.yml`; publishing and the nightly run need the repository variables
+  `RELEASE_PUBLISH`/`RELEASE_NIGHTLY` = `true`. Never name an environment in a job that runs without that switch (GitHub would
+  create it unprotected). `config/version` stays `X.Y.Z`; the build number only lives in the package's `install.json`
+  (`core/install_info.gd`, `InstallInfo.version_text()`).
+  Menu hint: `updates/update_feed.gd` (verifies key list and feed; vectors `tests/fixtures/updates/`), `updates/update_check.gd`
+  (`Game.updates`; checks in packages only, silent while offline), `menu/update_screen.gd`. `updates/trusted_keys.json` = public
+  keys, `{}` = no check. C++ must also build with MSVC: no `__int128`, no GCC built-ins without a fallback.
 - `extern/godot-cpp/` — submodule, pinned to `10.0.0-stable`.
 - Build: `~/OmniaBus/.tools/venv/bin/scons` (workspace-local SCons).
 - Tests: `tools/run_tests.sh` runs everything CI runs (C++ sim tests, GDScript unit tests in

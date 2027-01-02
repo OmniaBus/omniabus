@@ -41,6 +41,31 @@ func _shot(name: String) -> void:
 	print("saved ", out.path_join(name + ".png"))
 
 
+## The hint about a newer version (ADR 0021): home, notes, settings.
+func _update_shots(menu: Control) -> void:
+	var updates: UpdateCheck = root.get_node("Game").updates
+	var real_settings := updates.settings
+	updates.settings = real_settings.merged({"update_channel": "test"}, true)  # fits the version below
+	updates.status = UpdateCheck.AVAILABLE
+	updates.latest = {"version": "0.4.0-test.113", "build": 113, "channel": "test", "page": UpdateCheck.DOWNLOAD_PAGE,
+		"notes": "- Tunnels: leave out the outer skin where the ground buries it (#78)\n- Passengers: people stand still while the game is paused (#82)"}
+	updates.changed.emit()
+	await _shot("20-home-update")
+	menu.open_update()
+	await _shot("21-update")
+	menu.stack.pop()
+	var settings: MenuScreen = menu.open_settings()
+	settings.show_category("updates")
+	await _shot("22-einstellungen-updates")
+	menu.stack.pop()
+	updates.status = UpdateCheck.UNVERIFIABLE
+	updates.changed.emit()
+	await _shot("23-home-nicht-pruefbar")
+	updates.status = UpdateCheck.OFF
+	updates.changed.emit()
+	updates.settings = real_settings
+
+
 func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	var w := _fake()
@@ -48,6 +73,7 @@ func _run() -> void:
 	var menu: Control = load("res://menu/main_menu.tscn").instantiate()
 	root.add_child(menu)
 	await _shot("01-home")
+	await _update_shots(menu)
 
 	var map: MenuScreen = menu.open_map()
 	await process_frame

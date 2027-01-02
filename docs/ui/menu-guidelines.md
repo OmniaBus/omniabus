@@ -45,6 +45,7 @@ Home (home_screen.gd, root, no back)        Pause (root, back = "Weiterfahren")
 │  └─ Diagnose (diagnostics_screen.gd, category "Karte")
 │     └─ Cache leeren? (confirm_screen.gd) → Auch Offline-Linien löschen? (confirm_screen.gd)
 ├─ Kartendaten fehlen (world_error_screen.gd, pushed when the first sync fails)
+├─ Neue Version (update_screen.gd, button below the entries; packages with a newer release only)
 └─ Beenden
 ```
 
@@ -53,6 +54,9 @@ the data layer's modules; tests hand them `tests/framework/fake_world_data.gd`. 
 shows the data state as a banner under the entries; entries marked `require_data()` are disabled
 while there is no map data. Map views use `TileMapView` (`menu/ui/tile_map_view.gd`).
 Screenshots of these screens: `godot --path game --script res://tests/menu_shots.gd -- <dir>` on `:0`.
+
+The update hint (ADR 0021) is a button below the home entries, never a window in front of the menu.
+The category "Updates" in the settings exists only in a package (`InstallInfo`), not in a checkout.
 
 New features add a home entry in `main_menu.gd` (`home.add_entry(text, action, hint)`), not a
 second button row somewhere else.

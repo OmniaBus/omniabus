@@ -66,6 +66,7 @@ const CHOICES := {
 	"time_mode": ["real", "fixed"],
 	"service_realism": ServiceLevel.NAMES,
 	"route_guidance": ["off", "arrow", "line"],
+	"update_channel": ["", "test", "stable"],
 	"world_cache_gb": [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 0.0],
 }
 
@@ -104,6 +105,8 @@ var settings := {
 	"mods_allow_network": true,  # the mod browser may fetch the mod index and packages
 	"mods_prerelease": false,  # offer pre-release versions of mods (ADR 0015 decision 11)
 	"mods_index_url": "",  # development: another mod index URL ("" = the official one)
+	"update_check": true,  # look for a newer version in the main menu (packages only, UpdateCheck)
+	"update_channel": "",  # test | stable, "" = the channel of the package (ADR 0021)
 	"world_cache_gb": 5.0,  # disk cap of the world tiles (ADR 0019 §4.7), 0 = unlimited
 	"world_countries": [],  # catalogue countries to fetch (cc), [] = every country of the index
 }
@@ -135,6 +138,8 @@ var smoke_mode := false
 
 ## A start from the menu is loading behind the loading screen (menu/loading_screen.gd).
 var loading := false
+## Hint about newer versions (packages only, ADR 0021).
+var updates: UpdateCheck
 ## Read by TileWorld._ready: load the region in the background (set while start_at changes scene).
 var async_world_load := false
 var _loading_screen: CanvasLayer
@@ -169,6 +174,9 @@ func _ready() -> void:
 	apply_display()
 	AudioMix.apply_volumes(settings)
 	get_tree().node_added.connect(_on_node_added)
+	updates = UpdateCheck.new()
+	updates.settings = settings
+	add_child(updates)
 	if smoke_mode:
 		add_child(SmokeRun.new())
 
