@@ -17,5 +17,24 @@
       "sha512": "38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca",
       "run": "Godot.app/Contents/MacOS/Godot"
     }
+  },
+  "templates": {
+    "file": "Godot_v4.7.2-stable_export_templates.tpz",
+    "sha512": "ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079",
+    "folder": "4.7.2.stable",
+    "members": {
+      "linux": {
+        "file": "linux_release.x86_64",
+        "sha512": "08be8a6ab54c9dbadad046ab526f22e351bed43a92b3ad19436f53a9dd44267a8a96338252ebc28f31047dd23d3e27a89a9dd0a7aefede0b3a61fb2ac66fb08c"
+      },
+      "windows": {
+        "file": "windows_release_x86_64.exe",
+        "sha512": "5b3d39315848983e45400a64662dad4a782636015cf6f659956194e3f196d72e7117a5ad9c94528361f6e1f229ed20c09a1dc740506eb1bcba2fba6bbb727981"
+      },
+      "macos": {
+        "file": "macos.zip",
+        "sha512": "0310a772b1acf3a63acc74a2a44352bb3a20cb3bee4a8112cc124e6f078dbef2109629f07b87e561a0a87966ee15d595fbc9dc9d2a6b49bd38aa7f9278f62c27"
+      }
+    }
   }
 }

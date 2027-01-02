@@ -24,6 +24,8 @@ common/physics_ticks_per_second=120
 
 [rendering]
 
+; The export for macOS demands ETC2/ASTC textures; other systems need not import them.
+textures/vram_compression/import_etc2_astc.macos=true
 anti_aliasing/quality/msaa_3d=2
 environment/ssao/quality=1
 environment/ssao/half_size=true

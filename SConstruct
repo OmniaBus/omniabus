@@ -2,6 +2,7 @@
 # Build script for the OmniaBus GDExtension (C++ core).
 # Usage: scons [target=template_debug|template_release] [platform=linux|windows|macos]
 import os
+import re
 import sys
 
 # Vendored Lua 5.4 (extern/lua, ADR 0003): the core plus only the libraries the vehicle script
@@ -50,6 +51,28 @@ if "tests" in COMMAND_LINE_TARGETS:
     test_env.AlwaysBuild("tests")
     Return()
 
+# "scons launcher" builds the small program of the packages that starts the game (launcher/,
+# ADR 0021 §7; Windows and Linux). Everything linked in: it must run on a bare system.
+if "launcher" in COMMAND_LINE_TARGETS:
+    if sys.platform == "win32":
+        launcher_env = Environment(CCFLAGS=["/O2", "/MT", "/utf-8", "/nologo", "/W4"], CXXFLAGS=["/std:c++17", "/EHsc"],
+                                   CPPDEFINES=["UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN"],
+                                   CPPPATH=["build/launcher"],  # version.h
+                                   LINKFLAGS=["/SUBSYSTEM:WINDOWS", "/MANIFEST:NO"], LIBS=["user32"])
+        with open("game/project.godot", encoding="utf-8") as f:
+            version = re.search(r'^config/version="(\d+)\.(\d+)\.(\d+)"$', f.read(), re.M).groups()
+        os.makedirs("build/launcher", exist_ok=True)
+        with open("build/launcher/version.h", "w", encoding="utf-8") as f:
+            f.write("#define OMNIA_VERSION_NUMBERS {},{},{},0\n#define OMNIA_VERSION_TEXT \"{}.{}.{}\"\n".format(*version, *version))
+        extra = launcher_env.RES("build/launcher/resources", "launcher/launcher.rc")
+    else:
+        extra = []
+        launcher_env = Environment(CXXFLAGS=["-std=c++17", "-Os", "-Wall", "-Wextra"],
+                                   LINKFLAGS=["-static-libstdc++", "-static-libgcc", "-s"])
+    launcher_env.Alias("launcher", launcher_env.Program(
+        "build/launcher/OmniaBus", launcher_env.Object("build/launcher/launcher", "launcher/launcher.cpp") + extra))
+    Return()
+
 LIBNAME = "omniabus"
 GODOT_API_VERSION = "4.7"  # keep in sync with the pinned Godot version (ADR 0008)
 PROJECT_DIR = "game"
@@ -58,6 +81,8 @@ if not (os.path.isdir("extern/godot-cpp") and os.listdir("extern/godot-cpp")):
     print("extern/godot-cpp is missing. Run: git submodule update --init --recursive")
     sys.exit(1)
 
+# Without it clang builds for the macOS of this computer. Same minimum as in game/export_presets.cfg.
+ARGUMENTS.setdefault("macos_deployment_target", "11.0")
 env = SConscript("extern/godot-cpp/SConstruct", {"api_version": GODOT_API_VERSION})
 
 env.Append(CPPPATH=EXTRA_CPPPATH)
