@@ -26,12 +26,12 @@ func test_a_corner_becomes_a_curve_a_bus_can_drive() -> void:
 	var out := DRIVE.round_corners(_line([[0, 0, 30], [0, 1, 0], [-30, 2, 4.2]]))
 	assert_eq(out[0], Vector3(0, 0, 30))
 	assert_eq(out[out.size() - 1], Vector3(-30, 2, 4.2))
-	assert_true(_tightest(out) > 4.5, "tightest radius %.1f m" % _tightest(out))
+	assert_true(absf(_tightest(out) - DRIVE.CORNER_RADIUS) < 0.3, "tightest radius %.1f m" % _tightest(out))
 	var near := INF
 	for p in out:
 		near = minf(near, Vector2(p.x, p.z).length())
 		assert_true(p.y >= 0.0 and p.y <= 2.0)
-	assert_true(near > 2.0 and near < 5.0, "it cuts the corner by %.1f m" % near)
+	assert_true(near > 3.0 and near < 4.5, "it cuts the corner by %.1f m" % near)
 
 
 func test_straight_lines_and_gentle_bends_stay_as_they_are() -> void:
@@ -39,11 +39,43 @@ func test_straight_lines_and_gentle_bends_stay_as_they_are() -> void:
 	assert_eq(DRIVE.round_corners(line), line)
 
 
-func test_corners_close_together_and_at_the_ends_keep_the_line_whole() -> void:
-	var out := DRIVE.round_corners(_line([[0, 0, 0], [0, 0, -3], [3, 0, -3], [3, 0, -6], [40, 0, -6]]))
-	assert_eq(out[0], Vector3.ZERO)
-	assert_eq(out[out.size() - 1], Vector3(40, 0, -6))
-	for i in range(1, out.size() - 1):
-		assert_true(out[i].distance_to(out[i - 1]) < 4.0)
-	var u_turn := DRIVE.round_corners(_line([[0, 0, 0], [0, 0, -50], [0.5, 0, 0]]))
-	assert_true(u_turn.size() > 3 and u_turn[0] == Vector3.ZERO)
+## The sharpest bend (degrees) left in the line.
+func _sharpest(line: PackedVector3Array) -> float:
+	var out := 0.0
+	for i in range(1, line.size() - 1):
+		out = maxf(out, rad_to_deg(DRIVE._bend(line[i - 1], line[i], line[i + 1])))
+	return out
+
+
+func test_a_sharp_corner_is_an_arc_too() -> void:
+	for degrees: float in [30.0, 60.0, 90.0, 110.0]:
+		var to := Vector2.UP.rotated(deg_to_rad(degrees)) * 40.0
+		var out := DRIVE.round_corners(_line([[0, 0, 40], [0, 0, 0], [to.x, 0, to.y]]))
+		assert_true(absf(_tightest(out) - DRIVE.CORNER_RADIUS) < 0.3, "%d degrees: %.1f m" % [degrees, _tightest(out)])
+
+
+func test_corners_close_together_are_all_rounded() -> void:
+	for line: Array in [
+			[[0, 0, 0], [0, 0, -3], [3, 0, -3], [3, 0, -6], [40, 0, -6]],
+			[[0, 0, 40], [0, 0, 0], [6, 0, 0], [6, 0, -40]],  # staggered
+			[[0, 0, 40], [0, 0, 0], [6, 0, 0], [6, 0, 40]],  # a U
+			[[0, 0, 40], [0, 0, 0], [3, 0, 0], [3, 0, -40]]]:
+		var out := DRIVE.round_corners(_line(line))
+		assert_true(_sharpest(out) < 20.0, "%s: %.0f degrees left" % [line, _sharpest(out)])
+		assert_eq(out[0], _line(line)[0])
+		assert_eq(out[out.size() - 1], _line(line)[-1])
+		for i in range(1, out.size() - 1):
+			assert_true(out[i].distance_to(out[i - 1]) < 40.0)
+
+
+func test_a_turn_back_in_one_point_stays() -> void:
+	var line := _line([[0, 0, 0], [0, 0, -50], [0.5, 0, 0]])
+	assert_eq(DRIVE.round_corners(line), line)
+
+
+func test_a_stop_is_past_behind_its_zone_or_at_the_end_of_the_route() -> void:
+	assert_true(not DRIVE.is_past(102.9, 103.0, INF))
+	assert_true(DRIVE.is_past(103.1, 103.0, INF))
+	# The route ends 1 m after the pole: the front door never gets to 103 m.
+	assert_true(not DRIVE.is_past(100.9, 103.0, 101.0))
+	assert_true(DRIVE.is_past(101.0, 103.0, 101.0))
