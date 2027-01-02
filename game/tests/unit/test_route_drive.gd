@@ -68,6 +68,17 @@ func test_corners_close_together_are_all_rounded() -> void:
 			assert_true(out[i].distance_to(out[i - 1]) < 40.0)
 
 
+func test_the_bus_brakes_for_an_arc_however_close_its_points_are() -> void:
+	# An arc of 7 m: sqrt(1.6 * 7) = 3.3 m/s.
+	var arc := DRIVE.round_corners(_line([[0, 0, 40], [0, 0, 0], [40, 0, 0]]))
+	assert_true(absf(DRIVE.curve_speed(DRIVE._resampled(arc), 0, 60.0) - 3.3) < 0.3, "%.1f m/s" % DRIVE.curve_speed(arc, 0, 60.0))
+	for gap: float in [1.0, 3.0, 6.0]:  # two corners close together: tighter still
+		var out := DRIVE.round_corners(_line([[0, 0, 40], [0, 0, 0], [gap, 0, 0], [gap, 0, -40]]))
+		var v: float = DRIVE.curve_speed(DRIVE._resampled(out), 0, 60.0)
+		assert_true(v < 3.3, "%.0f m apart: %.1f m/s" % [gap, v])
+	assert_eq(DRIVE.curve_speed(_line([[0, 0, 0], [0, 0, 20], [0, 0, 40]]), 0, 60.0), INF)
+
+
 func test_a_turn_back_in_one_point_stays() -> void:
 	var line := _line([[0, 0, 0], [0, 0, -50], [0.5, 0, 0]])
 	assert_eq(DRIVE.round_corners(line), line)

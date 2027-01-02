@@ -26,6 +26,7 @@ const CORNER_MAX := deg_to_rad(150.0)
 const CORNER_REACH := 12.0  # m before and after a corner at most
 const CORNER_STEP := deg_to_rad(10.0)  # bend between two points of an arc at most
 const LATERAL_ACCEL := 1.6  # m/s^2, comfortable curve speed
+const BEND_STEP := 1.0  # m
 const TIMEOUT := 40.0 * 60.0  # s simulated
 const STUCK_TIME := 60.0  # s at a standstill while it should drive
 const SERVE_WAIT := 60.0  # s after the exchange, for a departure time that is still to come
@@ -168,6 +169,28 @@ static func _resampled(line: PackedVector3Array) -> PackedVector3Array:
 		for k in range(1, n + 1):
 			out.append(line[i - 1].lerp(line[i], float(k) / n))
 	return out
+
+
+## The speed (m/s) at which the bends of `line` in the next `ahead` metres after point `from` stay below
+## LATERAL_ACCEL. A bend is measured between points at least BEND_STEP apart, whatever their spacing.
+static func curve_speed(line: PackedVector3Array, from: int, ahead: float) -> float:
+	var v := INF
+	var at := Vector2(line[from].x, line[from].z)
+	var last := Vector2.ZERO  # the step before
+	var gone := 0.0
+	for k in range(from + 1, line.size()):
+		var step := Vector2(line[k].x, line[k].z) - at
+		if step.length() < BEND_STEP:
+			continue
+		var turn := absf(last.angle_to(step)) if last != Vector2.ZERO else 0.0
+		if turn > 0.01:
+			v = minf(v, sqrt(LATERAL_ACCEL * (last.length() + step.length()) * 0.5 / turn))
+		gone += step.length()
+		if gone > ahead:
+			break
+		last = step
+		at += step
+	return v
 
 
 ## (index, distance) of the point of `line` nearest to `pos`, among the next 40 from `from` on.
@@ -323,7 +346,7 @@ func _physics_process(_delta: float) -> bool:
 		return false
 
 	if to_stop <= 0.5 and _service.at_stop < 0 and not _service.stops.in_zone(_service.next_stop) and is_past(_service.stops._front,
-			_service.stops.zone_of(_service.next_stop).y, _service.track.length if _route_end == "end" else INF):
+			_service.stops.zone_of(_service.next_stop).y, _service.track.length if _route_end != "open" else INF):
 		_miss(_service.next_stop)
 		return false
 
@@ -345,18 +368,7 @@ func _physics_process(_delta: float) -> bool:
 	_bus.steering = clampf(alpha / _max_steer, -1.0, 1.0)
 
 	# Target speed: cruise, slower in curves ahead, stop at the end.
-	var v_target := CRUISE
-	var k := _idx
-	while k < _pts.size() - 2 and _cum[k] < _cum[_idx] + 40.0:
-		var a2 := Vector2(_pts[k + 1].x - _pts[k].x, _pts[k + 1].z - _pts[k].z)
-		var b2 := Vector2(_pts[k + 2].x - _pts[k + 1].x, _pts[k + 2].z - _pts[k + 1].z)
-		var seg := (a2.length() + b2.length()) * 0.5
-		if seg > 0.5:
-			var turn := absf(a2.angle_to(b2))
-			if turn > 0.01:
-				var radius := seg / turn
-				v_target = minf(v_target, sqrt(LATERAL_ACCEL * radius))
-		k += 1
+	var v_target := minf(CRUISE, curve_speed(_pts, _idx, 40.0))
 	v_target = minf(v_target, sqrt(2.0 * 1.0 * maxf(remaining - 15.0, 0.0)) + 1.0)
 	v_target = maxf(v_target, 3.0)
 	if to_stop < 200.0:
