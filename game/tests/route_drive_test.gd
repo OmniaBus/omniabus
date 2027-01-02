@@ -10,6 +10,8 @@
 # too far beside the lane at the pole: it then rolls on to the end of the stop's zone. Not in the zone
 # by then, the stop is reported (name, distance, lateral offset), the run goes on and counts as failed.
 # ROUTE_SERVE=0: drive through.
+# Metres (log, --at, ROUTE_TRACE) are those of the path driven, with its corners rounded: a few metres per
+# kilometre less than along the route.
 # Run via tools/route_drive_test.sh
 extends SceneTree
 
@@ -223,10 +225,14 @@ static func round_corners(line: PackedVector3Array) -> PackedVector3Array:
 		var room := _length(out, i, next) * (1.0 if next == out.size() - 1 else 0.5)
 		var reach := minf(minf(CORNER_RADIUS * tan(turn / 2.0), CORNER_REACH), minf(room, _length(out, free, i)))
 		var before := i - 1
+		var into := (c - out[i - 1]).normalized()  # the lane's directions where the arc starts and ends
+		var away := (out[i + 1] - c).normalized()
 		var a := c
 		var left := reach
 		while before >= free:  # back along the line by `reach`
 			var leg := a.distance_to(out[before])
+			if leg > 0.01:
+				into = (a - out[before]) / leg
 			if leg > left:
 				a = a.lerp(out[before], left / leg)
 				break
@@ -238,21 +244,22 @@ static func round_corners(line: PackedVector3Array) -> PackedVector3Array:
 		left = reach
 		while after < out.size():
 			var leg := b.distance_to(out[after])
+			if leg > 0.01:
+				away = (out[after] - b) / leg
 			if leg > left:
 				b = b.lerp(out[after], left / leg)
 				break
 			left -= leg
 			b = out[after]
 			after += 1
-		# A circular arc as a rational quadratic curve: the corner weighs cos(half the turn).
+		# A cubic curve that leaves and joins the lane in its own direction; between two straight legs
+		# this length of its handles makes it a circular arc.
+		turn = _bend(a - into, a, a + away)
+		var handle := a.distance_to(b) * (2.0 / 3.0 * tan(turn / 4.0) / sin(turn / 2.0) if turn > 0.01 else 1.0 / 3.0)
 		var curve := PackedVector3Array()
 		var n := maxi(ceili(2.0 * reach), ceili(turn / CORNER_STEP))
-		var w := cos(turn / 2.0)
 		for k in n + 1:
-			var t := float(k) / n
-			var wa := (1.0 - t) * (1.0 - t)
-			var wc := 2.0 * w * t * (1.0 - t)
-			curve.append((a * wa + c * wc + b * t * t) / (wa + wc + t * t))
+			curve.append(a.bezier_interpolate(a + into * handle, b - away * handle, b, float(k) / n))
 		out = out.slice(0, before + 1) + curve + out.slice(after)
 		free = before + curve.size()
 		i = free + 1

@@ -68,6 +68,17 @@ func test_corners_close_together_are_all_rounded() -> void:
 			assert_true(out[i].distance_to(out[i - 1]) < 40.0)
 
 
+func test_small_bends_after_a_corner_leave_no_kink() -> void:
+	for c: Array in [[60.0, 18.0, 1.0], [90.0, 15.0, 1.5], [60.0, -18.0, 1.0]]:  # corner, bend, metres apart
+		var line := PackedVector3Array([Vector3(0, 0, 40), Vector3.ZERO])
+		var heading := deg_to_rad(c[0])
+		for i in 3:
+			line.append(line[-1] + Vector3(sin(heading), 0, -cos(heading)) * float(c[2]))
+			heading += deg_to_rad(c[1])
+		line.append(line[-1] + Vector3(sin(heading), 0, -cos(heading)) * 40.0)
+		assert_true(_sharpest(DRIVE.round_corners(line)) < 20.0, "%s: %.0f degrees left" % [c, _sharpest(DRIVE.round_corners(line))])
+
+
 func test_the_bus_brakes_for_an_arc_however_close_its_points_are() -> void:
 	# An arc of 7 m: sqrt(1.6 * 7) = 3.3 m/s.
 	var arc := DRIVE.round_corners(_line([[0, 0, 40], [0, 0, 0], [40, 0, 0]]))
