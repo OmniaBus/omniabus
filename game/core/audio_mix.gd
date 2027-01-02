@@ -97,6 +97,17 @@ static func _cab_filter(bus_name: StringName) -> Vector2:
 	return Vector2(closed.x * pow(4.0, 1.0 - _damping), closed.y * _damping) if bus_name == ENGINE else closed
 
 
+## Waits until the audio thread is out of its mix (nothing to do nearly always); call it once per frame.
+## Workaround for an engine race that crashed about 1 % of the headless drives (Godot 4.7.2,
+## docs/engine-audio-race.md): AudioServer frees the bus details of a player one frame after they were
+## replaced, and every AudioStreamPlayer3D replaces them in each physics step. An audio thread that is
+## descheduled while it copies them then reads freed memory. The driver holds this lock during a mix, so
+## a mix that saw the old details is over before the engine frees them at the end of this frame.
+static func leave_mix() -> void:
+	AudioServer.lock()
+	AudioServer.unlock()
+
+
 ## The current muffle amount (tests).
 static func cab() -> float:
 	return maxf(_muffle, 0.0)

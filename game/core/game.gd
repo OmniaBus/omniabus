@@ -173,6 +173,7 @@ func _ready() -> void:
 	load_settings()
 	apply_display()
 	AudioMix.apply_volumes(settings)
+	get_tree().process_frame.connect(AudioMix.leave_mix)  # also while paused or loading
 	get_tree().node_added.connect(_on_node_added)
 	updates = UpdateCheck.new()
 	updates.settings = settings
