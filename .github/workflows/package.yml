@@ -95,7 +95,7 @@ jobs:
           name: source
           path: ${{ runner.temp }}/OmniaBus-*-source.tar.gz
           compression-level: 0
-          retention-days: 3
+          retention-days: ${{ inputs.channel == 'stable' && 30 || 3 }} # a Stabil release may wait for its approval
 
   build:
     needs: source
@@ -165,7 +165,7 @@ jobs:
           name: package-${{ matrix.platform }}
           path: dist/*.zip
           compression-level: 0
-          retention-days: 3
+          retention-days: ${{ inputs.channel == 'stable' && 30 || 3 }} # a Stabil release may wait for its approval
 
   # The other half of the universal app.
   smoke-intel-mac:
