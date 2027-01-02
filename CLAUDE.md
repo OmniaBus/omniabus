@@ -88,6 +88,8 @@ The game itself. Project-wide vision, decisions, open questions and **working ru
   packages without `[[sounds]]`. `core/audio_mix.gd` (`AudioMix`): buses Engine/Surroundings/Signals (settings
   `engine_volume`, `surroundings_volume`, `signals_volume` + `master_volume`), cab low-pass per bus (`CAB_FILTER`) while the camera is
   inside the body (open doors lift it). Doppler off (not judged by ear). `OMNIABUS_SOUND=0` = no bus sound.
+  `AudioMix.leave_mix` (once per frame from `Game`) keeps the engine from freeing bus details under the audio thread: signal 11
+  in `_mix_step`, `docs/engine-audio-race.md`. Never remove it before godot#124217 is fixed in the pinned engine.
   `tools/sound_drive.sh <dir> [chase driver roadside]` renders a scripted drive (stems offline + Movie Maker mixes on
   `:0`) and `tools/sound_report.py` measures peaks/clipping/clicks/LUFS/spectrogram vs rpm. Retarder, horn,
   indicator control and engine start/stop do not exist in the game yet (no sounds for them).

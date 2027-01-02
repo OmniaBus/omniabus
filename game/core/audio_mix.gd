@@ -29,7 +29,9 @@ static func ensure() -> void:
 	for bus_name in [ENGINE, ENGINE_CAB, SURROUNDINGS, SIGNALS]:
 		if AudioServer.get_bus_index(bus_name) >= 0:
 			continue
+		AudioServer.lock()  # add_bus changes the bus list without it, while the audio thread reads the list
 		AudioServer.add_bus()
+		AudioServer.unlock()
 		var index := AudioServer.bus_count - 1
 		AudioServer.set_bus_name(index, bus_name)
 		AudioServer.set_bus_send(index, &"Master")
@@ -95,6 +97,17 @@ static func set_cab_damping(damping: float) -> void:
 static func _cab_filter(bus_name: StringName) -> Vector2:
 	var closed := Vector2(CAB_FILTER[bus_name][0], CAB_FILTER[bus_name][1])
 	return Vector2(closed.x * pow(4.0, 1.0 - _damping), closed.y * _damping) if bus_name == ENGINE else closed
+
+
+## Waits until the audio thread is out of its mix (nothing to do nearly always); call it once per frame.
+## Workaround for an engine race that crashed about 1 % of the headless drives (Godot 4.7.2,
+## docs/engine-audio-race.md): AudioServer frees the bus details of a player one frame after they were
+## replaced, and every AudioStreamPlayer3D replaces them in each physics step. An audio thread that is
+## descheduled while it copies them then reads freed memory. The driver holds this lock during a mix, so
+## a mix that saw the old details is over before the engine frees them at the end of this frame.
+static func leave_mix() -> void:
+	AudioServer.lock()
+	AudioServer.unlock()
 
 
 ## The current muffle amount (tests).
