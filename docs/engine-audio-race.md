@@ -1,6 +1,7 @@
 # Engine race between the audio thread and the main loop (Godot 4.7.2)
 
-Upstream: [godot#124217](https://github.com/godotengine/godot/issues/124217), open, not fixed in 4.7.2.
+Upstream: [godot#124217](https://github.com/godotengine/godot/issues/124217), open, not fixed in 4.7.2
+(also reported on 4.8).
 
 About 1 % of the headless drives ended with signal 11 in a thread without any frame of ours. It is the
 audio thread, not a worker: `Thread::callback` → `AudioDriverDummy::thread_func` →
@@ -26,9 +27,16 @@ game on Android crashed this way (godot#126635, a fix that was closed without a 
 
 `AudioMix.leave_mix()` runs once per frame (`SceneTree.process_frame`, also while paused): it takes the audio
 driver's lock and releases it. Every driver holds that lock during a mix, so a mix that could have seen a struct
-replaced in the previous frame has ended before the engine frees it at the end of this one. The main loop
-waits only when a mix is under way at that moment.
+replaced in the previous frame has ended before the engine frees it at the end of this one.
+
+Cost, accepted:
+
+- The main loop waits when a mix is under way at that moment. The drivers also hold the lock for work on the device:
+  PulseAudio for a round trip to its server once per second, PulseAudio, WASAPI and ALSA while they open a new output
+  device. A frame can take longer then.
+- CoreAudio (macOS) does not wait for the lock: if a mix is due in the instant the game holds it, it plays one silent
+  buffer. The game holds it for about a microsecond per frame, so this should be rare; not measured on a Mac.
 
 Code that runs its own main loop or `SceneTree` with sound but without the autoload `Game` is not covered.
 Guarded by `game/tests/unit/test_audio_mix_guard.gd` (at most one frame ends during a mix).
-Remove it when the pinned engine (ADR 0008) keeps the structs alive until the audio thread is done with them.
+Remove it when godot#124217 is fixed in the pinned engine (ADR 0008).

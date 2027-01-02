@@ -29,7 +29,9 @@ static func ensure() -> void:
 	for bus_name in [ENGINE, ENGINE_CAB, SURROUNDINGS, SIGNALS]:
 		if AudioServer.get_bus_index(bus_name) >= 0:
 			continue
+		AudioServer.lock()  # add_bus changes the bus list without it, while the audio thread reads the list
 		AudioServer.add_bus()
+		AudioServer.unlock()
 		var index := AudioServer.bus_count - 1
 		AudioServer.set_bus_name(index, bus_name)
 		AudioServer.set_bus_send(index, &"Master")
